@@ -1,7 +1,9 @@
 #include "worldbindings.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 
 #include <apps/openmw/mwbase/environment.hpp>
 #include <apps/openmw/mwbase/mechanicsmanager.hpp>
@@ -330,7 +332,11 @@ namespace MWLua
         api["physicsSetDynamic"] = [context](const GObject& object, sol::optional<glm::vec3> velocity) {
             std::optional<osg::Vec3f> v;
             if (velocity)
+            {
+                if (!std::isfinite(velocity->x) || !std::isfinite(velocity->y) || !std::isfinite(velocity->z))
+                    throw std::runtime_error("physicsSetDynamic: velocity must be a finite vector");
                 v = Misc::Convert::toOsg(*velocity);
+            }
             context.mLuaManager->addAction(
                 [object, v] {
                     const MWWorld::Ptr& ptr = object.ptr();
@@ -346,6 +352,8 @@ namespace MWLua
         };
         api["physicsImpulse"]
             = [context](const GObject& actor, const glm::vec3& push, sol::optional<std::string> bone) -> bool {
+            if (!std::isfinite(push.x) || !std::isfinite(push.y) || !std::isfinite(push.z))
+                throw std::runtime_error("physicsImpulse: impulse must be a finite vector");
             const MWWorld::Ptr& ptr = actor.ptr();
             if (!ptr.getClass().isActor()
                 || !(ptr.getClass().getCreatureStats(ptr).isDead()

@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 
 #include <apps/openmw/mwbase/dialoguemanager.hpp>
 #include <apps/openmw/mwbase/environment.hpp>
@@ -548,8 +550,14 @@ namespace MWLua
                              sol::optional<sol::table> options) {
             if (!MWRender::parsePiece(piece))
                 throw std::runtime_error("Unknown piece: " + std::string(piece));
+            if (impulse
+                && (!std::isfinite(impulse->x) || !std::isfinite(impulse->y) || !std::isfinite(impulse->z)))
+                throw std::runtime_error("sever: impulse must be a finite vector");
             const MWWorld::Ptr& ptr = o.ptr();
             if (!ptr.getClass().isActor() || ptr == MWBase::Environment::get().getWorld()->getPlayerPtr())
+                return false;
+            // true means "queued": the cut runs at the end of the frame, isSevered then tells whether it happened
+            if (MWBase::Environment::get().getWorld()->isSevered(ptr, piece))
                 return false;
             const bool crushed = options && options->get_or("crushed", false);
             const bool silent = options && options->get_or("silent", false);
