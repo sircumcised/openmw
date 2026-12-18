@@ -2097,9 +2097,9 @@ namespace MWRender
         if (root == getNodeMap().end())
             return false;
         const osg::Matrixf rootWorld = worldMatrixOf(root->second);
-        const float boneScale = rootWorld.getScale().x();
+        const float boneScale = static_cast<float>(rootWorld.getScale().x());
         const float radius = capRadiusMetres(pieceCap(piece)) * 70.f * std::max(boneScale, 0.1f);
-        osg::Vec3f start = rootWorld.getTrans(), end = start;
+        osg::Vec3f start(rootWorld.getTrans()), end = start;
         // the axis runs from the cut bone to the piece's end bone (the torso: up to the head, not to a hand)
         if (const std::string_view endBone = pieceEndBone(piece); !endBone.empty())
             if (auto found = getNodeMap().find(endBone); found != getNodeMap().end() && found->second != root->second)

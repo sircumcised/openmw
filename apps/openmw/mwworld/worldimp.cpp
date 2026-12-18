@@ -1478,8 +1478,10 @@ namespace MWWorld
         for (const MWPhysics::JoltWorld::Moved& moved : mPhysics->stepDynamics(duration))
         {
             // jumps=false: a stepped body keeps its history in the ray tracer (no per-frame reset)
-            const Ptr ptr = moveObject(moved.mPtr, cellForMove(moved.mPtr, moved.mPosition, false), moved.mPosition, true, false, false);
-            rotateObject(ptr, Misc::toEulerAnglesZYX(moved.mRotation), MWBase::RotationFlag_none);
+            const Ptr ptr = moveObject(moved.mPtr, cellForMove(moved.mPtr, moved.mPosition, false),
+                Misc::WorldPosition(osg::Vec3d(moved.mPosition)), true, false, MoveKind::Walked);
+            rotateObject(ptr, Misc::Convert::toOsg(Misc::toEulerAnglesZYX(Misc::Convert::toGlm(moved.mRotation))),
+                MWBase::RotationFlag_none);
             if (moved.mSettled)
                 mPhysics->stopDynamic(ptr);
         }
@@ -1495,7 +1497,8 @@ namespace MWWorld
                 MWRender::Animation* animation = ptr.isEmpty() ? nullptr : getAnimation(ptr);
                 if (animation == nullptr || !ptr.isInCell() || !ptr.getRefData().isEnabled())
                     continue;
-                ptr = moveObject(ptr, cellForMove(ptr, pose.mLowest, false), pose.mLowest, true, false, false);
+                ptr = moveObject(ptr, cellForMove(ptr, pose.mLowest, false),
+                    Misc::WorldPosition(osg::Vec3d(pose.mLowest)), true, false, MoveKind::Walked);
                 // Moving may have put the actor out of the active cells: its animation is gone then
                 animation = getAnimation(ptr);
                 osg::Node* base = ptr.getRefData().getBaseNode();
@@ -1885,7 +1888,8 @@ namespace MWWorld
             }
             MWWorld::ManualRef ref(mStore, recordId);
             ESM::Position pos;
-            const osg::Vec3f euler = Misc::toEulerAnglesZYX(result->mRotation);
+            const osg::Vec3f euler
+                = Misc::Convert::toOsg(Misc::toEulerAnglesZYX(Misc::Convert::toGlm(result->mRotation)));
             for (int i = 0; i < 3; ++i)
             {
                 pos.pos[i] = result->mCentre[i];
