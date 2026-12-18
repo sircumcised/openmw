@@ -1,5 +1,7 @@
 #include "sharedstatebutton.hpp"
 
+#include <cstdint>
+
 namespace Gui
 {
 
@@ -12,9 +14,9 @@ namespace Gui
     void SharedStateButton::shutdownOverride()
     {
         ButtonGroup group = mSharedWith; // make a copy so that we don't nuke the vector during iteration
-        for (ButtonGroup::iterator it = group.begin(); it != group.end(); ++it)
+        for (auto& entry : group)
         {
-            (*it)->shareStateWith(ButtonGroup());
+            entry->shareStateWith(ButtonGroup());
         }
     }
 
@@ -23,14 +25,14 @@ namespace Gui
         mSharedWith = shared;
     }
 
-    void SharedStateButton::onMouseButtonPressed(int left, int top, MyGUI::MouseButton id)
+    void SharedStateButton::onMouseButtonPressed(std::int32_t left, std::int32_t top, MyGUI::MouseButton id)
     {
         mIsMousePressed = true;
         Base::onMouseButtonPressed(left, top, id);
         updateButtonState();
     }
 
-    void SharedStateButton::onMouseButtonReleased(int left, int top, MyGUI::MouseButton id)
+    void SharedStateButton::onMouseButtonReleased(std::int32_t left, std::int32_t top, MyGUI::MouseButton id)
     {
         mIsMousePressed = false;
         Base::onMouseButtonReleased(left, top, id);
@@ -62,9 +64,9 @@ namespace Gui
         Base::setStateSelected(value);
         updateButtonState();
 
-        for (ButtonGroup::iterator it = mSharedWith.begin(); it != mSharedWith.end(); ++it)
+        for (auto& entry : mSharedWith)
         {
-            (*it)->MyGUI::Button::setStateSelected(getStateSelected());
+            entry->MyGUI::Button::setStateSelected(getStateSelected());
         }
     }
 
@@ -73,9 +75,9 @@ namespace Gui
         bool ret = _setWidgetState(value);
         if (ret)
         {
-            for (ButtonGroup::iterator it = mSharedWith.begin(); it != mSharedWith.end(); ++it)
+            for (auto& entry : mSharedWith)
             {
-                (*it)->_setWidgetState(value);
+                entry->_setWidgetState(value);
             }
         }
         return ret;
@@ -118,7 +120,7 @@ namespace Gui
 
     void SharedStateButton::createButtonGroup(ButtonGroup& group)
     {
-        for (ButtonGroup::iterator it = group.begin(); it != group.end(); ++it)
+        for (auto it = group.begin(); it != group.end(); ++it)
         {
             (*it)->shareStateWith(group);
         }

@@ -1,15 +1,12 @@
 #include "instanceselectionmode.hpp"
 
 #include <cmath>
-#include <string>
+#include <cstdint>
 #include <vector>
 
-#include <apps/opencs/model/doc/document.hpp>
-#include <apps/opencs/model/world/data.hpp>
-#include <apps/opencs/model/world/universalid.hpp>
-#include <apps/opencs/view/render/mask.hpp>
-#include <apps/opencs/view/render/selectionmode.hpp>
-
+#include <QAction>
+#include <QMenu>
+#include <QPoint>
 #include <osg/Array>
 #include <osg/GL>
 #include <osg/Geometry>
@@ -24,15 +21,16 @@
 #include <osg/Vec4f>
 #include <osg/ref_ptr>
 
-#include <QAction>
-#include <QMenu>
-#include <QPoint>
-
-#include "../../model/world/commands.hpp"
-#include "../../model/world/idtable.hpp"
+#include <apps/opencs/model/doc/document.hpp>
+#include <apps/opencs/model/world/commands.hpp>
+#include <apps/opencs/model/world/data.hpp>
+#include <apps/opencs/model/world/idtable.hpp>
+#include <apps/opencs/model/world/universalid.hpp>
 
 #include "instancedragmodes.hpp"
+#include "mask.hpp"
 #include "object.hpp"
+#include "selectionmode.hpp"
 #include "worldspacewidget.hpp"
 
 namespace CSVWidget
@@ -74,7 +72,7 @@ namespace CSVRender
 
     void InstanceSelectionMode::dragEnded(const osg::Vec3d& dragEndPoint, DragMode dragMode)
     {
-        float dragDistance = (mDragStart - dragEndPoint).length();
+        float dragDistance = static_cast<float>((mDragStart - dragEndPoint).length());
         if (mBaseNode)
             mParentNode->removeChild(mBaseNode);
         if (getCurrentId() == "cube-centre")
@@ -96,7 +94,7 @@ namespace CSVRender
 
     void InstanceSelectionMode::drawSelectionCubeCentre(const osg::Vec3f& mousePlanePoint)
     {
-        float dragDistance = (mDragStart - mousePlanePoint).length();
+        float dragDistance = static_cast<float>((mDragStart - mousePlanePoint).length());
         drawSelectionCube(mDragStart, dragDistance);
     }
 
@@ -114,20 +112,24 @@ namespace CSVRender
 
         osg::ref_ptr<osg::Geometry> geometry(new osg::Geometry);
 
-        osg::Vec3Array* vertices = new osg::Vec3Array;
+        auto* vertices = new osg::Vec3Array;
         vertices->push_back(osg::Vec3f(0.0f, 0.0f, 0.0f));
-        vertices->push_back(osg::Vec3f(0.0f, 0.0f, pointB[2] - pointA[2]));
-        vertices->push_back(osg::Vec3f(0.0f, pointB[1] - pointA[1], 0.0f));
-        vertices->push_back(osg::Vec3f(0.0f, pointB[1] - pointA[1], pointB[2] - pointA[2]));
+        vertices->push_back(osg::Vec3f(0.0f, 0.0f, static_cast<float>(pointB[2] - pointA[2])));
+        vertices->push_back(osg::Vec3f(0.0f, static_cast<float>(pointB[1] - pointA[1]), 0.0f));
+        vertices->push_back(
+            osg::Vec3f(0.0f, static_cast<float>(pointB[1] - pointA[1]), static_cast<float>(pointB[2] - pointA[2])));
 
-        vertices->push_back(osg::Vec3f(pointB[0] - pointA[0], 0.0f, 0.0f));
-        vertices->push_back(osg::Vec3f(pointB[0] - pointA[0], 0.0f, pointB[2] - pointA[2]));
-        vertices->push_back(osg::Vec3f(pointB[0] - pointA[0], pointB[1] - pointA[1], 0.0f));
-        vertices->push_back(osg::Vec3f(pointB[0] - pointA[0], pointB[1] - pointA[1], pointB[2] - pointA[2]));
+        vertices->push_back(osg::Vec3f(static_cast<float>(pointB[0] - pointA[0]), 0.0f, 0.0f));
+        vertices->push_back(
+            osg::Vec3f(static_cast<float>(pointB[0] - pointA[0]), 0.0f, static_cast<float>(pointB[2] - pointA[2])));
+        vertices->push_back(
+            osg::Vec3f(static_cast<float>(pointB[0] - pointA[0]), static_cast<float>(pointB[1] - pointA[1]), 0.0f));
+        vertices->push_back(osg::Vec3f(static_cast<float>(pointB[0] - pointA[0]),
+            static_cast<float>(pointB[1] - pointA[1]), static_cast<float>(pointB[2] - pointA[2])));
 
         geometry->setVertexArray(vertices);
 
-        osg::DrawElementsUShort* primitives = new osg::DrawElementsUShort(osg::PrimitiveSet::TRIANGLES, 0);
+        auto* primitives = new osg::DrawElementsUShort(osg::PrimitiveSet::TRIANGLES, 0);
 
         // top
         primitives->push_back(2);
@@ -182,7 +184,7 @@ namespace CSVRender
 
         geometry->addPrimitiveSet(primitives);
 
-        osg::Vec4Array* colours = new osg::Vec4Array;
+        auto* colours = new osg::Vec4Array;
 
         colours->push_back(osg::Vec4f(0.3f, 0.3f, 0.5f, 0.2f));
         colours->push_back(osg::Vec4f(0.9f, 0.9f, 1.0f, 0.2f));
@@ -212,8 +214,8 @@ namespace CSVRender
 
         osg::ref_ptr<osg::Geometry> geometry(new osg::Geometry);
 
-        osg::Vec3Array* vertices = new osg::Vec3Array;
-        for (int i = 0; i < 2; ++i)
+        auto* vertices = new osg::Vec3Array;
+        for (std::int32_t i = 0; i < 2; ++i)
         {
             float height = i ? -radius : radius;
             vertices->push_back(osg::Vec3f(height, -radius, -radius));
@@ -224,7 +226,7 @@ namespace CSVRender
 
         geometry->setVertexArray(vertices);
 
-        osg::DrawElementsUShort* primitives = new osg::DrawElementsUShort(osg::PrimitiveSet::TRIANGLES, 0);
+        auto* primitives = new osg::DrawElementsUShort(osg::PrimitiveSet::TRIANGLES, 0);
 
         // top
         primitives->push_back(2);
@@ -279,7 +281,7 @@ namespace CSVRender
 
         geometry->addPrimitiveSet(primitives);
 
-        osg::Vec4Array* colours = new osg::Vec4Array;
+        auto* colours = new osg::Vec4Array;
 
         colours->push_back(osg::Vec4f(0.3f, 0.3f, 0.5f, 0.2f));
         colours->push_back(osg::Vec4f(0.9f, 0.9f, 1.0f, 0.2f));
@@ -302,7 +304,7 @@ namespace CSVRender
 
     void InstanceSelectionMode::drawSelectionSphere(const osg::Vec3f& mousePlanePoint)
     {
-        float dragDistance = (mDragStart - mousePlanePoint).length();
+        float dragDistance = static_cast<float>((mDragStart - mousePlanePoint).length());
         drawSelectionSphere(mDragStart, dragDistance);
     }
 
@@ -315,15 +317,15 @@ namespace CSVRender
 
         osg::ref_ptr<osg::Geometry> geometry(new osg::Geometry);
 
-        osg::Vec3Array* vertices = new osg::Vec3Array;
-        constexpr int resolution = 32;
+        auto* vertices = new osg::Vec3Array;
+        constexpr std::int32_t resolution = 32;
         float radiusPerResolution = radius / resolution;
         float reciprocalResolution = 1.0f / resolution;
         float doubleReciprocalRes = reciprocalResolution * 2;
 
-        osg::Vec4Array* colours = new osg::Vec4Array;
+        auto* colours = new osg::Vec4Array;
 
-        for (int i = 0; i <= resolution; i += 2)
+        for (std::int32_t i = 0; i <= resolution; i += 2)
         {
             float iShifted = (static_cast<float>(i) - resolution / 2.0f); // i - 16 = -16 ... 16
             float xPercentile = iShifted * doubleReciprocalRes;
@@ -336,22 +338,22 @@ namespace CSVRender
             float x2 = xPercentile2 * radius;
             float thisRadius2 = sqrt(radius * radius - x2 * x2);
 
-            for (int j = 0; j < resolution; ++j)
+            for (std::int32_t j = 0; j < resolution; ++j)
             {
-                float vertexX = static_cast<double>(thisRadius)
-                    * sin(static_cast<double>(j * reciprocalResolution) * osg::PI * 2);
-                float vertexY = i * radiusPerResolution * 2 - radius;
-                float vertexZ = static_cast<double>(thisRadius)
-                    * cos(static_cast<double>(j * reciprocalResolution) * osg::PI * 2);
+                auto vertexX = static_cast<float>(static_cast<double>(thisRadius)
+                    * sin(static_cast<double>(static_cast<float>(j) * reciprocalResolution) * osg::PI * 2));
+                float vertexY = static_cast<float>(i) * radiusPerResolution * 2 - radius;
+                auto vertexZ = static_cast<float>(static_cast<double>(thisRadius)
+                    * cos(static_cast<double>(static_cast<float>(j) * reciprocalResolution) * osg::PI * 2));
                 float heightPercentage = (vertexZ + radius) / (radius * 2);
                 vertices->push_back(osg::Vec3f(vertexX, vertexY, vertexZ));
                 colours->push_back(osg::Vec4f(heightPercentage, heightPercentage, heightPercentage, 0.3f));
 
-                float vertexNextRowX = static_cast<double>(thisRadius2)
-                    * sin(static_cast<double>(j * reciprocalResolution) * osg::PI * 2);
-                float vertexNextRowY = (i + 1) * radiusPerResolution * 2 - radius;
-                float vertexNextRowZ = static_cast<double>(thisRadius2)
-                    * cos(static_cast<double>(j * reciprocalResolution) * osg::PI * 2);
+                auto vertexNextRowX = static_cast<float>(static_cast<double>(thisRadius2)
+                    * sin(static_cast<double>(static_cast<float>(j) * reciprocalResolution) * osg::PI * 2));
+                float vertexNextRowY = static_cast<float>((i + 1)) * radiusPerResolution * 2 - radius;
+                auto vertexNextRowZ = static_cast<float>(static_cast<double>(thisRadius2)
+                    * cos(static_cast<double>(static_cast<float>(j) * reciprocalResolution) * osg::PI * 2));
                 float heightPercentageNextRow = (vertexZ + radius) / (radius * 2);
                 vertices->push_back(osg::Vec3f(vertexNextRowX, vertexNextRowY, vertexNextRowZ));
                 colours->push_back(
@@ -361,35 +363,35 @@ namespace CSVRender
 
         geometry->setVertexArray(vertices);
 
-        osg::DrawElementsUShort* primitives = new osg::DrawElementsUShort(osg::PrimitiveSet::TRIANGLE_STRIP, 0);
+        auto* primitives = new osg::DrawElementsUShort(osg::PrimitiveSet::TRIANGLE_STRIP, 0);
 
-        for (int i = 0; i < resolution; ++i)
+        for (std::int32_t i = 0; i < resolution; ++i)
         {
             // Even
-            for (int j = 0; j < resolution * 2; ++j)
+            for (std::int32_t j = 0; j < resolution * 2; ++j)
             {
-                if (i * resolution * 2 + j > static_cast<int>(vertices->size()) - 1)
+                if (i * resolution * 2 + j > static_cast<std::int32_t>(vertices->size()) - 1)
                     continue;
-                primitives->push_back(i * resolution * 2 + j);
+                primitives->push_back(static_cast<std::uint16_t>(i * resolution * 2 + j));
             }
-            if (i * resolution * 2 > static_cast<int>(vertices->size()) - 1)
+            if (i * resolution * 2 > static_cast<std::int32_t>(vertices->size()) - 1)
                 continue;
-            primitives->push_back(i * resolution * 2);
-            primitives->push_back(i * resolution * 2 + 1);
+            primitives->push_back(static_cast<std::uint16_t>(i * resolution * 2));
+            primitives->push_back(static_cast<std::uint16_t>(i * resolution * 2 + 1));
 
             // Odd
-            for (int j = 1; j < resolution * 2 - 2; j += 2)
+            for (std::int32_t j = 1; j < resolution * 2 - 2; j += 2)
             {
-                if ((i + 1) * resolution * 2 + j - 1 > static_cast<int>(vertices->size()) - 1)
+                if ((i + 1) * resolution * 2 + j - 1 > static_cast<std::int32_t>(vertices->size()) - 1)
                     continue;
-                primitives->push_back((i + 1) * resolution * 2 + j - 1);
-                primitives->push_back(i * resolution * 2 + j + 2);
+                primitives->push_back(static_cast<std::uint16_t>((i + 1) * resolution * 2 + j - 1));
+                primitives->push_back(static_cast<std::uint16_t>(i * resolution * 2 + j + 2));
             }
-            if ((i + 2) * resolution * 2 - 2 > static_cast<int>(vertices->size()) - 1)
+            if ((i + 2) * resolution * 2 - 2 > static_cast<std::int32_t>(vertices->size()) - 1)
                 continue;
-            primitives->push_back((i + 2) * resolution * 2 - 2);
-            primitives->push_back(i * resolution * 2 + 1);
-            primitives->push_back((i + 1) * resolution * 2);
+            primitives->push_back(static_cast<std::uint16_t>((i + 2) * resolution * 2 - 2));
+            primitives->push_back(static_cast<std::uint16_t>(i * resolution * 2 + 1));
+            primitives->push_back(static_cast<std::uint16_t>((i + 1) * resolution * 2));
         }
 
         geometry->addPrimitiveSet(primitives);
@@ -429,10 +431,10 @@ namespace CSVRender
         CSMWorld::IdTable& referencesTable = dynamic_cast<CSMWorld::IdTable&>(
             *getWorldspaceWidget().getDocument().getData().getTableModel(CSMWorld::UniversalId::Type_References));
 
-        for (std::vector<osg::ref_ptr<TagBase>>::iterator iter = selection.begin(); iter != selection.end(); ++iter)
+        for (auto& selectedTag : selection)
         {
-            CSMWorld::DeleteCommand* command = new CSMWorld::DeleteCommand(
-                referencesTable, static_cast<ObjectTag*>(iter->get())->mObject->getReferenceId());
+            auto* command = new CSMWorld::DeleteCommand(
+                referencesTable, static_cast<ObjectTag*>(selectedTag.get())->mObject->getReferenceId());
 
             getWorldspaceWidget().getDocument().getUndoStack().push(command);
         }

@@ -9,14 +9,15 @@
 #include <string_view>
 #include <utility>
 
+#include <components/crashcatcher/crashnote.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/rtx/common/clock.hpp>
 #include <components/rtx/renderer/framedigest.hpp>
-#include <components/rtx/shaders/digest.h>
+#include <components/rtx/renderer/framereport.hpp>
+#include <components/rtx/renderer/rendereroptions.hpp>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
 #include <components/rtxvulkan/device/memory/image.hpp>
-#include <components/rtxvulkan/device/memory/imageuse.hpp>
 #include <components/rtxvulkan/device/notfinitecensus.hpp>
 #include <components/rtxvulkan/device/physicaldevice.hpp>
 #include <components/rtxvulkan/device/timeline.hpp>
@@ -26,15 +27,15 @@
 
 namespace Rtx
 {
-    FrameRecord::FrameRecord(const Device& device, const bool timing, const bool readingBack)
+    FrameRecord::FrameRecord(const Device& device, const Reporting reporting)
         : mPlaceCommands(device.getPool().lend(1))
         , mTraceCommands(device.getPool().lend(1))
-        , mTimer(device, timing)
+        , mTimer(device, reporting == Reporting::Measured)
         , mCounts(Buffer::readBack(device, sizeof(Shaders::FrameCounts),
               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, "frame counts"))
         , mDebugVertices(device, BufferKind::HostWritten, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, "debug vertices")
     {
-        if (readingBack)
+        if (reporting == Reporting::Measured)
             mDigestLanes
                 = Buffer::readBack(device, DigestPass::sBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, "frame digest");
         if (device.getCensus() != nullptr)
@@ -42,16 +43,31 @@ namespace Rtx
                 device, NotFiniteCensus::sBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, "frame not-finite census");
     }
 
-    FrameRing::FrameRing(const Device& device, const bool timing, const bool readingBack)
-        : mDevice(device)
-        , mSlots([&](FrameSlot) {
-            return FrameRecord{ device, timing, readingBack };
-        })
+    namespace
     {
-        if (readingBack)
+        /// A frame's picture read back, sized by the picture.
+        GrowableBuffer makePicture(const Device& device)
+        {
+            return GrowableBuffer(device, BufferKind::ReadBack, VK_BUFFER_USAGE_TRANSFER_DST_BIT, "frame readback",
+                GrowableBuffer::Exact{});
+        }
+
+        template <std::size_t... I>
+        std::array<GrowableBuffer, sizeof...(I)> makePictures(const Device& device, std::index_sequence<I...>)
+        {
+            return { (static_cast<void>(I), makePicture(device))... };
+        }
+    }
+
+    FrameRing::FrameRing(const Device& device, const Reporting reporting)
+        : mDevice(device)
+        , mSlots([&](FrameSlot) { return FrameRecord{ device, reporting }; })
+        , mPictures(makePictures(device, std::make_index_sequence<sFrameSlots + 1>{}))
+    {
+        if (reporting == Reporting::Measured)
             mDigest.emplace(device);
-        for (GrowableBuffer& picture : mPictures)
-            picture = GrowableBuffer(device, BufferKind::ReadBack, VK_BUFFER_USAGE_TRANSFER_DST_BIT, "frame readback");
+        if (device.getCensus() != nullptr)
+            mKeep.emplace(device);
     }
 
     FrameRecord& FrameRing::recording()
@@ -94,22 +110,36 @@ namespace Rtx
         // Grown here and not at a resize, because most frames never ask.
         const VkDeviceSize bytes = target.getReadBytes();
         GrowableBuffer& picture = pictureOf(mFrame);
-        picture.growTo(bytes);
+        picture.ensure(bytes);
         target.recordRead(commands, PresentTarget::sResting, PresentTarget::sResting, picture.get());
         frame.mReadBackBytes = bytes;
     }
 
-    void FrameRing::readDigest(FrameRecord& frame, const VkCommandBuffer commands,
-        const std::array<const Image*, Shaders::DIGEST_IMAGES>& channels, const std::uint32_t channelsInFields,
-        const std::array<const Image*, sDenoiserImageCount>& denoiser, const VkExtent2D extent,
-        const std::uint32_t frameNumber, const FrameDigest& facts, GpuTimer* const timer)
+    void FrameRing::readDigest(FrameRecord& frame, const VkCommandBuffer commands, const DigestImages& images,
+        const std::uint32_t sampleFrame, const FrameDigest& facts, GpuTimer* const timer)
     {
         frame.mState.expect(FrameState::Begun);
         assert(mDigest.has_value() && "a digest asked of a renderer made reading nothing back");
 
         frame.mDigest = facts;
-        frame.mDigest->mDenoiserTaken = mDigest->record(
-            commands, channels, channelsInFields, denoiser, extent, frameNumber, frame.mDigestLanes, timer);
+        frame.mDigest->mDenoiserTaken = images.getDenoiserTaken();
+        mDigest->record(commands, images, sampleFrame, frame.mDigestLanes, timer);
+    }
+
+    void FrameRing::keepNotFinite(
+        const VkCommandBuffer commands, const DigestImages& images, const std::uint32_t sampleFrame)
+    {
+        assert(isOpen() && "a keep recorded outside a frame");
+        mKeep->record(commands, images, mFrame, sampleFrame);
+    }
+
+    std::optional<NotFiniteFrame> FrameRing::takeNotFiniteFrame()
+    {
+        if (!mKeep.has_value())
+            return std::nullopt;
+
+        finishAll();
+        return mKeep->take();
     }
 
     VkCommandBuffer FrameRing::takePlaceCommands(FrameRecord& frame)
@@ -169,6 +199,7 @@ namespace Rtx
         FrameRecord& frame = slotOf(mFinished);
         frame.mState.expect(FrameState::Submitted);
 
+        const Crash::NoteScope noted("waiting for frame {}, submitted at {}", mFinished, frame.mSubmitted);
         const auto start = std::chrono::steady_clock::now();
         mDevice.waitFor(frame.mSubmitted, "a frame");
         const double waited = since(start, std::chrono::steady_clock::now());
@@ -197,8 +228,12 @@ namespace Rtx
                             & ((1u << Shaders::WALK_STEP_BITS) - 1u));
         }
 
-        if (mReports.size() >= sFrameSlots)
-            mReports.erase(mReports.begin());
+        if (mReportCount == mReports.size())
+        {
+            mDropped.add(mReports[mReportsFirst].mNotFinite);
+            mReportsFirst = (mReportsFirst + 1) % sFrameSlots;
+            --mReportCount;
+        }
 
         // Handed out as a span over the ring's own memory, which `pictureOf` says how long stands.
         const std::span<const std::uint8_t> pixels = frame.mReadBackBytes > 0
@@ -210,11 +245,14 @@ namespace Rtx
 
         assert(counted.mMisses <= frame.mCountedRays && "more primary rays missed than were launched");
 
-        NotFinite notFinite;
+        NotFinite notFinite = std::exchange(mDropped, NotFinite{});
         if (const NotFiniteCensus* const census = mDevice.getCensus(); census != nullptr)
+        {
             census->readInto(frame.mNotFinite, notFinite);
+            census->readInto(frame.mNotFinite, mCounted);
+        }
 
-        FrameResult& report = mReports.emplace_back(FrameResult{
+        FrameResult& report = mReports[(mReportsFirst + mReportCount) % sFrameSlots] = FrameResult{
             .mHits = frame.mCountedRays - counted.mMisses,
             .mNotFinite = notFinite,
             .mWalksCut = counted.mWalksCut,
@@ -225,20 +263,17 @@ namespace Rtx
             .mFrame = mFinished,
             .mPixels = pixels,
             .mDigest = frame.mDigest,
-        });
+        };
+        ++mReportCount;
         ++mFinished;
         frame.mTimer.resolve(report.mGpu);
     }
 
     std::optional<FrameResult> FrameRing::finishFrame()
     {
-        // What is already in hand before anything is waited for. A frame the ring drained to
-        // make room has been finished and its report is here; waiting again would wait the frame
-        // after it and hand back a report a frame ahead of the one the caller is asking about.
-        //
-        // Waited out one after another where the oldest were skipped, which come back with no
-        // report.
-        while (mReports.empty() && mFinished < mFrame)
+        // A frame the ring drained to make room has its report here already; waiting again would
+        // wait the frame after it and hand back a report a frame ahead of the one asked about.
+        while (mReportCount == 0 && mFinished < mFrame)
             finishOldest();
 
         return takeReport();
@@ -252,11 +287,12 @@ namespace Rtx
 
     std::optional<FrameResult> FrameRing::takeReport()
     {
-        if (mReports.empty())
+        if (mReportCount == 0)
             return std::nullopt;
 
-        const FrameResult report = mReports.front();
-        mReports.erase(mReports.begin());
+        const FrameResult report = mReports[mReportsFirst];
+        mReportsFirst = (mReportsFirst + 1) % sFrameSlots;
+        --mReportCount;
         return report;
     }
 
@@ -264,6 +300,21 @@ namespace Rtx
     {
         while (mFinished < mFrame)
             finishOldest();
+    }
+
+    void FrameRing::dropReports()
+    {
+        for (std::uint32_t at = 0; at < mReportCount; ++at)
+            mDropped.add(mReports[(mReportsFirst + at) % sFrameSlots].mNotFinite);
+        mReportCount = 0;
+    }
+
+    NotFinite FrameRing::takeCountedStores()
+    {
+        finishAll();
+        mReportCount = 0;
+        mDropped = NotFinite{};
+        return std::exchange(mCounted, NotFinite{});
     }
 
 }

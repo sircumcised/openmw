@@ -1,19 +1,17 @@
 #include "dragrecordtable.hpp"
 
+#include <algorithm>
+#include <cstdint>
+#include <string>
+
 #include <QDrag>
 #include <QDragEnterEvent>
 
-#include <algorithm>
-#include <string>
-
-#include "../../model/doc/document.hpp"
-
-#include "../../model/world/commands.hpp"
-#include "../../model/world/tablemimedata.hpp"
-
+#include <apps/opencs/model/doc/document.hpp>
 #include <apps/opencs/model/world/columnbase.hpp>
+#include <apps/opencs/model/world/commands.hpp>
+#include <apps/opencs/model/world/tablemimedata.hpp>
 #include <apps/opencs/model/world/universalid.hpp>
-
 #include <components/misc/scalableicon.hpp>
 
 #include "dragdroputils.hpp"
@@ -26,10 +24,10 @@ void CSVWorld::DragRecordTable::startDragFromTable(const CSVWorld::DragRecordTab
         return;
     }
 
-    CSMWorld::TableMimeData* mime = new CSMWorld::TableMimeData(records, mDocument);
+    auto* mime = new CSMWorld::TableMimeData(records, mDocument);
     mime->setTableOfDragStart(&table);
     mime->setIndexAtDragStart(index);
-    QDrag* drag = new QDrag(this);
+    auto* drag = new QDrag(this);
     drag->setMimeData(mime);
     drag->setPixmap(Misc::ScalableIcon::load(mime->getIcon().c_str()).pixmap(QSize(16, 16)));
     drag->exec(Qt::CopyAction);
@@ -46,6 +44,22 @@ CSVWorld::DragRecordTable::DragRecordTable(CSMDoc::Document& document, QWidget* 
 void CSVWorld::DragRecordTable::setEditLock(bool locked)
 {
     mEditLock = locked;
+}
+
+void CSVWorld::DragRecordTable::setColumnAvailable(std::int32_t column, bool available)
+{
+    if (available)
+        mUnavailableColumns.erase(column);
+    else
+    {
+        mUnavailableColumns.insert(column);
+        setColumnHidden(column, true);
+    }
+}
+
+bool CSVWorld::DragRecordTable::isColumnAvailable(std::int32_t column) const
+{
+    return !mUnavailableColumns.contains(column);
 }
 
 void CSVWorld::DragRecordTable::dragEnterEvent(QDragEnterEvent* event)
@@ -116,11 +130,11 @@ CSMWorld::ColumnBase::Display CSVWorld::DragRecordTable::getIndexDisplayType(con
     return CSMWorld::ColumnBase::Display_None;
 }
 
-int CSVWorld::DragRecordTable::sizeHintForColumn(int column) const
+std::int32_t CSVWorld::DragRecordTable::sizeHintForColumn(std::int32_t column) const
 {
     // Prevent the column width from getting too long or too short
-    constexpr int minWidth = 100;
-    constexpr int maxWidth = 300;
-    int width = QTableView::sizeHintForColumn(column);
+    constexpr std::int32_t minWidth = 100;
+    constexpr std::int32_t maxWidth = 300;
+    std::int32_t width = QTableView::sizeHintForColumn(column);
     return std::clamp(width, minWidth, maxWidth);
 }

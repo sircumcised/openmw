@@ -6,6 +6,7 @@
 
 #include <vulkan/vulkan_core.h>
 
+#include <components/rtx/frame/renderprofile.hpp>
 #include <components/rtx/frame/upscale.hpp>
 #include <components/rtx/renderer/renderer.hpp>
 #include <components/rtxvulkan/device/memory/imagearena.hpp>
@@ -17,36 +18,64 @@ namespace Rtx
     class Device;
     struct TracePasses;
 
-    /// The world's frame on the device: its chain, the upscaler beside it and the arena both use
-    /// inside one stretch of a frame, laid over each other. What `PictureTracer` is for a picture,
-    /// for the frame, so the two are made, measured and let go of alike.
+    /// The world's frame's targets on the device: its chain and the arena the chain and the upscaler use
+    /// inside one stretch of a frame, laid over each other, made, measured and let go of as
+    /// `PictureTracer` keeps a picture's. The frame's record is the renderer's
+    /// (`VulkanRenderer::traceFrame`), which orders the parts it owns. The upscaler is the
+    /// renderer's, handed in at each call that places or measures it: it is made before the trace's
+    /// kernels, which are specialized on the masks it reads.
     class FrameTracer
     {
     public:
         /// @param passes what the chain traces with, which outlives it.
-        FrameTracer(const Device& device, const TracePasses& passes, RadianceWidth radiance);
+        FrameTracer(const Device& device, const TracePasses& passes);
 
-        /// What the frame uses inside one stretch of it at `render` and `output` under `profile`, which
-        /// its arena places: the chain's shared images, then the upscaler's where the profile upscales.
-        static void declare(
-            VkExtent2D render, VkExtent2D output, const RenderProfile& profile, std::vector<ArenaImage>& into);
+        /// What the frame's targets stand at: the chain's shape, the extent the frame is shown at, the mode the
+        /// upscaler runs at, and the most bounce rays a frame traces, which the chain's stage images are counted by.
+        struct Shape
+        {
+            ChainShape mChain;
+            VkExtent2D mOutput{};
+            Upscale mUpscale{};
+            std::uint32_t mBounceRays = 1;
+        };
 
-        /// What the chain, the arena of `declared` and the upscaler where `upscale` upscales take of
-        /// the device at `render` and `output`.
-        static VkDeviceSize bytesAt(const Device& device, VkExtent2D render, VkExtent2D output, Upscale upscale,
-            RadianceWidth radiance, std::span<const ArenaImage> declared);
+        /// The shape of a frame traced at `render` and shown at `output` under `profile`, beside `upscaler`.
+        static Shape shapeOf(
+            VkExtent2D render, VkExtent2D output, const RenderProfile& profile, const Upscaler& upscaler);
 
-        /// What a move to `render` and `output` under `upscale` makes again, with the arena
-        /// `declared`: the chain where it stands at another extent, the upscaler where it stands at
-        /// other extents or a mode turned it off, and the arena where its declarations moved.
+        /// What a frame of `shape` uses inside one stretch of it, which its arena places: the chain's shared
+        /// images, then the upscaler's where the mode upscales.
+        static void declare(const Shape& shape, const Upscaler& upscaler, std::vector<ArenaImage>& into);
+
+        /// What the chain, the arena of `declared` and the upscaler where the mode upscales take of
+        /// the device at `shape`.
+        static VkDeviceSize bytesAt(
+            const Device& device, const Shape& shape, const Upscaler& upscaler, std::span<const ArenaImage> declared);
+
+        /// The one answer to what a move to `shape` moved, with the arena `declared`, which every part
+        /// that keeps something across it is handed: the extents against the last `resize`'s, and what
+        /// is made again (the chain of another shape, the upscaler at other extents or a mode turned it
+        /// off, the arena where its declarations moved). A part made again is let go first (`release`).
         struct Moves
         {
+            /// The traced extent, and the shown one, where they differ from the last `resize`'s: no
+            /// history reprojects across either.
+            bool mRenderExtent = false;
+            bool mOutputExtent = false;
+
             bool mTrace = false;
             bool mUpscaler = false;
             bool mArena = false;
+
+            /// Whether the frame after has no frame before it to reproject against: an extent moved, or the chain
+            /// is made again, whose histories and whose air's volume start empty. **The chain too, at extents that
+            /// stand**: where the upscaler filters the light, Native against Off changes who filters and so makes
+            /// the chain again, and the air blended a volume cleared to nought as its past, dark for some twenty
+            /// frames.
+            constexpr bool losesPast() const { return mRenderExtent || mOutputExtent || mTrace; }
         };
-        Moves movesTo(
-            VkExtent2D render, VkExtent2D output, Upscale upscale, const std::vector<ArenaImage>& declared) const;
+        Moves movesTo(const Shape& shape, const std::vector<ArenaImage>& declared, const Upscaler& upscaler) const;
 
         /// Whether letting go of what `moves` makes again lets go of anything that stands, which the
         /// device is drained of first.
@@ -56,16 +85,15 @@ namespace Rtx
         }
 
         /// Lets go of what `moves` makes again, the device drained of what read it.
-        void release(const Moves& moves);
+        void release(const Moves& moves, Upscaler& upscaler);
 
-        /// Makes the arena of `declared` and places the chain and, where `upscale` upscales, the
-        /// upscaler in it, where the declarations moved: the chain writes its sets anew, and a set a
-        /// frame in flight reads is not written.
-        void resize(VkExtent2D render, VkExtent2D output, Upscale upscale, std::vector<ArenaImage>&& declared);
+        /// Makes the arena of `declared` and places the chain and, where the mode upscales, the
+        /// upscaler in it, where `moves` says the declarations moved: the chain writes its sets anew,
+        /// and a set a frame in flight reads is not written. After `release(moves)`.
+        void resize(const Moves& moves, const Shape& shape, std::vector<ArenaImage>&& declared, Upscaler& upscaler);
 
         TraceChain& getChain() { return mChain; }
         const TraceChain& getChain() const { return mChain; }
-        Upscaler& getUpscaler() { return mUpscaler; }
 
     private:
         const Device& mDevice;
@@ -74,12 +102,9 @@ namespace Rtx
         ImageArena mArena;
         std::vector<ArenaImage> mDeclared;
 
-        TraceChain mChain;
+        /// What the last `resize` was to, which `movesTo` measures against: of no extent before the first.
+        Shape mShape{};
 
-        /// FSR, made with the renderer: seven compute pipelines and nothing it keeps until a mode
-        /// wants it, so a player who never upscales pays their compile once, from the cache. It
-        /// outlives a mode being turned off, so the mode and not this says whether a frame is
-        /// upscaled.
-        Upscaler mUpscaler;
+        TraceChain mChain;
     };
 }

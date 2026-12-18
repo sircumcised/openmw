@@ -20,12 +20,41 @@
 #include <components/rtx/scene/instancerecord.hpp>
 #include <components/rtx/scene/material.hpp>
 #include <components/rtx/scene/mesh.hpp>
+#include <components/rtx/scene/packedstreams.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
 #include <components/rtx/shaders/skinning.h>
 #include <components/vfs/pathutil.hpp>
 
 namespace Rtx::Testing
 {
+    /// `arrays` packed as a reader packs them (`PackedStreams::append`), shaped as `shape`, and added: the test's way
+    /// to `SceneDesc::addMesh`, each overload one of the scene's.
+    inline MeshIndex addMesh(SceneDesc& scene, const MeshArrays& arrays, const FoldedShape shape = {})
+    {
+        PackedStreams packed;
+        return scene.addMesh(packed.of(packed.append(arrays, shape)));
+    }
+
+    inline MeshIndex addMesh(
+        SceneDesc& scene, const MeshArrays& arrays, const FoldedShape shape, const DeformerIndex deformer)
+    {
+        PackedStreams packed;
+        return scene.addMesh(packed.of(packed.append(arrays, shape)), deformer);
+    }
+
+    inline DeformedMesh addMesh(SceneDesc& scene, const MeshArrays& arrays, const FoldedShape shape, const RigSpec& rig)
+    {
+        PackedStreams packed;
+        return scene.addMesh(packed.of(packed.append(arrays, shape)), rig);
+    }
+
+    inline DeformedMesh addMesh(
+        SceneDesc& scene, const MeshArrays& arrays, const FoldedShape shape, const MorphSpec& morph)
+    {
+        PackedStreams packed;
+        return scene.addMesh(packed.of(packed.append(arrays, shape)), morph);
+    }
+
     /// Two triangles of a quad, wound so its face points the way its corners were listed.
     inline constexpr std::array<std::uint32_t, 6> sQuadIndices{ 0, 1, 2, 0, 2, 3 };
 
@@ -109,10 +138,9 @@ namespace Rtx::Testing
 
     /// Half the width a sixty-degree frame covers a hundred units from the eye.
     ///
-    /// **Derived rather than pinned, because it is a fact about the camera and not a choice.** A
-    /// card built to it exactly fills the frame, which is what the tests that use it are built on:
-    /// each quadrant of the card's texture is then a quadrant of the picture, and the seams fall
-    /// between pixel columns and rows rather than on them.
+    /// **Derived rather than pinned, because it is a fact about the camera and not a choice.** A card
+    /// built to it exactly fills the frame, so each quadrant of its texture is a quadrant of the picture
+    /// and the seams fall between pixel columns and rows rather than on them.
     inline const float sCardHalfExtent = 100.0f * std::tan(osg::DegreesToRadians(30.0f));
 
     /// That card, at y = `away`, so an eye a hundred units in front of it sees nothing else.
@@ -122,56 +150,66 @@ namespace Rtx::Testing
     }
 
     /// A mesh of one quad of `corners` and nothing else, unplaced.
-    inline Index addQuadMesh(SceneDesc& scene, std::span<const osg::Vec3f, 4> corners = sUnitQuad)
+    /// The unit quad stood `z` up: one at each height is a mesh of its own, where one geometry is one mesh
+    /// (`SceneDesc::addMesh`).
+    inline std::array<osg::Vec3f, 4> unitQuadAt(const float z)
     {
-        return scene.addMesh(MeshArrays{ .mPositions = corners, .mIndices = sQuadIndices });
+        return { osg::Vec3f(0.0f, 0.0f, z), osg::Vec3f(1.0f, 0.0f, z), osg::Vec3f(1.0f, 1.0f, z),
+            osg::Vec3f(0.0f, 1.0f, z) };
+    }
+
+    inline MeshIndex addQuadMesh(SceneDesc& scene, std::span<const osg::Vec3f, 4> corners = sUnitQuad)
+    {
+        return Testing::addMesh(scene, MeshArrays{ .mPositions = corners, .mIndices = sQuadIndices });
     }
 
     /// The colour of a test's plain surface: a grey of one half, which the values the tests work
     /// out by hand are written for. Stated as a material, because a surface with no material is
     /// white, as the game draws one, and a white floor bounces every ray at full strength.
-    inline Index addGrey(SceneDesc& scene)
+    inline MaterialIndex addGrey(SceneDesc& scene)
     {
         return scene.addMaterial(Material{ .mDiffuseColour = osg::Vec3f(0.5f, 0.5f, 0.5f) });
     }
 
     /// A quad of `corners` placed in `scene` by `transform`, in `material`, or in a grey of its own
-    /// (`addGrey`) where it names none. `sNoIndex` places it with no material at all. Returns the
+    /// (`addGrey`) where it names none. `sNoRow` places it with no material at all. Returns the
     /// placement.
-    inline Index addQuad(SceneDesc& scene, std::span<const osg::Vec3f, 4> corners,
-        std::optional<Index> material = std::nullopt, const osg::Matrixf& transform = osg::Matrixf::identity())
+    inline PlacementIndex addQuad(SceneDesc& scene, std::span<const osg::Vec3f, 4> corners,
+        std::optional<MaterialIndex> material = std::nullopt, const osg::Matrixf& transform = osg::Matrixf::identity())
     {
-        const Index worn = material.has_value() ? *material : addGrey(scene);
-        const Index mesh = addQuadMesh(scene, corners);
-        return scene.addInstance(MeshInstance{ .mTransform = transform, .mMesh = mesh, .mMaterial = worn });
+        const MaterialIndex worn = material.has_value() ? *material : addGrey(scene);
+        const MeshIndex mesh = addQuadMesh(scene, corners);
+        return scene.addInstance(
+            MeshInstance{ .mTransform = WorldTransform(transform), .mMesh = mesh, .mMaterial = worn });
     }
 
     /// A mesh, a material and the texture it names, which is how a model arrives, and where it
     /// was placed.
     struct Model
     {
-        Index mMesh = 0;
-        Index mMaterial = 0;
-        Index mTexture = 0;
-        Index mPlacement = 0;
+        MeshIndex mMesh = MeshIndex(0);
+        MaterialIndex mMaterial = MaterialIndex(0);
+        TextureIndex mTexture = TextureIndex(0);
+        PlacementIndex mPlacement = PlacementIndex(0);
     };
 
     /// One triangle and one material naming `texture`, placed, so a mesh, a material and a texture
-    /// all arrive together the way a model does.
+    /// all arrive together the way a model does. The triangle stands as high as the meshes the scene has added, so
+    /// each model is a mesh of its own: one geometry is one mesh (`SceneDesc::addMesh`).
     ///
-    /// The path is made up, and with no `image` the slot keeps none: `SceneTextures` answers it
-    /// with the stand-in and counts it unreadable, which is exactly the description a decision
-    /// needs and costs no content files to produce.
+    /// The path is made up, and with no `image` the slot keeps none: residency fails it and the device draws the
+    /// stand-in, the description a decision needs, with no content files.
     inline Model addModel(SceneDesc& scene, const VFS::Path::NormalizedView texture, const osg::Image* image = nullptr)
     {
-        const osg::Vec3f positions[3] = { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
+        const auto z = static_cast<float>(scene.meshes().getRevision());
+        const osg::Vec3f positions[3] = { { 0, 0, z }, { 1, 0, z }, { 0, 1, z } };
         const osg::Vec3f normals[3] = { { 0, 0, 1 }, { 0, 0, 1 }, { 0, 0, 1 } };
         const osg::Vec2f uvs[3] = { { 0, 0 }, { 1, 0 }, { 0, 1 } };
         const std::uint32_t indices[3] = { 0, 1, 2 };
 
         Model made;
-        made.mMesh = scene.addMesh(
-            MeshArrays{ .mPositions = positions, .mNormals = normals, .mTexCoords = uvs, .mIndices = indices });
+        made.mMesh = Testing::addMesh(
+            scene, MeshArrays{ .mPositions = positions, .mNormals = normals, .mTexCoords = uvs, .mIndices = indices });
 
         made.mTexture = scene.textures().add(texture, image);
 
@@ -189,47 +227,51 @@ namespace Rtx::Testing
         return toGpuBone(osg::Matrixf::translate(0.0f, 0.0f, z));
     }
 
-    /// A body of `arrays` on a skin of one bone, every weight one, so a pose is the bone's own
-    /// transform and nothing else — what a test expects is what it moved the bone by. The rig
-    /// comes with the mesh, as every deformer does; `mDeformer` is what a second body on the
-    /// same skin names.
-    ///
-    /// Every vertex here names the one influence at nought.
+    /// A body of `arrays` on a skin of one bone, every weight one, so a pose is the bone's own transform
+    /// and nothing else. The rig comes with the mesh, as every deformer does; `mDeformer` is what a
+    /// second body on the same skin names. Every vertex names the one influence at nought.
     inline DeformedMesh addOneBoneBody(SceneDesc& scene, const MeshArrays& arrays)
     {
         const std::vector<std::uint32_t> runs(arrays.mPositions.size(), Shaders::runWord(0, 1));
         const std::array influences{ Shaders::GpuInfluence{ .mBone = 0, .mWeight = 1.0f } };
-        return scene.addMesh(arrays, {}, RigSpec{ .mRuns = runs, .mInfluences = influences, .mBones = 1 });
+        return Testing::addMesh(scene, arrays, {}, RigSpec{ .mRuns = runs, .mInfluences = influences, .mBones = 1 });
     }
 
     /// Poses a mesh on a rig by `bones` under `transform` for the skin's own, laid as the scene
-    /// takes them. The scratch is kept, as the resolver keeps its own, because a test counts a
-    /// frame's allocations through this.
-    inline void poseRig(SceneDesc& scene, Index mesh, std::span<const Shaders::GpuBone> bones,
+    /// takes them.
+    inline void poseRig(SceneDesc& scene, MeshIndex mesh, std::span<const Shaders::GpuBone> bones,
         const osg::BoundingBoxf& reach, const Shaders::GpuBone& transform = toGpuBone(osg::Matrixf::identity()))
     {
-        static std::vector<PoseWord> words;
+        std::vector<PoseWord> words;
         packRig(transform, bones, words);
         scene.pose(mesh, words, reach);
     }
 
     /// Poses a mesh on a morph by `weights`, laid as the scene takes them.
-    inline void poseMorph(SceneDesc& scene, Index mesh, std::span<const float> weights, const osg::BoundingBoxf& reach)
+    inline void poseMorph(
+        SceneDesc& scene, MeshIndex mesh, std::span<const float> weights, const osg::BoundingBoxf& reach)
     {
-        static std::vector<PoseWord> words;
+        std::vector<PoseWord> words;
         packWeights(weights, words);
         scene.pose(mesh, words, reach);
     }
 
-    /// Poses `mesh`, a mesh on a one-bone rig, by `bone`, with the box its bind pose reaches
-    /// carried through the same transform.
-    inline void poseByOneBone(SceneDesc& scene, Index mesh, const osg::Matrixf& bone)
+    /// The box a bind pose's vertices, `bind`, reach carried through `bone`: the caller's, as the game's poser
+    /// states a reach, since the host keeps no geometry past a hand-over.
+    inline osg::BoundingBoxf reachUnder(std::span<const osg::Vec3f> bind, const osg::Matrixf& bone)
     {
         osg::BoundingBoxf reach;
-        for (const osg::Vec3f& vertex : scene.meshes().getMeshPositions(mesh))
+        for (const osg::Vec3f& vertex : bind)
             reach.expandBy(vertex * bone);
+        return reach;
+    }
 
+    /// Poses `mesh`, a mesh on a one-bone rig whose bind pose is `bind`, by `bone`, with the box `bind` reaches
+    /// carried through the same transform.
+    inline void poseByOneBone(
+        SceneDesc& scene, MeshIndex mesh, std::span<const osg::Vec3f> bind, const osg::Matrixf& bone)
+    {
         const std::array rows{ toGpuBone(bone) };
-        poseRig(scene, mesh, rows, reach);
+        poseRig(scene, mesh, rows, reachUnder(bind, bone));
     }
 }

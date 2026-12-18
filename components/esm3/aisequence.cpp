@@ -1,39 +1,43 @@
 #include "aisequence.hpp"
 
-#include "esmreader.hpp"
-#include "esmwriter.hpp"
+#include <algorithm>
+#include <cstdint>
+#include <memory>
 
 #include <components/misc/concepts.hpp>
 
-#include <algorithm>
-#include <memory>
+#include "esmreader.hpp"
+#include "esmwriter.hpp"
 
 namespace ESM
 {
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
     template <Misc::SameAsWithoutCvref<AiSequence::AiWanderData> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         f(v.mDistance, v.mDuration, v.mTimeOfDay, v.mIdle, v.mShouldRepeat);
     }
 
     template <Misc::SameAsWithoutCvref<AiSequence::AiWanderDuration> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         std::uint32_t unused = 0;
         f(v.mRemainingDuration, unused);
     }
 
     template <Misc::SameAsWithoutCvref<AiSequence::AiTravelData> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         f(v.mX, v.mY, v.mZ);
     }
 
     template <Misc::SameAsWithoutCvref<AiSequence::AiEscortData> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         f(v.mX, v.mY, v.mZ, v.mDuration);
     }
+    // NOLINTEND(misc-use-anonymous-namespace)
 
     namespace
     {
@@ -41,7 +45,7 @@ namespace ESM
         {
             if (esm.getFormatVersion() <= MaxActorIdSaveGameFormatVersion)
             {
-                refNum.mIndex = static_cast<uint32_t>(-1);
+                refNum.mIndex = static_cast<std::uint32_t>(-1);
                 esm.getHNOT(refNum.mIndex, name);
             }
             else if (esm.peekNextSub(name))
@@ -99,7 +103,8 @@ namespace ESM
                 // The exact value of mDuration only matters for repeating packages.
                 // Previously mRemainingDuration could be negative even when mDuration was 0. Checking for > 0 should
                 // fix old saves.
-                mData.mDuration = static_cast<int16_t>(std::max<float>(mRemainingDuration > 0, mRemainingDuration));
+                mData.mDuration
+                    = static_cast<std::int16_t>(std::max<float>(mRemainingDuration > 0, mRemainingDuration));
             }
         }
 
@@ -136,7 +141,8 @@ namespace ESM
                 // The exact value of mDuration only matters for repeating packages.
                 // Previously mRemainingDuration could be negative even when mDuration was 0. Checking for > 0 should
                 // fix old saves.
-                mData.mDuration = static_cast<int16_t>(std::max<float>(mRemainingDuration > 0, mRemainingDuration));
+                mData.mDuration
+                    = static_cast<std::int16_t>(std::max<float>(mRemainingDuration > 0, mRemainingDuration));
             }
         }
 
@@ -193,31 +199,31 @@ namespace ESM
 
         void AiSequence::save(ESMWriter& esm) const
         {
-            for (std::vector<AiPackageContainer>::const_iterator it = mPackages.begin(); it != mPackages.end(); ++it)
+            for (const auto& package : mPackages)
             {
-                esm.writeHNT("AIPK", it->mType);
-                switch (it->mType)
+                esm.writeHNT("AIPK", package.mType);
+                switch (package.mType)
                 {
                     case Ai_Wander:
-                        static_cast<const AiWander&>(*it->mPackage).save(esm);
+                        static_cast<const AiWander&>(*package.mPackage).save(esm);
                         break;
                     case Ai_Travel:
-                        static_cast<const AiTravel&>(*it->mPackage).save(esm);
+                        static_cast<const AiTravel&>(*package.mPackage).save(esm);
                         break;
                     case Ai_Escort:
-                        static_cast<const AiEscort&>(*it->mPackage).save(esm);
+                        static_cast<const AiEscort&>(*package.mPackage).save(esm);
                         break;
                     case Ai_Follow:
-                        static_cast<const AiFollow&>(*it->mPackage).save(esm);
+                        static_cast<const AiFollow&>(*package.mPackage).save(esm);
                         break;
                     case Ai_Activate:
-                        static_cast<const AiActivate&>(*it->mPackage).save(esm);
+                        static_cast<const AiActivate&>(*package.mPackage).save(esm);
                         break;
                     case Ai_Combat:
-                        static_cast<const AiCombat&>(*it->mPackage).save(esm);
+                        static_cast<const AiCombat&>(*package.mPackage).save(esm);
                         break;
                     case Ai_Pursue:
-                        static_cast<const AiPursue&>(*it->mPackage).save(esm);
+                        static_cast<const AiPursue&>(*package.mPackage).save(esm);
                         break;
 
                     default:
@@ -231,10 +237,10 @@ namespace ESM
         void AiSequence::load(ESMReader& esm)
         {
             mActorIdConverter = esm.mActorIdConverter;
-            int count = 0;
+            std::int32_t count = 0;
             while (esm.isNextSub("AIPK"))
             {
-                int32_t type;
+                std::int32_t type = 0;
                 esm.getHT(type);
 
                 mPackages.emplace_back();

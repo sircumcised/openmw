@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <apps/rtxtool/instruments/png.hpp>
+#include <apps/rtxtool/model/exitstatus.hpp>
 #include <apps/rtxtool/model/pictureshelf.hpp>
 #include <components/misc/result.hpp>
 
@@ -43,20 +44,15 @@ namespace RtxTool
     /// their extents.
     FrameDifference compareFrames(const PngImage& before, const PngImage& after);
 
-    /// How far a picture the wavelet put together may stand from the same picture of another run of
-    /// one build, out of 255: **the card's arithmetic under the wavelet, and not the tree's**
-    /// (`docs/rtx/architecture.md`, the denoiser). What it was measured to leave is one half-float
-    /// step in the filtered light, and one level in the picture. Measured and not derived, so a
-    /// card that ever moves a picture further fails the run, which is the answer.
+    /// How far a picture the wavelet put together may stand from the same picture of another run of one
+    /// build, out of 255: the card's arithmetic under the wavelet and not the tree's
+    /// (`docs/architecture.md`, the denoiser), measured to leave one half-float step in the filtered
+    /// light and one level in the picture. A card that ever moves a picture further fails the run.
     inline constexpr std::uint32_t sDenoiserNoiseLevels = 1;
 
     /// What a picture of a run is held to against the same picture of its reference.
     enum class PictureRule
     {
-        /// Nothing between the tree and the picture that two runs may disagree about: any
-        /// difference is one.
-        Exact,
-
         /// The wavelet put it together — a doll, a map tile, a frame denoised and not upscaled:
         /// within `sDenoiserNoiseLevels` is the card's, and past it a difference.
         Denoised,
@@ -82,7 +78,7 @@ namespace RtxTool
     struct WrittenPicture
     {
         std::string mFile;
-        PictureRule mRule = PictureRule::Exact;
+        PictureRule mRule;
     };
 
     /// How far a picture stands from the one it should converge to, in levels of 255. A pixel's error
@@ -105,6 +101,33 @@ namespace RtxTool
     /// on their extents.
     PictureError measureError(const PngImage& picture, const PngImage& reference);
 
+    /// How many tiles `worstTile` cuts a picture's height into: a tile's side is the height over this, rounded up,
+    /// so a frame's tiles stand at one share of it at every size. **Eight**, so a region a seventh of the frame wide
+    /// holds a tile whole: the census office's noisy band was that wide, and the frame's own mean, over the smooth
+    /// wall and the dark door frame beside it, called the frame as clean as its bar.
+    inline constexpr std::uint32_t sNoiseTileRows = 8;
+
+    /// The noisiest tile of a frame, `worstTile`'s answer: its corner and its side in pixels, and its noise and the
+    /// bar's in the same tile, each the mean of the tile's pixels' worst colour channel against their own picture's
+    /// limit, out of 255.
+    struct TileNoise
+    {
+        std::uint32_t mX = 0;
+        std::uint32_t mY = 0;
+        std::uint32_t mSide = 0;
+        double mNoise = 0.0;
+        double mBarNoise = 0.0;
+    };
+
+    /// The tile of `frame` whose mean noise against `frameMean` is the highest, with `bar`'s against `barLimit` in
+    /// the same tile, the tiles `sNoiseTileRows` to the height and the last row and column cut by the edge: noise
+    /// over a share of the frame, which the means over the whole of it dilute. **The frame's noisiest and not where
+    /// it stands furthest past its bar**: at the census office the bar's sixteen unfiltered frames stand at five
+    /// times the frame's noise over the band, and a tile held against them is never the band. Nothing where the
+    /// four are not one size.
+    std::optional<TileNoise> worstTile(
+        const PngImage& frame, const PngImage& frameMean, const PngImage& bar, const PngImage& barLimit);
+
     /// How far a picture stands from another after both are blurred by a Gaussian of `sigma`
     /// pixels, as the mean over the pixels of the worst colour channel, out of 255 — or nothing
     /// where either is empty or they disagree on their extents. Blurred as one signed difference,
@@ -113,10 +136,9 @@ namespace RtxTool
 
     /// When `noise` counts a pixel of the frame as a firefly: its light, after the tone curve as the
     /// player sees it, `sNoiseFireflyRatio` times the reference's, and over it by at least the light
-    /// of a grey at `sNoiseFireflyFloor` levels of 255. **The floor keeps a dark speck out**: four
-    /// times the light of a level-2 corner is a corner at level 8, a ratio a ratio test alone
-    /// counts. Sixteen is chosen and not derived, a sixteenth of the display's range in level; moving
-    /// it moves what the count says, as `sNoiseBarFrames` moves what the bar says.
+    /// of a grey at `sNoiseFireflyFloor` levels of 255. The floor keeps a dark speck out: four times the
+    /// light of a level-2 corner is a corner at level 8, which a ratio test alone counts. Sixteen is
+    /// chosen and not derived; moving it moves what the count says.
     inline constexpr double sNoiseFireflyRatio = 4.0;
     inline constexpr std::uint8_t sNoiseFireflyFloor = 16;
 
@@ -129,21 +151,18 @@ namespace RtxTool
     /// not where it cannot. The pictures are written over their references before the two
     /// directories are read, so one directory named twice judges every picture the same: `shot`
     /// and then `shot --against=shot` is the pair this refuses.
-    Misc::Result<void, std::string> checkAgainst(
-        const std::filesystem::path& out, const std::filesystem::path& against);
+    Result<void, std::string> checkAgainst(const std::filesystem::path& out, const std::filesystem::path& against);
 
     /// Says what moved in the pictures a run wrote into `wrote`, kept on `drawn` as they were written,
     /// since `against`: a directory an earlier run wrote on this machine, never a corpus in the tree,
     /// because the picture is a function of the driver and the card as much as of the code. Each of
     /// `pictures` is looked for under `against` by the name it has under `wrote`, and held to its
-    /// rule. Returns a process exit status,
-    /// non-zero where any picture moved or has no reference, or where there is none to compare, and
-    /// zero where `against` is empty.
+    /// rule. Differed where a picture moved; failed where one has no reference, or there is none to compare;
+    /// passed where `against` is empty.
     ///
-    /// **A frame's picture is judged by its hashes where they can judge it.** Where an upscaler
-    /// reconstructed the frame the picture is the upscaler's, and where nothing composed it past
-    /// the trace the hashes already hold the same bytes. Where the wavelet composed it, the hashes
-    /// cannot tell the card's last bit from a change, and the picture is what is held.
-    int compareRuns(const PictureShelf& drawn, const std::filesystem::path& wrote, const std::filesystem::path& against,
-        std::span<const WrittenPicture> pictures);
+    /// A frame's picture is judged by its hashes where they can judge it: where an upscaler reconstructed
+    /// the frame, or nothing composed it past the trace, the hashes hold the same bytes. Where the wavelet
+    /// composed it they cannot tell the card's last bit from a change, and the picture is what is held.
+    ExitStatus compareRuns(const PictureShelf& drawn, const std::filesystem::path& wrote,
+        const std::filesystem::path& against, std::span<const WrittenPicture> pictures);
 }

@@ -1,17 +1,17 @@
-#ifndef OPENMW_ESSIMPORT_CONVERTER_H
-#define OPENMW_ESSIMPORT_CONVERTER_H
+#pragma once
 
+#include <cstdint>
 #include <limits>
 
 #include <osg/Image>
 #include <osg/ref_ptr>
 
-#include <components/esm3/esmreader.hpp>
-#include <components/esm3/esmwriter.hpp>
-
+#include <components/esm/refid.hpp>
 #include <components/esm3/cellstate.hpp>
 #include <components/esm3/custommarkerstate.hpp>
 #include <components/esm3/dialoguestate.hpp>
+#include <components/esm3/esmreader.hpp>
+#include <components/esm3/esmwriter.hpp>
 #include <components/esm3/globalscript.hpp>
 #include <components/esm3/loadbook.hpp>
 #include <components/esm3/loadcell.hpp>
@@ -24,13 +24,15 @@
 #include <components/esm3/queststate.hpp>
 #include <components/esm3/stolenitems.hpp>
 #include <components/esm3/weatherstate.hpp>
-
 #include <components/misc/strings/algorithm.hpp>
 
+#include "convertacdt.hpp"
+#include "convertnpcc.hpp"
+#include "convertplayer.hpp"
+#include "convertscpt.hpp"
+#include "importcellref.hpp"
 #include "importcntc.hpp"
 #include "importcrec.hpp"
-
-#include "importcellref.hpp"
 #include "importdial.hpp"
 #include "importercontext.hpp"
 #include "importgame.hpp"
@@ -42,12 +44,6 @@
 #include "importscpt.hpp"
 #include "importsplm.h"
 
-#include "convertacdt.hpp"
-#include "convertnpcc.hpp"
-#include "convertplayer.hpp"
-#include "convertscpt.hpp"
-#include <components/esm/refid.hpp>
-
 namespace ESSImport
 {
 
@@ -55,7 +51,7 @@ namespace ESSImport
     {
     public:
         /// @return the order for writing this converter's records to the output file, in relation to other converters
-        virtual int getStage() const { return 1; }
+        virtual std::int32_t getStage() const { return 1; }
 
         virtual ~Converter() = default;
 
@@ -70,7 +66,7 @@ namespace ESSImport
         virtual void write(ESM::ESMWriter& esm) const {}
 
     protected:
-        Context* mContext;
+        Context* mContext{};
     };
 
     /// Default converter: simply reads the record and writes it unmodified to the output
@@ -78,7 +74,7 @@ namespace ESSImport
     class DefaultConverter : public Converter
     {
     public:
-        int getStage() const override { return 0; }
+        std::int32_t getStage() const override { return 0; }
 
         void read(ESM::ESMReader& esm) override
         {
@@ -223,7 +219,7 @@ namespace ESSImport
             }
             else
             {
-                int index = npcc.mNPDT.mIndex;
+                std::int32_t index = npcc.mNPDT.mIndex;
                 mContext->mNpcChanges.insert(std::make_pair(std::make_pair(index, id), npcc));
             }
         }
@@ -250,7 +246,7 @@ namespace ESSImport
             {
                 ESM::InventoryState& invState = mContext->mPlayer.mObject.mInventory;
 
-                for (uint32_t i = 0; i < static_cast<uint32_t>(invState.mItems.size()); ++i)
+                for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(invState.mItems.size()); ++i)
                 {
                     // FIXME: in case of conflict (multiple items with this refID) use the already equipped one?
                     if (invState.mItems[i].mRef.mRefID == refr.mActorData.mSelectedEnchantItem)
@@ -352,7 +348,7 @@ namespace ESSImport
         };
 
         std::map<std::string, Cell, Misc::StringUtils::CiComp> mIntCells;
-        std::map<std::pair<int, int>, Cell> mExtCells;
+        std::map<std::pair<std::int32_t, std::int32_t>, Cell> mExtCells;
 
         std::vector<ESM::CustomMarker> mMarkers;
 
@@ -383,7 +379,7 @@ namespace ESSImport
         }
 
     private:
-        std::map<ESM::RefId, int> mKillCounter;
+        std::map<ESM::RefId, std::int32_t> mKillCounter;
     };
 
     class ConvertFACT : public Converter
@@ -397,10 +393,10 @@ namespace ESSImport
             faction.load(esm, isDeleted);
             const auto& id = faction.mId;
 
-            for (auto it = faction.mReactions.begin(); it != faction.mReactions.end(); ++it)
+            for (auto& reaction : faction.mReactions)
             {
-                const auto& faction2 = it->first;
-                mContext->mDialogueState.mChangedFactionReaction[id].insert(std::make_pair(faction2, it->second));
+                const auto& faction2 = reaction.first;
+                mContext->mDialogueState.mChangedFactionReaction[id].insert(std::make_pair(faction2, reaction.second));
             }
         }
     };
@@ -431,10 +427,10 @@ namespace ESSImport
         void write(ESM::ESMWriter& esm) const override
         {
             ESM::StolenItems items;
-            for (auto it = mStolenItems.begin(); it != mStolenItems.end(); ++it)
+            for (const auto& stolenItem : mStolenItems)
             {
-                std::map<std::pair<ESM::RefId, bool>, int> owners;
-                for (const auto& ownerIt : it->second)
+                std::map<std::pair<ESM::RefId, bool>, std::int32_t> owners;
+                for (const auto& ownerIt : stolenItem.second)
                 {
                     owners.insert(std::make_pair(std::make_pair(ESM::RefId::stringRefId(ownerIt.first), ownerIt.second)
                         // Since OpenMW doesn't suffer from the owner contamination bug,
@@ -442,10 +438,10 @@ namespace ESSImport
                         // this count, so must assume all items of that ID are stolen,
                         // like vanilla MW did.
                         ,
-                        std::numeric_limits<int>::max()));
+                        std::numeric_limits<std::int32_t>::max()));
                 }
 
-                items.mStolenItems.insert(std::make_pair(ESM::RefId::stringRefId(it->first), owners));
+                items.mStolenItems.insert(std::make_pair(ESM::RefId::stringRefId(stolenItem.first), owners));
             }
 
             esm.startRecord(ESM::REC_STLN);
@@ -481,20 +477,20 @@ namespace ESSImport
         void read(ESM::ESMReader& esm) override
         {
             std::string id = esm.getHNString("NAME");
-            DIAL dial;
+            DIAL dial{};
             dial.load(esm);
             if (dial.mIndex > 0)
                 mDials[id] = dial;
         }
         void write(ESM::ESMWriter& esm) const override
         {
-            for (auto it = mDials.begin(); it != mDials.end(); ++it)
+            for (const auto& dial : mDials)
             {
                 esm.startRecord(ESM::REC_QUES);
                 ESM::QuestState state;
                 state.mFinished = 0;
-                state.mState = it->second.mIndex;
-                state.mTopic = ESM::RefId::stringRefId(it->first);
+                state.mState = dial.second.mIndex;
+                state.mTopic = ESM::RefId::stringRefId(dial.first);
                 state.save(esm);
                 esm.endRecord(ESM::REC_QUES);
             }
@@ -509,7 +505,7 @@ namespace ESSImport
     public:
         void read(ESM::ESMReader& esm) override
         {
-            std::string id = esm.getHNString("NAME");
+            esm.getHNString("NAME");
             QUES quest;
             quest.load(esm);
         }
@@ -539,7 +535,7 @@ namespace ESSImport
             mHasGame = true;
         }
 
-        ESM::RefId validateWeatherID(int weatherID) const
+        ESM::RefId validateWeatherID(std::int32_t weatherID) const
         {
             if (weatherID >= -1 && weatherID < 10)
             {
@@ -560,7 +556,7 @@ namespace ESSImport
             weather.mTimePassed = 0.0f;
             weather.mFastForward = false;
             weather.mWeatherUpdateTime = mGame.mGMDT.mTimeOfNextTransition - mContext->mHour;
-            weather.mTransitionFactor = 1 - (mGame.mGMDT.mWeatherTransition / 100.0f);
+            weather.mTransitionFactor = 1 - (static_cast<float>(mGame.mGMDT.mWeatherTransition) / 100.0f);
             weather.mCurrentWeather = validateWeatherID(mGame.mGMDT.mCurrentWeather);
             weather.mNextWeather = validateWeatherID(mGame.mGMDT.mNextWeather);
             weather.mQueuedWeather = {};
@@ -604,7 +600,7 @@ namespace ESSImport
     class ConvertPROJ : public Converter
     {
     public:
-        int getStage() const override { return 2; }
+        std::int32_t getStage() const override { return 2; }
         void read(ESM::ESMReader& esm) override;
         void write(ESM::ESMWriter& esm) const override;
 
@@ -624,5 +620,3 @@ namespace ESSImport
     };
 
 }
-
-#endif

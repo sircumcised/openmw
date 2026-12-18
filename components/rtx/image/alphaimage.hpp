@@ -8,6 +8,7 @@
 
 #include <osg/Vec3f>
 
+#include "alpharange.hpp"
 #include "texturedata.hpp"
 
 namespace osg
@@ -47,6 +48,9 @@ namespace Rtx
 
         bool isEmpty() const { return mShape.isEmpty(); }
 
+        /// The bytes its values hold room for, which a build grows and never gives back.
+        std::size_t capacity() const { return mValues.capacity(); }
+
         /// Alpha at a texel of a level, both of which must be inside the image. Defined here
         /// because a reader asks it for every texel of a level, and a call across a translation
         /// unit for a vector index is most of what that walk costs.
@@ -74,14 +78,13 @@ namespace Rtx
         std::vector<osg::Vec3f> mColours;
     };
 
-    /// `image`'s finest level as `reachesSolid` and `meanTexel` read it, described into `scratch`'s
-    /// buffers with every coarser level left off: a chain is the same picture at lower rates, and
-    /// neither question needs more than the finest. Nothing for an image this cannot describe,
-    /// which is the same image whose arrival in the texture table refuses it by name.
+    /// `image`'s finest level as `reachesSolid` and `meanTexel` read it, described into `scratch`'s buffers
+    /// with every coarser level left off, which neither question needs. Nothing for an image this cannot
+    /// describe, which the texture table refuses by name on arrival too.
     ///
-    /// @param scratch cleared and refilled here. The description spans it, or `image`'s own bytes
-    ///        where they need no laying out (`describeImage`), so it lasts until the next reading and
-    ///        no longer than `image` does.
+    /// @param scratch cleared and refilled here. The description spans it, or `image`'s own bytes where they
+    ///        need no laying out (`describeImage`), so it lasts until the next reading and no longer than
+    ///        `image` does.
     std::optional<TextureData> describeFinest(const osg::Image& image, TexelScratch& scratch);
 
     /// Whether any texel of a finest level `describeFinest` gave is fully opaque — what tells a wisp
@@ -90,8 +93,15 @@ namespace Rtx
     /// The finest level alone, because a mask's average stops reaching solid a level or two down.
     bool reachesSolid(const TextureData& finest);
 
-    /// Whether any texel of a finest level `describeFinest` gave is less than opaque — what tells a
-    /// dark map whose alpha a see-through surface's coverage is multiplied by from one that changes
-    /// nothing, as nearly every dark map is.
-    bool fallsBelowSolid(const TextureData& finest);
+    /// The share of a finest level's painted cover a cut at a half misstates: `Σ min(a, 1 − a) / Σ a` over its texels,
+    /// what a blend draws and a cut does not, or a cut draws and a blend does not, of all the blend draws. Nought where
+    /// nothing is painted. Small for a mask, whose partial texels are its fringe; large for a texture translucent over
+    /// much of it (`DiffuseAlpha`).
+    float cutMisstates(const TextureData& finest);
+
+    /// The lowest and the highest alpha of a finest level `describeFinest` gave: the heights a normal
+    /// map's relief spans, which bound the march through it. Every texel, read off each block's palette
+    /// and indices with nothing decoded into an image. The finest level alone, as for the facts above:
+    /// a coarser level's texel is a mean of finer ones, so it stands inside their range.
+    AlphaRange alphaRange(const TextureData& finest);
 }

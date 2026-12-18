@@ -1,15 +1,13 @@
-#ifndef MAINWIZARD_HPP
-#define MAINWIZARD_HPP
+#pragma once
+
+#include <cstdint>
 
 #include <QProcess>
 #include <QWizard>
 
-#ifndef Q_MOC_RUN
-#include <components/files/configurationmanager.hpp>
-
 #include <components/config/gamesettings.hpp>
 #include <components/config/launchersettings.hpp>
-#endif
+#include <components/files/configurationmanager.hpp>
 
 namespace Process
 {
@@ -25,9 +23,9 @@ namespace Wizard
     public:
         struct Installation
         {
-            bool hasMorrowind;
-            bool hasTribunal;
-            bool hasBloodmoon;
+            bool hasMorrowind{};
+            bool hasTribunal{};
+            bool hasBloodmoon{};
 
             QString iniPath;
         };
@@ -45,7 +43,7 @@ namespace Wizard
             Page_Conclusion
         };
 
-        MainWizard(Files::ConfigurationManager&& cfgMgr, QWidget* parent = nullptr);
+        explicit MainWizard(Files::ConfigurationManager&& cfgMgr, QWidget* parent = nullptr);
         ~MainWizard() override;
 
         static bool findFiles(const QString& name, const QString& path);
@@ -74,12 +72,10 @@ namespace Wizard
 
     private slots:
 
-        void importerFinished(int exitCode, QProcess::ExitStatus exitStatus);
+        void importerFinished(std::int32_t exitCode, QProcess::ExitStatus exitStatus);
 
         void accept() override;
         void reject() override;
     };
 
 }
-
-#endif // MAINWIZARD_HPP

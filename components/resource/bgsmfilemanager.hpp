@@ -1,5 +1,6 @@
-#ifndef OPENMW_COMPONENTS_RESOURCE_BGSMFILEMANAGER_H
-#define OPENMW_COMPONENTS_RESOURCE_BGSMFILEMANAGER_H
+#pragma once
+
+#include <cstdint>
 
 #include <components/bgsm/file.hpp>
 
@@ -14,14 +15,12 @@ namespace Resource
     {
     public:
         BgsmFileManager(const VFS::Manager* vfs, double expiryDelay);
-        ~BgsmFileManager() = default;
+        ~BgsmFileManager() override = default;
 
         /// Retrieve a material file from the cache or load it from the VFS if not cached yet.
         Bgsm::MaterialFilePtr get(VFS::Path::NormalizedView name);
 
-        void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
+        void reportStats(std::uint32_t frameNumber, osg::Stats* stats) const override;
     };
 
 }
-
-#endif

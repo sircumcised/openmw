@@ -1,12 +1,11 @@
-#ifndef COMPILER_OUTPUT_H_INCLUDED
-#define COMPILER_OUTPUT_H_INCLUDED
-
-#include "literals.hpp"
+#pragma once
 
 #include <vector>
 
 #include <components/interpreter/program.hpp>
 #include <components/interpreter/types.hpp>
+
+#include "literals.hpp"
 
 namespace Compiler
 {
@@ -19,7 +18,7 @@ namespace Compiler
         Locals& mLocals;
 
     public:
-        Output(Locals& locals);
+        explicit Output(Locals& locals);
 
         Interpreter::Program getProgram() const;
 
@@ -38,5 +37,3 @@ namespace Compiler
         void clear();
     };
 }
-
-#endif

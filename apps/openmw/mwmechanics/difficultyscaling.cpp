@@ -1,10 +1,9 @@
 #include "difficultyscaling.hpp"
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/ptr.hpp>
 #include <components/settings/values.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/ptr.hpp"
 
 #include "actorutil.hpp"
 
@@ -15,7 +14,7 @@ float scaleDamage(float damage, const MWWorld::Ptr& attacker, const MWWorld::Ptr
     static const float fDifficultyMult
         = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>().find("fDifficultyMult")->mValue.getFloat();
 
-    const float difficultyTerm = 0.01f * Settings::game().mDifficulty;
+    const float difficultyTerm = 0.01f * static_cast<float>(Settings::game().mDifficulty);
 
     float x = 0;
     if (victim == player)

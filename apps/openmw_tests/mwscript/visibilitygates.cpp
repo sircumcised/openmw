@@ -14,6 +14,9 @@
 #include <gtest/gtest.h>
 
 #include <apps/components_tests/rtx/support/allocations.hpp>
+#include <apps/openmw/mwscript/visibilitygates.hpp>
+#include <apps/openmw/mwscript/visibilityrun.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/compiler/context.hpp>
 #include <components/compiler/extensions.hpp>
 #include <components/compiler/extensions0.hpp>
@@ -27,16 +30,15 @@
 #include <components/esm3/loadstat.hpp>
 #include <components/interpreter/program.hpp>
 #include <components/misc/strings/algorithm.hpp>
+#include <components/misc/strings/lower.hpp>
 #include <components/terrain/pagedcellref.hpp>
-
-#include "apps/openmw/mwscript/visibilitygates.hpp"
-#include "apps/openmw/mwscript/visibilityrun.hpp"
-#include "apps/openmw/mwworld/esmstore.hpp"
 
 #include "testutils.hpp"
 
 namespace
 {
+    using namespace MWScriptTesting;
+
     using Terrain::GateState;
 
     // Vanilla Morrowind's own, word for word: a stage of the player's stronghold, and the
@@ -112,7 +114,7 @@ End
             return mFloats.contains(name) ? 'f' : mGlobals.contains(name) ? 's' : ' ';
         }
 
-        int getGlobalInt(std::string_view name) const override
+        std::int32_t getGlobalInt(std::string_view name) const override
         {
             const auto found = mGlobals.find(name);
             return found != mGlobals.end() ? found->second : 0;
@@ -124,7 +126,7 @@ End
             return found != mFloats.end() ? found->second : static_cast<float>(getGlobalInt(name));
         }
 
-        int getJournalIndex(const ESM::RefId& quest) const override
+        std::int32_t getJournalIndex(const ESM::RefId& quest) const override
         {
             const auto found = mJournal.find(quest);
             return found != mJournal.end() ? found->second : 0;
@@ -132,9 +134,9 @@ End
 
         /// Both as the game compares them, without regard to case: a name a script spells in its own
         /// case reads the entry a test wrote in lower case, whatever spelling the process interned first.
-        std::map<std::string, int, Misc::StringUtils::CiComp> mGlobals;
+        std::map<std::string, std::int32_t, Misc::StringUtils::CiComp> mGlobals;
         std::map<std::string, float, Misc::StringUtils::CiComp> mFloats;
-        std::map<ESM::RefId, int> mJournal;
+        std::map<ESM::RefId, std::int32_t> mJournal;
     };
 
     struct Compiled
@@ -236,7 +238,7 @@ End
 
         struct Row
         {
-            int mStronghold;
+            std::int32_t mStronghold;
             GateState mState;
         };
         for (const Row& row : { Row{ 0, GateState::Closed }, Row{ 1, GateState::Open }, Row{ 2, GateState::Closed } })
@@ -296,9 +298,10 @@ End
             "\"plank\"->disable\nendif\ndisable\nend s\n");
         static_cast<void>(mRun.run(scriptOf(settling), mReads, inputs, mNamed));
         inputs.clear();
-        const std::size_t before = Rtx::Testing::getAllocationCount();
-        EXPECT_EQ(mRun.run(scriptOf(settling), mReads, inputs, mNamed), GateState::Closed);
-        EXPECT_EQ(Rtx::Testing::getAllocationCount() - before, 0u);
+        GateState settled = GateState::Open;
+        EXPECT_EQ(
+            Rtx::Testing::allocationsIn([&] { settled = mRun.run(scriptOf(settling), mReads, inputs, mNamed); }), 0u);
+        EXPECT_EQ(settled, GateState::Closed);
         EXPECT_EQ(plank(), GateState::Closed);
     }
 
@@ -380,17 +383,13 @@ End
             << "another reference's state is one only its loaded cell has";
     }
 
-    /// **A gate for the references a script toggles: its own, however many records wear it, and
-    /// each it names beside it.** Two activators and a door wear the stage's script and share its
-    /// gate; a container wears the Ghostfence's; the next stage's hall reads the same global as the
-    /// first stage; Thirsk's door names two planks, a gate each, and the player, an actor the
-    /// distance never shows and so no gate; an activator whose script only plays a sound, and one
-    /// with no script, stand behind none. A plank stands behind its gate in
-    /// the door's cell, and nowhere else: not alone, and not as one of two planks of a record. A
-    /// run reports every gate once, and after that only a gate whose input moved and whose answer
-    /// changed — both stages run when the global moves, and each reports only where it changed;
-    /// the planks follow the hall's journal, one decided on each path and the other left alone on
-    /// one; a reset reports them all again, for the renderers a new game clears.
+    /// A gate exists for the references a script toggles: its own, however many records wear it, and each it
+    /// names beside it. Two activators and a door wear the stage's script and share its gate; Thirsk's door
+    /// names two planks, a gate each, and the player, an actor the distance never shows, so no gate; an
+    /// activator whose script only plays a sound, and one with no script, stand behind none. A plank stands
+    /// behind its gate in the door's cell and nowhere else, alone or as one of two planks of a record. A run
+    /// reports every gate once, then only a gate whose input moved and whose answer changed; a reset reports
+    /// them all again, for the renderers a new game clears.
     TEST_F(VisibilityGatesTest, aScriptGatesWhatItTogglesBesideItAndMovesWithItsInputs)
     {
         MWWorld::ESMStore store;
@@ -481,6 +480,7 @@ End
                 refs.push_back(Terrain::PagedCellRef{ .mRefId = ESM::RefId::stringRefId(record) });
             gates.mark(refs);
             std::vector<std::uint32_t> marked;
+            marked.reserve(refs.size());
             for (const Terrain::PagedCellRef& ref : refs)
                 marked.push_back(ref.mGate);
             return marked;
@@ -557,6 +557,13 @@ End
         gates.reset();
         gates.update(mReads, changes);
         EXPECT_EQ(changes.size(), 5u) << "a reset tells every gate again";
+
+        // A report names each script once, where it first appears, with what each of its gates decides. In
+        // lower case, since an id is spelled as whichever test made it first spelled it.
+        EXPECT_EQ(
+            Misc::StringUtils::lowerCase(gates.describe(std::vector<std::uint32_t>{ stage, plank, ghost, plankB })),
+            R"("strong1_construct" (its own); "thirsk" ("plank", "plank_b"); "ghostfencescript" (its own))");
+        EXPECT_EQ(gates.describe(std::vector<std::uint32_t>{}), "");
     }
 
     /// **A script that reads the hour runs again where its answer can change, and not on every

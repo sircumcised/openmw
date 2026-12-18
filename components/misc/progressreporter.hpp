@@ -1,5 +1,4 @@
-#ifndef OPENMW_COMPONENTS_MISC_PROGRESSREPORTER_H
-#define OPENMW_COMPONENTS_MISC_PROGRESSREPORTER_H
+#pragma once
 
 #include <algorithm>
 #include <chrono>
@@ -28,7 +27,7 @@ namespace Misc
         {
             expected = std::max(expected, provided);
             const bool shouldReport = [&] {
-                const std::lock_guard lock(mMutex);
+                const std::scoped_lock lock(mMutex);
                 const auto now = std::chrono::steady_clock::now();
                 if (mNextReport > now || provided == expected)
                     return false;
@@ -48,5 +47,3 @@ namespace Misc
         std::chrono::steady_clock::time_point mNextReport{ std::chrono::steady_clock::now() + mInterval };
     };
 }
-
-#endif

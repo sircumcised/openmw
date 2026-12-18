@@ -1,8 +1,6 @@
-#ifndef OPENMW_COMPONENTS_MYGUIPLATFORM_ADDITIVELAYER
-#define OPENMW_COMPONENTS_MYGUIPLATFORM_ADDITIVELAYER
+#pragma once
 
 #include <MyGUI_OverlappedLayer.h>
-
 #include <osg/ref_ptr>
 
 namespace osg
@@ -21,6 +19,8 @@ namespace MyGUIPlatform
 
         AdditiveLayer();
         ~AdditiveLayer() override;
+        AdditiveLayer(const AdditiveLayer&) = delete;
+        AdditiveLayer& operator=(const AdditiveLayer&) = delete;
 
         void renderToTarget(MyGUI::IRenderTarget* target, bool update) override;
 
@@ -29,5 +29,3 @@ namespace MyGUIPlatform
     };
 
 }
-
-#endif

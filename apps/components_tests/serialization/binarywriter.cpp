@@ -1,13 +1,13 @@
-#include "format.hpp"
-
-#include <components/serialization/binarywriter.hpp>
+#include <array>
+#include <cstdint>
+#include <vector>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
-#include <array>
-#include <cstdint>
-#include <vector>
+#include <components/serialization/binarywriter.hpp>
+
+#include "format.hpp"
 
 namespace
 {
@@ -20,7 +20,7 @@ namespace
         std::vector<std::byte> result(4);
         BinaryWriter binaryWriter(result.data(), result.data() + result.size());
         const TestFormat<Mode::Write> format;
-        binaryWriter(format, std::uint32_t(42));
+        binaryWriter(format, static_cast<std::uint32_t>(42));
         EXPECT_THAT(result, ElementsAre(std::byte(42), std::byte(0), std::byte(0), std::byte(0)));
     }
 
@@ -30,6 +30,8 @@ namespace
         BinaryWriter binaryWriter(result.data(), result.data() + result.size());
         std::vector<std::uint32_t> values({ 42, 13 });
         const TestFormat<Mode::Write> format;
+        // An array of nothing has no array to give: written first, it writes nothing and moves nothing.
+        binaryWriter(format, static_cast<const std::uint32_t*>(nullptr), std::size_t{ 0 });
         binaryWriter(format, values.data(), values.size());
         constexpr std::array<std::byte, 8> expected{
             std::byte(42),

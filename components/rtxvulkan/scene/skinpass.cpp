@@ -1,7 +1,8 @@
 #include "skinpass.hpp"
 
 #include <cassert>
-#include <optional>
+#include <variant>
+#include <vector>
 
 #include <volk.h>
 
@@ -15,8 +16,10 @@
 #include <components/rtxvulkan/device/gputimer.hpp>
 #include <components/rtxvulkan/device/memory/barriers.hpp>
 #include <components/rtxvulkan/device/memory/blockedbuffer.hpp>
+#include <components/rtxvulkan/device/memory/blockrun.hpp>
 #include <components/rtxvulkan/device/memory/frameslots.hpp>
 #include <components/rtxvulkan/device/memory/imageuse.hpp>
+#include <components/rtxvulkan/device/memory/uploads.hpp>
 #include <components/rtxvulkan/pipeline/dispatch.hpp>
 #include <components/rtxvulkan/pipeline/pipeline.hpp>
 
@@ -30,7 +33,7 @@ namespace Rtx
         /// by a mesh that stands, has nothing: its run in the poses holds what the arrival wrote.
         bool posable(const MeshRange& mesh)
         {
-            return mesh.deforms() && !mesh.mVertices.empty();
+            return mesh.mDeformed.has_value() && !mesh.mVertices.empty();
         }
 
         /// Orders the dispatches just recorded against everything that reads what they wrote: the
@@ -48,13 +51,15 @@ namespace Rtx
     }
 
     SkinPass::SkinPass(const Device& device)
-        : mSkin(device, {}, {}, "skin.comp.spv", "skin")
-        , mMorph(device, {}, {}, "morph.comp.spv", "morph")
+        : mSkinLayout(computeLayout<Shaders::SkinConstants>(device, {}))
+        , mSkin(device, { .mLayout = mSkinLayout, .mModule = "skin.comp.spv", .mName = "skin" })
+        , mMorphLayout(computeLayout<Shaders::MorphConstants>(device, {}))
+        , mMorph(device, { .mLayout = mMorphLayout, .mModule = "morph.comp.spv", .mName = "morph" })
     {
     }
 
-    void SkinPass::pose(VkCommandBuffer commands, const Skinning& what, const Index index, const Rows rows,
-        BlockedBuffer& into, BlockedBuffer& normalsInto, BlockedBuffer& tangentsInto, const Pipeline*& bound) const
+    void SkinPass::pose(VkCommandBuffer commands, const Skinning& what, const MeshIndex index, const BlockRun& into,
+        const BlockRun& normalsInto, const BlockRun& tangentsInto, const Pipeline*& bound) const
     {
         const SceneDesc& scene = what.mScene;
         SkinTables& tables = what.mTables;
@@ -62,24 +67,25 @@ namespace Rtx
         const MeshRange& mesh = scene.meshes().getRows()[index];
         assert(posable(mesh) && "a pose of a mesh with nothing to pose");
 
-        const VkDeviceAddress posed = into.addressOf(mesh.mBindOffset);
-        const VkDeviceAddress shaded = normalsInto.addressOf(mesh.mBindOffset);
-        const VkDeviceAddress turned = tangentsInto.addressOf(mesh.mBindOffset);
+        const DeformedBy& deformed = *mesh.mDeformed;
+
+        const VkDeviceAddress posed = into.addressOf(deformed.mBindOffset);
+        const VkDeviceAddress shaded = normalsInto.addressOf(deformed.mBindOffset);
+        const VkDeviceAddress turned = tangentsInto.addressOf(deformed.mBindOffset);
 
         // The pose, whichever kind: the bones as rows or the weights four to a word, as
         // `Rtx::PoseWord` lays them, at the one address either kernel reads from nought.
-        const VkDeviceAddress pose
-            = rows == Rows::Written ? tables.writePose(scene, what.mSlot, index) : tables.getPose(mesh, what.mSlot);
+        const VkDeviceAddress pose = tables.getPose(deformed, what.mSlot);
 
-        const Deformer& deformer = scene.deformers().getRows()[mesh.mDeformer];
-        if (deformer.mKind == Deform::Rig)
+        const Deformer& deformer = scene.deformers().getRows()[deformed.mDeformer];
+        if (const Rig* const rig = std::get_if<Rig>(&deformer.mBy))
         {
             const Shaders::SkinConstants push{
-                .mBindPositions = tables.getBindPositions(mesh),
-                .mBindNormals = tables.getBindNormals(mesh),
-                .mBindTangents = tables.getBindTangents(mesh),
-                .mRuns = tables.getRuns(deformer),
-                .mInfluences = tables.getInfluences(deformer),
+                .mBindPositions = tables.getBindPositions(deformed),
+                .mBindNormals = tables.getBindNormals(deformed),
+                .mBindTangents = tables.getBindTangents(deformed),
+                .mRuns = tables.getRuns(*rig),
+                .mInfluences = tables.getInfluences(*rig),
                 .mBones = pose,
                 .mPositions = posed,
                 .mNormals = shaded,
@@ -98,13 +104,14 @@ namespace Rtx
         }
         else
         {
+            const auto& morph = std::get<Morph>(deformer.mBy);
             const Shaders::MorphConstants push{
-                .mBase = tables.getBindPositions(mesh),
-                .mOffsets = tables.getMorphOffsets(deformer),
+                .mBase = tables.getBindPositions(deformed),
+                .mOffsets = tables.getMorphOffsets(morph),
                 .mWeights = pose,
                 .mPositions = posed,
                 .mCount = mesh.mVertices.mCount,
-                .mTargets = deformer.mRows,
+                .mTargets = morph.mTargets,
             };
 
             if (bound != &mMorph)
@@ -120,38 +127,42 @@ namespace Rtx
         vkCmdDispatch(commands, groupsFor(mesh.mVertices.mCount, Shaders::SKIN_WORKGROUP), 1, 1);
     }
 
-    bool SkinPass::record(VkCommandBuffer commands, const Skinning& what) const
+    bool SkinPass::record(VkCommandBuffer commands, const Skinning& what, Uploads& uploads) const
     {
         // Owed to every copy, and paid to this one: a mesh that moved last frame and stands still
         // now is still owed here, or this copy would carry a pose two frames old.
         what.mPoses.write(what.mScene.meshes().getDeformed());
 
+        // Every pose is written before one order, and the dispatches after it: staged into the batch
+        // the dispatches record into, as a scene built from nothing poses, since a write and a
+        // dispatch apiece would be a barrier a body.
+        std::vector<MeshIndex>& posing = what.mTables.getPosing();
+        posing.clear();
+        what.mPoses.sync(what.mSlot, [&](const MeshIndex index, BlockedBuffer&) {
+            if (posable(what.mScene.meshes().getRows()[index]))
+                posing.push_back(index);
+        });
+        if (posing.empty())
+            return false;
+
+        what.mTables.writePoses(what.mScene, what.mSlot, posing, uploads);
+        uploads.order();
+
+        const GpuZone timed(what.mTimer, commands, FrameZone::Skin);
+
         // One pipeline bound at a time, and a bind only where the kind changes: a crowd is one
         // kind for most of its length.
         const Pipeline* bound = nullptr;
-
-        // Opened at the first mesh posed, so a frame that poses none records no zone.
-        std::optional<GpuZone> timed;
-
-        what.mPoses.sync(what.mSlot, [&](const Index index, BlockedBuffer& into) {
-            if (!posable(what.mScene.meshes().getRows()[index]))
-                return;
-
-            if (!timed.has_value())
-                timed.emplace(what.mTimer, commands, FrameZone::Skin);
-
-            pose(commands, what, index, Rows::Written, into, what.mNormals, what.mTangents, bound);
-        });
-
-        if (!timed.has_value())
-            return false;
+        const BlockRun& into = what.mPoses.at(what.mSlot).getRun();
+        for (const MeshIndex index : posing)
+            pose(commands, what, index, into, what.mNormals, what.mTangents, bound);
 
         posed(commands);
         return true;
     }
 
     bool SkinPass::recordArrived(
-        VkCommandBuffer commands, const Skinning& what, const std::span<const Index> arrived) const
+        VkCommandBuffer commands, const Skinning& what, const std::span<const MeshIndex> arrived) const
     {
         const Pipeline* bound = nullptr;
         bool recorded = false;
@@ -163,13 +174,13 @@ namespace Rtx
             if (recorded)
                 handOver(commands, Use::sBufferComputeWrite, Use::sBufferComputeWrite);
 
-            BlockedBuffer& into = what.mPoses.at(FrameSlot{ copy });
-            for (const Index index : arrived)
+            const BlockRun& into = what.mPoses.at(FrameSlot{ copy }).getRun();
+            for (const MeshIndex index : arrived)
             {
                 if (!posable(what.mScene.meshes().getRows()[index]))
                     continue;
 
-                pose(commands, what, index, Rows::Staged, into, what.mNormals, what.mTangents, bound);
+                pose(commands, what, index, into, what.mNormals, what.mTangents, bound);
                 recorded = true;
             }
         }

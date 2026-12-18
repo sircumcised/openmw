@@ -1,7 +1,6 @@
-#ifndef MWGUI_REFERENCEINTERFACE_H
-#define MWGUI_REFERENCEINTERFACE_H
+#pragma once
 
-#include "../mwworld/ptr.hpp"
+#include <apps/openmw/mwworld/ptr.hpp>
 
 namespace MWGui
 {
@@ -26,5 +25,3 @@ namespace MWGui
         MWWorld::Ptr mPtr;
     };
 }
-
-#endif

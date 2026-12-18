@@ -1,18 +1,17 @@
 #include "scenetooltoggle2.hpp"
 
+#include <cstdint>
 #include <sstream>
-#include <type_traits>
 #include <utility>
 
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
 
-#include <apps/opencs/view/widget/scenetool.hpp>
-
 #include <components/misc/scalableicon.hpp>
 
 #include "pushbutton.hpp"
+#include "scenetool.hpp"
 #include "scenetoolbar.hpp"
 
 void CSVWidget::SceneToolToggle2::adjustToolTip()
@@ -23,15 +22,15 @@ void CSVWidget::SceneToolToggle2::adjustToolTip()
 
     bool first = true;
 
-    for (std::map<PushButton*, ButtonDesc>::const_iterator iter(mButtons.begin()); iter != mButtons.end(); ++iter)
-        if (iter->first->isChecked())
+    for (const auto& [button, description] : mButtons)
+        if (button->isChecked())
         {
             if (!first)
                 toolTip += ", ";
             else
                 first = false;
 
-            toolTip += iter->second.mName;
+            toolTip += description.mName;
         }
 
     if (first)
@@ -44,11 +43,11 @@ void CSVWidget::SceneToolToggle2::adjustToolTip()
 
 void CSVWidget::SceneToolToggle2::adjustIcon()
 {
-    unsigned int buttonIds = 0;
+    std::uint32_t buttonIds = 0;
 
-    for (std::map<PushButton*, ButtonDesc>::const_iterator iter(mButtons.begin()); iter != mButtons.end(); ++iter)
-        if (iter->first->isChecked())
-            buttonIds |= iter->second.mButtonId;
+    for (const auto& [button, description] : mButtons)
+        if (button->isChecked())
+            buttonIds |= description.mButtonId;
 
     std::ostringstream stream;
     stream << mCompositeIcon << buttonIds;
@@ -56,13 +55,13 @@ void CSVWidget::SceneToolToggle2::adjustIcon()
 }
 
 CSVWidget::SceneToolToggle2::SceneToolToggle2(
-    SceneToolbar* parent, const QString& toolTip, const std::string& compositeIcon, const std::string& singleIcon)
+    SceneToolbar* parent, QString toolTip, std::string compositeIcon, std::string singleIcon)
     : SceneTool(parent)
-    , mCompositeIcon(compositeIcon)
-    , mSingleIcon(singleIcon)
+    , mCompositeIcon(std::move(compositeIcon))
+    , mSingleIcon(std::move(singleIcon))
     , mButtonSize(parent->getButtonSize())
     , mIconSize(parent->getIconSize())
-    , mToolTip(toolTip)
+    , mToolTip(std::move(toolTip))
     , mFirst(nullptr)
 {
     mPanel = new QFrame(this, Qt::Popup);
@@ -84,12 +83,12 @@ void CSVWidget::SceneToolToggle2::showPanel(const QPoint& position)
 }
 
 void CSVWidget::SceneToolToggle2::addButton(
-    unsigned int id, unsigned int mask, const QString& name, const QString& tooltip, bool disabled)
+    std::uint32_t id, std::uint32_t mask, const QString& name, const QString& tooltip, bool disabled)
 {
     std::ostringstream stream;
     stream << mSingleIcon << id;
 
-    PushButton* button = new PushButton(Misc::ScalableIcon::load(stream.str().c_str()), PushButton::Type_Toggle,
+    auto* button = new PushButton(Misc::ScalableIcon::load(stream.str().c_str()), PushButton::Type_Toggle,
         tooltip.isEmpty() ? name : tooltip, mPanel);
 
     button->setSizePolicy(QSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed));
@@ -105,7 +104,7 @@ void CSVWidget::SceneToolToggle2::addButton(
     desc.mButtonId = id;
     desc.mMask = mask;
     desc.mName = name;
-    desc.mIndex = static_cast<int>(mButtons.size());
+    desc.mIndex = static_cast<std::int32_t>(mButtons.size());
 
     mButtons.insert(std::make_pair(button, desc));
 
@@ -115,21 +114,21 @@ void CSVWidget::SceneToolToggle2::addButton(
         mFirst = button;
 }
 
-unsigned int CSVWidget::SceneToolToggle2::getSelectionMask() const
+std::uint32_t CSVWidget::SceneToolToggle2::getSelectionMask() const
 {
-    unsigned int selection = 0;
+    std::uint32_t selection = 0;
 
-    for (std::map<PushButton*, ButtonDesc>::const_iterator iter(mButtons.begin()); iter != mButtons.end(); ++iter)
-        if (iter->first->isChecked())
-            selection |= iter->second.mMask;
+    for (const auto& [button, description] : mButtons)
+        if (button->isChecked())
+            selection |= description.mMask;
 
     return selection;
 }
 
-void CSVWidget::SceneToolToggle2::setSelectionMask(unsigned int selection)
+void CSVWidget::SceneToolToggle2::setSelectionMask(std::uint32_t selection)
 {
-    for (std::map<PushButton*, ButtonDesc>::iterator iter(mButtons.begin()); iter != mButtons.end(); ++iter)
-        iter->first->setChecked(selection & iter->second.mMask);
+    for (auto& [button, description] : mButtons)
+        button->setChecked(selection & description.mMask);
 
     adjustToolTip();
     adjustIcon();
@@ -137,7 +136,7 @@ void CSVWidget::SceneToolToggle2::setSelectionMask(unsigned int selection)
 
 void CSVWidget::SceneToolToggle2::selected()
 {
-    std::map<PushButton*, ButtonDesc>::const_iterator iter = mButtons.find(dynamic_cast<PushButton*>(sender()));
+    auto iter = mButtons.find(dynamic_cast<PushButton*>(sender()));
 
     if (iter != mButtons.end())
     {

@@ -1,5 +1,4 @@
-#ifndef OPENMW_COMPONENTS_FX_PASS_HPP
-#define OPENMW_COMPONENTS_FX_PASS_HPP
+#pragma once
 
 #include <array>
 #include <optional>
@@ -40,7 +39,7 @@ namespace Fx
 
         friend class Technique;
 
-        Pass(Type type = Type::Pixel, Order order = Order::Post, bool ubo = false);
+        explicit Pass(Type type = Type::Pixel, Order order = Order::Post, bool ubo = false);
 
         void compile(Technique& technique, std::string_view preamble);
 
@@ -78,5 +77,3 @@ namespace Fx
         std::optional<osg::BlendEquation::Equation> mBlendEq;
     };
 }
-
-#endif

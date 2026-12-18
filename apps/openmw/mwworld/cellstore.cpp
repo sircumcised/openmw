@@ -1,12 +1,18 @@
 #include "cellstore.hpp"
-#include "magiceffects.hpp"
 
 #include <algorithm>
-#include <fstream>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <type_traits>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/creaturestats.hpp>
+#include <apps/openmw/mwmechanics/recharge.hpp>
+#include <apps/openmw/mwmechanics/spellutil.hpp>
 #include <components/debug/debuglog.hpp>
-
-#include <components/esm/format.hpp>
 #include <components/esm3/actoridconverter.hpp>
 #include <components/esm3/cellref.hpp>
 #include <components/esm3/cellstate.hpp>
@@ -41,56 +47,43 @@
 #include <components/esm3/npcstate.hpp>
 #include <components/esm3/objectstate.hpp>
 #include <components/esm3/readerscache.hpp>
-
 #include <components/esm4/loadachr.hpp>
-#include <components/esm4/loadacti.hpp>
-#include <components/esm4/loadalch.hpp>
-#include <components/esm4/loadammo.hpp>
-#include <components/esm4/loadarmo.hpp>
-#include <components/esm4/loadbook.hpp>
+#include <components/esm4/loadacti.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadalch.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadammo.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadarmo.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadbook.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
 #include <components/esm4/loadcell.hpp>
-#include <components/esm4/loadclot.hpp>
-#include <components/esm4/loadcont.hpp>
-#include <components/esm4/loadcrea.hpp>
-#include <components/esm4/loaddoor.hpp>
-#include <components/esm4/loadflor.hpp>
-#include <components/esm4/loadfurn.hpp>
-#include <components/esm4/loadimod.hpp>
-#include <components/esm4/loadingr.hpp>
-#include <components/esm4/loadligh.hpp>
-#include <components/esm4/loadmisc.hpp>
-#include <components/esm4/loadmstt.hpp>
-#include <components/esm4/loadnpc.hpp>
+#include <components/esm4/loadclot.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadcont.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadcrea.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loaddoor.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadflor.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadfurn.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadimod.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadingr.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadligh.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadmisc.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadmstt.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadnpc.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
 #include <components/esm4/loadrefr.hpp>
-#include <components/esm4/loadscol.hpp>
-#include <components/esm4/loadstat.hpp>
-#include <components/esm4/loadterm.hpp>
-#include <components/esm4/loadtree.hpp>
-#include <components/esm4/loadweap.hpp>
-#include <components/esm4/readerutils.hpp>
-
-#include <components/files/openfile.hpp>
+#include <components/esm4/loadscol.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadsoun.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadstat.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadterm.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadtree.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
+#include <components/esm4/loadweap.hpp> // IWYU pragma: keep: the record whole, which the stores' templates instantiate
 #include <components/misc/tuplehelpers.hpp>
-#include <components/resource/resourcesystem.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwmechanics/creaturestats.hpp"
-#include "../mwmechanics/recharge.hpp"
-#include "../mwmechanics/spellutil.hpp"
 
 #include "class.hpp"
 #include "containerstore.hpp"
 #include "esmstore.hpp"
-#include "inventorystore.hpp"
+#include "magiceffects.hpp"
 #include "ptr.hpp"
 #include "worldmodel.hpp"
 
 namespace
 {
-
     template <typename Record>
     struct RecordToState
     {
@@ -268,8 +261,7 @@ namespace
 
         if (state.mRef.mRefNum.hasContentFile())
         {
-            for (typename MWWorld::CellRefList<T>::List::iterator iter(collection.mList.begin());
-                 iter != collection.mList.end(); ++iter)
+            for (auto iter(collection.mList.begin()); iter != collection.mList.end(); ++iter)
                 if (iter->mRef.getRefNum() == state.mRef.mRefNum && iter->mRef.getRefId() == state.mRef.mRefID)
                 {
                     // overwrite existing reference
@@ -282,7 +274,7 @@ namespace
                             || oldpos.rot[0] != newpos.rot[0] || oldpos.rot[1] != newpos.rot[1]
                             || oldpos.rot[2] != newpos.rot[2])
                         && !ptr.getClass().isActor())
-                        MWBase::Environment::get().getWorld()->moveObject(ptr, newpos.asVec3());
+                        MWBase::Environment::get().getWorld()->moveObject(ptr, Misc::WorldPosition(newpos.asVec3()));
                     if (!iter->mData.isEnabled())
                     {
                         iter->mData.enable();
@@ -317,7 +309,7 @@ namespace
 
     // this function allows us to link a CellRefList<T> to the associated recNameInt, and apply a function
     template <typename RecordType, typename Callable>
-    static void recNameSwitcher(MWWorld::CellRefList<RecordType>& store, ESM::RecNameInts recnNameInt, Callable&& f)
+    void recNameSwitcher(MWWorld::CellRefList<RecordType>& store, ESM::RecNameInts recnNameInt, Callable&& f)
     {
         if (RecordType::sRecordId == recnNameInt)
         {
@@ -402,13 +394,13 @@ namespace MWWorld
     };
 
     template <typename X>
-    void CellRefList<X>::load(ESM::CellRef& ref, bool deleted, const MWWorld::ESMStore& esmStore)
+    void CellRefList<X>::load(ESM::CellRef& ref, bool deleted, bool replaceExisting, const MWWorld::ESMStore& esmStore)
     {
         const MWWorld::Store<X>& store = esmStore.get<X>();
 
         if (const X* ptr = store.search(ref.mRefID))
         {
-            typename std::list<LiveRef>::iterator iter = std::find(mList.begin(), mList.end(), ref.mRefNum);
+            auto iter = replaceExisting ? std::find(mList.begin(), mList.end(), ref.mRefNum) : mList.end();
 
             LiveRef liveCellRef(ref, ptr);
 
@@ -427,29 +419,36 @@ namespace MWWorld
         }
     }
 
-    static constexpr bool isESM4ActorRec(unsigned int rec)
+    namespace
     {
-        return rec == ESM::REC_NPC_4 || rec == ESM::REC_CREA4;
-    }
-
-    template <typename X, typename R>
-    static void loadImpl(const R& ref, const MWWorld::ESMStore& esmStore, auto& list, MWWorld::CellStore& cellStore)
-    {
-        const MWWorld::Store<X>& store = esmStore.get<X>();
-        const X* ptr = store.search(ref.mBaseObj);
-        if (!ptr)
+        constexpr bool isESM4ActorRec(std::uint32_t rec)
         {
-            Log(Debug::Warning) << "Warning: could not resolve cell reference " << ref.mId << " (dropping reference)";
-            return;
+            return rec == ESM::REC_NPC_4 || rec == ESM::REC_CREA4;
         }
-        LiveCellRef<X> liveCellRef(ref, ptr);
-        if (!isEnabled(ref, esmStore))
-            liveCellRef.mData.disable();
-        list.push_back(std::move(liveCellRef));
-        // Register at load so refs disabled here (enable-parent ESM4 REFRs) stay resolvable by FormId —
-        // scene insertion skips disabled objects. Idempotent; dereg is destruction-bound.
-        if (!list.back().isDeleted())
-            MWBase::Environment::get().getWorldModel()->registerPtr(MWWorld::Ptr(&list.back(), &cellStore));
+
+        template <typename X, typename R>
+        void loadImpl(const R& ref, const MWWorld::ESMStore& esmStore, auto& list, MWWorld::CellStore& cellStore)
+        {
+            const MWWorld::Store<X>& store = esmStore.get<X>();
+            const X* ptr = store.search(ref.mBaseObj);
+            if (!ptr)
+            {
+                Log(Debug::Warning) << "Warning: could not resolve cell reference " << ref.mId
+                                    << " (dropping reference)";
+                return;
+            }
+            LiveCellRef<X> liveCellRef(ref, ptr);
+            if (!isEnabled(ref, esmStore))
+                liveCellRef.mData.disable();
+            if constexpr (std::is_same_v<R, ESM4::Reference>)
+                if (ref.mIsImposter) // TODO: ESM4 regions toggle FNV imposter refs on/off
+                    liveCellRef.mData.disable();
+            list.push_back(std::move(liveCellRef));
+            // Register at load so refs disabled here (enable-parent ESM4 REFRs) stay resolvable by FormId —
+            // scene insertion skips disabled objects. Idempotent; dereg is destruction-bound.
+            if (!list.back().isDeleted())
+                MWBase::Environment::get().getWorldModel()->registerPtr(MWWorld::Ptr(&list.back(), &cellStore));
+        }
     }
 
     template <typename X>
@@ -465,15 +464,18 @@ namespace MWWorld
             loadImpl<X>(ref, esmStore, mList, cellStore);
     }
 
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
     template <typename X>
-    bool operator==(const LiveCellRef<X>& ref, int pRefnum)
+    static bool operator==(const LiveCellRef<X>& ref, std::int32_t pRefnum)
     {
         return (ref.mRef.mRefnum == pRefnum);
     }
+    // NOLINTEND(misc-use-anonymous-namespace)
 
     Ptr CellStore::getCurrentPtr(LiveCellRefBase* ref)
     {
-        MovedRefTracker::iterator found = mMovedToAnotherCell.find(ref);
+        auto found = mMovedToAnotherCell.find(ref);
         if (found != mMovedToAnotherCell.end())
             return Ptr(ref, found->second);
         return Ptr(ref, this);
@@ -485,7 +487,7 @@ namespace MWWorld
             load();
 
         mHasState = true;
-        MovedRefTracker::iterator found = mMovedToAnotherCell.find(object.getBase());
+        auto found = mMovedToAnotherCell.find(object.getBase());
         if (found != mMovedToAnotherCell.end())
         {
             // A cell we had previously moved an object to is returning it to us.
@@ -511,7 +513,7 @@ namespace MWWorld
 
         MWBase::Environment::get().getWorldModel()->registerPtr(MWWorld::Ptr(object.getBase(), cellToMoveTo));
 
-        MovedRefTracker::iterator found = mMovedHere.find(object.getBase());
+        auto found = mMovedHere.find(object.getBase());
         if (found != mMovedHere.end())
         {
             // Special case - object didn't originate in this cell
@@ -539,37 +541,40 @@ namespace MWWorld
         return MWWorld::Ptr(object.getBase(), cellToMoveTo);
     }
 
-    struct MergeVisitor
+    namespace
     {
-        MergeVisitor(std::vector<LiveCellRefBase*>& mergeTo,
-            const std::map<LiveCellRefBase*, MWWorld::CellStore*>& movedHere,
-            const std::map<LiveCellRefBase*, MWWorld::CellStore*>& movedToAnotherCell)
-            : mMergeTo(mergeTo)
-            , mMovedHere(movedHere)
-            , mMovedToAnotherCell(movedToAnotherCell)
+        struct MergeVisitor
         {
-        }
+            MergeVisitor(std::vector<LiveCellRefBase*>& mergeTo,
+                const std::map<LiveCellRefBase*, MWWorld::CellStore*>& movedHere,
+                const std::map<LiveCellRefBase*, MWWorld::CellStore*>& movedToAnotherCell)
+                : mMergeTo(mergeTo)
+                , mMovedHere(movedHere)
+                , mMovedToAnotherCell(movedToAnotherCell)
+            {
+            }
 
-        bool operator()(const MWWorld::Ptr& ptr)
-        {
-            if (mMovedToAnotherCell.find(ptr.getBase()) != mMovedToAnotherCell.end())
+            bool operator()(const MWWorld::Ptr& ptr)
+            {
+                if (mMovedToAnotherCell.contains(ptr.getBase()))
+                    return true;
+                mMergeTo.push_back(ptr.getBase());
                 return true;
-            mMergeTo.push_back(ptr.getBase());
-            return true;
-        }
+            }
 
-        void merge()
-        {
-            for (const auto& [base, _] : mMovedHere)
-                mMergeTo.push_back(base);
-        }
+            void merge()
+            {
+                for (const auto& [base, _] : mMovedHere)
+                    mMergeTo.push_back(base);
+            }
 
-    private:
-        std::vector<LiveCellRefBase*>& mMergeTo;
+        private:
+            std::vector<LiveCellRefBase*>& mMergeTo;
 
-        const std::map<LiveCellRefBase*, MWWorld::CellStore*>& mMovedHere;
-        const std::map<LiveCellRefBase*, MWWorld::CellStore*>& mMovedToAnotherCell;
-    };
+            const std::map<LiveCellRefBase*, MWWorld::CellStore*>& mMovedHere;
+            const std::map<LiveCellRefBase*, MWWorld::CellStore*>& mMovedToAnotherCell;
+        };
+    }
 
     void CellStore::requestMergedRefsUpdate()
     {
@@ -583,6 +588,13 @@ namespace MWWorld
         MergeVisitor visitor(mMergedRefs, mMovedHere, mMovedToAnotherCell);
         CellStoreImp::forEachInternal(visitor, const_cast<CellStore&>(*this), includeDeleted);
         visitor.merge();
+
+        mMergedIdHashes.clear();
+        mMergedIdHashes.reserve(mMergedRefs.size());
+        for (const LiveCellRefBase* ref : mMergedRefs)
+            mMergedIdHashes.push_back(std::hash<ESM::RefId>{}(ref->mRef.getRefId()));
+        std::sort(mMergedIdHashes.begin(), mMergedIdHashes.end());
+
         mMergedRefsNeedsUpdate = false;
     }
 
@@ -591,7 +603,7 @@ namespace MWWorld
         if (ptr.isEmpty())
             return false;
 
-        if (mMovedHere.find(ptr.getBase()) != mMovedHere.end())
+        if (mMovedHere.contains(ptr.getBase()))
             return true;
 
         return false;
@@ -642,31 +654,40 @@ namespace MWWorld
         if (mState == State_Preloaded)
             return std::binary_search(mIds.begin(), mIds.end(), id);
 
-        return searchConst(id).isEmpty();
+        if (mMergedRefsNeedsUpdate)
+            updateMergedRefs();
+        return std::binary_search(mMergedIdHashes.begin(), mMergedIdHashes.end(), std::hash<ESM::RefId>{}(id));
     }
 
-    template <typename PtrType>
-    struct SearchVisitor
+    namespace
     {
-        PtrType mFound;
-        const ESM::RefId& mIdToFind;
-        SearchVisitor(const ESM::RefId& id)
-            : mIdToFind(id)
+        template <typename PtrType>
+        struct SearchVisitor
         {
-        }
-        bool operator()(const PtrType& ptr)
-        {
-            if (ptr.getCellRef().getRefId() == mIdToFind)
+            PtrType mFound;
+            const ESM::RefId& mIdToFind;
+            explicit SearchVisitor(const ESM::RefId& id)
+                : mIdToFind(id)
             {
-                mFound = ptr;
-                return false;
             }
-            return true;
-        }
-    };
+            bool operator()(const PtrType& ptr)
+            {
+                if (ptr.getCellRef().getRefId() == mIdToFind)
+                {
+                    mFound = ptr;
+                    return false;
+                }
+                return true;
+            }
+        };
+    }
 
     Ptr CellStore::search(const ESM::RefId& id)
     {
+        // A store that cannot hold `id` is not walked: what a lookup over every loaded store spent its time in.
+        if (!hasId(id))
+            return Ptr();
+
         SearchVisitor<MWWorld::Ptr> searchVisitor(id);
         forEach(searchVisitor);
         return searchVisitor.mFound;
@@ -674,33 +695,39 @@ namespace MWWorld
 
     ConstPtr CellStore::searchConst(const ESM::RefId& id) const
     {
+        if (!hasId(id))
+            return ConstPtr();
+
         SearchVisitor<MWWorld::ConstPtr> searchVisitor(id);
         forEachConst(searchVisitor);
         return searchVisitor.mFound;
     }
 
-    class RefNumSearchVisitor
+    namespace
     {
-        ESM::RefNum mRefNum;
-
-    public:
-        RefNumSearchVisitor(ESM::RefNum refNum)
-            : mRefNum(refNum)
+        class RefNumSearchVisitor
         {
-        }
+            ESM::RefNum mRefNum;
 
-        Ptr mFound;
-
-        bool operator()(const Ptr& ptr)
-        {
-            if (ptr.getCellRef().getRefNum() == mRefNum)
+        public:
+            explicit RefNumSearchVisitor(ESM::RefNum refNum)
+                : mRefNum(refNum)
             {
-                mFound = ptr;
-                return false;
             }
-            return true;
-        }
-    };
+
+            Ptr mFound;
+
+            bool operator()(const Ptr& ptr)
+            {
+                if (ptr.getCellRef().getRefNum() == mRefNum)
+                {
+                    mFound = ptr;
+                    return false;
+                }
+                return true;
+            }
+        };
+    }
 
     float CellStore::getWaterLevel() const
     {
@@ -751,12 +778,12 @@ namespace MWWorld
             return; // this is a dynamically generated cell -> skipping.
 
         // Load references from all plugins that do something with this cell.
-        for (size_t i = 0; i < cell.mContextList.size(); i++)
+        for (std::size_t i = 0; i < cell.mContextList.size(); i++)
         {
             try
             {
                 // Reopen the ESM reader and seek to the right position.
-                const std::size_t index = static_cast<std::size_t>(cell.mContextList[i].index);
+                const auto index = static_cast<std::size_t>(cell.mContextList[i].index);
                 const ESM::ReadersCache::BusyItem reader = mReaders.get(index);
                 cell.restore(*reader, i);
 
@@ -773,14 +800,13 @@ namespace MWWorld
                         continue;
 
                     // Don't list reference if it was moved to a different cell.
-                    ESM::MovedCellRefTracker::const_iterator iter
-                        = std::find(cell.mMovedRefs.begin(), cell.mMovedRefs.end(), ref.mRefNum);
+                    auto iter = std::find(cell.mMovedRefs.begin(), cell.mMovedRefs.end(), ref.mRefNum);
                     if (iter != cell.mMovedRefs.end())
                     {
                         continue;
                     }
 
-                    mIds.push_back(std::move(ref.mRefID));
+                    mIds.push_back(ref.mRefID);
                 }
             }
             catch (std::exception& e)
@@ -798,22 +824,25 @@ namespace MWWorld
         }
     }
 
-    template <typename ReferenceInvocable>
-    static void visitCell4References(
-        const ESM4::Cell& cell, const ESMStore& esmStore, ESM::ReadersCache& readers, ReferenceInvocable&& invocable)
+    namespace
     {
-        for (const ESM4::Reference* ref : esmStore.get<ESM4::Reference>().getByCell(cell.mId))
-            invocable(*ref);
-    }
+        template <typename ReferenceInvocable>
+        void visitCell4References(const ESM4::Cell& cell, const ESMStore& esmStore, ESM::ReadersCache& readers,
+            ReferenceInvocable&& invocable)
+        {
+            for (const ESM4::Reference* ref : esmStore.get<ESM4::Reference>().getByCell(cell.mId))
+                invocable(*ref);
+        }
 
-    template <typename ReferenceInvocable>
-    static void visitCell4ActorReferences(
-        const ESM4::Cell& cell, const ESMStore& esmStore, ESM::ReadersCache& readers, ReferenceInvocable&& invocable)
-    {
-        for (const ESM4::ActorCharacter* ref : esmStore.get<ESM4::ActorCharacter>().getByCell(cell.mId))
-            invocable(*ref);
-        for (const ESM4::ActorCharacter* ref : esmStore.get<ESM4::ActorCreature>().getByCell(cell.mId))
-            invocable(*ref);
+        template <typename ReferenceInvocable>
+        void visitCell4ActorReferences(const ESM4::Cell& cell, const ESMStore& esmStore, ESM::ReadersCache& readers,
+            ReferenceInvocable&& invocable)
+        {
+            for (const ESM4::ActorCharacter* ref : esmStore.get<ESM4::ActorCharacter>().getByCell(cell.mId))
+                invocable(*ref);
+            for (const ESM4::ActorCharacter* ref : esmStore.get<ESM4::ActorCreature>().getByCell(cell.mId))
+                invocable(*ref);
+        }
     }
 
     void CellStore::listRefs(const ESM4::Cell& cell)
@@ -835,12 +864,12 @@ namespace MWWorld
             return; // this is a dynamically generated cell -> skipping.
 
         // Load references from all plugins that do something with this cell.
-        for (size_t i = 0; i < cell.mContextList.size(); i++)
+        for (std::size_t i = 0; i < cell.mContextList.size(); i++)
         {
             try
             {
                 // Reopen the ESM reader and seek to the right position.
-                const std::size_t index = static_cast<std::size_t>(cell.mContextList[i].index);
+                const auto index = static_cast<std::size_t>(cell.mContextList[i].index);
                 const ESM::ReadersCache::BusyItem reader = mReaders.get(index);
                 cell.restore(*reader, i);
 
@@ -856,8 +885,7 @@ namespace MWWorld
                         continue;
 
                     // Don't load reference if it was moved to a different cell.
-                    ESM::MovedCellRefTracker::const_iterator iter
-                        = std::find(cell.mMovedRefs.begin(), cell.mMovedRefs.end(), ref.mRefNum);
+                    auto iter = std::find(cell.mMovedRefs.begin(), cell.mMovedRefs.end(), ref.mRefNum);
                     if (iter != cell.mMovedRefs.end())
                     {
                         continue;
@@ -875,7 +903,7 @@ namespace MWWorld
         // Load moved references, from separately tracked list.
         for (const auto& leasedRef : cell.mLeasedRefs)
         {
-            ESM::CellRef& ref = const_cast<ESM::CellRef&>(leasedRef.first);
+            auto& ref = const_cast<ESM::CellRef&>(leasedRef.first);
             bool deleted = leasedRef.second;
 
             loadRef(ref, deleted, refNumToID);
@@ -953,12 +981,13 @@ namespace MWWorld
         const MWWorld::ESMStore& store = mStore;
 
         auto it = refNumToID.find(ref.mRefNum);
-        if (it != refNumToID.end())
+        const bool replaceExisting = it != refNumToID.end();
+        if (replaceExisting)
         {
             if (it->second != ref.mRefID)
             {
                 // refID was modified, make sure we don't end up with duplicated refs
-                ESM::RecNameInts foundType = static_cast<ESM::RecNameInts>(store.find(it->second));
+                auto foundType = static_cast<ESM::RecNameInts>(store.find(it->second));
                 if (foundType != 0)
                 {
                     Misc::tupleForEach(this->mCellStoreImp->mRefLists, [&ref, foundType](auto& x) {
@@ -968,16 +997,17 @@ namespace MWWorld
             }
         }
 
-        ESM::RecNameInts foundType = static_cast<ESM::RecNameInts>(store.find(ref.mRefID));
+        auto foundType = static_cast<ESM::RecNameInts>(store.find(ref.mRefID));
         bool handledType = false;
         if (foundType != 0)
         {
-            Misc::tupleForEach(
-                this->mCellStoreImp->mRefLists, [&ref, &deleted, &store, foundType, &handledType](auto& x) {
-                    recNameSwitcher(x, foundType, [&ref, &deleted, &store, &handledType](auto& storeIn) {
-                        handledType = true;
-                        storeIn.load(ref, deleted, store);
-                    });
+            Misc::tupleForEach(this->mCellStoreImp->mRefLists,
+                [&ref, &deleted, replaceExisting, &store, foundType, &handledType](auto& x) {
+                    recNameSwitcher(
+                        x, foundType, [&ref, &deleted, replaceExisting, &store, &handledType](auto& storeIn) {
+                            handledType = true;
+                            storeIn.load(ref, deleted, replaceExisting, store);
+                        });
                 });
         }
         else
@@ -1053,14 +1083,14 @@ namespace MWWorld
 
         while (reader.isNextSub("OBJE"))
         {
-            unsigned int unused;
+            std::uint32_t unused = 0;
             reader.getHT(unused);
 
             // load the RefID first so we know what type of object it is
             ESM::CellRef cref;
             cref.loadId(reader, true);
 
-            int type = mStore.find(cref.mRefID);
+            std::int32_t type = mStore.find(cref.mRefID);
             if (type == 0)
             {
                 Log(Debug::Warning) << "Dropping reference to " << cref.mRefID << " (object no longer exists)";
@@ -1147,16 +1177,19 @@ namespace MWWorld
         return mFogState.get();
     }
 
-    static void clearCorpse(const MWWorld::Ptr& ptr, const ESMStore& store)
+    namespace
     {
-        const MWMechanics::CreatureStats& creatureStats = ptr.getClass().getCreatureStats(ptr);
-        static const float fCorpseClearDelay
-            = store.get<ESM::GameSetting>().find("fCorpseClearDelay")->mValue.getFloat();
-        if (creatureStats.isDead() && creatureStats.isDeathAnimationFinished() && !ptr.getClass().isPersistent(ptr)
-            && creatureStats.getTimeOfDeath() + fCorpseClearDelay
-                <= MWBase::Environment::get().getWorld()->getTimeStamp())
+        void clearCorpse(const MWWorld::Ptr& ptr, const ESMStore& store)
         {
-            MWBase::Environment::get().getWorld()->deleteObject(ptr);
+            const MWMechanics::CreatureStats& creatureStats = ptr.getClass().getCreatureStats(ptr);
+            static const float fCorpseClearDelay
+                = store.get<ESM::GameSetting>().find("fCorpseClearDelay")->mValue.getFloat();
+            if (creatureStats.isDead() && creatureStats.isDeathAnimationFinished() && !ptr.getClass().isPersistent(ptr)
+                && creatureStats.getTimeOfDeath() + fCorpseClearDelay
+                    <= MWBase::Environment::get().getWorld()->getTimeStamp())
+            {
+                MWBase::Environment::get().getWorld()->deleteObject(ptr);
+            }
         }
     }
 
@@ -1228,15 +1261,14 @@ namespace MWWorld
     {
         if (mState == State_Loaded)
         {
-            static const int iMonthsToRespawn
+            static const std::int32_t iMonthsToRespawn
                 = mStore.get<ESM::GameSetting>().find("iMonthsToRespawn")->mValue.getInteger();
             if (MWBase::Environment::get().getWorld()->getTimeStamp() - mLastRespawn > 24 * 30 * iMonthsToRespawn)
             {
                 mLastRespawn = MWBase::Environment::get().getWorld()->getTimeStamp();
-                for (CellRefList<ESM::Container>::List::iterator it(get<ESM::Container>().mList.begin());
-                     it != get<ESM::Container>().mList.end(); ++it)
+                for (auto& entry : get<ESM::Container>().mList)
                 {
-                    Ptr ptr = getCurrentPtr(&*it);
+                    Ptr ptr = getCurrentPtr(&entry);
                     if (ptr.getRefData().hasCustomData())
                         ptr.getClass().respawn(ptr);
                 }
@@ -1350,7 +1382,7 @@ namespace MWWorld
 
     CellStore* MWWorld::CellStore::getOriginCell(const Ptr& object) const
     {
-        MovedRefTracker::const_iterator found = mMovedHere.find(object.getBase());
+        auto found = mMovedHere.find(object.getBase());
         if (found != mMovedHere.end())
             return found->second;
 

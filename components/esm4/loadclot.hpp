@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_CLOT_H
-#define ESM4_CLOT_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -50,7 +49,7 @@ namespace ESM4
 #pragma pack(pop)
 
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
         std::string mFullName;
@@ -63,14 +62,14 @@ namespace ESM4
 
         ESM::Path mModel; // FIXME: for OpenCS
 
-        float mBoundRadius;
+        float mBoundRadius{};
 
-        std::uint32_t mClothingFlags; // see Armor::ArmorFlags for the values
+        std::uint32_t mClothingFlags{}; // see Armor::ArmorFlags for the values
         ESM::FormId mScriptId;
-        std::uint16_t mEnchantmentPoints;
+        std::uint16_t mEnchantmentPoints{};
         ESM::FormId mEnchantment;
 
-        Data mData;
+        Data mData{};
 
         void load(ESM4::Reader& reader);
         // void save(ESM4::Writer& writer) const;
@@ -79,5 +78,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_CLOT4;
     };
 }
-
-#endif // ESM4_CLOT_H

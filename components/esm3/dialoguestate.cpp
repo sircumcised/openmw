@@ -1,5 +1,7 @@
 #include "dialoguestate.hpp"
 
+#include <cstdint>
+
 #include "esmreader.hpp"
 #include "esmwriter.hpp"
 
@@ -18,7 +20,7 @@ namespace ESM
             while (esm.isNextSub("REA2"))
             {
                 ESM::RefId faction2 = esm.getRefId();
-                int reaction;
+                std::int32_t reaction = 0;
                 esm.getHNT(reaction, "INTV");
                 mChangedFactionReaction[faction][faction2] = reaction;
             }
@@ -27,19 +29,19 @@ namespace ESM
 
     void DialogueState::save(ESMWriter& esm) const
     {
-        for (auto iter(mKnownTopics.begin()); iter != mKnownTopics.end(); ++iter)
+        for (auto knownTopic : mKnownTopics)
         {
-            esm.writeHNRefId("TOPI", *iter);
+            esm.writeHNRefId("TOPI", knownTopic);
         }
 
-        for (auto iter = mChangedFactionReaction.begin(); iter != mChangedFactionReaction.end(); ++iter)
+        for (const auto& entry : mChangedFactionReaction)
         {
-            esm.writeHNRefId("FACT", iter->first);
+            esm.writeHNRefId("FACT", entry.first);
 
-            for (auto reactIter = iter->second.begin(); reactIter != iter->second.end(); ++reactIter)
+            for (const auto& [faction, reaction] : entry.second)
             {
-                esm.writeHNRefId("REA2", reactIter->first);
-                esm.writeHNT("INTV", reactIter->second);
+                esm.writeHNRefId("REA2", faction);
+                esm.writeHNT("INTV", reaction);
             }
         }
     }

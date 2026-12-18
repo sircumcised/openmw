@@ -1,6 +1,6 @@
-#ifndef OPENMW_ESM_PROBE_H
-#define OPENMW_ESM_PROBE_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 
 #include <components/esm/defs.hpp>
@@ -23,14 +23,14 @@ namespace ESM
         struct Data
         {
             float mWeight;
-            int32_t mValue;
+            std::int32_t mValue;
 
             float mQuality;
-            int32_t mUses;
+            std::int32_t mUses;
         }; // Size = 16
 
-        Data mData;
-        uint32_t mRecordFlags;
+        Data mData{};
+        std::uint32_t mRecordFlags{};
         RefId mId, mScript;
         std::string mName;
         Path mModel;
@@ -44,4 +44,3 @@ namespace ESM
     };
 
 }
-#endif

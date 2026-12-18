@@ -1,5 +1,4 @@
-#ifndef GAME_MWWORLD_ACTIONREAD_H
-#define GAME_MWWORLD_ACTIONREAD_H
+#pragma once
 
 #include "action.hpp"
 
@@ -11,8 +10,6 @@ namespace MWWorld
 
     public:
         /// @param book or scroll to read
-        ActionRead(const Ptr& object);
+        explicit ActionRead(const Ptr& object);
     };
 }
-
-#endif // ACTIONREAD_H

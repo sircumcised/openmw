@@ -1,6 +1,6 @@
-#ifndef TABLEMIMEDATA_H
-#define TABLEMIMEDATA_H
+#pragma once
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -40,7 +40,7 @@ namespace CSMWorld
         QModelIndex mIndexAtDragStart;
 
     public:
-        TableMimeData(UniversalId id, const CSMDoc::Document& document);
+        TableMimeData(const UniversalId& id, const CSMDoc::Document& document);
 
         TableMimeData(const std::vector<UniversalId>& id, const CSMDoc::Document& document);
 
@@ -51,6 +51,8 @@ namespace CSMWorld
         std::string getIcon() const;
 
         std::vector<UniversalId> getData() const;
+
+        std::size_t getRecordCount() const { return mUniversalId.size(); }
 
         bool holdsType(UniversalId::Type type) const;
 
@@ -68,7 +70,7 @@ namespace CSMWorld
 
         void setTableOfDragStart(const CSVWorld::DragRecordTable* const table) { mTableOfDragStart = table; }
 
-        const QModelIndex getIndexAtDragStart() const { return mIndexAtDragStart; }
+        QModelIndex getIndexAtDragStart() const { return mIndexAtDragStart; }
 
         const CSVWorld::DragRecordTable* getTableOfDragStart() const { return mTableOfDragStart; }
 
@@ -82,4 +84,3 @@ namespace CSMWorld
         bool isReferencable(CSMWorld::ColumnBase::Display type) const;
     };
 }
-#endif // TABLEMIMEDATA_H

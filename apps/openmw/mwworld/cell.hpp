@@ -1,5 +1,6 @@
-#ifndef OPENW_MWORLD_CELL
-#define OPENW_MWORLD_CELL
+#pragma once
+
+#include <cstdint>
 
 #include <osg/Vec2i>
 
@@ -14,6 +15,7 @@ namespace ESM
 
 namespace ESM4
 {
+    struct AcousticSpace;
     struct Cell;
 }
 
@@ -25,9 +27,9 @@ namespace MWWorld
     {
         struct MoodData
         {
-            uint32_t mAmbiantColor;
-            uint32_t mDirectionalColor;
-            uint32_t mFogColor;
+            std::uint32_t mAmbiantColor;
+            std::uint32_t mDirectionalColor;
+            std::uint32_t mFogColor;
             float mFogDensity;
         };
 
@@ -35,13 +37,14 @@ namespace MWWorld
         explicit Cell(const ESM4::Cell& cell);
         explicit Cell(const ESM::Cell& cell);
 
-        int getGridX() const { return mGridPos.x(); }
-        int getGridY() const { return mGridPos.y(); }
+        std::int32_t getGridX() const { return mGridPos.x(); }
+        std::int32_t getGridY() const { return mGridPos.y(); }
         bool isExterior() const { return mIsExterior; }
         bool isQuasiExterior() const { return mIsQuasiExterior; }
         bool hasWater() const { return mHasWater; }
         bool noSleep() const { return mNoSleep; }
         const ESM::RefId& getRegion() const { return mRegion; }
+        const ESM4::AcousticSpace* getAcousticSpace() const { return mAcousticSpace; }
         std::string_view getNameId() const { return mNameID; }
         std::string_view getDisplayName() const { return mDisplayname; }
         std::string_view getDescription() const { return mDescription; }
@@ -70,7 +73,7 @@ namespace MWWorld
         float mWaterHeight;
         std::string mDescription;
         MoodData mMood;
+
+        const ESM4::AcousticSpace* mAcousticSpace = nullptr;
     };
 }
-
-#endif

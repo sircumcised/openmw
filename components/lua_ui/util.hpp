@@ -1,10 +1,10 @@
-#ifndef OPENMW_LUAUI_WIDGETLIST
-#define OPENMW_LUAUI_WIDGETLIST
+#pragma once
 
-#include <sol/table.hpp>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+#include <sol/table.hpp>
 
 namespace LuaUi
 {
@@ -16,8 +16,6 @@ namespace LuaUi
     void clearMenuInterface();
     void updateAllElementCoords();
 
-    bool warnUnused(std::vector<std::string>& warnings, sol::object table, const std::string& tableName,
+    bool warnUnused(std::vector<std::string>& warnings, const sol::object& object, const std::string& tableName,
         const std::vector<std::string_view>& usedKeys, bool generateWarningStrings);
 }
-
-#endif // OPENMW_LUAUI_WIDGETLIST

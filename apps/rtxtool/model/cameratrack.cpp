@@ -5,9 +5,8 @@
 #include <numbers>
 #include <utility>
 
-#include <osg/Vec3d>
-
 #include <components/crashcatcher/crash.hpp>
+#include <components/misc/worldposition.hpp>
 
 namespace RtxTool
 {
@@ -38,9 +37,6 @@ namespace RtxTool
 
     void SkyRun::pose(const std::uint32_t frame, TrackPose& into) const
     {
-        if (mClockPerFrame.has_value())
-            into.mClockOn = static_cast<double>(frame + (mFirstFrame > 0 ? 1u : 0u)) * *mClockPerFrame;
-
         if (!mWeathers.empty())
             turnAt(mFirstFrame + frame, into);
     }
@@ -59,28 +55,29 @@ namespace RtxTool
             : smoothstep(static_cast<float>(within - mHoldFrames) / static_cast<float>(mCrossingFrames));
     }
 
-    CameraTrack::CameraTrack(const std::span<const TrackKey> keys, CameraPath path, const Cruise cruise, SkyRun sky)
+    CameraTrack::CameraTrack(CameraPath path, const std::span<const KeyTiming> timings, const Cruise cruise, SkyRun sky)
         : mPath(std::move(path))
         , mCruise(cruise)
         , mSky(std::move(sky))
     {
-        Crash::contract(!keys.empty(), "a camera track needs a key");
-        Crash::contract(mPath.getSegments() + 1 == keys.size(), "a camera track on another track's path");
+        Crash::contract(
+            mPath.getPoints().size() == timings.size(), "a camera track timed at other points than its path's");
         Crash::contract(mSky.mCrossingFrames > 0, "a sky that crosses in no frames");
-        Crash::contract(keys.back().mFrame == std::floor(keys.back().mFrame), "a take that ends between two frames");
+        Crash::contract(
+            timings.back().mFrame == std::floor(timings.back().mFrame), "a take that ends between two frames");
 
-        mKnots.reserve(keys.size());
-        for (std::size_t at = 0; at < keys.size(); ++at)
+        mKnots.reserve(timings.size());
+        for (std::size_t at = 0; at < timings.size(); ++at)
         {
-            const TrackKey& key = keys[at];
+            const KeyTiming& key = timings[at];
             Knot knot{ .mFrame = key.mFrame, .mWeather = key.mWeather };
             knot.mValue = { key.mRotation.z(), key.mRotation.x(), 0.0 };
 
             if (at > 0)
             {
-                const TrackKey& before = keys[at - 1];
+                const KeyTiming& before = timings[at - 1];
                 const Knot& last = mKnots.back();
-                Crash::contract(key.mFrame > before.mFrame, "a camera track's keys go back in time");
+                Crash::contract(key.mFrame > before.mFrame, "a camera track's timings go back in time");
 
                 knot.mValue[sYaw]
                     = last.mValue[sYaw] + static_cast<double>(shortestTurn(before.mRotation.z(), key.mRotation.z()));
@@ -92,11 +89,11 @@ namespace RtxTool
 
         const std::size_t last = mKnots.size() - 1;
         const auto joinAt = [&](const std::size_t at) {
-            return mPath.restsAt(at) ? 0.0 : std::min(keys[at].mSpeed, keys[at + 1].mSpeed);
+            return mPath.restsAt(at) ? 0.0 : std::min(timings[at].mSpeed, timings[at + 1].mSpeed);
         };
         for (std::size_t at = 0; at < last; ++at)
         {
-            const double own = keys[at + 1].mSpeed;
+            const double own = timings[at + 1].mSpeed;
             const CruiseJoins joins{ .mFrom = joinAt(at), .mTo = joinAt(at + 1) };
             if ((!mPath.restsAt(at) && joins.mFrom != own) || (!mPath.restsAt(at + 1) && joins.mTo != own))
                 mKnots[at].mJoins = joins;
@@ -115,7 +112,7 @@ namespace RtxTool
             // with any slope would pass it.
             for (std::size_t at = 1; at < last; ++at)
             {
-                if (keys[at].mRests || secant(at - 1, channel) * secant(at, channel) <= 0.0)
+                if (mPath.getPoints()[at].mRests || secant(at - 1, channel) * secant(at, channel) <= 0.0)
                     continue;
 
                 const Knot& before = mKnots[at - 1];
@@ -153,19 +150,19 @@ namespace RtxTool
 
     TrackPose CameraTrack::pose(const std::uint32_t frame) const
     {
-        const double at = static_cast<double>(frame);
+        const auto at = static_cast<double>(frame);
         const auto after = std::upper_bound(
             mKnots.begin(), mKnots.end(), at, [](double f, const Knot& knot) { return f < knot.mFrame; });
 
         std::array<double, sChannels> value{};
-        osg::Vec3d eye;
+        Misc::WorldPosition eye;
         TrackPose pose;
         if (after == mKnots.begin() || after == mKnots.end())
         {
             const bool first = after == mKnots.begin();
             const Knot& knot = first ? mKnots.front() : mKnots.back();
             value = knot.mValue;
-            eye = mPath.getEye(first ? 0 : mKnots.size() - 1);
+            eye = (first ? mPath.getPoints().front() : mPath.getPoints().back()).mEye;
             pose.mWeather = knot.mWeather;
             pose.mNextWeather = knot.mWeather;
         }
@@ -188,9 +185,8 @@ namespace RtxTool
             const double u2 = u * u;
             const double u3 = u2 * u;
 
-            // The Hermite basis with `h00` folded into `h01` as `1 − h01`, so a key is its own value
-            // to the bit and a flat segment stays flat: `h00·a + h01·a` rounds off `a`, and a clock
-            // standing still read 12.000000000000002 and then 12.
+            // The Hermite basis with `h00` folded into `h01` as `1 − h01`, so a key is its own value to the bit and
+            // a flat segment stays flat: `h00·a + h01·a` rounds off `a`.
             const double h10 = u3 - 2.0 * u2 + u;
             const double h01 = -2.0 * u3 + 3.0 * u2;
             const double h11 = u3 - u2;
@@ -204,7 +200,7 @@ namespace RtxTool
             pose.mCrossed = a.mWeather == b.mWeather ? 0.0f : smoothstep(static_cast<float>(u));
         }
 
-        pose.mEye = osg::Vec3f(eye);
+        pose.mEye = eye;
         pose.mRotation = osg::Vec3f(
             static_cast<float>(value[sPitch]), 0.0f, static_cast<float>(std::remainder(value[sYaw], sTurn)));
         pose.mHoursOn = value[sHours];

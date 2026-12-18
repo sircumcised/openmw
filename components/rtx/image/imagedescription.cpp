@@ -7,10 +7,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <limits>
-#include <memory>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -21,26 +20,19 @@
 
 #include <components/crashcatcher/crash.hpp>
 #include <components/crashcatcher/crashnote.hpp>
+#include <components/resource/imageheader.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/rtx/common/halffloat.hpp>
 #include <components/sceneutil/embeddedimage.hpp>
 #include <components/vfs/pathutil.hpp>
 
+#include "colour.hpp"
 #include "textureformat.hpp"
 
 namespace Rtx
 {
     namespace
     {
-        /// How many of an image's levels a description keeps: as many as the file carries, and no
-        /// more than reach a single texel, because a header may count levels past the last one and
-        /// a device takes no image with more levels than its size has.
-        std::uint32_t keptLevels(const osg::Image& image)
-        {
-            return std::min(image.getNumMipmapLevels(),
-                levelsTo1x1(static_cast<std::uint32_t>(image.s()), static_cast<std::uint32_t>(image.t())));
-        }
-
         /// The byte nearest what a device samples from a `bits`-bit unsigned normalized channel,
         /// `value / (2^bits - 1)`. Not the bits repeated down the byte, which a BC1 endpoint is
         /// decoded by and which lands a step off that for fourteen of the five- and six-bit values.
@@ -79,10 +71,8 @@ namespace Rtx
         /// nought and one: `LooseTexel` says why. A channel that is no number reads nought.
         std::byte channelByte(const ChannelType type, const std::byte* at)
         {
-            const auto unit = [](float value) {
-                const float held = std::isnan(value) ? 0.0f : std::clamp(value, 0.0f, 1.0f);
-                return static_cast<std::byte>(std::lround(held * 255.0f));
-            };
+            const auto unit
+                = [](float value) { return unitByte(std::isnan(value) ? 0.0f : std::clamp(value, 0.0f, 1.0f)); };
             const auto word = [&](std::size_t byte) { return std::to_integer<std::uint32_t>(at[byte]) << (8 * byte); };
 
             switch (type)
@@ -152,55 +142,70 @@ namespace Rtx
         }
 
         /// `checkUploadable` of a format already read.
-        Misc::Result<void, std::string> checkFormat(const osg::Image& image, const TextureFormat format)
+        Result<void, std::string> checkFormat(const osg::Image& image, const TextureFormat format)
         {
             // A format of data alone that a colour slot read: named, since the file is a known
             // format in the wrong slot, and not one this renderer cannot upload.
             if (format == TextureFormat::Unnamed)
                 if (const TextureFormat data = readFormat(image, TextureEncoding::Data); data != TextureFormat::Unnamed)
-                    return Misc::Err{ "its format is " + std::string(nameOf(data))
+                    return Err{ "its format is " + std::string(nameOf(data))
                         + ", which holds no colour, where a colour is read" };
 
             if (!isUploadable(format) && !isWidened(format))
-                return Misc::Err{ "its format is " + std::string(nameOf(format)) + " ("
+                return Err{ "its format is " + std::string(nameOf(format)) + " ("
                     + std::to_string(image.getPixelFormat()) + "), which this renderer does not upload" };
 
-            if (!image.valid() || image.s() < 0 || image.t() < 0)
-                return Misc::Err{ "it is " + std::to_string(image.s()) + " by " + std::to_string(image.t())
+            // Its size, not `osg::Image::valid`, which asks for texels a model's header does not hold.
+            if (image.s() <= 0 || image.t() <= 0 || image.r() <= 0)
+                return Err{ "it is " + std::to_string(image.s()) + " by " + std::to_string(image.t())
                     + " texels, which no device holds" };
+
+            // A header states its sides whatever its file holds, and every table of a chain's levels is sized by
+            // the most a chain has.
+            if (levelsTo1x1(static_cast<std::uint32_t>(image.s()), static_cast<std::uint32_t>(image.t()))
+                > sChainLevelsMost)
+                return Err{ "it is " + std::to_string(image.s()) + " by " + std::to_string(image.t())
+                    + " texels, a chain of more levels than a slot holds" };
 
             return {};
         }
     }
 
-    Misc::Result<osg::ref_ptr<const osg::Image>, std::string> openImage(
+    std::uint32_t levelCountOf(const osg::Image& image)
+    {
+        return std::min(image.getNumMipmapLevels(),
+            levelsTo1x1(static_cast<std::uint32_t>(image.s()), static_cast<std::uint32_t>(image.t())));
+    }
+
+    Result<osg::ref_ptr<const osg::Image>, std::string> openImage(
         Resource::ImageManager& images, const VFS::Path::NormalizedView path)
     {
+        // A model's image, as every texture the scene takes: its header where the host keeps no texels, which the
+        // service reads (`TextureHands`).
         osg::ref_ptr<const osg::Image> image;
         try
         {
-            image = images.getImage(path);
+            image = images.getModelImage(path);
         }
         catch (const std::exception& failed)
         {
-            return Misc::Err{ std::string(failed.what()) };
+            return Err{ std::string(failed.what()) };
         }
 
         // The manager answers a file it cannot read with its warning image, having logged why:
         // an image, and not the one the file holds.
         if (image == nullptr || image == images.getWarningImage())
-            return Misc::Err{ std::string(sNoImage) };
+            return Err{ std::string(sNoImage) };
 
         return image;
     }
 
     TextureData describeStandIn()
     {
-        // Mid grey and not magenta, because a live graph's unreadable textures are mostly things
-        // that were never files, and the refusal already names each. Only a base colour draws it;
-        // every other reader reads the slot as none, `TEXTURE_STANDS_IN`. One opaque BC1 block with both
-        // endpoints the same grey: 0x8410 is RGB565 for (16, 16, 16) out of (31, 63, 31) — a touch
-        // above half, which is mid grey once the sRGB curve is undone.
+        // Mid grey and not magenta, because a live graph's unreadable textures are mostly things that were never files.
+        // Only a base colour draws it; every other reader reads the slot as none, `TEXTURE_STANDS_IN`. One opaque BC1
+        // block, both endpoints 0x8410: RGB565 (16, 16, 16), a touch above half, which is mid grey once the sRGB curve
+        // is undone.
         static constexpr std::array<std::byte, 8> sBlock{ std::byte{ 0x10 }, std::byte{ 0x84 }, std::byte{ 0x10 },
             std::byte{ 0x84 }, std::byte{}, std::byte{}, std::byte{}, std::byte{} };
         static constexpr MipLevel sLevel{ .mOffset = 0, .mWidth = 4, .mHeight = 4 };
@@ -216,7 +221,7 @@ namespace Rtx
         };
     }
 
-    Misc::Result<void, std::string> checkUploadable(const osg::Image& image, const TextureEncoding encoding)
+    Result<void, std::string> checkUploadable(const osg::Image& image, const TextureEncoding encoding)
     {
         return checkFormat(image, readFormat(image, encoding));
     }
@@ -251,10 +256,10 @@ namespace Rtx
 
     std::size_t laidBytes(const osg::Image& image, const TextureFormat format)
     {
-        return laidBytesOf(image, format, keptLevels(image));
+        return laidBytesOf(image, format, levelCountOf(image));
     }
 
-    Misc::Result<TextureData, std::string> describeImage(const osg::Image& image, const TextureEncoding encoding,
+    Result<TextureData, std::string> describeImage(const osg::Image& image, const TextureEncoding encoding,
         std::vector<MipLevel>& levels, std::vector<std::byte>& texels)
     {
         return describeImage(image, readFormat(image, encoding), encoding, levels, texels);
@@ -262,40 +267,50 @@ namespace Rtx
 
     namespace
     {
-        /// `describeImage` of the first `count` levels, which is no more than the image keeps. What
-        /// is laid out is laid into `laidInto` where it is given, `laidBytesOf`'s size, and appended
-        /// to `texels` otherwise.
-        Misc::Result<TextureData, std::string> describeLevels(const osg::Image& image, const TextureFormat format,
-            const TextureEncoding encoding, const std::uint32_t count, std::vector<MipLevel>& levels,
-            std::vector<std::byte>& texels, const std::optional<std::span<std::byte>> laidInto = std::nullopt)
+        /// `describeImage` of the first `levels.size()` levels, which is no more than the image keeps, each described
+        /// into `levels`. What is laid out is laid into `into`, as long as `laidBytesOf` says of them.
+        Result<TextureData, std::string> describeLevels(const osg::Image& image, const TextureFormat format,
+            const TextureEncoding encoding, const std::span<MipLevel> levels, const std::span<std::byte> into)
         {
+            const auto count = static_cast<std::uint32_t>(levels.size());
             // Every reader of an image's bytes on the processor comes through here first, so a crash
             // in one names the file.
             const std::string_view name = SceneUtil::EmbeddedImage::nameOf(image);
             const Crash::NoteScope noted("describing the texture \"{}\"", name);
+            // A header's texels are its manager's, read through `Resource::texelsOf` before anything describes them.
+            Crash::contract(!Resource::isHeader(image), "a texture's header described as if it held its texels");
 
-            if (const Misc::Result<void, std::string> uploadable = checkFormat(image, format); !uploadable.isOk())
-                return Misc::Err{ uploadable.error() };
+            if (const Result<void, std::string> uploadable = checkFormat(image, format); !uploadable.isOk())
+                return Err{ uploadable.error() };
+            // Sides stated over no texels, as a loader that failed midway leaves an image: spanned, a null span of
+            // the levels' length.
+            if (image.data() == nullptr)
+                return Err{ "it states its sides and holds no texels" };
 
             const TexelLayout layout = layoutOf(format);
             const auto width = static_cast<std::uint32_t>(image.s());
             const auto height = static_cast<std::uint32_t>(image.t());
 
-            // **The layout held against OpenSceneGraph's before a byte is read.** Every reader of the
-            // bytes below and the upload take a level's size from `layout`, and the image's buffer is
-            // what its loader allocated level by level, `computeImageSizeInBytes`; where the two count
-            // a level differently, reading the image by `layout` runs past its buffer or short of its
-            // levels. A format read by its pixel format alone did that to every sixteen-bit file — and
-            // a padded row would do it again. Level by level and not by `getTotalSizeInBytes`, whose
-            // count of a block format with no chain differs between OpenSceneGraph builds: a two-by-two
-            // BC3 is four bytes of its sixteen in one and 32 in another. The bytes are the kept levels'
-            // and no more, so an upload stages none of what they leave out.
+            // **The layout held against OpenSceneGraph's before a byte is read.** Every reader and the upload take a
+            // level's size from `layout`, and the image's buffer is what its loader allocated level by level
+            // (`computeImageSizeInBytes`); where the two differ, reading by `layout` runs past the buffer or short of
+            // its levels. Level by level and not by `getTotalSizeInBytes`, whose count of a block format with no chain
+            // differs between OpenSceneGraph builds. The bytes are the kept levels' and no more, so an upload stages
+            // none of what they leave out.
             //
-            // **A volume is its first slice**, as the rasterizer draws a file bound as a flat texture:
-            // each level is read at its own offset for one slice, and every slice counts toward where
-            // the next level begins. A player's crash in the staging copy was a 128 by 128 DXT3 file of
-            // four slices staged at all four.
-            const std::size_t first = levels.size();
+            // **A volume is its first slice**, as the rasterizer draws a file bound as a flat texture: each level is
+            // read at its own offset for one slice, and every slice counts toward where the next level begins. A 128 by
+            // 128 DXT3 file of four slices once crashed the staging copy by being staged at all four.
+            //
+            // **A level's offset is 32 bits**, which neither the bound on what is read nor the copy holds: RGBA8 of
+            // 32768 on a side lays four gigabytes at its finest, and widening multiplies an eight-bit source by four.
+            std::size_t laidTotal = 0;
+            for (std::uint32_t level = 0; level < count; ++level)
+                laidTotal += laidLevelBytes(format, std::max(width >> level, 1u), std::max(height >> level, 1u));
+            if (laidTotal > std::numeric_limits<std::uint32_t>::max())
+                return Err{ "its levels laid out are " + std::to_string(laidTotal)
+                    + " bytes, past what a level's 32-bit offset reaches" };
+
             const auto depth = static_cast<std::uint32_t>(image.r());
             std::size_t kept = 0;
             std::size_t laid = 0;
@@ -305,21 +320,19 @@ namespace Rtx
                 const std::uint32_t down = std::max(height >> level, 1u);
                 const std::size_t ours = layout.levelBytes(across, down);
                 const auto theirs = [&](std::uint32_t slices) -> std::size_t {
-                    return osg::Image::computeImageSizeInBytes(static_cast<int>(across), static_cast<int>(down),
-                        static_cast<int>(slices), image.getPixelFormat(), image.getDataType(), image.getPacking());
+                    return osg::Image::computeImageSizeInBytes(static_cast<std::int32_t>(across),
+                        static_cast<std::int32_t>(down), static_cast<std::int32_t>(slices), image.getPixelFormat(),
+                        image.getDataType(), static_cast<std::int32_t>(image.getPacking()));
                 };
 
                 if (image.getMipmapOffset(level) != laid || ours != theirs(1))
-                {
-                    levels.resize(first);
-                    return Misc::Err{ "its level " + std::to_string(level) + " is " + std::to_string(theirs(1))
+                    return Err{ "its level " + std::to_string(level) + " is " + std::to_string(theirs(1))
                         + " bytes at byte " + std::to_string(image.getMipmapOffset(level)) + ", where "
                         + std::string(nameOf(format)) + " at " + std::to_string(across) + " by " + std::to_string(down)
                         + " is " + std::to_string(ours) + " at byte " + std::to_string(laid) };
-                }
 
-                levels.push_back(
-                    MipLevel{ .mOffset = static_cast<std::uint32_t>(kept), .mWidth = across, .mHeight = down });
+                levels[level]
+                    = MipLevel{ .mOffset = static_cast<std::uint32_t>(kept), .mWidth = across, .mHeight = down };
                 kept += ours;
                 laid += theirs(std::max(depth >> level, 1u));
             }
@@ -328,43 +341,25 @@ namespace Rtx
             TextureData described{
                 .mFormat = format,
                 .mEncoding = encoding,
-                .mHeld = traitsOf(format).mHeld,
                 .mWidth = width,
                 .mHeight = height,
                 .mBytes = std::span(data, kept),
-                .mLevels = std::span<const MipLevel>(levels).subspan(first, count),
+                .mLevels = levels,
                 .mName = name,
             };
             const bool widened = isWidened(format);
             if (!widened && slicesAdjoin(image, count))
                 return described;
 
-            // **Laid into `texels`, which the caller holds**, so the description spans storage that
+            // **Laid into `into`, which the caller holds**, so the description spans storage that
             // outlives this call as the image's own does: level by level from where each lies in the
             // image, widened to RGBA8 where the format is one this widens. Every level begins where
             // the texels before it end, and the total is the one a caller reserved by.
-            const std::size_t total = laidBytesOf(image, format, count);
-
-            // **A level's offset is 32 bits**, which the bound on the source does not hold for the
-            // copy: widening multiplies it, by four for an eight-bit channel, and an eight-bit image
-            // of 32768 on a side is a gigabyte read and four laid, its next level's offset past what
-            // the offset can name.
-            if (total > std::numeric_limits<std::uint32_t>::max())
-            {
-                levels.resize(first);
-                return Misc::Err{ "its levels laid out are " + std::to_string(total)
-                    + " bytes, past what a level's 32-bit offset reaches" };
-            }
-
-            assert((!laidInto.has_value() || laidInto->size() == total) && "laid into room of another size");
-            const std::size_t from = texels.size();
-            if (!laidInto.has_value())
-                texels.resize(from + total);
-            const std::span<std::byte> into = laidInto.value_or(std::span(texels).subspan(from));
+            assert(into.size() == laidBytesOf(image, format, count) && "texels laid in another room than they take");
             std::size_t at = 0;
             for (std::uint32_t level = 0; level < count; ++level)
             {
-                MipLevel& laidOut = levels[first + level];
+                MipLevel& laidOut = levels[level];
                 const std::size_t bytes = layout.levelBytes(laidOut.mWidth, laidOut.mHeight);
                 const std::span<const std::byte> source(data + image.getMipmapOffset(level), bytes);
                 const std::span<std::byte> target
@@ -379,59 +374,55 @@ namespace Rtx
             }
 
             if (widened)
-                described.mFormat
-                    = encoding == TextureEncoding::Colour ? TextureFormat::Rgba8Srgb : TextureFormat::Rgba8Unorm;
+                described.mFormat = isColour(encoding) ? TextureFormat::Rgba8Srgb : TextureFormat::Rgba8Unorm;
             described.mBytes = into;
             return described;
         }
     }
 
-    Misc::Result<TextureData, std::string> describeImage(const osg::Image& image, const TextureFormat format,
+    namespace
+    {
+        /// `describeLevels` of `count` levels appended to the caller's vectors, which hold nothing more where it
+        /// answers an error. Refused before anything is sized by it: the count and the format are the file's.
+        Result<TextureData, std::string> appendLevels(const osg::Image& image, const TextureFormat format,
+            const TextureEncoding encoding, const std::uint32_t count, std::vector<MipLevel>& levels,
+            std::vector<std::byte>& texels)
+        {
+            if (const Result<void, std::string> uploadable = checkFormat(image, format); !uploadable.isOk())
+                return Err{ uploadable.error() };
+
+            const std::size_t first = levels.size();
+            const std::size_t from = texels.size();
+            levels.resize(first + count);
+            texels.resize(from + laidBytesOf(image, format, count));
+            Result<TextureData, std::string> described = describeLevels(
+                image, format, encoding, std::span(levels).subspan(first), std::span(texels).subspan(from));
+            if (!described.isOk())
+            {
+                levels.resize(first);
+                texels.resize(from);
+            }
+            return described;
+        }
+    }
+
+    Result<TextureData, std::string> describeImage(const osg::Image& image, const TextureFormat format,
         const TextureEncoding encoding, std::vector<MipLevel>& levels, std::vector<std::byte>& texels)
     {
-        return describeLevels(image, format, encoding, keptLevels(image), levels, texels);
+        return appendLevels(image, format, encoding, levelCountOf(image), levels, texels);
     }
 
-    osg::ref_ptr<const osg::Image> layImage(const osg::Image& image, const TextureFormat format,
-        std::vector<MipLevel>& levels, std::vector<std::byte>& texels)
+    Result<TextureData, std::string> describeImage(const osg::Image& image, const TextureFormat format,
+        const TextureEncoding encoding, const std::span<MipLevel> levels, const std::span<std::byte> laid)
     {
-        if (!isWidened(format))
-            return nullptr;
-
-        // The encoding names the widened format and lays no byte differently: every widened
-        // format reads alike as a colour and as data (`readFormat`). **Widened straight into the
-        // image handed back**, its bytes allocated first at what the levels lay out to, where
-        // widening into scratch and copying wrote every byte twice.
-        levels.clear();
-        texels.clear();
-        const std::size_t bytes = laidBytes(image, format);
-        auto data = std::make_unique_for_overwrite<unsigned char[]>(bytes);
-        const Misc::Result<TextureData, std::string> described = describeLevels(image, format, TextureEncoding::Colour,
-            keptLevels(image), levels, texels, std::span(reinterpret_cast<std::byte*>(data.get()), bytes));
-        if (!described.isOk())
-            return nullptr;
-
-        const TextureData& laid = described.value();
-        osg::ref_ptr<osg::Image> made = new osg::Image;
-        made->setImage(static_cast<int>(laid.mWidth), static_cast<int>(laid.mHeight), 1, GL_RGBA8, GL_RGBA,
-            GL_UNSIGNED_BYTE, data.release(), osg::Image::USE_NEW_DELETE);
-
-        osg::Image::MipmapDataType offsets;
-        offsets.reserve(laid.mLevels.size() - 1);
-        for (const MipLevel& level : laid.mLevels.subspan(1))
-            offsets.push_back(level.mOffset);
-        made->setMipmapLevels(offsets);
-
-        made->setFileName(image.getFileName());
-        if (const SceneUtil::EmbeddedImage* const stamped = SceneUtil::EmbeddedImage::find(image))
-            made->setUserData(new SceneUtil::EmbeddedImage(*stamped));
-        return made;
+        assert(levels.size() == levelCountOf(image) && "a table of another length than the image's levels");
+        return describeLevels(image, format, encoding, levels, laid);
     }
 
-    Misc::Result<TextureData, std::string> describeFinestLevel(
+    Result<TextureData, std::string> describeFinestLevel(
         const osg::Image& image, std::vector<MipLevel>& levels, std::vector<std::byte>& texels)
     {
         const TextureEncoding encoding = TextureEncoding::Colour;
-        return describeLevels(image, readFormat(image, encoding), encoding, 1, levels, texels);
+        return appendLevels(image, readFormat(image, encoding), encoding, 1, levels, texels);
     }
 }

@@ -1,24 +1,24 @@
 #include "spellpriority.hpp"
-#include "weaponpriority.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/inventorystore.hpp>
 #include <components/esm3/loadench.hpp>
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadrace.hpp>
 #include <components/esm3/loadspel.hpp>
 
-#include "../mwbase/environment.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/inventorystore.hpp"
-
 #include "creaturestats.hpp"
 #include "spellresistance.hpp"
 #include "spellutil.hpp"
 #include "summoning.hpp"
+#include "weaponpriority.hpp"
 #include "weapontype.hpp"
 
 namespace
@@ -30,23 +30,24 @@ namespace
         Fatigue = 2
     };
 
-    int numEffectsToDispel(const MWWorld::Ptr& actor, ESM::RefId effectFilter = ESM::RefId(), bool negative = true)
+    std::int32_t numEffectsToDispel(
+        const MWWorld::Ptr& actor, ESM::RefId effectFilter = ESM::RefId(), bool negative = true)
     {
-        int toCure = 0;
+        std::int32_t toCure = 0;
         const MWMechanics::ActiveSpells& activeSpells = actor.getClass().getCreatureStats(actor).getActiveSpells();
-        for (MWMechanics::ActiveSpells::TIterator it = activeSpells.begin(); it != activeSpells.end(); ++it)
+        for (const auto& activeSpell : activeSpells)
         {
             // if the effect filter is not specified, take in account only spells effects. Leave potions, enchanted
             // items etc.
             if (effectFilter.empty())
             {
-                const ESM::Spell* spell
-                    = MWBase::Environment::get().getESMStore()->get<ESM::Spell>().search(it->getSourceSpellId());
+                const ESM::Spell* spell = MWBase::Environment::get().getESMStore()->get<ESM::Spell>().search(
+                    activeSpell.getSourceSpellId());
                 if (!spell || spell->mData.mType != ESM::Spell::ST_Spell)
                     continue;
             }
 
-            const MWMechanics::ActiveSpells::ActiveSpellParams& params = *it;
+            const MWMechanics::ActiveSpells::ActiveSpellParams& params = activeSpell;
             for (const auto& effect : params.getEffects())
             {
                 ESM::RefId effectId = effect.mEffectId;
@@ -72,16 +73,15 @@ namespace
     {
         float duration = 0;
         const MWMechanics::ActiveSpells& activeSpells = actor.getClass().getCreatureStats(actor).getActiveSpells();
-        for (MWMechanics::ActiveSpells::TIterator it = activeSpells.begin(); it != activeSpells.end(); ++it)
+        for (const auto& activeSpell : activeSpells)
         {
-            if (it->getSourceSpellId() != spellId)
+            if (activeSpell.getSourceSpellId() != spellId)
                 continue;
 
-            const MWMechanics::ActiveSpells::ActiveSpellParams& params = *it;
+            const MWMechanics::ActiveSpells::ActiveSpellParams& params = activeSpell;
             for (const auto& effect : params.getEffects())
             {
-                if (effect.mDuration > duration)
-                    duration = effect.mDuration;
+                duration = std::max(effect.mDuration, duration);
             }
         }
         return duration;
@@ -104,8 +104,8 @@ namespace
         {
             if (spell->mData.mType != ESM::Spell::ST_Spell)
                 continue;
-            int cost = MWMechanics::calcSpellCost(*spell);
-            if (cost > current.getCurrent() && cost < current.getModified())
+            std::int32_t cost = MWMechanics::calcSpellCost(*spell);
+            if (static_cast<float>(cost) > current.getCurrent() && static_cast<float>(cost) < current.getModified())
                 return 2.f;
         }
         return 0.f;
@@ -114,9 +114,9 @@ namespace
 
 namespace MWMechanics
 {
-    int getRangeTypes(const ESM::EffectList& effects)
+    std::int32_t getRangeTypes(const ESM::EffectList& effects)
     {
-        int types = 0;
+        std::int32_t types = 0;
         for (const ESM::IndexedENAMstruct& effect : effects.mList)
         {
             if (effect.mData.mRange == ESM::RT_Self)
@@ -157,7 +157,7 @@ namespace MWMechanics
         }
 
         // Spells don't stack, so early out if the spell is still active on the target
-        int types = getRangeTypes(spell->mEffects);
+        std::int32_t types = getRangeTypes(spell->mEffects);
         if ((types & Self) && isSpellActive(actor, actor, spell->mId))
             return 0.f;
         if (((types & Touch) || (types & Target)) && !enemy.isEmpty() && isSpellActive(actor, enemy, spell->mId))
@@ -175,7 +175,7 @@ namespace MWMechanics
             ptr.getClass().getEnchantment(ptr));
 
         // Spells don't stack, so early out if the spell is still active on the target
-        int types = getRangeTypes(enchantment->mEffects);
+        std::int32_t types = getRangeTypes(enchantment->mEffects);
         if ((types & Self)
             && actor.getClass().getCreatureStats(actor).getActiveSpells().isSpellActive(ptr.getCellRef().getRefId()))
             return 0.f;
@@ -193,9 +193,10 @@ namespace MWMechanics
             if (actor.getClass().isNpc() && !actor.getClass().getInventoryStore(actor).isEquipped(ptr))
                 return 0.f;
 
-            int castCost = getEffectiveEnchantmentCastCost(*enchantment, actor);
+            std::int32_t castCost = getEffectiveEnchantmentCastCost(*enchantment, actor);
 
-            if (ptr.getCellRef().getEnchantmentCharge() != -1 && ptr.getCellRef().getEnchantmentCharge() < castCost)
+            if (ptr.getCellRef().getEnchantmentCharge() != -1
+                && ptr.getCellRef().getEnchantmentCharge() < static_cast<float>(castCost))
                 return 0.f;
 
             float rating = rateEffects(enchantment->mEffects, actor, enemy);
@@ -212,6 +213,8 @@ namespace MWMechanics
         // NOTE: enemy may be empty
 
         float rating = 1;
+        // Each branch states its own case, kept apart to be read and changed as its own.
+        // NOLINTBEGIN(bugprone-branch-clone)
         if (effect.mEffectID == ESM::MagicEffect::Soultrap || effect.mEffectID == ESM::MagicEffect::AlmsiviIntervention
             || effect.mEffectID == ESM::MagicEffect::DivineIntervention
             || effect.mEffectID == ESM::MagicEffect::CalmHumanoid || effect.mEffectID == ESM::MagicEffect::CalmCreature
@@ -336,7 +339,7 @@ namespace MWMechanics
             if (burden > 0)
                 return 0.f;
 
-            if ((effect.mMagnMin + effect.mMagnMax) / 2.f > -burden)
+            if (static_cast<float>((effect.mMagnMin + effect.mMagnMax)) / 2.f > -burden)
                 rating *= 3;
             else
                 return 0.f;
@@ -352,7 +355,7 @@ namespace MWMechanics
             if (burden <= 0)
                 return 0.f;
 
-            if ((effect.mMagnMin + effect.mMagnMax) / 2.f >= burden)
+            if (static_cast<float>((effect.mMagnMin + effect.mMagnMax)) / 2.f >= burden)
                 rating *= 3;
             else
                 return 0.f;
@@ -365,6 +368,7 @@ namespace MWMechanics
             {
                 // Beast races can't wear helmets or boots
                 const ESM::RefId& raceid = actor.get<ESM::NPC>()->mBase->mRace;
+                // NOLINTEND(bugprone-branch-clone)
                 const ESM::Race* race = MWBase::Environment::get().getESMStore()->get<ESM::Race>().find(raceid);
                 if (race->mData.mFlags & ESM::Race::Beast)
                     return 0.f;
@@ -383,7 +387,7 @@ namespace MWMechanics
                 const auto& store = actor.getClass().getInventoryStore(actor);
                 auto oneHanded = std::find_if(store.cbegin(MWWorld::ContainerStore::Type_Weapon), store.cend(),
                     [](const MWWorld::ConstPtr& weapon) {
-                        if (weapon.getClass().getItemHealth(weapon) <= 0.f)
+                        if (static_cast<float>(weapon.getClass().getItemHealth(weapon)) <= 0.f)
                             return false;
                         const ESM::RefId type = weapon.get<ESM::Weapon>()->mBase->mData.mType;
                         return !(MWMechanics::getWeaponType(type)->mFlags & ESM::WeaponType::TwoHanded);
@@ -422,8 +426,8 @@ namespace MWMechanics
                 const MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
                 const DynamicStat<float>& current = stats.getDynamic(targetStat);
                 // NB: this currently assumes the hardcoded magic effect flags are used
-                const float magnitude = (effect.mMagnMin + effect.mMagnMax) / 2.f;
-                const float toHeal = magnitude * std::max(1, effect.mDuration);
+                const float magnitude = static_cast<float>((effect.mMagnMin + effect.mMagnMax)) / 2.f;
+                const float toHeal = magnitude * static_cast<float>(std::max(1, effect.mDuration));
                 const float damage = std::max(current.getModified() - current.getCurrent(), 0.f);
                 float priority = 0.f;
                 if (effect.mEffectID == ESM::MagicEffect::RestoreHealth)
@@ -434,7 +438,7 @@ namespace MWMechanics
                     priority = 2.f;
                 float overheal = 0.f;
                 float heal = toHeal;
-                if (damage < toHeal && current.getCurrent() > current.getModified() * 0.5f)
+                if (damage < toHeal && current.getCurrent() > current.getModified() * 0.5)
                 {
                     overheal = toHeal - damage;
                     heal = damage;
@@ -447,9 +451,9 @@ namespace MWMechanics
         }
         else if (effect.mEffectID == ESM::MagicEffect::Dispel)
         {
-            int numPositive = 0;
-            int numNegative = 0;
-            int diff = 0;
+            std::int32_t numPositive = 0;
+            std::int32_t numNegative = 0;
+            std::int32_t diff = 0;
 
             if (effect.mRange == ESM::RT_Self)
             {
@@ -475,14 +479,14 @@ namespace MWMechanics
             if (diff <= 0)
                 return 0.f;
 
-            rating *= (diff) / 5.f;
+            rating *= static_cast<float>((diff)) / 5.f;
         }
 
         // Prefer Cure effects over Dispel, because Dispel also removes positive effects
         else if (effect.mEffectID == ESM::MagicEffect::CureParalyzation)
-            return 1001.f * numEffectsToDispel(actor, ESM::MagicEffect::Paralyze);
+            return 1001.f * static_cast<float>(numEffectsToDispel(actor, ESM::MagicEffect::Paralyze));
         else if (effect.mEffectID == ESM::MagicEffect::CurePoison)
-            return 1001.f * numEffectsToDispel(actor, ESM::MagicEffect::Poison);
+            return 1001.f * static_cast<float>(numEffectsToDispel(actor, ESM::MagicEffect::Poison));
         else if (effect.mEffectID == ESM::MagicEffect::DisintegrateArmor)
         {
             if (enemy.isEmpty())
@@ -495,7 +499,7 @@ namespace MWMechanics
             MWWorld::InventoryStore& inv = enemy.getClass().getInventoryStore(enemy);
 
             // According to UESP
-            static const int armorSlots[] = {
+            static const std::int32_t armorSlots[] = {
                 MWWorld::InventoryStore::Slot_CarriedLeft,
                 MWWorld::InventoryStore::Slot_Cuirass,
                 MWWorld::InventoryStore::Slot_LeftPauldron,
@@ -510,9 +514,9 @@ namespace MWMechanics
             bool enemyHasArmor = false;
 
             // Ignore enemy without armor
-            for (unsigned int i = 0; i < sizeof(armorSlots) / sizeof(int); ++i)
+            for (std::int32_t armorSlot : armorSlots)
             {
-                MWWorld::ContainerStoreIterator item = inv.getSlot(armorSlots[i]);
+                MWWorld::ContainerStoreIterator item = inv.getSlot(armorSlot);
 
                 if (item != inv.end() && (item.getType() == MWWorld::ContainerStore::Type_Armor))
                 {
@@ -548,7 +552,7 @@ namespace MWMechanics
                 && enemy.getClass().getCreatureStats(enemy).getAttribute(effect.mAttribute).getModified() <= 0)
                 return 0.f;
             {
-                int attributeIdx = ESM::Attribute::refIdToIndex(effect.mAttribute);
+                std::int32_t attributeIdx = ESM::Attribute::refIdToIndex(effect.mAttribute);
                 if (attributeIdx >= 0 && attributeIdx < ESM::Attribute::Length)
                 {
                     const float attributePriorities[ESM::Attribute::Length] = {
@@ -746,10 +750,9 @@ namespace MWMechanics
 
         float mult = fAIMagicSpellMult;
 
-        for (std::vector<ESM::IndexedENAMstruct>::const_iterator effectIt = spell->mEffects.mList.begin();
-             effectIt != spell->mEffects.mList.end(); ++effectIt)
+        for (const auto& effectIt : spell->mEffects.mList)
         {
-            if (effectIt->mData.mRange == ESM::RT_Target)
+            if (effectIt.mData.mRange == ESM::RT_Target)
             {
                 if (!MWBase::Environment::get().getWorld()->isSwimming(enemy))
                     mult = fAIRangeMagicSpellMult;

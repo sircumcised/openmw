@@ -1,7 +1,7 @@
-#ifndef OPENMW_COMPONENTS_FX_LEXER_HPP
-#define OPENMW_COMPONENTS_FX_LEXER_HPP
+#pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -15,11 +15,11 @@ namespace Fx
     {
         struct LexerException : std::runtime_error
         {
-            LexerException(const std::string& message)
+            explicit LexerException(const std::string& message)
                 : std::runtime_error(message)
             {
             }
-            LexerException(const char* message)
+            explicit LexerException(const char* message)
                 : std::runtime_error(message)
             {
             }
@@ -30,11 +30,11 @@ namespace Fx
         public:
             struct Block
             {
-                std::size_t mLine;
+                std::size_t mLine{};
                 std::string_view mContent;
             };
 
-            Lexer(std::string_view buffer);
+            explicit Lexer(std::string_view buffer);
             Lexer() = delete;
 
             Token next();
@@ -51,7 +51,7 @@ namespace Fx
         private:
             void drop();
             void advance();
-            unsigned char head();
+            std::uint8_t head();
             bool peekChar(char c);
 
             Token scanToken();
@@ -72,5 +72,3 @@ namespace Fx
         };
     }
 }
-
-#endif

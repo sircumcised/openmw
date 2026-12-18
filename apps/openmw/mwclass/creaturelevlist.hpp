@@ -1,7 +1,6 @@
-#ifndef GAME_MWCLASS_CREATURELEVLIST_H
-#define GAME_MWCLASS_CREATURELEVLIST_H
+#pragma once
 
-#include "../mwworld/registeredclass.hpp"
+#include <apps/openmw/mwworld/registeredclass.hpp>
 
 namespace MWClass
 {
@@ -15,6 +14,11 @@ namespace MWClass
 
     public:
         std::string_view getName(const MWWorld::ConstPtr& ptr) const override;
+
+        void getModelsToPreload(
+            const MWWorld::ConstPtr& ptr, std::vector<VFS::Path::NormalizedView>& models) const override;
+        ///< Every creature the list may spawn: which one it spawns is drawn when its cell is met, and
+        /// the preloader's cache bounds what it holds.
         ///< \return name or ID; can return an empty string.
 
         bool hasToolTip(const MWWorld::ConstPtr& ptr) const override;
@@ -37,5 +41,3 @@ namespace MWClass
         void adjustPosition(const MWWorld::Ptr& ptr, bool force) const override;
     };
 }
-
-#endif

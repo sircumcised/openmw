@@ -1,5 +1,4 @@
-#ifndef OPENMW_MWPHYSICS_CLOSESTNOTMERAYRESULTCALLBACK_H
-#define OPENMW_MWPHYSICS_CLOSESTNOTMERAYRESULTCALLBACK_H
+#pragma once
 
 #include <span>
 
@@ -22,12 +21,10 @@ namespace MWPhysics
         {
         }
 
-        btScalar addSingleResult(btCollisionWorld::LocalRayResult& rayResult, bool normalInWorldSpace) override;
+        bool needsCollision(btBroadphaseProxy* proxy) const override;
 
     private:
         const std::span<const btCollisionObject*> mIgnoreList;
         const std::span<const btCollisionObject*> mTargets;
     };
 }
-
-#endif

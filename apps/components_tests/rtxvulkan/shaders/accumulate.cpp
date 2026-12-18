@@ -6,16 +6,16 @@ namespace Rtx
 {
     namespace
     {
-        /// **How far the slow mean is moved toward the fast one, by hand.** `antilagShare(slow, fast,
-        /// low, high)` with the box `[low, high]` grown to hold `fast`:
+        /// **How far the slow mean is moved toward the fast one, by hand.** `antilagShare(slow, fast, low, high)` with
+        /// the box `[low, high]` grown to hold `fast`:
         ///
         /// - Inside the box, nothing: 0.5 in `[0.4, 0.7]`.
-        /// - Above it, to its top: 1.0 toward 0.2 in `[0.1, 0.4]` stops at 0.4, `(0.4 - 1.0) / (0.2 -
-        ///   1.0) = 0.75` of the way.
-        /// - Below a box the fast mean grew: 0.0 toward 0.9 in `[0.4, 0.6]`, grown to `[0.4, 0.9]`,
-        ///   stops at 0.4, `0.4 / 0.9` of the way.
-        /// - Below a box the fast mean stands under: 0.0 toward 0.3 in `[0.5, 0.6]`, grown to
-        ///   `[0.3, 0.6]`, stops at 0.3, the whole way, and never past it.
+        /// - Above it, to its top: 1.0 toward 0.2 in `[0.1, 0.4]` stops at 0.4, `(0.4 - 1.0) / (0.2 - 1.0) = 0.75` of
+        ///   the way.
+        /// - Below a box the fast mean grew: 0.0 toward 0.9 in `[0.4, 0.6]`, grown to `[0.4, 0.9]`, stops at 0.4, `0.4
+        ///   / 0.9` of the way.
+        /// - Below a box the fast mean stands under: 0.0 toward 0.3 in `[0.5, 0.6]`, grown to `[0.3, 0.6]`, stops at
+        ///   0.3, the whole way, and never past it.
         /// - Where the two means agree, nothing, whatever the box.
         TEST(RtxAccumulateClampTest, theSlowMeanMovesToTheEdgeOfTheFastMeansBox)
         {
@@ -78,6 +78,23 @@ namespace Rtx
             EXPECT_EQ(Shaders::ringHeldLuminance(3.5f, sum, squares, 72.0f), 3.5f);
             EXPECT_EQ(Shaders::ringHeldLuminance(0.0f, sum, squares, 72.0f), 0.0f);
             EXPECT_EQ(Shaders::ringHeldLuminance(5.0f, 0.0f, 0.0f, 0.0f), 5.0f);
+        }
+
+        /// **A sample is held under forty times the white of the exposure the frame before was shown at**:
+        ///
+        /// - At an exposure of a half the ceiling is `40 / 0.5 = 80`: a sample of 160 keeps `80 / 160`, a half; one
+        ///   of 80 stands at the ceiling and keeps all of it, as do 40 and nought.
+        /// - At an exposure of two it is `40 / 2 = 20`, so the same 160 keeps `20 / 160`, an eighth.
+        /// - At an exposure of nought it is forty over `ACCUMULATE_FIREFLY_LEAST_EXPOSURE`, 4e7, and not infinite:
+        ///   a sample of 8e7 keeps a half.
+        TEST(RtxAccumulateClampTest, aSampleIsHeldUnderTheExposuresCeiling)
+        {
+            EXPECT_FLOAT_EQ(Shaders::heldSampleShare(160.0f, 0.5f), 0.5f);
+            EXPECT_EQ(Shaders::heldSampleShare(80.0f, 0.5f), 1.0f);
+            EXPECT_EQ(Shaders::heldSampleShare(40.0f, 0.5f), 1.0f);
+            EXPECT_EQ(Shaders::heldSampleShare(0.0f, 0.5f), 1.0f);
+            EXPECT_FLOAT_EQ(Shaders::heldSampleShare(160.0f, 2.0f), 0.125f);
+            EXPECT_FLOAT_EQ(Shaders::heldSampleShare(8.0e7f, 0.0f), 0.5f);
         }
 
         /// **A short history's variance is the moments' around it, raised for the shortest**: moments

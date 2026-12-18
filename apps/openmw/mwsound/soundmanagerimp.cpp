@@ -1,14 +1,32 @@
 #include "soundmanagerimp.hpp"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
 #include <map>
-#include <numeric>
+#include <memory>
 #include <set>
 #include <sstream>
+#include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
-#include <osg/Matrixf>
-
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/soundmanager.hpp>
+#include <apps/openmw/mwbase/statemanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwgui/mode.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwrender/animation.hpp>
+#include <apps/openmw/mwworld/cell.hpp>
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/ptr.hpp>
+#include <apps/openmw/mwworld/timestamp.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loaddial.hpp>
@@ -16,26 +34,19 @@
 #include <components/esm3/loadregn.hpp>
 #include <components/esm3/loadsndg.hpp>
 #include <components/esm3/loadsoun.hpp>
+#include <components/esm4/loadaspc.hpp>
+#include <components/esm4/loadsndr.hpp>
+#include <components/esm4/loadsoun.hpp>
+#include <components/fallback/fallback.hpp>
+#include <components/misc/convert.hpp>
+#include <components/misc/math.hpp>
 #include <components/misc/resourcehelpers.hpp>
-#include <components/misc/rng.hpp>
 #include <components/sceneutil/textkeymap.hpp>
+#include <components/settings/categories.hpp>
 #include <components/settings/values.hpp>
 #include <components/vfs/manager.hpp>
 #include <components/vfs/pathutil.hpp>
-#include <components/vfs/recursivedirectoryiterator.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/statemanager.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-
-#include "../mwrender/animation.hpp"
+#include <components/vfs/recursivedirectoryiterator.hpp> // IWYU pragma: keep: the range whole, which a call returns by value
 
 #include "constants.hpp"
 #include "ffmpegdecoder.hpp"
@@ -45,7 +56,9 @@
 #include "soundbuffer.hpp"
 #include "sounddecoder.hpp"
 #include "soundoutput.hpp"
+#include "type.hpp"
 #include "warmqueue.hpp"
+#include "watersoundupdater.hpp"
 
 namespace MWSound
 {
@@ -55,6 +68,16 @@ namespace MWSound
         constexpr float sSfxFadeInDuration = 1.0f;
         constexpr float sSfxFadeOutDuration = 1.0f;
         constexpr float sSoundCullDistance = 2000.f;
+
+        // TODO: Replace with ESM4 INI settings
+        constexpr float sAmbientFadeInDuration = 2.f;
+        constexpr float sAmbientFadeOutDuration = 10.f;
+
+        glm::vec3 getHeadPosition(const MWBase::World& world, const MWWorld::ConstPtr& actor)
+        {
+            // The translation is the last column of the glm matrix (the last row of the osg one).
+            return glm::vec3(Misc::Convert::toGlm(world.getActorHeadTransform(actor))[3]);
+        }
 
         WaterSoundUpdaterSettings makeWaterSoundUpdaterSettings()
         {
@@ -133,10 +156,13 @@ namespace MWSound
     }
 
     // For combining PlayMode and Type flags
-    inline int operator|(PlayMode a, Type b)
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
+    static std::int32_t operator|(PlayMode a, Type b)
     {
-        return static_cast<int>(a) | static_cast<int>(b);
+        return static_cast<std::int32_t>(a) | static_cast<std::int32_t>(b);
     }
+    // NOLINTEND(misc-use-anonymous-namespace)
 
     SoundManager::SoundManager(const VFS::Manager* vfs, bool useSound)
         : mVFS(vfs)
@@ -156,6 +182,9 @@ namespace MWSound
         , mTimePassed(0.f)
         , mLastCell(nullptr)
         , mCurrentRegionSound(nullptr)
+        , mCurrentAcousticSpace(nullptr)
+        , mCurrentAmbientSound(nullptr)
+        , mCurrentAmbientSoundId()
     {
         if (!useSound)
         {
@@ -244,7 +273,7 @@ namespace MWSound
         return mStreams.get();
     }
 
-    StreamPtr SoundManager::playVoice(DecoderPtr decoder, const osg::Vec3f& pos, bool playlocal)
+    StreamPtr SoundManager::playVoice(DecoderPtr decoder, const glm::vec3& pos, bool playlocal)
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();
         static const float fAudioMinDistanceMult
@@ -258,7 +287,7 @@ namespace MWSound
         static float minDistance = std::max(fAudioVoiceDefaultMinDistance * fAudioMinDistanceMult, 1.0f);
         static float maxDistance = std::max(fAudioVoiceDefaultMaxDistance * fAudioMaxDistanceMult, minDistance);
 
-        bool played;
+        bool played = false;
         float basevol = volumeFromType(Type::Voice);
         StreamPtr sound = getStreamRef();
         if (playlocal)
@@ -368,7 +397,7 @@ namespace MWSound
             return;
 
         MWBase::World* world = MWBase::Environment::get().getWorld();
-        const osg::Vec3f pos = world->getActorHeadTransform(ptr).getTrans();
+        const glm::vec3 pos = getHeadPosition(*world, ptr);
 
         stopSay(ptr);
         StreamPtr sound = playVoice(std::move(decoder), pos, (ptr == MWMechanics::getPlayer()));
@@ -380,7 +409,7 @@ namespace MWSound
 
     float SoundManager::getSaySoundLoudness(const MWWorld::ConstPtr& ptr) const
     {
-        SaySoundMap::const_iterator snditer = mActiveSaySounds.find(ptr.mRef);
+        auto snditer = mActiveSaySounds.find(ptr.mRef);
         if (snditer != mActiveSaySounds.end())
         {
             Stream* sound = snditer->second.mStream.get();
@@ -400,7 +429,7 @@ namespace MWSound
             return;
 
         stopSay(MWWorld::ConstPtr());
-        StreamPtr sound = playVoice(std::move(decoder), osg::Vec3f(), true);
+        StreamPtr sound = playVoice(std::move(decoder), glm::vec3(0.0f), true);
         if (!sound)
             return;
 
@@ -409,7 +438,7 @@ namespace MWSound
 
     bool SoundManager::sayDone(const MWWorld::ConstPtr& ptr) const
     {
-        SaySoundMap::const_iterator snditer = mActiveSaySounds.find(ptr.mRef);
+        auto snditer = mActiveSaySounds.find(ptr.mRef);
         if (snditer != mActiveSaySounds.end())
         {
             if (mOutput->isStreamPlaying(snditer->second.mStream.get()))
@@ -421,7 +450,7 @@ namespace MWSound
 
     bool SoundManager::sayActive(const MWWorld::ConstPtr& ptr) const
     {
-        SaySoundMap::const_iterator snditer = mSaySoundsQueue.find(ptr.mRef);
+        auto snditer = mSaySoundsQueue.find(ptr.mRef);
         if (snditer != mSaySoundsQueue.end())
         {
             if (mOutput->isStreamPlaying(snditer->second.mStream.get()))
@@ -442,7 +471,7 @@ namespace MWSound
 
     void SoundManager::stopSay(const MWWorld::ConstPtr& ptr)
     {
-        SaySoundMap::iterator snditer = mSaySoundsQueue.find(ptr.mRef);
+        auto snditer = mSaySoundsQueue.find(ptr.mRef);
         if (snditer != mSaySoundsQueue.end())
         {
             mOutput->finishStream(snditer->second.mStream.get());
@@ -481,7 +510,7 @@ namespace MWSound
     void SoundManager::stopTrack(Stream* stream)
     {
         mOutput->finishStream(stream);
-        TrackList::iterator iter = std::lower_bound(mActiveTracks.begin(), mActiveTracks.end(), stream,
+        auto iter = std::lower_bound(mActiveTracks.begin(), mActiveTracks.end(), stream,
             [](const StreamPtr& lhs, Stream* rhs) { return lhs.get() < rhs; });
         if (iter != mActiveTracks.end() && iter->get() == stream)
             mActiveTracks.erase(iter);
@@ -497,8 +526,8 @@ namespace MWSound
         if (!mOutput->isInitialized())
             return true;
 
-        const osg::Vec3f objpos(ptr.getRefData().getPosition().asVec3());
-        const float squaredDist = (mListenerPos - objpos).length2();
+        const float squaredDist
+            = Misc::distance2(mListenerPos, Misc::Convert::toGlm(ptr.getRefData().getPosition().asVec3()));
         if ((mode & PlayMode::RemoveAtDistance) && squaredDist > sSoundCullDistance * sSoundCullDistance)
             return true;
 
@@ -569,10 +598,10 @@ namespace MWSound
         // Only one copy of given sound can be played at time on ptr, so stop previous copy
         stopSound(sfx, ptr);
 
-        const osg::Vec3f objpos(ptr.getRefData().getPosition().asVec3());
-        const float squaredDist = (mListenerPos - objpos).length2();
+        const glm::vec3 objpos = Misc::Convert::toGlm(ptr.getRefData().getPosition().asVec3());
+        const float squaredDist = Misc::distance2(mListenerPos, objpos);
 
-        bool played;
+        bool played = false;
         SoundPtr sound = getSoundRef();
         if (!(mode & PlayMode::NoPlayerLocal) && ptr == MWMechanics::getPlayer())
         {
@@ -645,7 +674,7 @@ namespace MWSound
         return playSound3D(ptr, sfx, volume, pitch, type, mode, offset);
     }
 
-    Sound* SoundManager::playSound3D(const osg::Vec3f& initialPos, const ESM::RefId& soundId, float volume, float pitch,
+    Sound* SoundManager::playSound3D(const glm::vec3& initialPos, const ESM::RefId& soundId, float volume, float pitch,
         Type type, PlayMode mode, float offset)
     {
         if (!mOutput->isInitialized())
@@ -656,7 +685,7 @@ namespace MWSound
         if (!sfx)
             return nullptr;
 
-        const float squaredDist = (mListenerPos - initialPos).length2();
+        const float squaredDist = Misc::distance2(mListenerPos, initialPos);
 
         SoundPtr sound = getSoundRef();
         sound->init([&] {
@@ -688,7 +717,7 @@ namespace MWSound
 
     void SoundManager::stopSound(SoundBuffer* sfx, const MWWorld::ConstPtr& ptr)
     {
-        SoundMap::iterator snditer = mActiveSounds.find(ptr.mRef);
+        auto snditer = mActiveSounds.find(ptr.mRef);
         if (snditer != mActiveSounds.end())
         {
             for (SoundBufferRefPair& snd : snditer->second.mList)
@@ -725,13 +754,13 @@ namespace MWSound
 
     void SoundManager::stopSound3D(const MWWorld::ConstPtr& ptr)
     {
-        SoundMap::iterator snditer = mActiveSounds.find(ptr.mRef);
+        auto snditer = mActiveSounds.find(ptr.mRef);
         if (snditer != mActiveSounds.end())
         {
             for (SoundBufferRefPair& snd : snditer->second.mList)
                 mOutput->finishSound(snd.first.get());
         }
-        SaySoundMap::iterator sayiter = mSaySoundsQueue.find(ptr.mRef);
+        auto sayiter = mSaySoundsQueue.find(ptr.mRef);
         if (sayiter != mSaySoundsQueue.end())
             mOutput->finishStream(sayiter->second.mStream.get());
         sayiter = mActiveSaySounds.find(ptr.mRef);
@@ -765,7 +794,7 @@ namespace MWSound
 
     void SoundManager::fadeOutSound3D(const MWWorld::ConstPtr& ptr, const ESM::RefId& soundId, float duration)
     {
-        SoundMap::iterator snditer = mActiveSounds.find(ptr.mRef);
+        auto snditer = mActiveSounds.find(ptr.mRef);
         if (snditer != mActiveSounds.end())
         {
             SoundBuffer* sfx = mSoundBuffers.lookup(soundId);
@@ -781,7 +810,7 @@ namespace MWSound
 
     bool SoundManager::getSoundPlaying(const MWWorld::ConstPtr& ptr, VFS::Path::NormalizedView fileName) const
     {
-        SoundMap::const_iterator snditer = mActiveSounds.find(ptr.mRef);
+        auto snditer = mActiveSounds.find(ptr.mRef);
         if (snditer != mActiveSounds.end())
         {
             SoundBuffer* const sfx = mSoundBuffers.lookup(fileName);
@@ -797,9 +826,27 @@ namespace MWSound
         return false;
     }
 
+    bool SoundManager::isESM4SoundLooping(const ESM::RefId& soundId) const
+    {
+        const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
+        const ESM4::SoundReference* soundRef = store.get<ESM4::SoundReference>().search(soundId);
+        if (soundRef == nullptr)
+        {
+            const ESM4::Sound* sound = store.get<ESM4::Sound>().search(soundId);
+            if (sound == nullptr)
+                return false;
+            if (sound->mSoundDescriptor.mIndex != 0)
+                soundRef = store.get<ESM4::SoundReference>().search(sound->mSoundDescriptor);
+            if (soundRef == nullptr)
+                return (sound->mData.mSoundFlags & ESM4::Sound::Flag_Loop) != 0;
+        }
+        const ESM4::SoundReference* refDescriptor = findSoundRefDescriptor(*soundRef);
+        return refDescriptor != nullptr && refDescriptor->mLoopInfo.mLoopType != ESM4::SNDR_LoopType_None;
+    }
+
     bool SoundManager::getSoundPlaying(const MWWorld::ConstPtr& ptr, const ESM::RefId& soundId) const
     {
-        SoundMap::const_iterator snditer = mActiveSounds.find(ptr.mRef);
+        auto snditer = mActiveSounds.find(ptr.mRef);
         if (snditer != mActiveSounds.end())
         {
             SoundBuffer* sfx = mSoundBuffers.lookup(soundId);
@@ -815,7 +862,7 @@ namespace MWSound
         return false;
     }
 
-    void SoundManager::pauseSounds(BlockerType blocker, int types)
+    void SoundManager::pauseSounds(BlockerType blocker, std::int32_t types)
     {
         if (mOutput->isInitialized())
         {
@@ -833,8 +880,8 @@ namespace MWSound
         if (mOutput->isInitialized())
         {
             mPausedSoundTypes[blocker] = 0;
-            int types = int(Type::Mask);
-            for (int currentBlocker = 0; currentBlocker < BlockerType::MaxCount; currentBlocker++)
+            auto types = static_cast<std::int32_t>(Type::Mask);
+            for (std::int32_t currentBlocker = 0; currentBlocker < BlockerType::MaxCount; currentBlocker++)
             {
                 if (currentBlocker != blocker)
                     types &= ~mPausedSoundTypes[currentBlocker];
@@ -949,10 +996,10 @@ namespace MWSound
             return;
         std::set<ESM::RefId> creatures;
         for (const ESM::Creature& creature : store.get<ESM::Creature>())
-            if (soundGenModels.count(creature.mModel.getNormalized()) > 0)
+            if (soundGenModels.contains(creature.mModel.getNormalized()))
                 creatures.insert(creature.mOriginal.empty() ? creature.mId : creature.mOriginal);
         for (const ESM::SoundGenerator& soundGen : store.get<ESM::SoundGenerator>())
-            if (soundGen.mCreature.empty() || creatures.count(soundGen.mCreature) > 0)
+            if (soundGen.mCreature.empty() || creatures.contains(soundGen.mCreature))
                 enqueueWarmSound(soundGen.mSound);
     }
 
@@ -979,6 +1026,53 @@ namespace MWSound
             mCurrentRegionSound = playSound(next, 1.0f, 1.0f);
     }
 
+    void SoundManager::updateAmbientSound()
+    {
+        MWBase::World* world = MWBase::Environment::get().getWorld();
+        const MWWorld::ConstPtr player = world->getPlayerPtr();
+        const MWWorld::Cell* cell = player.getCell()->getCell();
+        const ESM4::AcousticSpace* space = cell->getAcousticSpace();
+
+        // Preserve the acoustic space if the cell doesn't have one
+        if (space == nullptr)
+            space = mCurrentAcousticSpace;
+        mCurrentAcousticSpace = space;
+
+        ESM::FormId nextId;
+        if (space != nullptr && !space->mAmbientLoopSounds.empty())
+        {
+            nextId = space->mAmbientLoopSounds[0];
+            if (!space->mIsInterior && space->mAmbientLoopSounds.size() >= 4)
+            {
+                const float hour = world->getTimeStamp().getHour();
+                const std::size_t slot = hour < 5 ? 3
+                    : hour < 8                    ? 0
+                    : hour < 18                   ? 1
+                    : hour < 20                   ? 2
+                                                  : 3; // FNV splits sounds by time-of-day
+                if (!space->mAmbientLoopSounds[slot].isZeroOrUnset())
+                    nextId = space->mAmbientLoopSounds[slot];
+            }
+        }
+
+        if (nextId == mCurrentAmbientSoundId)
+            return;
+        mCurrentAmbientSoundId = nextId;
+
+        if (mCurrentAmbientSound != nullptr)
+            mCurrentAmbientSound->setFade(sAmbientFadeOutDuration, 0.0f, Play_FadeExponential | Play_StopAtFadeEnd);
+
+        if (nextId.isZeroOrUnset())
+            mCurrentAmbientSound = nullptr;
+        else
+            mCurrentAmbientSound = playSound(ESM::RefId(nextId), 1.0f, 1.0f, Type::Sfx, PlayMode::Loop, 0.0f);
+
+        if (mCurrentAmbientSound == nullptr)
+            return;
+        mCurrentAmbientSound->setFade(0.0f, 0.0f);
+        mCurrentAmbientSound->setFade(sAmbientFadeInDuration, 1.0f, Play_FadeExponential);
+    }
+
     void SoundManager::updateWaterSound()
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();
@@ -987,9 +1081,7 @@ namespace MWSound
         const MWWorld::Cell* curcell = player.getCell()->getCell();
         const auto update = mWaterSoundUpdater.update(player, *world);
 
-        WaterSoundAction action;
-        SoundBuffer* sfx;
-        std::tie(action, sfx) = getWaterSoundAction(update, curcell);
+        const auto [action, sfx] = getWaterSoundAction(update, curcell);
 
         switch (action)
         {
@@ -1055,8 +1147,7 @@ namespace MWSound
         const float maxDist = sound->getDistanceCull() ? sSoundCullDistance : sound->getMaxDistance();
         const float squaredMaxDist = maxDist * maxDist;
 
-        const osg::Vec3f pos = sound->getPosition();
-        const float squaredDist = (mListenerPos - pos).length2();
+        const float squaredDist = Misc::distance2(mListenerPos, sound->getPosition());
 
         if (squaredDist > squaredMaxDist)
         {
@@ -1075,7 +1166,7 @@ namespace MWSound
     {
         // We update active say sounds map for specific actors here
         // because for vanilla compatibility we can't do it immediately.
-        SaySoundMap::iterator queuesayiter = mSaySoundsQueue.begin();
+        auto queuesayiter = mSaySoundsQueue.begin();
         while (queuesayiter != mSaySoundsQueue.end())
         {
             const auto dst = mActiveSaySounds.find(queuesayiter->first);
@@ -1107,11 +1198,11 @@ namespace MWSound
         updateMusic(duration);
 
         // Check if any sounds are finished playing, and trash them
-        SoundMap::iterator snditer = mActiveSounds.begin();
+        auto snditer = mActiveSounds.begin();
         while (snditer != mActiveSounds.end())
         {
             MWWorld::ConstPtr ptr = snditer->first;
-            SoundBufferRefPairList::iterator sndidx = snditer->second.mList.begin();
+            auto sndidx = snditer->second.mList.begin();
             while (sndidx != snditer->second.mList.end())
             {
                 Sound* sound = sndidx->first.get();
@@ -1120,11 +1211,9 @@ namespace MWSound
                 {
                     if (!ptr.isEmpty())
                     {
-                        sound->setLastPosition(sound->getPosition());
-                        sound->setPosition(ptr.getRefData().getPosition().asVec3());
                         MWBase::World* world = MWBase::Environment::get().getWorld();
-                        sound->setVelocity(
-                            (sound->getPosition() - sound->getLastPosition()) / world->getPhysicsFrameRateDt());
+                        sound->moveTo(Misc::Convert::toGlm(ptr.getRefData().getPosition().asVec3()),
+                            world->getPhysicsFrameRateDt());
                     }
 
                     cull3DSound(sound);
@@ -1137,6 +1226,11 @@ namespace MWSound
                         mUnderwaterSound = nullptr;
                     if (sound == mNearWaterSound)
                         mNearWaterSound = nullptr;
+                    if (sound == mCurrentAmbientSound)
+                    {
+                        mCurrentAmbientSound = nullptr;
+                        mCurrentAmbientSoundId = ESM::FormId();
+                    }
                     mSoundBuffers.release(*sndidx->second);
                     sndidx = snditer->second.mList.erase(sndidx);
                 }
@@ -1152,7 +1246,7 @@ namespace MWSound
                 ++snditer;
         }
 
-        SaySoundMap::iterator sayiter = mActiveSaySounds.begin();
+        auto sayiter = mActiveSaySounds.begin();
         while (sayiter != mActiveSaySounds.end())
         {
             MWWorld::ConstPtr ptr = sayiter->first;
@@ -1161,11 +1255,8 @@ namespace MWSound
             {
                 if (!ptr.isEmpty())
                 {
-                    sound->setLastPosition(sound->getPosition());
                     MWBase::World* world = MWBase::Environment::get().getWorld();
-                    sound->setPosition(world->getActorHeadTransform(ptr).getTrans());
-                    sound->setVelocity(
-                        (sound->getPosition() - sound->getLastPosition()) / world->getPhysicsFrameRateDt());
+                    sound->moveTo(getHeadPosition(*world, ptr), world->getPhysicsFrameRateDt());
                 }
 
                 cull3DSound(sound);
@@ -1183,7 +1274,7 @@ namespace MWSound
             }
         }
 
-        TrackList::iterator trkiter = mActiveTracks.begin();
+        auto trkiter = mActiveTracks.begin();
         while (trkiter != mActiveTracks.end())
         {
             Stream* sound = trkiter->get();
@@ -1245,6 +1336,8 @@ namespace MWSound
                 streamMusic(MWSound::titleMusic, MWSound::MusicType::Normal);
         }
 
+        if (state != MWBase::StateManager::State_NoGame)
+            updateAmbientSound();
         updateSounds(duration);
         if (state != MWBase::StateManager::State_NoGame)
         {
@@ -1294,7 +1387,7 @@ namespace MWSound
     }
 
     void SoundManager::setListenerPosDir(
-        const osg::Vec3f& pos, const osg::Vec3f& dir, const osg::Vec3f& up, bool underwater)
+        const glm::vec3& pos, const glm::vec3& dir, const glm::vec3& up, bool underwater)
     {
         mListenerPos = pos;
         mListenerDir = dir;
@@ -1305,14 +1398,14 @@ namespace MWSound
         mWaterSoundUpdater.setUnderwater(underwater);
     }
 
-    void SoundManager::setListenerVel(const osg::Vec3f& vel)
+    void SoundManager::setListenerVel(const glm::vec3& vel)
     {
         mListenerVel = vel;
     }
 
     void SoundManager::updatePtr(const MWWorld::ConstPtr& old, const MWWorld::ConstPtr& updated)
     {
-        SoundMap::iterator snditer = mActiveSounds.find(old.mRef);
+        auto snditer = mActiveSounds.find(old.mRef);
         if (snditer != mActiveSounds.end())
             snditer->second.mCell = updated.mCell;
 
@@ -1327,8 +1420,8 @@ namespace MWSound
     // better
     void SoundDecoder::readAll(std::vector<char>& output)
     {
-        size_t total = output.size();
-        size_t got;
+        std::size_t total = output.size();
+        std::size_t got = 0;
 
         output.resize(total + 32768);
         while ((got = read(&output[total], output.size() - total)) > 0)
@@ -1371,7 +1464,7 @@ namespace MWSound
         return "(unknown channel config)";
     }
 
-    size_t framesToBytes(size_t frames, ChannelConfig config, SampleType type)
+    std::size_t framesToBytes(std::size_t frames, ChannelConfig config, SampleType type)
     {
         switch (config)
         {
@@ -1406,7 +1499,7 @@ namespace MWSound
         return frames;
     }
 
-    size_t bytesToFrames(size_t bytes, ChannelConfig config, SampleType type)
+    std::size_t bytesToFrames(std::size_t bytes, ChannelConfig config, SampleType type)
     {
         return bytes / framesToBytes(1, config, type);
     }
@@ -1427,6 +1520,9 @@ namespace MWSound
         mActiveSounds.clear();
         mUnderwaterSound = nullptr;
         mNearWaterSound = nullptr;
+        mCurrentAcousticSpace = nullptr;
+        mCurrentAmbientSound = nullptr;
+        mCurrentAmbientSoundId = ESM::FormId();
 
         for (SaySoundMap::value_type& snd : mSaySoundsQueue)
             mOutput->finishStream(snd.second.mStream.get());

@@ -2,13 +2,11 @@
 
 #include <algorithm>
 #include <cassert>
-#include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
-#include <thread>
-
-#include <osg/Image>
-#include <osg/ref_ptr>
+#include <utility>
 
 #include <MyGUI_ClipboardManager.h>
 #include <MyGUI_FactoryManager.h>
@@ -18,70 +16,51 @@
 #include <MyGUI_PointerManager.h>
 #include <MyGUI_RenderManager.h>
 #include <MyGUI_UString.h>
-
-// For BT_NO_PROFILE
-#include <LinearMath/btQuickprof.h>
-
 #include <SDL3/SDL_clipboard.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_video.h>
+#include <osg/Image>
+#include <osg/ref_ptr>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/inputmanager.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
+#include <apps/openmw/mwbase/soundmanager.hpp>
+#include <apps/openmw/mwbase/statemanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwmechanics/npcstats.hpp>
+#include <apps/openmw/mwrender/localmap.hpp>
+#include <apps/openmw/mwrender/postprocessor.hpp>
+#include <apps/openmw/mwrender/renderer.hpp>
+#include <apps/openmw/mwrender/renderingmanager.hpp>
+#include <apps/openmw/mwrender/rendersupport.hpp>
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/globals.hpp>
+#include <apps/openmw/mwworld/player.hpp>
 #include <components/debug/debuglog.hpp>
-
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
-
 #include <components/fontloader/interfacefonts.hpp>
-
+#include <components/l10n/manager.hpp>
+#include <components/lua_ui/util.hpp>
+#include <components/lua_ui/widget.hpp>
 #include <components/misc/presentation.hpp>
-
-#include <components/resource/imagemanager.hpp>
-#include <components/resource/resourcesystem.hpp>
-#include <components/resource/scenemanager.hpp>
-
-#include <components/sceneutil/workqueue.hpp>
-
-#include <components/translation/translation.hpp>
-
 #include <components/myguiplatform/guirendermanager.hpp>
 #include <components/myguiplatform/myguiplatform.hpp>
 #include <components/myguiplatform/scalinglayer.hpp>
-
-#include <components/vfs/manager.hpp>
-
-#include <components/widgets/tags.hpp>
-#include <components/widgets/widgets.hpp>
-
-#include <components/l10n/manager.hpp>
-
-#include <components/lua_ui/util.hpp>
-#include <components/lua_ui/widget.hpp>
-
+#include <components/resource/imagemanager.hpp>
+#include <components/resource/resourcesystem.hpp>
+#include <components/resource/scenemanager.hpp>
+#include <components/sceneutil/workqueue.hpp>
 #include <components/settings/values.hpp>
 #include <components/terrain/world.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/inputmanager.hpp"
-#include "../mwbase/luamanager.hpp"
-#include "../mwbase/soundmanager.hpp"
-#include "../mwbase/statemanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwrender/localmap.hpp"
-#include "../mwrender/renderer.hpp"
-#include "../mwrender/renderingmanager.hpp"
-#include "../mwrender/rendersupport.hpp"
-
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/globals.hpp"
-#include "../mwworld/player.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/npcstats.hpp"
-
-#include "../mwrender/postprocessor.hpp"
+#include <components/translation/translation.hpp>
+#include <components/vfs/manager.hpp>
+#include <components/widgets/tags.hpp>
+#include <components/widgets/widgets.hpp>
 
 #include "alchemywindow.hpp"
 #include "backgroundimage.hpp"
@@ -157,7 +136,7 @@ namespace MWGui
     WindowManager::WindowManager(MWRender::Renderer& renderer, Resource::ResourceSystem* resourceSystem,
         const std::shared_ptr<SceneUtil::WorkQueue>& workQueue, const std::filesystem::path& logpath,
         bool consoleOnlyScripts, Translation::Storage& translationDataStorage, ToUTF8::FromType encoding,
-        bool exportFonts, const std::string& versionDescription, Files::ConfigurationManager& cfgMgr)
+        bool exportFonts, std::string versionDescription, Files::ConfigurationManager& cfgMgr)
         : mStore(nullptr)
         , mResourceSystem(resourceSystem)
         , mWorkQueue(workQueue)
@@ -206,7 +185,7 @@ namespace MWGui
         , mAllowed(GW_ALL)
         , mRestAllowed(true)
         , mEncoding(encoding)
-        , mVersionDescription(versionDescription)
+        , mVersionDescription(std::move(versionDescription))
         , mWindowVisible(true)
         , mCfgMgr(cfgMgr)
     {
@@ -306,8 +285,8 @@ namespace MWGui
     void WindowManager::initUI()
     {
         // Get size info from the Gui object
-        int w = MyGUI::RenderManager::getInstance().getViewSize().width;
-        int h = MyGUI::RenderManager::getInstance().getViewSize().height;
+        std::int32_t w = MyGUI::RenderManager::getInstance().getViewSize().width;
+        std::int32_t h = MyGUI::RenderManager::getInstance().getViewSize().height;
 
         mTextColours.loadColours();
 
@@ -407,7 +386,7 @@ namespace MWGui
         mCountDialog = countDialog.get();
         mWindows.push_back(std::move(countDialog));
 
-        auto settingsWindow = std::make_unique<SettingsWindow>(mCfgMgr);
+        auto settingsWindow = std::make_unique<SettingsWindow>(mCfgMgr, mRenderer.getUpscalers());
         mSettingsWindow = settingsWindow.get();
         mWindows.push_back(std::move(settingsWindow));
         trackWindow(mSettingsWindow, makeSettingsWindowSettingValues());
@@ -625,6 +604,9 @@ namespace MWGui
         mHud->setVisible(mHudEnabled && !loading);
         mToolTips->setVisible(mHudEnabled && !loading);
 
+        // A refit under a load, drawn once the load's cells stand.
+        redrawMaps();
+
         bool gameMode = !isGuiMode();
 
         MWBase::Environment::get().getInputManager()->changeInputMode(!gameMode);
@@ -690,7 +672,7 @@ namespace MWGui
             // This is controlled both by what windows the
             // user has opened/closed (the 'shown' variable) and by what
             // windows we are allowed to show (the 'allowed' var.)
-            int eff = mShown & mAllowed & ~mForceHidden;
+            std::int32_t eff = mShown & mAllowed & ~mForceHidden;
             mMap->setVisible(eff & GW_Map);
             mInventoryWindow->setVisible(eff & GW_Inventory);
             mSpellWindow->setVisible(eff & GW_Magic);
@@ -758,7 +740,7 @@ namespace MWGui
     }
 
     void WindowManager::interactiveMessageBox(
-        std::string_view message, const std::vector<std::string>& buttons, bool block, int defaultFocus)
+        std::string_view message, const std::vector<std::string>& buttons, bool block, std::int32_t defaultFocus)
     {
         mMessageBoxManager->createInteractiveMessageBox(message, buttons, block, defaultFocus);
         updateVisible();
@@ -824,7 +806,7 @@ namespace MWGui
         mMessageBoxManager->removeStaticMessageBox();
     }
 
-    int WindowManager::readPressedButton()
+    std::int32_t WindowManager::readPressedButton()
     {
         return mMessageBoxManager->readPressedButton();
     }
@@ -850,8 +832,8 @@ namespace MWGui
         osg::Quat playerOrientation(-player.getRefData().getPosition().rot[2], osg::Vec3(0, 0, 1));
 
         osg::Vec3f playerdirection;
-        int x, y;
-        float u, v;
+        std::int32_t x = 0, y = 0;
+        float u = NAN, v = NAN;
         mLocalMapRender->updatePlayer(playerPosition, playerOrientation, u, v, x, y, playerdirection);
 
         if (!player.getCell()->isExterior())
@@ -884,7 +866,8 @@ namespace MWGui
             if (state.mWindows.empty())
                 return nullptr;
 
-            size_t activeIndex = std::clamp<size_t>(mActiveControllerWindows[mode], 0, state.mWindows.size() - 1);
+            std::size_t activeIndex
+                = std::clamp<std::size_t>(mActiveControllerWindows[mode], 0, state.mWindows.size() - 1);
 
             // If the active window is no longer visible, find the next visible window.
             if (!state.mWindows[activeIndex]->isVisible())
@@ -902,16 +885,16 @@ namespace MWGui
             return;
 
         GuiMode mode = mGuiModes.back();
-        size_t winCount = mGuiModeStates[mode].mWindows.size();
+        std::size_t winCount = mGuiModeStates[mode].mWindows.size();
 
-        size_t activeIndex = 0;
+        std::size_t activeIndex = 0;
         if (winCount > 1)
         {
             // Find next/previous visible window
             activeIndex = mActiveControllerWindows[mode];
-            int delta = next ? 1 : -1;
+            std::int32_t delta = next ? 1 : -1;
 
-            for (size_t i = 0; i < winCount; ++i)
+            for (std::size_t i = 0; i < winCount; ++i)
             {
                 activeIndex = wrap(activeIndex, winCount, delta);
                 if (mGuiModeStates[mode].mWindows[activeIndex]->isVisible())
@@ -929,9 +912,9 @@ namespace MWGui
             return;
 
         const GuiMode mode = mGuiModes.back();
-        size_t winCount = mGuiModeStates[mode].mWindows.size();
+        std::size_t winCount = mGuiModeStates[mode].mWindows.size();
 
-        for (size_t i = 0; i < winCount; i++)
+        for (std::size_t i = 0; i < winCount; i++)
         {
             // Set active window last so inactive windows don't stomp on changes it makes, e.g. to tooltips.
             if (i != mActiveControllerWindows[mode])
@@ -941,16 +924,16 @@ namespace MWGui
             mGuiModeStates[mode].mWindows[mActiveControllerWindows[mode]]->setActiveControllerWindow(true);
     }
 
-    void WindowManager::setActiveControllerWindow(GuiMode mode, size_t activeIndex)
+    void WindowManager::setActiveControllerWindow(GuiMode mode, std::size_t activeIndex)
     {
         if (!Settings::gui().mControllerMenus)
             return;
 
-        size_t winCount = mGuiModeStates[mode].mWindows.size();
+        std::size_t winCount = mGuiModeStates[mode].mWindows.size();
         if (winCount == 0)
             return;
 
-        activeIndex = std::clamp<size_t>(activeIndex, 0, winCount - 1);
+        activeIndex = std::clamp<std::size_t>(activeIndex, 0, winCount - 1);
         mActiveControllerWindows[mode] = activeIndex;
 
         reapplyActiveControllerWindow();
@@ -999,7 +982,7 @@ namespace MWGui
         if (mMessageBoxManager && mMessageBoxManager->isInteractiveMessageBox()
             && mCurrentModals.back() != mMessageBoxManager->getInteractiveMessageBox())
         {
-            std::vector<WindowModal*>::iterator found = std::find(
+            auto found = std::find(
                 mCurrentModals.begin(), mCurrentModals.end(), mMessageBoxManager->getInteractiveMessageBox());
             if (found != mCurrentModals.end())
             {
@@ -1044,7 +1027,7 @@ namespace MWGui
         // Otherwise we will get message spam when stealing several items via Take All button.
         const MWWorld::Ptr player = MWMechanics::getPlayer();
         const MWWorld::Class& playerCls = player.getClass();
-        int currentBounty = playerCls.getNpcStats(player).getBounty();
+        std::int32_t currentBounty = playerCls.getNpcStats(player).getBounty();
         if (currentBounty != mPlayerBounty)
         {
             if (mPlayerBounty >= 0 && currentBounty > mPlayerBounty)
@@ -1149,7 +1132,7 @@ namespace MWGui
     {
         mToolTips->setFocusObject(focus);
 
-        const int showOwned = Settings::game().mShowOwned;
+        const std::int32_t showOwned = Settings::game().mShowOwned;
         if (mHud && (showOwned == 2 || showOwned == 3))
         {
             bool owned = mToolTips->checkOwned();
@@ -1222,7 +1205,7 @@ namespace MWGui
         if (tagView.starts_with(myGuiPrefix))
         {
             tagView = tagView.substr(myGuiPrefix.length());
-            const size_t commaPos = tagView.find(',');
+            const std::size_t commaPos = tagView.find(',');
             if (commaPos == std::string_view::npos)
                 throw std::runtime_error("Invalid setting tag (expected comma): " + std::string(tagView));
 
@@ -1279,11 +1262,14 @@ namespace MWGui
         {
             if (setting.first == "GUI" && setting.second == "menu transparency")
                 setMenuTransparency(Settings::gui().mMenuTransparency);
+            // Each branch states its own case, kept apart to be read and changed as its own.
+            // NOLINTBEGIN(bugprone-branch-clone)
             else if (setting.first == "GUI" && (setting.second == "scaling factor" || setting.second == "font size"))
                 layOut();
             // The renderer has the new frame already: `World` hears of a change before this does.
             else if (setting.first == "Video" && (setting.second == "resolution x" || setting.second == "resolution y"))
                 layOut();
+            // NOLINTEND(bugprone-branch-clone)
             else if (setting.first == "Video" && (setting.second == "window mode" || setting.second == "window border"))
                 changeRes = true;
 
@@ -1298,15 +1284,17 @@ namespace MWGui
         }
     }
 
-    void WindowManager::windowResized(int x, int y)
+    void WindowManager::windowResized(std::int32_t x, std::int32_t y)
     {
         layOut();
     }
 
-    void WindowManager::windowSized(int width, int height)
+    void WindowManager::windowSized(std::int32_t width, std::int32_t height)
     {
-        // The size the player left a window at; a fullscreen window is the display's size.
-        if (Settings::video().mWindowMode.get() != Settings::WindowMode::Windowed)
+        // The size the player left a window at: a fullscreen window is the display's size, and a maximized one
+        // the desktop's, which a next start would open an unmaximized window at.
+        if (Settings::video().mWindowMode.get() != Settings::WindowMode::Windowed
+            || !SDLUtil::isRestoredSize(SDL_GetWindowFlags(mRenderer.getWindow())))
             return;
 
         Settings::video().mWindowWidth.set(width);
@@ -1347,7 +1335,7 @@ namespace MWGui
     void WindowManager::fitFonts()
     {
         const float raster = mFonts->getFit().mRaster;
-        const int fontSize = mFonts->getFontSize();
+        const std::int32_t fontSize = mFonts->getFontSize();
         mFonts->fit(fontFitNow());
 
         if (mFonts->getFontSize() != fontSize)
@@ -1359,17 +1347,32 @@ namespace MWGui
             MWBase::Environment::get().getLuaManager()->fontSizeChanged(mFonts->getFontSize());
         }
 
-        // The map's tiles are drawn at the raster (`LocalMap::mapResolution`): every tile the map
-        // and the minimap show is let go of, and asked for again at the new one, as a cell change would have them
-        // drawn — an interior's all at once through the player's cell.
-        if (mFonts->getFit().mRaster != raster
-            && MWBase::Environment::get().getStateManager()->getState() != MWBase::StateManager::State_NoGame)
+        // The map's tiles are drawn at the raster (`LocalMap::mapResolution`): owed at the new one, and drawn where no
+        // load is changing the cells under them (`redrawMaps`).
+        if (mFonts->getFit().mRaster != raster)
         {
-            mMap->dropMapViews();
-            mHud->dropMapViews();
-            if (const MWWorld::CellStore* const cell = MWBase::Environment::get().getWorld()->getPlayerPtr().getCell())
-                mMap->requestMapRender(cell);
+            mMapsOwed = true;
+            redrawMaps();
         }
+    }
+
+    void WindowManager::redrawMaps()
+    {
+        // Anywhere in the modes and not only on top: a message box a script shows over a load leaves the load running.
+        if (!mMapsOwed || containsMode(GM_Loading) || containsMode(GM_LoadingWallpaper))
+            return;
+        mMapsOwed = false;
+
+        // With no game there are no tiles, and the cells a game starts in draw theirs at the raster then.
+        if (MWBase::Environment::get().getStateManager()->getState() == MWBase::StateManager::State_NoGame)
+            return;
+
+        // Every tile the map and the minimap show is let go of, and asked for again, as a cell change would have them
+        // drawn — an interior's all at once through the player's cell.
+        mMap->dropMapViews();
+        mHud->dropMapViews();
+        if (const MWWorld::CellStore* const cell = MWBase::Environment::get().getWorld()->getPlayerPtr().getCell())
+            mMap->requestMapRender(cell);
     }
 
     void WindowManager::fitCursors()
@@ -1402,8 +1405,8 @@ namespace MWGui
         mGuiPlatform->getRenderManagerPtr()->resizeView(frame.x(), frame.y(), scale);
 
         const MyGUI::IntSize& viewSize = MyGUI::RenderManager::getInstance().getViewSize();
-        const int x = viewSize.width;
-        const int y = viewSize.height;
+        const std::int32_t x = viewSize.width;
+        const std::int32_t y = viewSize.height;
 
         sizeVideo(x, y);
 
@@ -1413,8 +1416,10 @@ namespace MWGui
         for (const auto& [window, settings] : mTrackedWindows)
         {
             const WindowRectSettingValues& rect = settings.mIsMaximized ? settings.mMaximized : settings.mRegular;
-            window->setPosition(MyGUI::IntPoint(static_cast<int>(rect.mX * x), static_cast<int>(rect.mY * y)));
-            window->setSize(MyGUI::IntSize(static_cast<int>(rect.mW * x), static_cast<int>(rect.mH * y)));
+            window->setPosition(MyGUI::IntPoint(static_cast<std::int32_t>(rect.mX * static_cast<float>(x)),
+                static_cast<std::int32_t>(rect.mY * static_cast<float>(y))));
+            window->setSize(MyGUI::IntSize(static_cast<std::int32_t>(rect.mW * static_cast<float>(x)),
+                static_cast<std::int32_t>(rect.mH * static_cast<float>(y))));
 
             WindowBase::clampWindowCoordinates(window);
         }
@@ -1588,7 +1593,7 @@ namespace MWGui
             return;
         }
 
-        std::vector<GuiMode>::iterator it = mGuiModes.begin();
+        auto it = mGuiModes.begin();
         while (it != mGuiModes.end())
         {
             if (*it == mode)
@@ -1601,13 +1606,13 @@ namespace MWGui
         MWBase::Environment::get().getLuaManager()->uiModeChanged(MWWorld::Ptr());
     }
 
-    void WindowManager::goToJail(int days)
+    void WindowManager::goToJail(std::int32_t days)
     {
         pushGuiMode(MWGui::GM_Jail);
         mJailScreen->goToJail(days);
     }
 
-    void WindowManager::setSelectedSpell(const ESM::RefId& spellId, int successChancePercent)
+    void WindowManager::setSelectedSpell(const ESM::RefId& spellId, std::int32_t successChancePercent)
     {
         mSelectedSpell = spellId;
         mSelectedEnchantItem = MWWorld::Ptr();
@@ -1624,7 +1629,7 @@ namespace MWGui
         mSelectedSpell = ESM::RefId();
         const ESM::Enchantment* ench = mStore->get<ESM::Enchantment>().find(item.getClass().getEnchantment(item));
 
-        int chargePercent = static_cast<int>(item.getCellRef().getNormalizedEnchantmentCharge(*ench) * 100);
+        auto chargePercent = static_cast<std::int32_t>(item.getCellRef().getNormalizedEnchantmentCharge(*ench) * 100);
         mHud->setSelectedEnchantItem(item, chargePercent);
         mSpellWindow->setTitle(item.getClass().getName(item));
     }
@@ -1637,10 +1642,10 @@ namespace MWGui
     void WindowManager::setSelectedWeapon(const MWWorld::Ptr& item)
     {
         mSelectedWeapon = item;
-        int durabilityPercent = 100;
+        std::int32_t durabilityPercent = 100;
         if (item.getClass().hasItemHealth(item))
         {
-            durabilityPercent = static_cast<int>(item.getClass().getItemNormalizedHealth(item) * 100);
+            durabilityPercent = static_cast<std::int32_t>(item.getClass().getItemNormalizedHealth(item) * 100);
         }
         mHud->setSelectedWeapon(item, durabilityPercent);
         mInventoryWindow->setTitle(item.getClass().getName(item));
@@ -1671,7 +1676,7 @@ namespace MWGui
         mInventoryWindow->setTitle("#{sSkillHandtohand}");
     }
 
-    void WindowManager::getMousePosition(int& x, int& y)
+    void WindowManager::getMousePosition(std::int32_t& x, std::int32_t& y)
     {
         const MyGUI::IntPoint& pos = MyGUI::InputManager::getInstance().getMousePosition();
         x = pos.left;
@@ -1684,8 +1689,8 @@ namespace MWGui
         x = static_cast<float>(pos.left);
         y = static_cast<float>(pos.top);
         const MyGUI::IntSize& viewSize = MyGUI::RenderManager::getInstance().getViewSize();
-        x /= viewSize.width;
-        y /= viewSize.height;
+        x /= static_cast<float>(viewSize.width);
+        y /= static_cast<float>(viewSize.height);
     }
 
     bool WindowManager::getWorldMouseOver()
@@ -1698,7 +1703,7 @@ namespace MWGui
         return mFonts->getFit().mRaster;
     }
 
-    int WindowManager::getFontSize() const
+    std::int32_t WindowManager::getFontSize() const
     {
         return mFonts->getFontSize();
     }
@@ -1755,7 +1760,7 @@ namespace MWGui
 
     void WindowManager::allow(GuiWindow wnd)
     {
-        mAllowed = (GuiWindow)(mAllowed | wnd);
+        mAllowed = static_cast<GuiWindow>(mAllowed | wnd);
 
         if (wnd & GW_Inventory)
         {
@@ -1785,19 +1790,19 @@ namespace MWGui
         if (Settings::SettingValue<bool>* const hidden = findHiddenSetting(wnd))
             hidden->set(!hidden->get());
 
-        mShown = (GuiWindow)(mShown ^ wnd);
+        mShown = static_cast<GuiWindow>(mShown ^ wnd);
         updateVisible();
     }
 
     void WindowManager::forceHide(GuiWindow wnd)
     {
-        mForceHidden = (GuiWindow)(mForceHidden | wnd);
+        mForceHidden = static_cast<GuiWindow>(mForceHidden | wnd);
         updateVisible();
     }
 
     void WindowManager::unsetForceHide(GuiWindow wnd)
     {
-        mForceHidden = (GuiWindow)(mForceHidden & ~wnd);
+        mForceHidden = static_cast<GuiWindow>(mForceHidden & ~wnd);
         updateVisible();
     }
 
@@ -1868,7 +1873,7 @@ namespace MWGui
         mQuickKeysMenu->updateActivatedQuickKey();
     }
 
-    void WindowManager::activateQuickKey(int index)
+    void WindowManager::activateQuickKey(std::int32_t index)
     {
         mQuickKeysMenu->activateQuickKey(index);
     }
@@ -1900,7 +1905,7 @@ namespace MWGui
         mWaitDialog->wakeUp();
     }
 
-    void WindowManager::addVisitedLocation(const std::string& name, int x, int y)
+    void WindowManager::addVisitedLocation(const std::string& name, std::int32_t x, std::int32_t y)
     {
         mMap->addVisitedLocation(name, x, y);
     }
@@ -1916,8 +1921,8 @@ namespace MWGui
         onCursorChange(name);
     }
 
-    void WindowManager::createLuaCursor(const std::string& name, const std::string& path, int width, int height,
-        int hotspotX, int hotspotY, double rotation)
+    void WindowManager::createLuaCursor(const std::string& name, const std::string& path, std::int32_t width,
+        std::int32_t height, std::int32_t hotspotX, std::int32_t hotspotY, double rotation)
     {
         const LuaCursor& cursor = mLuaCursors
                                       .insert_or_assign(name,
@@ -1927,7 +1932,8 @@ namespace MWGui
                                               .mRotation = rotation })
                                       .first->second;
 
-        // A name registered again is its new image: the cursor made under it goes first.
+        // A name registered again is its new image: the cursor made under it goes first, so an image that fails to
+        // load leaves the fallback rather than the old image.
         mCursorManager->removeCursor(name);
         if (!createScaledCursor(name, VFS::Path::Normalized(cursor.mPath), cursor.mRotation, cursor.mHotspot,
                 cursor.mSize, mCursorFit.mLua))
@@ -1969,7 +1975,7 @@ namespace MWGui
         if (player.getClass().getNpcStats(player).isWerewolf())
         {
             setWerewolfOverlay(true);
-            forceHide((GuiWindow)(MWGui::GW_Inventory | MWGui::GW_Magic));
+            forceHide(static_cast<GuiWindow>(MWGui::GW_Inventory | MWGui::GW_Magic));
         }
     }
 
@@ -1985,7 +1991,7 @@ namespace MWGui
         bool capturesInput = false;
         if (widget)
         {
-            LuaUi::WidgetExtension* luaWidget = dynamic_cast<LuaUi::WidgetExtension*>(widget);
+            auto* luaWidget = dynamic_cast<LuaUi::WidgetExtension*>(widget);
             if (luaWidget)
                 capturesInput = luaWidget->isTextInput();
             else
@@ -2050,11 +2056,11 @@ namespace MWGui
 
         const WindowRectSettingValues& rect = settings.mIsMaximized ? settings.mMaximized : settings.mRegular;
 
-        MyGUI::Window* window = layout->mMainWidget->castType<MyGUI::Window>();
-        window->setPosition(
-            MyGUI::IntPoint(static_cast<int>(rect.mX * viewSize.width), static_cast<int>(rect.mY * viewSize.height)));
-        window->setSize(
-            MyGUI::IntSize(static_cast<int>(rect.mW * viewSize.width), static_cast<int>(rect.mH * viewSize.height)));
+        auto* window = layout->mMainWidget->castType<MyGUI::Window>();
+        window->setPosition(MyGUI::IntPoint(static_cast<std::int32_t>(rect.mX * static_cast<float>(viewSize.width)),
+            static_cast<std::int32_t>(rect.mY * static_cast<float>(viewSize.height))));
+        window->setSize(MyGUI::IntSize(static_cast<std::int32_t>(rect.mW * static_cast<float>(viewSize.width)),
+            static_cast<std::int32_t>(rect.mH * static_cast<float>(viewSize.height))));
 
         window->eventWindowChangeCoord += MyGUI::newDelegate(this, &WindowManager::onWindowChangeCoord);
         WindowBase::clampWindowCoordinates(window);
@@ -2064,7 +2070,7 @@ namespace MWGui
 
     void WindowManager::toggleMaximized(Layout* layout)
     {
-        MyGUI::Window* window = layout->mMainWidget->castType<MyGUI::Window>();
+        auto* window = layout->mMainWidget->castType<MyGUI::Window>();
         const auto it = mTrackedWindows.find(window);
         if (it == mTrackedWindows.end())
             return;
@@ -2073,10 +2079,10 @@ namespace MWGui
         const WindowRectSettingValues& rect = settings.mIsMaximized ? settings.mRegular : settings.mMaximized;
 
         MyGUI::IntSize viewSize = MyGUI::RenderManager::getInstance().getViewSize();
-        const int x = static_cast<int>(rect.mX * viewSize.width);
-        const int y = static_cast<int>(rect.mY * viewSize.height);
-        const int w = static_cast<int>(rect.mW * viewSize.width);
-        const int h = static_cast<int>(rect.mH * viewSize.height);
+        const auto x = static_cast<std::int32_t>(rect.mX * static_cast<float>(viewSize.width));
+        const auto y = static_cast<std::int32_t>(rect.mY * static_cast<float>(viewSize.height));
+        const auto w = static_cast<std::int32_t>(rect.mW * static_cast<float>(viewSize.width));
+        const auto h = static_cast<std::int32_t>(rect.mH * static_cast<float>(viewSize.height));
         window->setCoord(x, y, w, h);
 
         settings.mIsMaximized.set(!settings.mIsMaximized.get());
@@ -2100,10 +2106,10 @@ namespace MWGui
         const WindowSettingValues& settings = it->second;
 
         MyGUI::IntSize viewSize = MyGUI::RenderManager::getInstance().getViewSize();
-        settings.mRegular.mX.set(window->getPosition().left / static_cast<float>(viewSize.width));
-        settings.mRegular.mY.set(window->getPosition().top / static_cast<float>(viewSize.height));
-        settings.mRegular.mW.set(window->getSize().width / static_cast<float>(viewSize.width));
-        settings.mRegular.mH.set(window->getSize().height / static_cast<float>(viewSize.height));
+        settings.mRegular.mX.set(static_cast<float>(window->getPosition().left) / static_cast<float>(viewSize.width));
+        settings.mRegular.mY.set(static_cast<float>(window->getPosition().top) / static_cast<float>(viewSize.height));
+        settings.mRegular.mW.set(static_cast<float>(window->getSize().width) / static_cast<float>(viewSize.width));
+        settings.mRegular.mH.set(static_cast<float>(window->getSize().height) / static_cast<float>(viewSize.height));
 
         settings.mIsMaximized.set(false);
     }
@@ -2158,7 +2164,7 @@ namespace MWGui
         }
     }
 
-    void WindowManager::readRecord(ESM::ESMReader& reader, uint32_t type)
+    void WindowManager::readRecord(ESM::ESMReader& reader, std::uint32_t type)
     {
         if (type == ESM::REC_GMAP)
             mMap->readRecord(reader, type);
@@ -2179,7 +2185,7 @@ namespace MWGui
         }
     }
 
-    size_t WindowManager::countSavedGameRecords() const
+    std::size_t WindowManager::countSavedGameRecords() const
     {
         return 1 // Global map
             + 1 // QuickKeysMenu
@@ -2261,7 +2267,7 @@ namespace MWGui
         mVideoBackground->setVisible(false);
     }
 
-    void WindowManager::sizeVideo(int screenWidth, int screenHeight)
+    void WindowManager::sizeVideo(std::int32_t screenWidth, std::int32_t screenHeight)
     {
         // Use black bars to correct aspect ratio
         mVideoBackground->setSize(screenWidth, screenHeight);
@@ -2341,19 +2347,19 @@ namespace MWGui
 
         mInventoryWindow->setPinned(Settings::windows().mInventoryPin);
         if (Settings::windows().mInventoryHidden)
-            mShown = (GuiWindow)(mShown ^ GW_Inventory);
+            mShown = static_cast<GuiWindow>(mShown ^ GW_Inventory);
 
         mMap->setPinned(Settings::windows().mMapPin);
         if (Settings::windows().mMapHidden)
-            mShown = (GuiWindow)(mShown ^ GW_Map);
+            mShown = static_cast<GuiWindow>(mShown ^ GW_Map);
 
         mSpellWindow->setPinned(Settings::windows().mSpellsPin);
         if (Settings::windows().mSpellsHidden)
-            mShown = (GuiWindow)(mShown ^ GW_Magic);
+            mShown = static_cast<GuiWindow>(mShown ^ GW_Magic);
 
         mStatsWindow->setPinned(Settings::windows().mStatsPin);
         if (Settings::windows().mStatsHidden)
-            mShown = (GuiWindow)(mShown ^ GW_Stats);
+            mShown = static_cast<GuiWindow>(mShown ^ GW_Stats);
     }
 
     void WindowManager::pinWindow(GuiWindow window)
@@ -2393,16 +2399,16 @@ namespace MWGui
         mScreenFader->fadeIn(time, delay);
     }
 
-    void WindowManager::fadeScreenTo(const int percent, const float time, bool clearQueue, float delay)
+    void WindowManager::fadeScreenTo(const std::int32_t percent, const float time, bool clearQueue, float delay)
     {
         if (clearQueue)
             mScreenFader->clearQueue();
         mScreenFader->fadeTo(percent, time, delay);
     }
 
-    void WindowManager::setBlindness(const int percent)
+    void WindowManager::setBlindness(const std::int32_t percent)
     {
-        mBlindnessFader->notifyAlphaChanged(percent / 100.f);
+        mBlindnessFader->notifyAlphaChanged(static_cast<float>(percent) / 100.f);
     }
 
     void WindowManager::activateHitOverlay(bool interrupt)
@@ -2475,8 +2481,7 @@ namespace MWGui
             return;
         }
 
-        const MWRender::PostProcessor* processor = MWBase::Environment::get().getWorld()->getPostProcessor();
-        if (processor == nullptr || !processor->isEnabled())
+        if (!MWBase::Environment::get().getWorld()->getPostProcessor()->isEnabled())
         {
             messageBox("#{OMWEngine:PostProcessingIsNotEnabled}");
             return;
@@ -2568,7 +2573,7 @@ namespace MWGui
         while (enumerator.next())
         {
             MyGUI::IResource* resource = enumerator.current().second;
-            ResourceImageSetPointerFix* imgSetPointer = resource->castType<ResourceImageSetPointerFix>(false);
+            auto* imgSetPointer = resource->castType<ResourceImageSetPointerFix>(false);
             if (!imgSetPointer)
                 continue;
 
@@ -2589,8 +2594,9 @@ namespace MWGui
         if (!image.valid())
             return false;
 
-        const auto pixels
-            = [scale](int units) { return static_cast<int>(std::lround(static_cast<float>(units) * scale)); };
+        const auto pixels = [scale](std::int32_t units) {
+            return static_cast<std::int32_t>(std::lround(static_cast<float>(units) * scale));
+        };
         mCursorManager->createCursor(name, rotation, image, pixels(hotspot.left), pixels(hotspot.top),
             std::max(1, pixels(size.width)), std::max(1, pixels(size.height)), mCursorFit.mDisplay);
         return true;
@@ -2601,9 +2607,9 @@ namespace MWGui
         {
             MyGUI::ITexture* tex = MyGUI::RenderManager::getInstance().createTexture("white");
             tex->createManual(8, 8, MyGUI::TextureUsage::Write, MyGUI::PixelFormat::R8G8B8);
-            unsigned char* data = reinterpret_cast<unsigned char*>(tex->lock(MyGUI::TextureUsage::Write));
-            for (int x = 0; x < 8; ++x)
-                for (int y = 0; y < 8; ++y)
+            auto* data = reinterpret_cast<std::uint8_t*>(tex->lock(MyGUI::TextureUsage::Write));
+            for (std::int32_t x = 0; x < 8; ++x)
+                for (std::int32_t y = 0; y < 8; ++y)
                 {
                     *(data++) = 255;
                     *(data++) = 255;
@@ -2615,9 +2621,9 @@ namespace MWGui
         {
             MyGUI::ITexture* tex = MyGUI::RenderManager::getInstance().createTexture("black");
             tex->createManual(8, 8, MyGUI::TextureUsage::Write, MyGUI::PixelFormat::R8G8B8);
-            unsigned char* data = reinterpret_cast<unsigned char*>(tex->lock(MyGUI::TextureUsage::Write));
-            for (int x = 0; x < 8; ++x)
-                for (int y = 0; y < 8; ++y)
+            auto* data = reinterpret_cast<std::uint8_t*>(tex->lock(MyGUI::TextureUsage::Write));
+            for (std::int32_t x = 0; x < 8; ++x)
+                for (std::int32_t y = 0; y < 8; ++y)
                 {
                     *(data++) = 0;
                     *(data++) = 0;
@@ -2636,14 +2642,14 @@ namespace MWGui
     void WindowManager::setMenuTransparency(float value)
     {
         MyGUI::ITexture* tex = MyGUI::RenderManager::getInstance().getTexture("transparent");
-        unsigned char* data = reinterpret_cast<unsigned char*>(tex->lock(MyGUI::TextureUsage::Write));
-        for (int x = 0; x < 8; ++x)
-            for (int y = 0; y < 8; ++y)
+        auto* data = reinterpret_cast<std::uint8_t*>(tex->lock(MyGUI::TextureUsage::Write));
+        for (std::int32_t x = 0; x < 8; ++x)
+            for (std::int32_t y = 0; y < 8; ++y)
             {
                 *(data++) = 255;
                 *(data++) = 255;
                 *(data++) = 255;
-                *(data++) = static_cast<unsigned char>(value * 255);
+                *(data++) = static_cast<std::uint8_t>(value * 255);
             }
         tex->unlock();
     }
@@ -2668,7 +2674,7 @@ namespace MWGui
         return mTextColours;
     }
 
-    bool WindowManager::injectKeyPress(MyGUI::KeyCode key, unsigned int text, bool repeat)
+    bool WindowManager::injectKeyPress(MyGUI::KeyCode key, std::uint32_t text, bool repeat)
     {
         if (!mKeyboardNavigation->injectKeyPress(key, text, repeat))
         {
@@ -2744,6 +2750,11 @@ namespace MWGui
         mMap->asyncPrepareSaveMap();
     }
 
+    void WindowManager::copyNextFrameToLoadingScreen()
+    {
+        mLoadingScreen->copyNextFrame();
+    }
+
     void WindowManager::setDisabledByLua(std::string_view windowId, bool disabled)
     {
         mLuaIdToWindow.at(windowId)->setDisabledByLua(disabled);
@@ -2761,6 +2772,7 @@ namespace MWGui
     std::vector<std::string_view> WindowManager::getAllWindowIds() const
     {
         std::vector<std::string_view> res;
+        res.reserve(mLuaIdToWindow.size());
         for (const auto& [id, _] : mLuaIdToWindow)
             res.push_back(id);
         return res;
@@ -2793,9 +2805,9 @@ namespace MWGui
         return res;
     }
 
-    int WindowManager::getControllerMenuHeight()
+    std::int32_t WindowManager::getControllerMenuHeight()
     {
-        int height = MyGUI::RenderManager::getInstance().getViewSize().height;
+        std::int32_t height = MyGUI::RenderManager::getInstance().getViewSize().height;
         if (mControllerButtonsOverlay != nullptr && mControllerButtonsOverlay->isVisible())
             height -= mControllerButtonsOverlay->getHeight();
         if (mInventoryTabsOverlay != nullptr && mInventoryTabsOverlay->isVisible())

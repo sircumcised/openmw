@@ -1,10 +1,10 @@
-#ifndef CSV_WIDGET_SCENETOOL_MODE_H
-#define CSV_WIDGET_SCENETOOL_MODE_H
+#pragma once
 
-#include "scenetool.hpp"
-
+#include <cstdint>
 #include <map>
 #include <string>
+
+#include "scenetool.hpp"
 
 class QHBoxLayout;
 class QMenu;
@@ -28,8 +28,8 @@ namespace CSVWidget
         QWidget* mPanel;
         QHBoxLayout* mLayout;
         std::map<ModeButton*, std::string> mButtons; // widget, id
-        int mButtonSize;
-        int mIconSize;
+        std::int32_t mButtonSize;
+        std::int32_t mIconSize;
         QString mToolTip;
         PushButton* mFirst;
         ModeButton* mCurrent;
@@ -54,7 +54,7 @@ namespace CSVWidget
         bool event(QEvent* event) override;
 
     public:
-        SceneToolMode(SceneToolbar* parent, const QString& toolTip);
+        SceneToolMode(SceneToolbar* parent, QString toolTip);
 
         void showPanel(const QPoint& position) override;
 
@@ -81,5 +81,3 @@ namespace CSVWidget
         void selected();
     };
 }
-
-#endif

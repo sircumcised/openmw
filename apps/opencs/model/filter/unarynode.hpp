@@ -1,6 +1,6 @@
-#ifndef CSM_FILTER_UNARYNODE_H
-#define CSM_FILTER_UNARYNODE_H
+#pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -15,13 +15,13 @@ namespace CSMFilter
         std::string mName;
 
     public:
-        UnaryNode(std::shared_ptr<Node> child, const std::string& name);
+        UnaryNode(std::shared_ptr<Node> child, std::string name);
 
         const Node& getChild() const;
 
         Node& getChild();
 
-        std::vector<int> getReferencedColumns() const override;
+        std::vector<std::int32_t> getReferencedColumns() const override;
         ///< Return a list of the IDs of the columns referenced by this node. The column mapping
         /// passed into test as columns must contain all columns listed here.
 
@@ -31,5 +31,3 @@ namespace CSMFilter
         /// \param numericColumns Use numeric IDs instead of string to represent columns.
     };
 }
-
-#endif

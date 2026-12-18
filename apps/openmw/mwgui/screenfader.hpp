@@ -1,6 +1,6 @@
-#ifndef OPENMW_MWGUI_SCREENFADER_H
-#define OPENMW_MWGUI_SCREENFADER_H
+#pragma once
 
+#include <cstdint>
 #include <deque>
 #include <memory>
 
@@ -36,15 +36,17 @@ namespace MWGui
     class ScreenFader : public WindowBase
     {
     public:
-        ScreenFader(const std::string& texturePath, const std::string& layout = "openmw_screen_fader.layout",
+        explicit ScreenFader(const std::string& texturePath, const std::string& layout = "openmw_screen_fader.layout",
             const MyGUI::FloatCoord& texCoordOverride = MyGUI::FloatCoord(0, 0, 1, 1));
-        ~ScreenFader();
+        ~ScreenFader() override;
+        ScreenFader(const ScreenFader&) = delete;
+        ScreenFader& operator=(const ScreenFader&) = delete;
 
         void onFrameStart(float dt);
 
         void fadeIn(const float time, float delay = 0);
         void fadeOut(const float time, float delay = 0);
-        void fadeTo(const int percent, const float time, float delay = 0);
+        void fadeTo(const std::int32_t percent, const float time, float delay = 0);
 
         void clear() override;
 
@@ -69,5 +71,3 @@ namespace MWGui
         std::deque<FadeOp::Ptr> mQueue;
     };
 }
-
-#endif

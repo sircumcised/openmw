@@ -1,12 +1,13 @@
 #include "messagebundles.hpp"
 
 #include <charconv>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <mutex>
 #include <optional>
 #include <span>
 
-#include <unicode/calendar.h>
 #include <unicode/errorcode.h>
 #include <yaml-cpp/yaml.h>
 
@@ -102,7 +103,7 @@ namespace L10n
 
         class GmstFormatParser : public Misc::MessageFormatParser
         {
-            std::array<char, 20> mBuffer;
+            std::array<char, 20> mBuffer{};
             std::string& mOut;
             std::span<const std::string> mVariableNames;
             std::size_t mVariableIndex;
@@ -116,7 +117,7 @@ namespace L10n
             }
 
         protected:
-            void visitedPlaceholder(Placeholder, int, int, int, Notation) override
+            void visitedPlaceholder(Placeholder, std::int32_t, std::int32_t, std::int32_t, Notation) override
             {
                 mOut += '{';
                 if (mVariableIndex < mVariableNames.size() && !mVariableNames[mVariableIndex].empty())

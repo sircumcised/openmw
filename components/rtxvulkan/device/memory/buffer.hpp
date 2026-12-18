@@ -6,10 +6,12 @@
 #include <cstring>
 #include <span>
 #include <string_view>
+#include <utility>
 
 #include <volk.h>
 
 #include <components/misc/result.hpp>
+#include <components/rtx/common/emptying.hpp>
 #include <components/rtxvulkan/device/owned.hpp>
 #include <components/rtxvulkan/device/readstamp.hpp>
 
@@ -20,7 +22,7 @@ namespace Rtx
 {
     class Device;
 
-    /// Which memory a buffer is made in — the four kinds this renderer uses, named rather than
+    /// Which memory a buffer is made in — the kinds this renderer uses, named rather than
     /// spelled as a property bitmask at every call site.
     enum class BufferKind
     {
@@ -28,55 +30,79 @@ namespace Rtx
         /// structure built for it.
         DeviceLocal,
 
-        /// Video memory the host writes straight into — all of it where resizable BAR maps it, a
-        /// few hundred megabytes where it does not (`PhysicalDevice::Profile::mHostWrittenBytes`)
-        /// — so a table the frame rewrites is a `memcpy` and not two allocations, a submit and a
-        /// wait. Write-only, which `map` enforces: the memory is write-combining and a read of it
-        /// is orders of magnitude slower. Nothing here synchronises, because the owner keeps one
-        /// per frame in flight and a host write made before a submit is visible to it without a
-        /// barrier.
+        /// Video memory the host rewrites — every table a frame writes, the interface's and the
+        /// debug lines' vertices — written through `Uploads` alone, by copies staged ahead of what
+        /// reads it, and never read by the host. The owner keeps one per frame in flight, so a write
+        /// never lands under a submit still reading it.
         HostWritten,
 
-        /// Host memory a copy is staged through: written by the host once, read by the device
-        /// across the bus, and never read back. Write-combined, because a stream of writes fills
-        /// it faster than cached memory, which reads each line in before it is written over and
-        /// keeps what it wrote: sixteen megabytes in 0.39 ms against 0.94, on the frame a cell
-        /// arrives.
+        /// Host memory a copy is staged through: written by the host once, read by the device across the
+        /// bus, never read back. Write-combined, because a stream of writes fills it faster than cached
+        /// memory, which reads each line in before it is written over: sixteen megabytes in 0.39 ms
+        /// against 0.94, on the frame a cell arrives.
         Staging,
 
         /// Host memory the device writes and the host reads back — a count, a report, a picture.
-        /// Cached, which a read of runs at the memory's speed: a frame's picture copied out of the
-        /// write-combined kind ran at 290 MB/s, 28 ms for one picture, against 0.12. The device
-        /// reads and writes either kind across the bus alike.
+        /// Cached, which a read runs at the memory's speed: a frame's picture copied out of the
+        /// write-combined kind ran at 290 MB/s, 28 ms for one picture, against 0.12.
         ReadBack,
+
+        /// Host memory the device writes past its own caches and the host reads as the queue left
+        /// it, even after a hang that flushed nothing: AMD's device-coherent, uncached kind, where
+        /// `VK_AMD_device_coherent_memory` is enabled. The buffer markers' alone.
+        Markers,
     };
 
+    /// Whether the host reads what a buffer of `kind` holds (`Buffer::map`): cached memory and AMD's
+    /// uncached kind, and never write-combined memory, which a read crawls through, or memory the host
+    /// cannot see. **Every kind answers**, as it answers what memory it is made in: a kind added without
+    /// saying was a read asserted away.
+    constexpr bool readsOnHost(const BufferKind kind)
+    {
+        switch (kind)
+        {
+            case BufferKind::ReadBack:
+            case BufferKind::Markers:
+                return true;
+            case BufferKind::DeviceLocal:
+            case BufferKind::HostWritten:
+            case BufferKind::Staging:
+                return false;
+        }
+
+        return false;
+    }
+
     /// A `VkBuffer` and the allocation behind it.
-    class Buffer
+    class Buffer final
     {
     public:
         /// A slot with nothing in it yet, which is what a table holds before it is first grown.
         Buffer() = default;
 
         /// @param use the frame's targets or other essential memory, which is never refused.
-        /// @param size may be nought: Vulkan has no zero-sized buffer, so a table with nothing in
-        ///        it is made one byte long — which is what its descriptor needs and what nothing in
-        ///        it has to read. A table asked for nought and never made was an address of nought
-        ///        in the frame block, which is a lost device with no message.
-        /// @param usage what the device does with it. `TRANSFER_DST` is not added for any kind.
+        /// @param size may be nought: Vulkan has no zero-sized buffer, so a table with nothing in it is made
+        ///        one byte long, which its descriptor needs and nothing in it has to read; a table never
+        ///        made was an address of nought in the frame block, a lost device with no message.
+        /// @param usage what the device does with it. `TRANSFER_DST` is added for a table the host writes
+        ///        (`BufferKind::HostWritten`), which a staged write copies into, and for no other kind.
         /// @param name what a capture and a validation message call it.
         static Buffer make(MemoryUse use, const Device& device, BufferKind kind, VkDeviceSize size,
             VkBufferUsageFlags usage, std::string_view name);
 
-        /// `make`, for a buffer something stands in for: why there is none where the device has
-        /// no room for it as `use` — `MemoryAllocator::tryTake`. The use first, as
-        /// `Image::tryMake` takes it.
-        static Misc::Result<Buffer, std::string_view> tryMake(MemoryUse use, const Device& device, BufferKind kind,
-            VkDeviceSize size, VkBufferUsageFlags usage, std::string_view name);
+        /// What a buffer of `kind` and `size` bytes for `usage` takes of the memory it is made in: the size the
+        /// driver asks of it as `make` makes it, with the usage its kind adds, which is what the allocator counts it
+        /// at.
+        static VkDeviceSize bytesFor(
+            const Device& device, BufferKind kind, VkDeviceSize size, VkBufferUsageFlags usage);
 
-        /// What a buffer of `size` bytes for `usage` takes of the memory it is made in: the size the
-        /// driver asks of it, which is what the allocator counts it at.
-        static VkDeviceSize bytesFor(const Device& device, VkDeviceSize size, VkBufferUsageFlags usage);
+        /// What the device asks of the memory a buffer of `size` bytes and `usage` is bound to: its size there, its
+        /// alignment and the kinds of memory it takes, asked without making one.
+        static VkMemoryRequirements requirementsFor(const Device& device, VkDeviceSize size, VkBufferUsageFlags usage);
+
+        /// A buffer of `size` bytes for `usage`, as one is made and as its memory is asked about: the one spelling
+        /// of it, for a buffer made here and one an arena makes over a block of its own.
+        static VkBufferCreateInfo createInfoOf(VkDeviceSize size, VkBufferUsageFlags usage);
 
         /// `make`, as essential memory, for each kind by name.
         static Buffer deviceLocal(
@@ -88,14 +114,22 @@ namespace Rtx
             const Device& device, VkDeviceSize size, VkBufferUsageFlags usage, std::string_view name);
 
         /// Leaves `other` as a default-made buffer is — no handle, size, address or stamp — so the
-        /// husk answers nothing about the buffer it no longer holds.
-        Buffer(Buffer&& other) noexcept;
+        /// husk answers nothing about the buffer it no longer holds: every member empties as it moves.
+        Buffer(Buffer&& other) noexcept = default;
 
-        /// Buries what this held, as its members do as they go, then takes `other` as the move does.
-        Buffer& operator=(Buffer&& other) noexcept;
+        /// Buries what this held in the order its going does, then takes `other` as the move does (`takeOver`).
+        Buffer& operator=(Buffer&& other) noexcept
+        {
+            takeOver(*this, std::move(other));
+            return *this;
+        }
+        ~Buffer() = default;
 
         VkBuffer getHandle() const { return mHandle.get(); }
         VkDeviceSize getSize() const { return mSize; }
+
+        /// The range the buffer was placed in.
+        const DeviceMemory& getMemory() const { return mMemory; }
 
         bool isEmpty() const { return mHandle.get() == VK_NULL_HANDLE; }
 
@@ -103,17 +137,17 @@ namespace Rtx
         BufferKind getKind() const { return mKind; }
 
         /// Says the next submit names this buffer. `addressFor` and `describe` say it as they
-        /// hand the buffer out, and `copyTo` and `stageInto` for a copy's ends; this is for a
+        /// hand the buffer out, and `copyTo` and `Uploads::write` for a copy's ends; this is for a
         /// hand-out by handle nothing else covers — a vertex buffer bound. What `isIdle` checks a
         /// host write against.
         void nameForNext() const
         {
             assert(!isEmpty() && "a submit named on a buffer nobody made");
-            mRead.nameFor(mDevice->getTimeline().getNext());
+            mRead->nameFor(mDevice->getTimeline().getNext());
         }
 
         /// The last value a submit naming this buffer signals, or nought where nothing has.
-        std::uint64_t getNamedUntil() const { return mRead.getNamedUntil(); }
+        std::uint64_t getNamedUntil() const { return mRead->getNamedUntil(); }
 
         /// Whether every submit that names this buffer has run — what a host write of it asserts.
         /// `ReadStamp::isIdle` says what a stamp for a submit not yet made means.
@@ -123,10 +157,10 @@ namespace Rtx
         /// names the wait in the error a device that stops answering produces.
         void waitIdle(const char* what) const;
 
-        /// The GPU-side address, for a caller that compares or asserts on it and hands it to no
-        /// recording — `addressFor` is for the rest. Only valid when the buffer was created with
-        /// `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`, which is asserted. Taken once at creation,
-        /// because the frame block carries fourteen of them a frame.
+        /// The GPU-side address, for a caller that compares or asserts on it and hands it to no recording
+        /// — `addressFor` is for the rest. Only valid when the buffer was created with
+        /// `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`, which is asserted. Taken once at creation, because
+        /// the frame block carries many of them a frame.
         VkDeviceAddress getDeviceAddress() const
         {
             assert((mAddressable || mHandle.get() == VK_NULL_HANDLE) && "an address of a buffer not created for one");
@@ -171,26 +205,31 @@ namespace Rtx
         /// write of it and before their next. One buffer then serves every frame.
         void updateInline(VkCommandBuffer commands, const BufferUse& readers, std::span<const std::byte> bytes) const;
 
-        /// The whole buffer in main memory, for a caller that reads it back. Only a read-back
-        /// buffer's, which is asserted: the other two host-visible kinds are write-combined.
+        /// The whole buffer in main memory, for a caller that reads it back: a kind the host reads alone
+        /// (`readsOnHost`), which is asserted.
         void* map() const
         {
-            assert(mKind == BufferKind::ReadBack && "a read of memory that is written and never read back");
+            assert(readsOnHost(mKind) && "a read of memory that is written and never read back");
 
             return mMemory.map();
         }
 
-        /// `count` elements of the buffer at `offset` bytes in, to be written in place and never
-        /// read, for a caller that produces the bytes where they land — what MyGUI's `lock` and
-        /// `unlock` are. `writeAt` is this for a caller that already holds them. Asserts that no
-        /// submit still reads the buffer: a write into one a submit may still read goes through
-        /// the queue, by `stageInto` or `updateInline`.
+        /// `count` elements of the buffer at `offset` bytes in, to be written in place and never read, for
+        /// a caller that produces the bytes where they land; `writeAt` is this for a caller that already
+        /// holds them. Asserts that no submit still reads the buffer: a write into one a submit may still
+        /// read goes through the queue, by `Uploads::write` or `updateInline`. A staging block's or a read-back
+        /// buffer's: a host-written buffer is written through `Uploads`.
         template <class T>
         std::span<T> writable(VkDeviceSize offset, VkDeviceSize count) const
         {
+            assert(mKind != BufferKind::HostWritten && "a host-written buffer written past `Uploads`");
             assert(isIdle() && "a host write over a buffer a submit still reads");
 
-            return reach<T>(offset, count);
+            void* const mapped = mMemory.map();
+            assert(mapped != nullptr && "a write to a buffer the host cannot reach");
+            assert(offset + count * sizeof(T) <= mSize);
+
+            return std::span<T>(reinterpret_cast<T*>(static_cast<std::byte*>(mapped) + offset), count);
         }
 
         /// Copies `data` to `offset` bytes in.
@@ -213,53 +252,29 @@ namespace Rtx
             writeAt(0, data);
         }
 
-        /// The whole buffer, to be written in place, for a buffer nothing has named yet — which no
-        /// submit can read. Asked of the buffer's own stamp and never of the timeline, so a thread
-        /// that made the buffer and has not handed it out can fill it while the owner of the
-        /// timeline submits and waits: a shader binding table, filled where its pipeline compiles.
-        template <class T>
-        std::span<T> unnamed() const
-        {
-            assert(mRead.getNamedUntil() == 0 && "a buffer written as unnamed after a submit named it");
-
-            return reach<T>(0, mSize / sizeof(T));
-        }
-
     private:
-        /// The handle alone, named and bound to nothing: what `make` and `tryMake` both begin
-        /// with, before either knows whether there is room.
+        /// The handle alone, named and bound to nothing: what `make` begins with.
         Buffer(
             const Device& device, BufferKind kind, VkDeviceSize size, VkBufferUsageFlags usage, std::string_view name);
 
         /// Binds `memory`, and takes the address where the buffer has one.
         void bind(DeviceMemory&& memory);
 
-        /// `count` elements at `offset`, with nothing said about who is reading.
-        template <class T>
-        std::span<T> reach(VkDeviceSize offset, VkDeviceSize count) const
-        {
-            void* const mapped = mMemory.map();
-            assert(mapped != nullptr && "a write to a buffer the host cannot reach");
-            assert(offset + count * sizeof(T) <= mSize);
-
-            return std::span<T>(reinterpret_cast<T*>(static_cast<std::byte*>(mapped) + offset), count);
-        }
-
         /// Whose timeline the stamp is read against. Null for an empty buffer.
-        const Device* mDevice = nullptr;
+        Emptying<const Device*> mDevice;
 
-        /// Which holds the mapping: a table is rewritten every frame and mapping is not free, so the
+        /// Which holds the mapping of a buffer the host reaches: mapping is not free, so the
         /// allocation takes its pointer once and hands it out. Before the handle, so the handle is
         /// buried first as the buffer goes.
         DeviceMemory mMemory;
 
         Owned<VkBuffer, vkDestroyBuffer> mHandle;
 
-        VkDeviceSize mSize = 0;
-        BufferKind mKind = BufferKind::DeviceLocal;
-        bool mAddressable = false;
-        VkDeviceAddress mAddress = 0;
+        Emptying<VkDeviceSize> mSize;
+        Emptying<BufferKind> mKind;
+        Emptying<bool> mAddressable;
+        Emptying<VkDeviceAddress> mAddress;
 
-        ReadStamp mRead;
+        Emptying<ReadStamp> mRead;
     };
 }

@@ -1,10 +1,13 @@
 #include "tracedview.hpp"
 
 #include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <span>
-#include <string>
+#include <tuple>
 #include <variant>
 
 #include <MyGUI_ITexture.h>
@@ -16,8 +19,7 @@
 #include <components/myguirtx/rendermanager.hpp>
 #include <components/myguirtx/texture.hpp>
 #include <components/rtx/frame/frameextents.hpp>
-#include <components/rtx/mirror/cells/cellring.hpp>
-#include <components/rtx/mirror/mirrorpass.hpp>
+#include <components/rtx/mirror/cells/cellstreamer.hpp>
 #include <components/rtx/renderer/frameimage.hpp>
 #include <components/sceneutil/offscreenframing.hpp>
 
@@ -30,7 +32,7 @@ namespace MWRender
     {
         std::uint8_t channel(float value)
         {
-            return static_cast<std::uint8_t>(std::clamp(value, 0.f, 1.f) * 255.f + 0.5f);
+            return static_cast<std::uint8_t>(std::lround(std::clamp(value, 0.f, 1.f) * 255.f));
         }
 
         /// The spec as the trace takes it. Bottom row first, which is what
@@ -41,8 +43,9 @@ namespace MWRender
             const ViewDescription described = describeView(spec.mMask);
             // Held to the frame's own sides, which every device chosen makes an image at: a map
             // tile is `[Map] local map resolution` times the raster scale, which nothing bounds.
-            const auto sideOf = [](int asked) {
-                return static_cast<std::uint32_t>(std::clamp(asked, 1, static_cast<int>(Rtx::sLargestFrameSide)));
+            const auto sideOf = [](std::int32_t asked) {
+                return static_cast<std::uint32_t>(
+                    std::clamp(asked, 1, static_cast<std::int32_t>(Rtx::sLargestFrameSide)));
             };
             return Rtx::ViewRequest{
                 .mWidth = sideOf(spec.mWidth),
@@ -59,26 +62,25 @@ namespace MWRender
         }
     }
 
-    TracedView::TracedView(const OffscreenViewSpec& spec, ViewKind kind, Rtx::PictureRenderer& backend,
-        ViewQueue& views, MyGUIRtx::RenderManager& gui, Rtx::WalkContext& context)
+    TracedView::TracedView(const OffscreenViewSpec& spec, ViewKind kind, const Rtx::PictureHost& host, ViewQueue& views,
+        MyGUIRtx::RenderManager& gui)
         : mViews(views)
-        , mTrace(backend, requestFor(spec, kind), context)
+        , mTrace(host, requestFor(spec, kind))
         , mTexture(gui.takeTexture(views.nameView()))
     {
-        const int width = static_cast<int>(mTrace.getWidth());
-        const int height = static_cast<int>(mTrace.getHeight());
+        const auto width = static_cast<std::int32_t>(mTrace.getWidth());
+        const auto height = static_cast<std::int32_t>(mTrace.getHeight());
         mTexture->createManual(
             width, height, MyGUI::TextureUsage::Static | MyGUI::TextureUsage::Write, MyGUI::PixelFormat::R8G8B8A8);
 
-        // **The clear colour, before anything has been traced.** A view is shown from the frame it
-        // is made on and drawn on some later one — a map tile is asked for as its cell arrives —
-        // and the alternative is a widget holding whatever the slot was cleared to.
+        // The clear colour before anything has been traced: a view is shown from the frame it is made on and
+        // drawn on a later one, and the alternative is a widget holding whatever the slot was cleared to.
         const std::uint8_t colour[4] = { channel(spec.mClearColour.r()), channel(spec.mClearColour.g()),
             channel(spec.mClearColour.b()), channel(spec.mClearColour.a()) };
 
         auto* pixels = static_cast<std::uint8_t*>(mTexture->lock(MyGUI::TextureUsage::Write));
-        for (int i = 0; i < width * height; ++i)
-            std::memcpy(pixels + i * 4, colour, sizeof(colour));
+        for (std::int32_t i = 0; i < width * height; ++i)
+            std::memcpy(pixels + static_cast<std::ptrdiff_t>(i * 4), colour, sizeof(colour));
         mTexture->unlock();
 
         mViews.adopt(*this);
@@ -96,7 +98,7 @@ namespace MWRender
             return std::nullopt;
 
         // Where the eye stands is the inverse view's translation; the box is centred on it.
-        const osg::Vec3f eye = osg::Matrixd::inverse(mTrace.getView()).getTrans();
+        const osg::Vec3f eye = Misc::WorldPosition(osg::Matrixd::inverse(mTrace.getView()).getTrans()).narrowed();
         const osg::Vec2f half(box->mWidth * 0.5f, box->mHeight * 0.5f);
         const osg::Vec2f centre(eye.x(), eye.y());
         return Footprint{ .mLow = centre - half, .mHigh = centre + half };
@@ -109,7 +111,7 @@ namespace MWRender
             && footprint->mLow.y() <= over.y() && over.y() <= footprint->mHigh.y();
     }
 
-    bool TracedView::waitsForGround(const Rtx::CellRing& ring) const
+    bool TracedView::waitsForGround(const Rtx::CellStreamer& ring) const
     {
         const std::optional<Footprint> footprint = footprintFromAbove();
         return footprint.has_value() && ring.waitsUnder(footprint->mLow, footprint->mHigh);
@@ -120,7 +122,7 @@ namespace MWRender
         return *mTexture;
     }
 
-    void TracedView::setExtent(int width, int height)
+    void TracedView::setExtent(std::int32_t width, std::int32_t height)
     {
         mTrace.setExtent(
             static_cast<std::uint32_t>(std::max(width, 1)), static_cast<std::uint32_t>(std::max(height, 1)));
@@ -128,9 +130,8 @@ namespace MWRender
 
     void TracedView::sceneChanged()
     {
-        // **Nothing either way, and for two different reasons.** A picture of the world is a picture
-        // of the scene the mirror rebuilds every frame regardless; a picture of its own subject
-        // walks that subject again on every `redraw`, which is the only time it is looked at.
+        // Nothing either way: a picture of the world is of the scene the mirror rebuilds every frame
+        // regardless, and a subject is walked again on every `redraw`, the only time it is looked at.
     }
 
     void TracedView::redraw()
@@ -150,7 +151,13 @@ namespace MWRender
         mAbandoned = true;
     }
 
-    void TracedView::draw(const osg::FrameStamp& posing, Rtx::Released& releasing)
+    void TracedView::handOver(const osg::FrameStamp& posing, Rtx::Released& releasing)
+    {
+        assert(!mTrace.isOfWorld() && "a picture of the world handed over, whose scene is the world's");
+        std::ignore = mTrace.rebuildSubject(posing, releasing);
+    }
+
+    void TracedView::draw(const Rtx::CellStreamer& ring, const osg::FrameStamp& posing, Rtx::Released& releasing)
     {
         if (!mTrace.isOfWorld())
         {
@@ -161,8 +168,14 @@ namespace MWRender
         // A copy is recorded only with a picture: one refused leaves the copy queued, which is null,
         // where the backend's copy is still the redraw's before.
         const bool keepCopy = mCopyState != CopyState::NotWanted;
-        if (mTrace.traceInto(mTexture->getSlot(), keepCopy) && keepCopy)
+        if (mTrace.traceInto(
+                mTexture->getSlot(), keepCopy ? Rtx::OffscreenTrace::Copy::Kept : Rtx::OffscreenTrace::Copy::None)
+            && keepCopy)
             mCopyState = CopyState::Recorded;
+
+        // Into the next flush, the schedule's list being swapped out: a copy wanted waits for it.
+        if (mTrace.awaitsImages())
+            redraw();
     }
 
     void TracedView::keepCopy()
@@ -175,10 +188,16 @@ namespace MWRender
             return;
         }
 
+        // One image a view, made once: a map tile asks a copy of every picture it paints, and an image each
+        // time was a quarter of a megabyte allocated a tile. Its reader keeps nothing of it (`PendingPaints::finish`).
         mCopyState = CopyState::Queued;
-        mCopy = new osg::Image;
-        mCopy->allocateImage(
-            static_cast<int>(mTrace.getWidth()), static_cast<int>(mTrace.getHeight()), 1, GL_RGBA, GL_UNSIGNED_BYTE);
+        const auto width = static_cast<std::int32_t>(mTrace.getWidth());
+        const auto height = static_cast<std::int32_t>(mTrace.getHeight());
+        if (mCopy == nullptr || mCopy->s() != width || mCopy->t() != height)
+        {
+            mCopy = new osg::Image;
+            mCopy->allocateImage(width, height, 1, GL_RGBA, GL_UNSIGNED_BYTE);
+        }
         std::memset(mCopy->data(), 0, mCopy->getTotalSizeInBytes());
 
         // The copy is left by the trace that is told to leave one, so a picture already traced
@@ -191,9 +210,8 @@ namespace MWRender
         // Nothing while the redraw is queued and not yet recorded: the backend would hand over the
         // copy the last trace left, which landed, as if it were this one's.
         //
-        // **The whole texture and not the extent**, because the copy is what the global map paints
-        // a cell from and a cell is the whole tile. Taken straight into the image the caller is
-        // handed, the first time it is asked for after the trace that made it has landed.
+        // The whole texture and not the extent, because the global map paints a whole cell from the copy.
+        // Taken straight into the image the caller is handed, once the trace that made it has landed.
         if (mCopyState == CopyState::Recorded
             && mTrace.takeCopy(
                 mTexture->getSlot(), std::span<std::uint8_t>(mCopy->data(), mCopy->getTotalSizeInBytes())))

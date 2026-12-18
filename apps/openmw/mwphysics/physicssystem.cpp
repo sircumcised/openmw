@@ -1,6 +1,7 @@
 #include "physicssystem.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -8,14 +9,20 @@
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
 #include <BulletCollision/CollisionDispatch/btCollisionWorld.h>
 #include <BulletCollision/CollisionDispatch/btDefaultCollisionConfiguration.h>
-#include <BulletCollision/CollisionShapes/btConeShape.h>
 #include <BulletCollision/CollisionShapes/btSphereShape.h>
 #include <BulletCollision/CollisionShapes/btStaticPlaneShape.h>
-
 #include <LinearMath/btIDebugDraw.h>
-#include <LinearMath/btQuickprof.h>
 #include <LinearMath/btVector3.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwmechanics/creaturestats.hpp>
+#include <apps/openmw/mwmechanics/movement.hpp>
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/player.hpp>
 #include <components/crashcatcher/crash.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadgmst.hpp>
@@ -28,23 +35,9 @@
 #include <components/resource/resourcesystem.hpp>
 #include <components/settings/values.hpp>
 
-#include "../mwbase/environment.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/creaturestats.hpp"
-#include "../mwmechanics/movement.hpp"
-
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/player.hpp"
-
-#include "../mwworld/class.hpp"
-
 #include "actor.hpp"
-#include "collisiontype.hpp"
-
 #include "closestnotmerayresultcallback.hpp"
+#include "collisiontype.hpp"
 #include "contacttestresultcallback.hpp"
 #include "hasspherecollisioncallback.hpp"
 #include "heightfield.hpp"
@@ -89,11 +82,11 @@ namespace
 
 namespace MWPhysics
 {
-    PhysicsSystem::PhysicsSystem(Resource::ResourceSystem* resourceSystem, std::unique_ptr<btIDebugDraw> debugDrawer)
+    PhysicsSystem::PhysicsSystem(Resource::ResourceSystem* resourceSystem, std::unique_ptr<btIDebugDraw> debugDrawer,
+        GetNodeTransformRelativeToBase getNodeTransformRelativeToBase)
         : mPhysicsDt(1.f / 60.f)
         , mShapeManager(std::make_unique<Resource::BulletShapeManager>(resourceSystem->getVFS(),
-              resourceSystem->getSceneManager(), resourceSystem->getNifFileManager(),
-              Settings::cells().mCacheExpiryDelay))
+              resourceSystem->getSceneManager(), resourceSystem->getNifFileManager(), resourceSystem->getCacheBudget()))
         , mResourceSystem(resourceSystem)
         , mDebugDrawEnabled(false)
         , mTimeAccum(0.0f)
@@ -101,12 +94,16 @@ namespace MWPhysics
         , mWaterHeight(0)
         , mWaterEnabled(false)
         , mDebugDrawer(std::move(debugDrawer))
+        , mGetNodeTransformRelativeToBase(std::move(getNodeTransformRelativeToBase))
     {
         mResourceSystem->addResourceManager(mShapeManager.get());
 
         mCollisionConfiguration = std::make_unique<btDefaultCollisionConfiguration>();
         mDispatcher = std::make_unique<btCollisionDispatcher>(mCollisionConfiguration.get());
-        mBroadphase = std::make_unique<btDbvtBroadphase>();
+        auto broadphase = std::make_unique<btDbvtBroadphase>();
+        // Explicit collision queries use the trees directly, so we can skip building the pair cache.
+        broadphase->m_deferedcollide = true;
+        mBroadphase = std::move(broadphase);
 
         mCollisionWorld
             = std::make_unique<btCollisionWorld>(mDispatcher.get(), mBroadphase.get(), mCollisionConfiguration.get());
@@ -176,7 +173,7 @@ namespace MWPhysics
 
     void PhysicsSystem::markAsNonSolid(const MWWorld::ConstPtr& ptr)
     {
-        ObjectMap::iterator found = mObjects.find(ptr.mRef);
+        auto found = mObjects.find(ptr.mRef);
         if (found == mObjects.end())
             return;
 
@@ -193,7 +190,7 @@ namespace MWPhysics
         if (obj.isEmpty())
             return true; // assume standing on terrain (which is a non-object, so not collision tracked)
 
-        ObjectMap::const_iterator foundObj = mObjects.find(obj.mRef);
+        auto foundObj = mObjects.find(obj.mRef);
         if (foundObj == mObjects.end())
             return false;
 
@@ -204,8 +201,8 @@ namespace MWPhysics
     }
 
     RayCastingResult PhysicsSystem::castRay(const osg::Vec3f& from, const osg::Vec3f& to,
-        const std::vector<MWWorld::ConstPtr>& ignore, const std::vector<MWWorld::Ptr>& targets, int mask,
-        int group) const
+        const std::vector<MWWorld::ConstPtr>& ignore, const std::vector<MWWorld::Ptr>& targets, std::int32_t mask,
+        std::int32_t group) const
     {
         if (from == to)
         {
@@ -257,14 +254,14 @@ namespace MWPhysics
         {
             result.mHitPos = Misc::Convert::toOsg(resultCallback.m_hitPointWorld);
             result.mHitNormal = Misc::Convert::toOsg(resultCallback.m_hitNormalWorld);
-            if (PtrHolder* ptrHolder = static_cast<PtrHolder*>(resultCallback.m_collisionObject->getUserPointer()))
+            if (auto* ptrHolder = static_cast<PtrHolder*>(resultCallback.m_collisionObject->getUserPointer()))
                 result.mHitObject = ptrHolder->getPtr();
         }
         return result;
     }
 
     RayCastingResult PhysicsSystem::castSphere(
-        const osg::Vec3f& from, const osg::Vec3f& to, float radius, int mask, int group) const
+        const osg::Vec3f& from, const osg::Vec3f& to, float radius, std::int32_t mask, std::int32_t group) const
     {
         btCollisionWorld::ClosestConvexResultCallback callback(
             Misc::Convert::toBullet(from), Misc::Convert::toBullet(to));
@@ -354,13 +351,13 @@ namespace MWPhysics
     {
         const Actor* physactor = getActor(actor);
         if (physactor)
-            return physactor->getCollisionObjectPosition();
+            return osg::Vec3f(physactor->getCollisionObjectPosition());
         else
             return osg::Vec3f();
     }
 
     std::vector<ContactPoint> PhysicsSystem::getCollisionsPoints(
-        const MWWorld::ConstPtr& ptr, int collisionGroup, int collisionMask) const
+        const MWWorld::ConstPtr& ptr, std::int32_t collisionGroup, std::int32_t collisionMask) const
     {
         btCollisionObject* me = nullptr;
 
@@ -378,7 +375,7 @@ namespace MWPhysics
     }
 
     std::vector<MWWorld::Ptr> PhysicsSystem::getCollisions(
-        const MWWorld::ConstPtr& ptr, int collisionGroup, int collisionMask) const
+        const MWWorld::ConstPtr& ptr, std::int32_t collisionGroup, std::int32_t collisionMask) const
     {
         std::vector<MWWorld::Ptr> actors;
         for (auto& [actor, point, normal] : getCollisionsPoints(ptr, collisionGroup, collisionMask))
@@ -386,16 +383,17 @@ namespace MWPhysics
         return actors;
     }
 
-    osg::Vec3f PhysicsSystem::traceDown(const MWWorld::Ptr& ptr, const osg::Vec3f& position, float maxHeight)
+    Misc::WorldPosition PhysicsSystem::traceDown(
+        const MWWorld::Ptr& ptr, const Misc::WorldPosition& position, float maxHeight)
     {
-        ActorMap::iterator found = mActors.find(ptr.mRef);
+        auto found = mActors.find(ptr.mRef);
         if (found == mActors.end())
-            return ptr.getRefData().getPosition().asVec3();
+            return ptr.getRefData().getWorldPosition();
         return MovementSolver::traceDown(ptr, position, found->second.get(), mCollisionWorld.get(), maxHeight);
     }
 
-    void PhysicsSystem::addHeightField(const float* heights, int x, int y, int size, int verts, float minH, float maxH,
-        std::shared_ptr<const ESMTerrain::LandObject> holdObject)
+    void PhysicsSystem::addHeightField(const float* heights, std::int32_t x, std::int32_t y, std::int32_t size,
+        std::int32_t verts, float minH, float maxH, std::shared_ptr<const ESMTerrain::LandObject> holdObject)
     {
         mHeightFields[std::make_pair(x, y)] = std::make_unique<HeightField>(
             heights, x, y, size, verts, minH, maxH, std::move(holdObject), mTaskScheduler.get());
@@ -403,16 +401,16 @@ namespace MWPhysics
             mJolt->addHeightField(heights, x, y, size, verts);
     }
 
-    void PhysicsSystem::removeHeightField(int x, int y)
+    void PhysicsSystem::removeHeightField(std::int32_t x, std::int32_t y)
     {
         if (mJolt)
             mJolt->removeHeightField(x, y);
-        HeightFieldMap::iterator heightfield = mHeightFields.find(std::make_pair(x, y));
+        auto heightfield = mHeightFields.find(std::make_pair(x, y));
         if (heightfield != mHeightFields.end())
             mHeightFields.erase(heightfield);
     }
 
-    const HeightField* PhysicsSystem::getHeightField(int x, int y) const
+    const HeightField* PhysicsSystem::getHeightField(std::int32_t x, std::int32_t y) const
     {
         const auto heightField = mHeightFields.find(std::make_pair(x, y));
         if (heightField == mHeightFields.end())
@@ -421,7 +419,7 @@ namespace MWPhysics
     }
 
     void PhysicsSystem::addObject(
-        const MWWorld::Ptr& ptr, VFS::Path::NormalizedView mesh, osg::Quat rotation, int collisionType)
+        const MWWorld::Ptr& ptr, VFS::Path::NormalizedView mesh, const osg::Quat& rotation, std::int32_t collisionType)
     {
         if (ptr.mRef->mData.mPhysicsPostponed)
             return;
@@ -506,9 +504,9 @@ namespace MWPhysics
         }
     }
 
-    void PhysicsSystem::removeProjectile(const int projectileId)
+    void PhysicsSystem::removeProjectile(const std::int32_t projectileId)
     {
-        ProjectileMap::iterator foundProjectile = mProjectiles.find(projectileId);
+        auto foundProjectile = mProjectiles.find(projectileId);
         if (foundProjectile != mProjectiles.end())
             mProjectiles.erase(foundProjectile);
     }
@@ -537,7 +535,7 @@ namespace MWPhysics
 
     Actor* PhysicsSystem::getActor(const MWWorld::Ptr& ptr)
     {
-        ActorMap::iterator found = mActors.find(ptr.mRef);
+        auto found = mActors.find(ptr.mRef);
         if (found != mActors.end())
             return found->second.get();
         return nullptr;
@@ -545,7 +543,7 @@ namespace MWPhysics
 
     const Actor* PhysicsSystem::getActor(const MWWorld::ConstPtr& ptr) const
     {
-        ActorMap::const_iterator found = mActors.find(ptr.mRef);
+        auto found = mActors.find(ptr.mRef);
         if (found != mActors.end())
             return found->second.get();
         return nullptr;
@@ -553,15 +551,15 @@ namespace MWPhysics
 
     const Object* PhysicsSystem::getObject(const MWWorld::ConstPtr& ptr) const
     {
-        ObjectMap::const_iterator found = mObjects.find(ptr.mRef);
+        auto found = mObjects.find(ptr.mRef);
         if (found != mObjects.end())
             return found->second.get();
         return nullptr;
     }
 
-    Projectile* PhysicsSystem::getProjectile(int projectileId) const
+    Projectile* PhysicsSystem::getProjectile(std::int32_t projectileId) const
     {
-        ProjectileMap::const_iterator found = mProjectiles.find(projectileId);
+        auto found = mProjectiles.find(projectileId);
         if (found != mProjectiles.end())
             return found->second.get();
         return nullptr;
@@ -585,7 +583,7 @@ namespace MWPhysics
         }
     }
 
-    void PhysicsSystem::updateRotation(const MWWorld::Ptr& ptr, osg::Quat rotate)
+    void PhysicsSystem::updateRotation(const MWWorld::Ptr& ptr, const osg::Quat& rotate)
     {
         if (auto foundObject = mObjects.find(ptr.mRef); foundObject != mObjects.end())
         {
@@ -648,7 +646,7 @@ namespace MWPhysics
         mActors.emplace(ptr.mRef, std::move(actor));
     }
 
-    int PhysicsSystem::addProjectile(
+    std::int32_t PhysicsSystem::addProjectile(
         const MWWorld::Ptr& caster, const osg::Vec3f& position, VFS::Path::NormalizedView mesh, bool computeRadius)
     {
         std::shared_ptr<Resource::BulletShapeInstance> shapeInstance = mShapeManager->getInstance(mesh);
@@ -660,10 +658,10 @@ namespace MWPhysics
         auto projectile = std::make_shared<Projectile>(caster, position, radius, mTaskScheduler.get(), this);
         mProjectiles.emplace(mProjectileId, std::move(projectile));
 
-        return mProjectileId;
+        return static_cast<std::int32_t>(mProjectileId);
     }
 
-    void PhysicsSystem::setCaster(int projectileId, const MWWorld::Ptr& caster)
+    void PhysicsSystem::setCaster(std::int32_t projectileId, const MWWorld::Ptr& caster)
     {
         const auto foundProjectile = mProjectiles.find(projectileId);
         assert(foundProjectile != mProjectiles.end());
@@ -674,7 +672,7 @@ namespace MWPhysics
 
     bool PhysicsSystem::toggleCollisionMode()
     {
-        ActorMap::iterator found = mActors.find(MWMechanics::getPlayer().mRef);
+        auto found = mActors.find(MWMechanics::getPlayer().mRef);
         if (found != mActors.end())
         {
             bool cmode = found->second->getCollisionMode();
@@ -689,7 +687,7 @@ namespace MWPhysics
 
     void PhysicsSystem::queueObjectMovement(const MWWorld::Ptr& ptr, const osg::Vec3f& velocity)
     {
-        ActorMap::iterator found = mActors.find(ptr.mRef);
+        auto found = mActors.find(ptr.mRef);
         if (found != mActors.end())
             found->second->setVelocity(velocity);
     }
@@ -727,7 +725,8 @@ namespace MWPhysics
             {
                 waterlevel = cell.getWaterLevel();
                 if (physicActor->getCollisionMode())
-                    waterCollision = effects.getOrDefault(ESM::MagicEffect::WaterWalking).getMagnitude();
+                    waterCollision
+                        = static_cast<bool>(effects.getOrDefault(ESM::MagicEffect::WaterWalking).getMagnitude());
             }
 
             physicActor->setCanWaterWalk(waterCollision);
@@ -755,11 +754,11 @@ namespace MWPhysics
     }
 
     void PhysicsSystem::stepSimulation(float dt, bool skipSimulation, Misc::FrameClock::time_point statsEpoch,
-        unsigned int frameNumber, Misc::FrameStats& stats)
+        std::uint32_t frameNumber, Misc::FrameStats& stats)
     {
         for (auto& [animatedObject, changed] : mAnimatedObjects)
         {
-            if (animatedObject->animateCollisionShapes())
+            if (animatedObject->animateCollisionShapes(mGetNodeTransformRelativeToBase))
             {
                 auto obj = mObjects.find(animatedObject->getPtr().mRef);
                 Crash::contract(obj != mObjects.end(), "an animated object the physics holds no object for");
@@ -771,13 +770,8 @@ namespace MWPhysics
                 changed = false;
             }
         }
-        for (auto& [_, object] : mObjects)
-            object->resetCollisions();
-
-#ifndef BT_NO_PROFILE
-        CProfileManager::Reset();
-        CProfileManager::Increment_Frame_Counter();
-#endif
+        // A hit published by a worker after this point counts toward the new render frame, even on a zero-step frame.
+        mTaskScheduler->advanceCollisionFrame();
 
         mTimeAccum += dt;
 
@@ -818,9 +812,9 @@ namespace MWPhysics
 
     void PhysicsSystem::updateAnimatedCollisionShape(const MWWorld::Ptr& object)
     {
-        ObjectMap::iterator found = mObjects.find(object.mRef);
+        auto found = mObjects.find(object.mRef);
         if (found != mObjects.end())
-            if (found->second->animateCollisionShapes())
+            if (found->second->animateCollisionShapes(mGetNodeTransformRelativeToBase))
                 mTaskScheduler->updateSingleAabb(found->second);
     }
 
@@ -918,14 +912,14 @@ namespace MWPhysics
         const btVector3 bulletPosition = Misc::Convert::toBullet(position);
         const btVector3 aabbMin = bulletPosition - btVector3(radius, radius, radius);
         const btVector3 aabbMax = bulletPosition + btVector3(radius, radius, radius);
-        const int mask = MWPhysics::CollisionType_Actor;
-        const int group = MWPhysics::CollisionType_AnyPhysical;
+        const std::int32_t mask = MWPhysics::CollisionType_Actor;
+        const std::int32_t group = MWPhysics::CollisionType_AnyPhysical;
         HasSphereCollisionCallback callback(bulletPosition, radius, mask, group, ignoredObject);
         mTaskScheduler->aabbTest(aabbMin, aabbMax, callback);
         return callback.getResult();
     }
 
-    void PhysicsSystem::reportStats(unsigned int frameNumber, Misc::FrameStats& stats) const
+    void PhysicsSystem::reportStats(std::uint32_t frameNumber, Misc::FrameStats& stats) const
     {
         stats.setAttribute(frameNumber, "Physics Actors", static_cast<double>(mActors.size()));
         stats.setAttribute(frameNumber, "Physics Objects", static_cast<double>(mObjects.size()));
@@ -951,10 +945,10 @@ namespace MWPhysics
         , mSwimLevel(waterlevel
               - (actor.getRenderingHalfExtents().z() * 2
                   * MWBase::Environment::get()
-                        .getESMStore()
-                        ->get<ESM::GameSetting>()
-                        .find("fSwimHeightScale")
-                        ->mValue.getFloat()))
+                      .getESMStore()
+                      ->get<ESM::GameSetting>()
+                      .find("fSwimHeightScale")
+                      ->mValue.getFloat()))
         , mSlowFall(slowFall)
         , mRotation()
         , mMovement(actor.velocity())
@@ -984,33 +978,5 @@ namespace MWPhysics
         : mIsInStorm(MWBase::Environment::get().getWorld()->isInStorm())
         , mStormDirection(MWBase::Environment::get().getWorld()->getStormDirection())
     {
-    }
-
-    LOSRequest::LOSRequest(const std::weak_ptr<Actor>& a1, const std::weak_ptr<Actor>& a2)
-        : mResult(false)
-        , mStale(false)
-        , mAge(0)
-    {
-        // we use raw actor pointer pair to uniquely identify request
-        // sort the pointer value in ascending order to not duplicate equivalent requests, eg. getLOS(A, B) and
-        // getLOS(B, A)
-        auto* raw1 = a1.lock().get();
-        auto* raw2 = a2.lock().get();
-        assert(raw1 != raw2);
-        if (raw1 < raw2)
-        {
-            mActors = { a1, a2 };
-            mRawActors = { raw1, raw2 };
-        }
-        else
-        {
-            mActors = { a2, a1 };
-            mRawActors = { raw2, raw1 };
-        }
-    }
-
-    bool operator==(const LOSRequest& lhs, const LOSRequest& rhs) noexcept
-    {
-        return lhs.mRawActors == rhs.mRawActors;
     }
 }

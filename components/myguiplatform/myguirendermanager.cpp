@@ -1,16 +1,21 @@
 #include "myguirendermanager.hpp"
 
-#include <MyGUI_FactoryManager.h>
-#include <MyGUI_Timer.h>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <source_location>
+#include <string>
+#include <string_view>
 
+#include <MyGUI_Exception.h>
+#include <MyGUI_FactoryManager.h>
+#include <MyGUI_LogManager.h>
+#include <MyGUI_Timer.h>
 #include <osg/Drawable>
 #include <osg/Texture2D>
-
 #include <osgViewer/Viewer>
 
-#include <osgGA/GUIEventHandler>
-
-#include <components/crashcatcher/crash.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/sceneutil/nodecallback.hpp>
 #include <components/sceneutil/paintedtexture.hpp>
@@ -19,29 +24,26 @@
 #include "additivelayer.hpp"
 #include "myguitexture.hpp"
 
-#define MYGUI_PLATFORM_LOG_SECTION "Platform"
-#define MYGUI_PLATFORM_LOG(level, text) MYGUI_LOGGING(MYGUI_PLATFORM_LOG_SECTION, level, text)
+namespace
+{
+    /// A line of the platform's section of MyGUI's log, which names the line of the tree that wrote it.
+    void logPlatform(MyGUI::LogLevel level, std::string_view message,
+        const std::source_location place = std::source_location::current())
+    {
+        MyGUI::LogManager::getInstance().log(
+            "Platform", level, message, place.file_name(), static_cast<std::int32_t>(place.line()));
+    }
 
-#define MYGUI_PLATFORM_EXCEPT(dest)                                                                                    \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        MYGUI_PLATFORM_LOG(Critical, dest);                                                                            \
-        std::ostringstream stream;                                                                                     \
-        stream << dest << "\n";                                                                                        \
-        MYGUI_BASE_EXCEPT(stream.str().c_str(), "MyGUI");                                                              \
-    } while (0)
-
-#define MYGUI_PLATFORM_ASSERT(exp, dest)                                                                               \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        if (!(exp))                                                                                                    \
-        {                                                                                                              \
-            MYGUI_PLATFORM_LOG(Critical, dest);                                                                        \
-            std::ostringstream stream;                                                                                 \
-            stream << dest << "\n";                                                                                    \
-            MYGUI_BASE_EXCEPT(stream.str().c_str(), "MyGUI");                                                          \
-        }                                                                                                              \
-    } while (0)
+    /// A broken contract of the platform's: logged as critical, then thrown as MyGUI's own exception, as MyGUI's
+    /// asserts do.
+    [[noreturn]] void failPlatform(
+        const std::string& message, const std::source_location place = std::source_location::current())
+    {
+        logPlatform(MyGUI::LogLevel::Critical, message, place);
+        // NOLINTNEXTLINE(google-runtime-int): MyGUI's type
+        throw MyGUI::Exception(message + "\n", "MyGUI", place.file_name(), static_cast<long>(place.line()));
+    }
+}
 
 namespace MyGUIPlatform
 {
@@ -103,9 +105,8 @@ namespace MyGUIPlatform
 
             mReadFrom = (mReadFrom + 1) % sNumBuffers;
             const std::vector<Batch>& vec = mBatchVector[mReadFrom];
-            for (std::vector<Batch>::const_iterator it = vec.begin(); it != vec.end(); ++it)
+            for (const auto& batch : vec)
             {
-                const Batch& batch = *it;
                 osg::VertexBufferObject* vbo = batch.mVertexBuffer;
 
                 if (batch.mStateSet)
@@ -165,7 +166,7 @@ namespace MyGUIPlatform
         }
 
     public:
-        Drawable(MyGUIPlatform::RenderManager* parent = nullptr)
+        explicit Drawable(MyGUIPlatform::RenderManager* parent = nullptr)
             : mParent(parent)
             , mWriteTo(0)
             , mReadFrom(0)
@@ -199,6 +200,8 @@ namespace MyGUIPlatform
             , mDummyTexture(copy.mDummyTexture)
         {
         }
+        ~Drawable() override = default;
+        Drawable& operator=(const Drawable&) = delete;
 
         // Defines the necessary information for a draw call
         struct Batch
@@ -213,7 +216,7 @@ namespace MyGUIPlatform
             // optional
             osg::ref_ptr<osg::StateSet> mStateSet;
 
-            size_t mVertexCount;
+            std::size_t mVertexCount{};
         };
 
         void addBatch(const Batch& batch) { mBatchVector[mWriteTo].push_back(batch); }
@@ -230,45 +233,48 @@ namespace MyGUIPlatform
 
     private:
         // 2 would be enough in most cases, use 4 to get stereo working
-        static const int sNumBuffers = 4;
+        static const std::int32_t sNumBuffers = 4;
 
         // double buffering approach, to avoid the need for synchronization with the draw thread
         std::vector<Batch> mBatchVector[sNumBuffers];
 
-        int mWriteTo;
-        mutable int mReadFrom;
+        std::int32_t mWriteTo;
+        mutable std::int32_t mReadFrom;
 
         osg::ref_ptr<osg::Texture2D> mDummyTexture;
     };
 
-    class OSGVertexBuffer : public MyGUI::IVertexBuffer
+    namespace
     {
-        osg::ref_ptr<osg::VertexBufferObject> mBuffer[2];
-        osg::ref_ptr<osg::UByteArray> mVertexArray[2];
+        class OSGVertexBuffer : public MyGUI::IVertexBuffer
+        {
+            osg::ref_ptr<osg::VertexBufferObject> mBuffer[2];
+            osg::ref_ptr<osg::UByteArray> mVertexArray[2];
 
-        size_t mNeedVertexCount;
+            std::size_t mNeedVertexCount;
 
-        unsigned int mCurrentBuffer;
-        bool mUsed; // has the mCurrentBuffer been submitted to the rendering thread
+            std::uint32_t mCurrentBuffer;
+            bool mUsed; // has the mCurrentBuffer been submitted to the rendering thread
 
-        void destroy();
-        osg::UByteArray* create();
+            void destroy();
+            osg::UByteArray* create();
 
-    public:
-        OSGVertexBuffer();
-        virtual ~OSGVertexBuffer() {}
+        public:
+            OSGVertexBuffer();
+            ~OSGVertexBuffer() override = default;
 
-        void markUsed();
+            void markUsed();
 
-        osg::Array* getVertexArray();
-        osg::VertexBufferObject* getVertexBuffer();
+            osg::Array* getVertexArray();
+            osg::VertexBufferObject* getVertexBuffer();
 
-        void setVertexCount(size_t count) override;
-        size_t getVertexCount() const override;
+            void setVertexCount(std::size_t count) override;
+            std::size_t getVertexCount() const override;
 
-        MyGUI::Vertex* lock() override;
-        void unlock() override;
-    };
+            MyGUI::Vertex* lock() override;
+            void unlock() override;
+        };
+    }
 
     OSGVertexBuffer::OSGVertexBuffer()
         : mNeedVertexCount(0)
@@ -282,7 +288,7 @@ namespace MyGUIPlatform
         mUsed = true;
     }
 
-    void OSGVertexBuffer::setVertexCount(size_t count)
+    void OSGVertexBuffer::setVertexCount(std::size_t count)
     {
         if (count == mNeedVertexCount)
             return;
@@ -290,7 +296,7 @@ namespace MyGUIPlatform
         mNeedVertexCount = count;
     }
 
-    size_t OSGVertexBuffer::getVertexCount() const
+    std::size_t OSGVertexBuffer::getVertexCount() const
     {
         return mNeedVertexCount;
     }
@@ -312,7 +318,7 @@ namespace MyGUIPlatform
             array->resize(mNeedVertexCount * sizeof(MyGUI::Vertex));
         }
 
-        return (MyGUI::Vertex*)&(*array)[0];
+        return reinterpret_cast<MyGUI::Vertex*>(&(*array)[0]);
     }
 
     void OSGVertexBuffer::unlock()
@@ -324,7 +330,7 @@ namespace MyGUIPlatform
     osg::UByteArray* OSGVertexBuffer::create()
     {
         mVertexArray[mCurrentBuffer]
-            = new osg::UByteArray(static_cast<unsigned int>(mNeedVertexCount * sizeof(MyGUI::Vertex)));
+            = new osg::UByteArray(static_cast<std::uint32_t>(mNeedVertexCount * sizeof(MyGUI::Vertex)));
 
         mBuffer[mCurrentBuffer] = new osg::VertexBufferObject;
         mBuffer[mCurrentBuffer]->setDataVariance(osg::Object::DYNAMIC);
@@ -361,7 +367,8 @@ namespace MyGUIPlatform
 
     RenderManager::~RenderManager()
     {
-        MYGUI_PLATFORM_LOG(Info, "* Shutdown: " << getClassTypeName());
+        // Joined and not formatted, which a destructor may not throw from.
+        logPlatform(MyGUI::LogLevel::Info, std::string("* Shutdown: ").append(getClassTypeName()));
 
         if (mGuiRoot.valid())
             mSceneRoot->removeChild(mGuiRoot.get());
@@ -369,14 +376,15 @@ namespace MyGUIPlatform
         mSceneRoot = nullptr;
         mViewer = nullptr;
 
-        MYGUI_PLATFORM_LOG(Info, getClassTypeName() << " successfully shutdown");
+        logPlatform(MyGUI::LogLevel::Info, std::string(getClassTypeName()).append(" successfully shutdown"));
         mIsInitialise = false;
     }
 
     void RenderManager::initialise()
     {
-        MYGUI_PLATFORM_ASSERT(!mIsInitialise, getClassTypeName() << " initialised twice");
-        MYGUI_PLATFORM_LOG(Info, "* Initialise: " << getClassTypeName());
+        if (mIsInitialise)
+            failPlatform(std::format("{} initialised twice", getClassTypeName()));
+        logPlatform(MyGUI::LogLevel::Info, std::format("* Initialise: {}", getClassTypeName()));
 
         mVertexFormat = MyGUI::VertexColourType::ColourABGR;
 
@@ -398,9 +406,9 @@ namespace MyGUIPlatform
         mSceneRoot->addChild(mGuiRoot.get());
 
         osg::ref_ptr<osg::Viewport> vp = mViewer->getCamera()->getViewport();
-        setViewSize(static_cast<int>(vp->width()), static_cast<int>(vp->height()));
+        setViewSize(static_cast<std::int32_t>(vp->width()), static_cast<std::int32_t>(vp->height()));
 
-        MYGUI_PLATFORM_LOG(Info, getClassTypeName() << " successfully initialized");
+        logPlatform(MyGUI::LogLevel::Info, std::format("{} successfully initialized", getClassTypeName()));
         mIsInitialise = true;
     }
 
@@ -435,7 +443,7 @@ namespace MyGUIPlatform
         mDrawable->setDataVariance(osg::Object::STATIC);
     }
 
-    void RenderManager::doRender(MyGUI::IVertexBuffer* buffer, MyGUI::ITexture* texture, size_t count)
+    void RenderManager::doRender(MyGUI::IVertexBuffer* buffer, MyGUI::ITexture* texture, std::size_t count)
     {
         Drawable::Batch batch;
         batch.mVertexCount = count;
@@ -443,9 +451,9 @@ namespace MyGUIPlatform
         batch.mArray = static_cast<OSGVertexBuffer*>(buffer)->getVertexArray();
         static_cast<OSGVertexBuffer*>(buffer)->markUsed();
 
-        if (OSGTexture* osgtexture = static_cast<OSGTexture*>(texture))
+        if (auto* osgtexture = static_cast<OSGTexture*>(texture))
         {
-            batch.mTexture = Crash::notNull(osgtexture->getTexture(), "a MyGUI texture with no image");
+            batch.mTexture = osgtexture->getTexture();
             if (batch.mTexture->getDataVariance() == osg::Object::DYNAMIC)
                 mDrawable->setDataVariance(osg::Object::DYNAMIC); // only for this frame, reset in begin()
             if (!mInjectState && osgtexture->getInjectState())
@@ -472,8 +480,11 @@ namespace MyGUIPlatform
     void RenderManager::update()
     {
         static MyGUI::Timer timer;
+        // NOLINTNEXTLINE(google-runtime-int): MyGUI's type
         static unsigned long lastLime = timer.getMilliseconds();
+        // NOLINTNEXTLINE(google-runtime-int): MyGUI's type
         unsigned long nowTime = timer.getMilliseconds();
+        // NOLINTNEXTLINE(google-runtime-int): MyGUI's type
         unsigned long time = nowTime - lastLime;
 
         onFrameEvent(static_cast<float>(static_cast<double>(time) / 1000));
@@ -490,12 +501,10 @@ namespace MyGUIPlatform
         mUpdate = false;
     }
 
-    void RenderManager::setViewSize(int width, int height)
+    void RenderManager::setViewSize(std::int32_t width, std::int32_t height)
     {
-        if (width < 1)
-            width = 1;
-        if (height < 1)
-            height = 1;
+        width = std::max(width, 1);
+        height = std::max(height, 1);
 
         mGuiRoot->setViewport(0, 0, width, height);
 
@@ -504,9 +513,9 @@ namespace MyGUIPlatform
         mInfo.maximumDepth = 1;
         mInfo.hOffset = 0;
         mInfo.vOffset = 0;
-        mInfo.aspectCoef = float(mViewSize.height) / float(mViewSize.width);
-        mInfo.pixScaleX = 1.0f / float(mViewSize.width);
-        mInfo.pixScaleY = 1.0f / float(mViewSize.height);
+        mInfo.aspectCoef = static_cast<float>(mViewSize.height) / static_cast<float>(mViewSize.width);
+        mInfo.pixScaleX = 1.0f / static_cast<float>(mViewSize.width);
+        mInfo.pixScaleY = 1.0f / static_cast<float>(mViewSize.height);
 
         onResizeView(mViewSize);
         mUpdate = true;
@@ -541,7 +550,8 @@ namespace MyGUIPlatform
             return;
 
         const auto item = mTextures.find(texture->getName());
-        MYGUI_PLATFORM_ASSERT(item != mTextures.end(), "Texture '" << texture->getName() << "' not found");
+        if (item == mTextures.end())
+            failPlatform(std::format("Texture '{}' not found", texture->getName()));
 
         mTextures.erase(item);
     }
@@ -571,7 +581,7 @@ namespace MyGUIPlatform
     void RenderManager::registerShader(const std::string& /*shaderName*/, const std::string& /*vertexProgramFile*/,
         const std::string& /*fragmentProgramFile*/)
     {
-        MYGUI_PLATFORM_LOG(Warning, "osgMyGUI::RenderManager::registerShader is not implemented");
+        logPlatform(MyGUI::LogLevel::Warning, "osgMyGUI::RenderManager::registerShader is not implemented");
     }
 
 }

@@ -1,13 +1,13 @@
 #include "groundcoverstore.hpp"
 
+#include <cstdint>
+
 #include <components/esm3/loadcell.hpp>
 #include <components/esm3/loadstat.hpp>
 #include <components/esm3/readerscache.hpp>
 #include <components/esmloader/esmdata.hpp>
 #include <components/esmloader/load.hpp>
 #include <components/misc/resourcehelpers.hpp>
-#include <components/misc/strings/lower.hpp>
-#include <components/resource/resourcesystem.hpp>
 
 #include "store.hpp"
 
@@ -50,7 +50,7 @@ namespace MWWorld
         }
     }
 
-    void GroundcoverStore::initCell(ESM::Cell& cell, int cellX, int cellY) const
+    void GroundcoverStore::initCell(ESM::Cell& cell, std::int32_t cellX, std::int32_t cellY) const
     {
         cell.blank();
 

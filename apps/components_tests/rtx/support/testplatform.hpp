@@ -3,8 +3,8 @@
 #include <cstddef>
 
 /// What the test binaries ask of the system and the game never does: an allocation at an alignment,
-/// which the counting `operator new` hands out (`allocations.cpp`), and a process that leaves no
-/// core (`death.hpp`). One header over a POSIX and a Windows file that CMake chooses, the way
+/// which the counting `operator new` hands out (`allocations.cpp`), and a process that leaves no core
+/// (`death.hpp`). One header over a POSIX and a Windows file that CMake chooses, the way
 /// `components/platform` keeps the game's own.
 namespace Rtx::Testing::TestPlatform
 {

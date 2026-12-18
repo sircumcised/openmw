@@ -1,10 +1,9 @@
-#ifndef OPENMW_COMPONENTS_INTERPRETER_PROGRAM_H
-#define OPENMW_COMPONENTS_INTERPRETER_PROGRAM_H
-
-#include "types.hpp"
+#pragma once
 
 #include <string>
 #include <vector>
+
+#include "types.hpp"
 
 namespace Interpreter
 {
@@ -16,5 +15,3 @@ namespace Interpreter
         std::vector<std::string> mStrings;
     };
 }
-
-#endif

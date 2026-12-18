@@ -1,5 +1,6 @@
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -44,11 +45,11 @@ namespace MWGui
             constexpr std::string_view member = "mFontSize";
             constexpr std::string_view accessor = "gui()";
             for (std::size_t at = source.find(member); at != std::string_view::npos;
-                 at = source.find(member, at + member.size()))
+                at = source.find(member, at + member.size()))
             {
                 std::string_view before = source.substr(0, at);
                 const auto trimSpace = [&] {
-                    while (!before.empty() && std::isspace(static_cast<unsigned char>(before.back())))
+                    while (!before.empty() && std::isspace(static_cast<std::uint8_t>(before.back())))
                         before.remove_suffix(1);
                 };
                 trimSpace();

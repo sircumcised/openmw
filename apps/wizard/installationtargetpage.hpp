@@ -1,5 +1,6 @@
-#ifndef INSTALLATIONTARGETPAGE_HPP
-#define INSTALLATIONTARGETPAGE_HPP
+#pragma once
+
+#include <cstdint>
 
 #include <QWizard>
 
@@ -20,7 +21,7 @@ namespace Wizard
     public:
         InstallationTargetPage(QWidget* parent, const Files::ConfigurationManager& cfg);
 
-        int nextId() const override;
+        std::int32_t nextId() const override;
         bool validatePage() override;
 
     private slots:
@@ -34,5 +35,3 @@ namespace Wizard
     };
 
 }
-
-#endif // INSTALLATIONTARGETPAGE_HPP

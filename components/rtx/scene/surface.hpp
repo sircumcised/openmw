@@ -2,7 +2,6 @@
 
 #include <cstdint>
 
-#include <components/rtx/shaders/look.h>
 #include <components/rtx/shaders/scene.h>
 
 namespace Rtx
@@ -22,6 +21,28 @@ namespace Rtx
         /// tested. `Rtx::Material::getAlphaTest` says what a renderer with no sort does.
         Blend,
     };
+
+    /// What a blend's diffuse alpha is, off its texels (`ImageFacts`): what tells a mask a blend may cut from a pane it
+    /// draws at its alpha, and a pane from a cloud.
+    enum class DiffuseAlpha : std::uint8_t
+    {
+        /// Solid wherever its paint is, as a leaf, a banner and a rope are: a cut at a half misstates little of it.
+        Mask,
+
+        /// Reaching solid somewhere, but translucent over so much of it that a cut misstates a share of its cover past
+        /// `sPaneCutMisstates`: GitHub #80's crystal, the webs and the Bitter Coast moss.
+        Translucent,
+
+        /// Never solid anywhere: the lantern's glass, which peaks at 119, and a cloud's shells.
+        NeverSolid,
+    };
+
+    /// The share of a blend's painted cover a cut at a half may misstate before its texture is a pane and no mask
+    /// (`ImageFacts::mCutMisstates`): the middle of vanilla's gap between the most a mask misstates, 0.245, and the
+    /// least a translucent texture does, 0.315 (`docs/research/2026-11-30-blend-mask-statistics.md`). **The other
+    /// profiles have no gap there**: within 0.02 of it stand nine of M[FR]'s, decals, a spider web and a skin, and
+    /// three of the PBR stack's, two chalk drawings and a banner, which fall to either side by little.
+    inline constexpr float sPaneCutMisstates = 0.28f;
 
     /// An alpha test as OpenGL states one: a reference, and the sides of it a texel passes on
     /// (`Shaders::ALPHA_PASSES_BELOW` and its two siblings). At least the reference until the content
@@ -87,16 +108,5 @@ namespace Rtx
     inline bool additiveSurface(const AlphaMode mode, const BlendKind blend)
     {
         return mode == AlphaMode::Blend && blend != BlendKind::Over;
-    }
-
-    /// NerevarMoon: how much of `Shaders::EMISSIVE_INTENSITY` a material's own emissive colour keeps.
-    /// One for an opaque or cutout surface, so a glowing window or a lava flow keeps the tracer's
-    /// gain of eight; one eighth for a blend, so Morrowind's sparks, smoke, blood and dust, whose
-    /// `NiMaterialProperty` emissive of 0.5 to 1 was a mild self-light under the rasterizer, stop
-    /// becoming lamps (a burst lamp, for an additive one) under the tracer. Applied once, by the
-    /// resolver, so the shader's single gain stays.
-    constexpr float sheetGlowShare(const AlphaMode mode)
-    {
-        return mode == AlphaMode::Blend ? 1.0f / Shaders::EMISSIVE_INTENSITY : 1.0f;
     }
 }

@@ -1,35 +1,38 @@
-#include <gtest/gtest.h>
-
-#include <components/misc/strings/algorithm.hpp>
-#include <components/misc/strings/conversion.hpp>
-#include <components/misc/strings/format.hpp>
-#include <components/misc/strings/lower.hpp>
-
-#include <components/misc/algorithm.hpp>
-
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 
-struct PartialBinarySearchTest : public ::testing::Test
-{
-protected:
-    std::vector<std::string> mDataVec;
-    void SetUp() override
-    {
-        const char* data[] = { "Head", "Chest", "Tri Head", "Tri Chest", "Bip01", "Tri Bip01" };
-        mDataVec = std::vector<std::string>(data, data + sizeof(data) / sizeof(data[0]));
-        std::sort(mDataVec.begin(), mDataVec.end(), Misc::StringUtils::ciLess);
-    }
+#include <gtest/gtest.h>
 
-    bool matches(const std::string& keyword)
+#include <components/misc/algorithm.hpp>
+#include <components/misc/strings/algorithm.hpp>
+#include <components/misc/strings/conversion.hpp>
+#include <components/misc/strings/format.hpp>
+#include <components/misc/strings/lower.hpp>
+
+namespace
+{
+    struct PartialBinarySearchTest : public ::testing::Test
     {
-        return Misc::partialBinarySearch(mDataVec.begin(), mDataVec.end(), keyword) != mDataVec.end();
-    }
-};
+    protected:
+        std::vector<std::string> mDataVec;
+        void SetUp() override
+        {
+            const char* data[] = { "Head", "Chest", "Tri Head", "Tri Chest", "Bip01", "Tri Bip01" };
+            mDataVec = std::vector<std::string>(data, data + sizeof(data) / sizeof(data[0]));
+            std::sort(mDataVec.begin(), mDataVec.end(), Misc::StringUtils::ciLess);
+        }
+
+        bool matches(const std::string& keyword)
+        {
+            return Misc::partialBinarySearch(mDataVec.begin(), mDataVec.end(), keyword) != mDataVec.end();
+        }
+    };
+}
 
 TEST_F(PartialBinarySearchTest, partial_binary_search_test)
 {
@@ -141,7 +144,7 @@ namespace
 
     TEST(MiscStringUtilsCiEqualTest, string_with_different_length_should_not_be_equal)
     {
-        EXPECT_FALSE(ciEqual(std::string("a"), std::string("aa")));
+        EXPECT_FALSE(ciEqual("a", "aa"));
     }
 
     TEST(MiscStringsCiStartsWith, empty_string_should_start_with_empty_prefix)
@@ -241,7 +244,7 @@ namespace
     {
         EXPECT_EQ(toNumeric<float>("1.5"), 1.5f);
         EXPECT_EQ(toNumeric<double>("-0.25"), -0.25);
-        EXPECT_EQ(toNumeric<int>("42"), 42);
+        EXPECT_EQ(toNumeric<std::int32_t>("42"), 42);
     }
 
     TEST(MiscStringsToNumeric, should_refuse_what_is_not_a_finite_number)
@@ -253,12 +256,10 @@ namespace
             EXPECT_EQ(toNumeric<double>(spelled), std::nullopt) << spelled;
     }
 
-    /// **One reading of a spelling on every toolchain.** `toNumeric` reads floats with
-    /// `std::from_chars` where it has them and with `toFloatByStream` where it has not, and the two
-    /// are held to one set of answers here, both run on this toolchain: a leading `+` or whitespace
-    /// is no number, the number a spelling begins with is the number, a hexadecimal prefix is a
-    /// nought, and an exponent with no digits is no exponent.
-    TEST(MiscStringsToNumeric, should_read_a_spelling_the_same_way_by_either_reader)
+    /// **A spelling is read by `std::from_chars`'s grammar**: a leading `+` or whitespace is no
+    /// number, the number a spelling begins with is the number, a hexadecimal prefix is a nought,
+    /// and an exponent with no digits is no exponent.
+    TEST(MiscStringsToNumeric, should_read_a_spelling_by_from_chars_grammar)
     {
         const std::pair<std::string_view, std::optional<double>> spellings[] = {
             { "1.5", 1.5 },
@@ -277,11 +278,8 @@ namespace
         };
 
         for (const auto& [spelled, expected] : spellings)
-        {
             EXPECT_EQ(toNumeric<double>(spelled), expected) << spelled;
-            EXPECT_EQ(toFloatByStream<double>(spelled), expected) << spelled;
-        }
-        EXPECT_TRUE(std::signbit(*toFloatByStream<double>("-0")));
+        EXPECT_TRUE(std::signbit(*toNumeric<double>("-0")));
     }
 
     TEST(MiscStringsToNumeric, should_read_only_the_view)

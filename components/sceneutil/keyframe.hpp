@@ -1,13 +1,12 @@
-#ifndef OPENMW_COMPONENTS_SCENEUTIL_KEYFRAME_HPP
-#define OPENMW_COMPONENTS_SCENEUTIL_KEYFRAME_HPP
+#pragma once
 
 #include <map>
 #include <optional>
 
 #include <osg/Object>
 
-#include <components/sceneutil/controller.hpp>
-#include <components/sceneutil/textkeymap.hpp>
+#include "controller.hpp"
+#include "textkeymap.hpp"
 
 namespace SceneUtil
 {
@@ -50,5 +49,3 @@ namespace SceneUtil
     };
 
 }
-
-#endif

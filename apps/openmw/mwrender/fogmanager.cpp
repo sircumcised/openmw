@@ -2,14 +2,10 @@
 
 #include <algorithm>
 
-#include <components/esm/esmbridge.hpp>
-#include <components/esm3/loadcell.hpp>
-#include <components/esm4/loadcell.hpp>
+#include <apps/openmw/mwworld/cell.hpp>
 #include <components/fallback/fallback.hpp>
 #include <components/sceneutil/util.hpp>
 #include <components/settings/values.hpp>
-
-#include "apps/openmw/mwworld/cell.hpp"
 
 namespace MWRender
 {
@@ -57,7 +53,7 @@ namespace MWRender
         }
         else
         {
-            if (fogDepth == 0.0f)
+            if (fogDepth == 0.0)
             {
                 mLandFogStart = 0.0f;
                 mLandFogEnd = std::numeric_limits<float>::max();

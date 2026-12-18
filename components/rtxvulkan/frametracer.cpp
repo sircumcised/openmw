@@ -1,72 +1,99 @@
 #include "frametracer.hpp"
 
+#include <cassert>
+#include <cstddef>
 #include <utility>
 
-#include <components/rtxvulkan/trace/tracepast.hpp>
+#include <components/rtx/frame/renderprofile.hpp>
+#include <components/rtxvulkan/frame/rendererfilter.hpp>
+#include <components/rtxvulkan/frame/tracepast.hpp>
 
 namespace Rtx
 {
-    FrameTracer::FrameTracer(const Device& device, const TracePasses& passes, const RadianceWidth radiance)
+    FrameTracer::FrameTracer(const Device& device, const TracePasses& passes)
         : mDevice(device)
-        , mChain(device, passes, sFrameSlots, radiance, TracePast::Kept)
-        , mUpscaler(device)
+        , mChain(device, passes, sFrameSlots)
     {
     }
 
-    void FrameTracer::declare(
-        const VkExtent2D render, const VkExtent2D output, const RenderProfile& profile, std::vector<ArenaImage>& into)
+    FrameTracer::Shape FrameTracer::shapeOf(
+        const VkExtent2D render, const VkExtent2D output, const RenderProfile& profile, const Upscaler& upscaler)
     {
-        TraceChain::declareShared(
-            render.width, render.height, profile.mRadianceWidth, profile.mReconstruction.mSampling.mBounceRays, into);
-        if (upscales(profile.mUpscale))
-            Upscaler::declareShared(render, output, into);
+        return Shape{
+            .mChain = ChainShape{ .mExtent = render,
+                .mRadiance = profile.mRadianceWidth,
+                .mPast = TracePast::Kept,
+                .mFilter = rendererFilterUnder(profile.mUpscale, upscaler.getInput()),
+                .mMasks = upscaler.getMasks() },
+            .mOutput = output,
+            .mUpscale = profile.mUpscale,
+            .mBounceRays = profile.mReconstruction.mSampling.mBounceRays,
+        };
     }
 
-    VkDeviceSize FrameTracer::bytesAt(const Device& device, const VkExtent2D render, const VkExtent2D output,
-        const Upscale upscale, const RadianceWidth radiance, const std::span<const ArenaImage> declared)
+    void FrameTracer::declare(const Shape& shape, const Upscaler& upscaler, std::vector<ArenaImage>& into)
     {
-        VkDeviceSize bytes = TraceChain::bytesAt(device, render.width, render.height, radiance, TracePast::Kept)
-            + ImageArena::bytesFor(device, declared);
-        if (upscales(upscale))
-            bytes += Upscaler::bytesAt(device, render, output);
+        TraceChain::declareShared(shape.mChain, shape.mBounceRays, into);
+        if (upscales(shape.mUpscale))
+            upscaler.declareShared(shape.mChain.mExtent, shape.mOutput, into);
+    }
+
+    VkDeviceSize FrameTracer::bytesAt(
+        const Device& device, const Shape& shape, const Upscaler& upscaler, const std::span<const ArenaImage> declared)
+    {
+        VkDeviceSize bytes = TraceChain::bytesAt(device, shape.mChain) + ImageArena::bytesFor(device, declared);
+        if (upscales(shape.mUpscale))
+            bytes += upscaler.bytesAt(shape.mChain.mExtent, shape.mOutput);
         return bytes;
     }
 
-    FrameTracer::Moves FrameTracer::movesTo(const VkExtent2D render, const VkExtent2D output, const Upscale upscale,
-        const std::vector<ArenaImage>& declared) const
+    FrameTracer::Moves FrameTracer::movesTo(
+        const Shape& shape, const std::vector<ArenaImage>& declared, const Upscaler& upscaler) const
     {
-        const bool traceMoves = render.width != mChain.getWidth() || render.height != mChain.getHeight();
+        const auto differ
+            = [](const VkExtent2D a, const VkExtent2D b) { return a.width != b.width || a.height != b.height; };
         return Moves{
-            .mTrace = mChain.isBuilt() && traceMoves,
-            .mUpscaler = mUpscaler.isBuilt() && !(upscales(upscale) && mUpscaler.isAt(render, output)),
+            .mRenderExtent = differ(shape.mChain.mExtent, mShape.mChain.mExtent),
+            .mOutputExtent = differ(shape.mOutput, mShape.mOutput),
+            .mTrace = mChain.isBuilt() && shape.mChain != mChain.getShape(),
+            .mUpscaler
+            = upscaler.isBuilt() && !(upscales(shape.mUpscale) && upscaler.isAt(shape.mChain.mExtent, shape.mOutput)),
             .mArena = declared != mDeclared,
         };
     }
 
-    void FrameTracer::release(const Moves& moves)
+    void FrameTracer::release(const Moves& moves, Upscaler& upscaler)
     {
         if (moves.mTrace)
             mChain.release();
         if (moves.mUpscaler)
-            mUpscaler.release();
+            upscaler.release();
         if (moves.mArena)
             mArena = ImageArena();
     }
 
     void FrameTracer::resize(
-        const VkExtent2D render, const VkExtent2D output, const Upscale upscale, std::vector<ArenaImage>&& declared)
+        const Moves& moves, const Shape& shape, std::vector<ArenaImage>&& declared, Upscaler& upscaler)
     {
-        if (declared == mDeclared)
+        mShape = shape;
+        // What the chain and the upscaler stand at is in the declarations, so neither is made
+        // again under an arena that stays.
+        if (!moves.mArena)
+        {
+            assert(!moves.mTrace);
+            assert(!moves.mUpscaler);
             return;
+        }
 
         mArena = ImageArena(mDevice, declared);
         mDeclared = std::move(declared);
-        mChain.resize(render.width, render.height, ArenaRun(mArena, 0, TraceChain::getSharedCount()));
+        const std::size_t chained = TraceChain::getSharedCount(shape.mChain.mFilter);
+        mChain.resize(shape.mChain, ArenaRun(mArena, 0, chained));
 
         // An upscaler a mode turned off keeps nothing but its pipelines: its images went with the
         // mode, as `release` let them go.
-        if (upscales(upscale))
-            mUpscaler.resize(
-                render, output, ArenaRun(mArena, TraceChain::getSharedCount(), Upscaler::getSharedCount()));
+        if (upscales(shape.mUpscale))
+            upscaler.resize(shape.mUpscale, shape.mChain.mExtent, shape.mOutput,
+                ArenaRun(mArena, chained, upscaler.getSharedCount()));
     }
 }

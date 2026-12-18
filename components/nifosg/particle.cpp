@@ -1,5 +1,7 @@
 #include "particle.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 
@@ -56,7 +58,7 @@ namespace
     class LocalToWorldAccumulator : public osg::NodeVisitor
     {
     public:
-        LocalToWorldAccumulator(osg::Matrix& matrix)
+        explicit LocalToWorldAccumulator(osg::Matrix& matrix)
             : osg::NodeVisitor()
             , mMatrix(matrix)
         {
@@ -77,7 +79,7 @@ namespace
             if (path.empty())
                 return;
 
-            size_t i = path.size();
+            std::size_t i = path.size();
 
             for (auto rit = path.rbegin(); rit != path.rend(); rit++, --i)
             {
@@ -102,7 +104,7 @@ namespace NifOsg
 
     ParticleSystem::ParticleSystem()
         : osgParticle::ParticleSystem()
-        , mQuota(std::numeric_limits<int>::max())
+        , mQuota(std::numeric_limits<std::int32_t>::max())
     {
         mNormalArray = new osg::Vec3Array(1);
         mNormalArray->setBinding(osg::Array::BIND_OVERALL);
@@ -118,11 +120,11 @@ namespace NifOsg
         (*mNormalArray.get())[0] = osg::Vec3(0.3f, 0.3f, 0.3f);
 
         // For some reason the osgParticle constructor doesn't copy the particles
-        for (int i = 0; i < copy.numParticles() - copy.numDeadParticles(); ++i)
+        for (std::int32_t i = 0; i < copy.numParticles() - copy.numDeadParticles(); ++i)
             ParticleSystem::createParticle(copy.getParticle(i));
     }
 
-    void ParticleSystem::setQuota(int quota)
+    void ParticleSystem::setQuota(std::int32_t quota)
     {
         mQuota = quota;
     }
@@ -216,6 +218,23 @@ namespace NifOsg
             std::numeric_limits<float>::epsilon(), mLifetime + mLifetimeRandom * Misc::Rng::rollClosedProbability()));
     }
 
+    BoxPlacer::BoxPlacer(const BoxPlacer& copy, const osg::CopyOp& copyop)
+        : osgParticle::BoxPlacer(copy, copyop)
+    {
+    }
+
+    void BoxPlacer::place(osgParticle::Particle* particle) const
+    {
+        const auto draw = [](const osgParticle::rangef& range) {
+            return range.minimum + (range.maximum - range.minimum) * Misc::Rng::rollClosedProbability();
+        };
+        // One axis a statement, as a constructor's arguments are evaluated in no fixed order and the stream is shared.
+        const float x = draw(getXRange());
+        const float y = draw(getYRange());
+        const float z = draw(getZRange());
+        particle->setPosition(getCenter() + osg::Vec3f(x, y, z));
+    }
+
     GrowFadeAffector::GrowFadeAffector(float growTime, float fadeTime)
         : mGrowTime(growTime)
         , mFadeTime(fadeTime)
@@ -269,7 +288,7 @@ namespace NifOsg
     void ParticleColorAffector::operate(osgParticle::Particle* particle, double /* dt */)
     {
         assert(particle->getLifeTime() > 0);
-        float time = static_cast<float>(particle->getAge() / particle->getLifeTime());
+        auto time = static_cast<float>(particle->getAge() / particle->getLifeTime());
         osg::Vec4f color = mData.interpKey(time);
         float alpha = color.a();
         color.a() = 1.0f;
@@ -444,16 +463,22 @@ namespace NifOsg
     {
     }
 
-    Emitter::Emitter(const std::vector<int>& targets)
+    Emitter::Emitter(const std::vector<std::int32_t>& targets)
         : mTargets(targets)
         , mFlags(0)
         , mGeometryEmitterTarget(std::nullopt)
     {
     }
 
+    std::uint64_t Emitter::getHeldBytes(Resource::SeenBlocks& seen) const
+    {
+        return std::uint64_t{ mTargets.capacity() } * sizeof(std::int32_t) + Resource::wholeBytes(mPlacer.get(), seen)
+            + Resource::wholeBytes(mShooter.get(), seen) + Resource::wholeBytes(mCounter.get(), seen);
+    }
+
     void Emitter::emitParticles(double dt)
     {
-        int n = mCounter->numParticlesToCreate(dt);
+        std::int32_t n = mCounter->numParticlesToCreate(dt);
         if (n == 0)
             return;
 
@@ -476,7 +501,7 @@ namespace NifOsg
 
         if (useGeometryEmitter || !mTargets.empty())
         {
-            int recordIndex;
+            std::int32_t recordIndex = 0;
 
             if (useGeometryEmitter)
             {
@@ -487,12 +512,12 @@ namespace NifOsg
             }
             else
             {
-                size_t randomIndex = Misc::Rng::rollDice(mTargets.size());
+                std::size_t randomIndex = Misc::Rng::rollDice(mTargets.size());
                 recordIndex = mTargets[randomIndex];
             }
 
             // we could use a map here for faster lookup
-            FindGroupByRecordIndex visitor(recordIndex);
+            FindGroupByRecordIndex visitor(static_cast<std::uint32_t>(recordIndex));
             getParent(0)->accept(visitor);
 
             if (!visitor.mFound)
@@ -522,7 +547,7 @@ namespace NifOsg
             osg::NodePath path = visitor.mFoundPath;
             path.erase(path.begin());
             if (!useGeometryEmitter && (mFlags & Nif::NiParticleSystemController::BSPArrayController_AtNode)
-                && path.size())
+                && !path.empty())
             {
                 osg::Matrix current;
 
@@ -548,7 +573,7 @@ namespace NifOsg
         if (useGeometryEmitter && (!geometryVertices.valid() || geometryVertices->empty()))
             return;
 
-        for (int i = 0; i < n; ++i)
+        for (std::int32_t i = 0; i < n; ++i)
         {
             osgParticle::Particle* const particle = getParticleSystem()->createParticle(nullptr);
             if (particle)
@@ -565,7 +590,7 @@ namespace NifOsg
         }
     }
 
-    FindGroupByRecordIndex::FindGroupByRecordIndex(unsigned int recordIndex)
+    FindGroupByRecordIndex::FindGroupByRecordIndex(std::uint32_t recordIndex)
         : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
         , mFound(nullptr)
         , mRecordIndex(recordIndex)
@@ -589,7 +614,7 @@ namespace NifOsg
 
     void FindGroupByRecordIndex::applyNode(osg::Node& searchNode)
     {
-        unsigned int recordIndex;
+        std::uint32_t recordIndex = 0;
         if (searchNode.getUserValue("recordIndex", recordIndex) && mRecordIndex == recordIndex)
         {
             osg::Group* group = searchNode.asGroup();

@@ -6,17 +6,10 @@
 // The glossy and the pane filters' anti-lag: each one's slow mean held to what its fast mean says around
 // the pixel, after the filter and before the composite.
 //
-// **Why.** A filter drops a history only where the surface changed, so where a lamp changes on a still
-// surface a rough reflection kept up to `ACCUMULATE_FRAMES` of the old light: measured, a glossy floor
-// under a sky that halved stood within a tenth of the new level on frame 54 to 56, and a pane on frame 16
-// to 32, against the clamped bounce's 31.
-//
-// **How**, as the accumulator's: where the slow mean stands outside the fast means' mean ± two deviations
-// over a 5×5 square, on any axis of YCoCg, it is moved to that edge (`heldToFast`), and both means are
-// pushed on toward the square's mean of samples in proportion (`antilagAcceleration`).
-//
-// **In place** for the slow mean, which each pixel alone reads and writes; the fast means are read from the
-// blend the filter left and written to its history.
+// A filter drops a history only where the surface changed, so where a lamp changes on a still surface a rough
+// reflection kept up to `ACCUMULATE_FRAMES` of the old light. Where the slow mean stands outside the fast
+// means' mean +- two deviations over a 5x5 square (YCoCg), it is moved to that edge (`heldToFast`), and both
+// means are pushed toward the square's mean of samples (`antilagAcceleration`). Slow mean in place.
 
 #include "shared/accumulate.h"
 #include "shared/historyclamp.h"
@@ -36,7 +29,7 @@ layout(local_size_x = HISTORY_CLAMP_WORKGROUP, local_size_y = HISTORY_CLAMP_WORK
 layout(set = SET_PASS, binding = HISTORY_CLAMP_BIND_SAMPLED) uniform readonly image2D sampled;
 
 /// The slow mean as the filter blended it and its frame count, which this holds in place.
-layout(set = SET_PASS, binding = HISTORY_CLAMP_BIND_MEAN, HISTORY_CLAMP_MEAN) uniform image2D mean;
+layout(set = SET_PASS, binding = HISTORY_CLAMP_BIND_MEAN, TEMPORAL_LAYER_MEAN) uniform image2D mean;
 
 /// The fast means as the filter blended them, and this frame's, which the filter reads next frame.
 layout(set = SET_PASS, binding = HISTORY_CLAMP_BIND_FAST, HISTORY_CLAMP_FAST) uniform readonly uimage2D fast;
@@ -50,9 +43,10 @@ layout(push_constant, scalar) uniform Push
 const int REACH = int(ACCUMULATE_CLAMP_REACH);
 const uint SPAN = HISTORY_CLAMP_WORKGROUP + 2u * ACCUMULATE_CLAMP_REACH;
 
-/// Over the square, each pixel's fast mean in YCoCg in `xyz` and in `w` one where it holds a mean and
-/// below nought where it holds none, and its sample.
-shared vec4 gFast[SPAN][SPAN];
+/// Over the square, each pixel's fast mean in YCoCg and its sample. **Whether it holds a mean is its luma's
+/// sign**, never below nought where it does and minus one where it holds none, as the accumulator's clamp marks
+/// its ring (`accumulateclamp.comp`): a float of its own a pixel was 576 bytes of the square.
+shared vec3 gFast[SPAN][SPAN];
 shared vec3 gSampled[SPAN][SPAN];
 
 void main()
@@ -71,7 +65,7 @@ void main()
         const ivec2 insideStored = storedAt(inside, frame.mWidth, fieldSwapOf(frame.mFrame));
         const uint there = imageLoad(fast, insideStored).x;
         const bool held = pixel == inside && there != HISTORY_CLAMP_EMPTY;
-        gFast[square.y][square.x] = held ? vec4(ycocgOf(unpackRgb9e5(there)), 1.0) : vec4(-1.0);
+        gFast[square.y][square.x] = held ? ycocgOf(unpackRgb9e5(there)) : vec3(-1.0);
         gSampled[square.y][square.x] = held ? imageLoad(sampled, insideStored).rgb : vec3(0.0);
     }
     barrier();
@@ -85,7 +79,7 @@ void main()
     // frame is.
     const uint fastPacked = imageLoad(fast, stored).x;
     const ivec2 centre = ivec2(gl_LocalInvocationID.xy) + REACH;
-    if (gFast[centre.y][centre.x].w < 0.0)
+    if (gFast[centre.y][centre.x].x < 0.0)
     {
         RTX_STORE_WORDS(fastOut, stored, uvec4(fastPacked, 0u, 0u, 0u))
         return;
@@ -111,11 +105,11 @@ void main()
         for (int x = -REACH; x <= REACH; ++x)
         {
             const ivec2 tap = centre + ivec2(x, y);
-            const vec4 there = gFast[tap.y][tap.x];
-            const float weight = there.w >= 0.0 ? 1.0 : 0.0;
+            const vec3 there = gFast[tap.y][tap.x];
+            const float weight = there.x >= 0.0 ? 1.0 : 0.0;
             count += weight;
-            fastSum += weight * there.xyz;
-            fastSquares += weight * there.xyz * there.xyz;
+            fastSum += weight * there;
+            fastSquares += weight * there * there;
             sampledSum += weight * gSampled[tap.y][tap.x];
         }
     const FastBox box = fastBoxOf(fastSum, fastSquares, count);
@@ -133,6 +127,6 @@ void main()
     const vec3 held = max(mix(slow.rgb, clamped.mHeld, antilag) + pushed * toward, vec3(0.0));
     const uint seed = frame.mLayer == HISTORY_CLAMP_PANE ? SEED_PANE_CLAMP_ROUNDING : SEED_GLOSSY_CLAMP_ROUNDING;
     uint rounding = seededKey(pixelKey(uvec2(at)) + seed, frame.mFrame);
-    RTX_STORE_COUNTED(mean, stored, roundedToHalf(vec4(held, slow.a), rounding))
+    RTX_STORE_HISTORY(mean, stored, roundedToHalf(vec4(held, slow.a), rounding))
     RTX_STORE_WORDS(fastOut, stored, uvec4(packRgb9e5(fastHere + pushed * toward), 0u, 0u, 0u))
 }

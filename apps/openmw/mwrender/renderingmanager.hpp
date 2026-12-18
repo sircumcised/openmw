@@ -1,5 +1,20 @@
-#ifndef OPENMW_MWRENDER_RENDERINGMANAGER_H
-#define OPENMW_MWRENDER_RENDERINGMANAGER_H
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <memory>
+#include <span>
+#include <unordered_map>
+#include <vector>
+
+#include <osg/ref_ptr>
+#include <osgUtil/IncrementalCompileOperation>
+
+#include <components/misc/worldposition.hpp>
+#include <components/settings/settings.hpp>
+#include <components/vfs/pathutil.hpp>
 
 #include "framedescriber.hpp"
 #include "ground.hpp"
@@ -8,20 +23,6 @@
 #include "renderer.hpp"
 #include "renderinginterface.hpp"
 #include "rendermode.hpp"
-
-#include <components/settings/settings.hpp>
-#include <components/vfs/pathutil.hpp>
-
-#include <osg/ref_ptr>
-
-#include <osgUtil/IncrementalCompileOperation>
-
-#include <deque>
-#include <map>
-#include <memory>
-#include <span>
-#include <unordered_map>
-#include <vector>
 
 namespace osg
 {
@@ -72,12 +73,12 @@ namespace SceneUtil
 namespace DetourNavigator
 {
     struct Navigator;
-    struct Settings;
     struct AgentBounds;
 }
 
 namespace MWWorld
 {
+    class CellStore;
     class GroundcoverStore;
     class Cell;
     class WeatherStore;
@@ -109,11 +110,13 @@ namespace MWRender
     class RenderingManager : public MWRender::RenderingInterface
     {
     public:
+        void operator=(const RenderingManager&) = delete;
+        RenderingManager(const RenderingManager&) = delete;
         RenderingManager(Renderer& renderer, osg::ref_ptr<osg::Group> rootNode,
             Resource::ResourceSystem* resourceSystem, const std::shared_ptr<SceneUtil::WorkQueue>& workQueue,
             DetourNavigator::Navigator& navigator, const MWWorld::GroundcoverStore& groundcoverStore,
             SceneUtil::UnrefQueue& unrefQueue);
-        ~RenderingManager();
+        ~RenderingManager() override;
 
         osgUtil::IncrementalCompileOperation* getIncrementalCompileOperation();
 
@@ -158,8 +161,7 @@ namespace MWRender
 
         void configureAmbient(const MWWorld::Cell& cell);
         void configureFog(const MWWorld::Cell& cell);
-        void configureFog(
-            float fogDepth, float underwaterFog, float dlFactor, float dlOffset, const osg::Vec4f& colour);
+        void configureFog(float fogDepth, float underwaterFog, float dlFactor, float dlOffset, const osg::Vec4f& color);
 
         void addCell(const MWWorld::CellStore* store);
         void removeCell(const MWWorld::CellStore* store);
@@ -169,25 +171,25 @@ namespace MWRender
         void updatePtr(const MWWorld::Ptr& old, const MWWorld::Ptr& updated);
 
         void rotateObject(const MWWorld::Ptr& ptr, const osg::Quat& rot);
-        void moveObject(const MWWorld::Ptr& ptr, const osg::Vec3f& pos);
+        void moveObject(const MWWorld::Ptr& ptr, const Misc::WorldPosition& pos);
         void scaleObject(const MWWorld::Ptr& ptr, const osg::Vec3f& scale);
 
         void removeObject(const MWWorld::Ptr& ptr);
 
         void setWaterEnabled(bool enabled);
-        void setWaterHeight(float level);
+        void setWaterHeight(float height);
 
         /// Take a screenshot of w*h, not including the GUI, encoded as JPEG. Empty on failure.
-        std::vector<char> screenshot(int w, int h);
+        std::vector<char> screenshot(std::int32_t w, std::int32_t h);
 
         struct RayResult
         {
-            bool mHit;
+            bool mHit{};
             osg::Vec3f mHitNormalWorld;
             osg::Vec3f mHitPointWorld;
             MWWorld::Ptr mHitObject;
             ESM::RefNum mHitRefnum;
-            float mRatio;
+            float mRatio{};
         };
 
         RayResult castRay(const osg::Vec3f& origin, const osg::Vec3f& dest, bool ignorePlayer,
@@ -203,7 +205,7 @@ namespace MWRender
 
         /// Get the bounding box of the object's scene graph, leaving out nodes in ignoreMask. Invalid if the object
         /// is not in the scene.
-        osg::BoundingBox getObjectBounds(const MWWorld::Ptr& ptr, unsigned int ignoreMask) const;
+        osg::BoundingBox getObjectBounds(const MWWorld::Ptr& ptr, std::uint32_t ignoreMask) const;
 
         void setSkyEnabled(bool enabled);
 
@@ -223,11 +225,15 @@ namespace MWRender
 
         /// The picture cut, inside a worldspace the renderer is still drawing: the player was put
         /// somewhere rather than walked there (`ActionTeleport` — a door, `coc`, Recall, a boat), or
-        /// the clock moved past the frame's own step (`MWWorld::HourWatch`). On the main thread,
+        /// the clock moved a quarter of an hour past the frame's own step (`MWWorld::HourWatch`). On the main thread,
         /// between frames: the renderer's phase says so. The world's effects and the water's ripples stay,
         /// which is what tells it from `notifyWorldSpaceChanged`; the renderer is told of the cut
         /// either way.
         void notifyCut();
+
+        /// The clock jumped, a rest or a wait: the world's effects go, as they go at a change of worldspace, and
+        /// the renderer is told of a cut, which keeps the eye's adaptation and the water's wake.
+        void notifyTimeJumped();
 
         /// `ptr` was put somewhere else in one step rather than walked there — a door, a teleport,
         /// a script's `Position` — and its history from where it stood is no history of where it
@@ -242,6 +248,11 @@ namespace MWRender
         void describeFrame();
         void renderFrame();
 
+        /// `Renderer::standWhole`, over the world as it stands, still, under the window manager's loading screen, once
+        /// the scene stands in `destination`: the frame is described from the scene's cell, and one still the cell
+        /// left described a room's world going outdoors, whose cells the ray tracer then stood after the wait.
+        void standWhole(WorldChange change, const MWWorld::CellStore& destination, const Misc::WorldPosition& position);
+
         Animation* getAnimation(const MWWorld::Ptr& ptr);
         const Animation* getAnimation(const MWWorld::ConstPtr& ptr) const;
 
@@ -249,7 +260,7 @@ namespace MWRender
 
         void addWaterRippleEmitter(const MWWorld::Ptr& ptr);
         void removeWaterRippleEmitter(const MWWorld::Ptr& ptr);
-        void emitWaterRipple(const osg::Vec3f& pos);
+        void emitWaterRipple(const Misc::WorldPosition& pos);
 
         void updatePlayerPtr(const MWWorld::Ptr& ptr);
 
@@ -259,7 +270,7 @@ namespace MWRender
 
         void rebuildPtr(const MWWorld::Ptr& ptr);
 
-        void processChangedSettings(const Settings::CategorySettingVector& settings);
+        void processChangedSettings(const Settings::CategorySettingVector& changed);
 
         float getNearClipDistance() const { return mNearClip; }
         float getViewDistance() const { return mViewDistance; }
@@ -299,12 +310,12 @@ namespace MWRender
 
         void setActiveGrid(const osg::Vec4i& grid);
 
-        bool pagingEnableObject(int type, const MWWorld::ConstPtr& ptr, bool enabled);
-        void pagingBlacklistObject(int type, const MWWorld::ConstPtr& ptr);
+        bool pagingEnableObject(std::int32_t type, const MWWorld::ConstPtr& ptr, bool enabled);
+        void pagingBlacklistObject(std::int32_t type, const MWWorld::ConstPtr& ptr);
 
         /// The same for a reference a move took from `from` to `to`, which may be another cell:
         /// the distance found it at `from`, and the game holds it at `to`.
-        void pagingMovedObject(int type, const MWWorld::ConstPtr& from, const MWWorld::ConstPtr& to);
+        void pagingMovedObject(std::int32_t type, const MWWorld::ConstPtr& from, const MWWorld::ConstPtr& to);
         void setVisibilityGate(std::uint32_t gate, Terrain::GateState state);
         bool pagingUnlockCache();
         void getPagedRefnums(const osg::Vec4i& activeGrid, std::vector<ESM::RefNum>& out);
@@ -323,6 +334,9 @@ namespace MWRender
     private:
         /// See EyeState in sceneframe.hpp
         EyeState describeEye() const;
+
+        /// What a frame is described from, as the scene stands now.
+        FrameSources frameSources();
 
         void updateTextureFiltering();
         void updateAmbient();
@@ -394,11 +408,6 @@ namespace MWRender
 
         /// Last, so a constructor that throws after the attach detaches before anything above goes.
         WorldAttachment mAttachment;
-
-        void operator=(const RenderingManager&);
-        RenderingManager(const RenderingManager&);
     };
 
 }
-
-#endif

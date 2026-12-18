@@ -1,18 +1,16 @@
 #include "instancemode.hpp"
 
-#include <QDragEnterEvent>
-#include <QPoint>
-#include <QString>
-
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
-#include <map>
 #include <memory>
 #include <utility>
 
-#include "../../model/prefs/state.hpp"
-
+#include <QDragEnterEvent>
+#include <QPoint>
+#include <QString>
 #include <osg/BoundingBox>
 #include <osg/Camera>
 #include <osg/ComputeBoundsVisitor>
@@ -28,59 +26,57 @@
 #include <apps/opencs/model/doc/document.hpp>
 #include <apps/opencs/model/prefs/category.hpp>
 #include <apps/opencs/model/prefs/setting.hpp>
+#include <apps/opencs/model/prefs/shortcut.hpp>
+#include <apps/opencs/model/prefs/state.hpp>
 #include <apps/opencs/model/world/cellcoordinates.hpp>
 #include <apps/opencs/model/world/cellselection.hpp>
 #include <apps/opencs/model/world/columns.hpp>
+#include <apps/opencs/model/world/commandmacro.hpp>
+#include <apps/opencs/model/world/commands.hpp>
 #include <apps/opencs/model/world/data.hpp>
 #include <apps/opencs/model/world/idcollection.hpp>
+#include <apps/opencs/model/world/idtable.hpp>
+#include <apps/opencs/model/world/idtree.hpp>
 #include <apps/opencs/model/world/refcollection.hpp>
+#include <apps/opencs/model/world/tablemimedata.hpp>
 #include <apps/opencs/model/world/universalid.hpp>
-#include <apps/opencs/view/render/editmode.hpp>
-#include <apps/opencs/view/render/instancedragmodes.hpp>
-#include <apps/opencs/view/render/tagbase.hpp>
-
-#include <components/esm/defs.hpp>
+#include <apps/opencs/view/widget/scenetoolbar.hpp>
+#include <apps/opencs/view/widget/scenetoolmode.hpp>
 #include <components/misc/scalableicon.hpp>
 
-#include "../../model/prefs/shortcut.hpp"
-#include "../../model/world/commandmacro.hpp"
-#include "../../model/world/commands.hpp"
-#include "../../model/world/idtable.hpp"
-#include "../../model/world/idtree.hpp"
-#include "../../model/world/tablemimedata.hpp"
-
-#include "../widget/scenetoolbar.hpp"
-#include "../widget/scenetoolmode.hpp"
-
-#include "mask.hpp"
-
+#include "editmode.hpp"
+#include "instancedragmodes.hpp"
 #include "instancemovemode.hpp"
 #include "instanceselectionmode.hpp"
+#include "mask.hpp"
 #include "object.hpp"
 #include "pagedworldspacewidget.hpp"
+#include "tagbase.hpp"
 #include "worldspacewidget.hpp"
 
-int CSVRender::InstanceMode::getSubModeFromId(const std::string& id) const
+std::int32_t CSVRender::InstanceMode::getSubModeFromId(const std::string& id) const
 {
     return id == "move" ? 0 : (id == "rotate" ? 1 : 2);
 }
 
 osg::Vec3f CSVRender::InstanceMode::quatToEuler(const osg::Quat& rot) const
 {
-    float x, y, z;
-    float test = 2 * (rot.w() * rot.y() + rot.x() * rot.z());
+    float x = NAN, y = NAN, z = NAN;
+    auto test = static_cast<float>(2 * (rot.w() * rot.y() + rot.x() * rot.z()));
 
     if (std::abs(test) >= 1.f)
     {
-        x = atan2(rot.x(), rot.w());
-        y = (test > 0) ? (osg::PI / 2) : (-osg::PI / 2);
+        x = static_cast<float>(atan2(rot.x(), rot.w()));
+        y = static_cast<float>((test > 0) ? (osg::PI / 2) : (-osg::PI / 2));
         z = 0;
     }
     else
     {
-        x = std::atan2(2 * (rot.w() * rot.x() - rot.y() * rot.z()), 1 - 2 * (rot.x() * rot.x() + rot.y() * rot.y()));
+        x = static_cast<float>(
+            std::atan2(2 * (rot.w() * rot.x() - rot.y() * rot.z()), 1 - 2 * (rot.x() * rot.x() + rot.y() * rot.y())));
         y = std::asin(std::clamp(test, -1.0f, 1.0f));
-        z = std::atan2(2 * (rot.w() * rot.z() - rot.x() * rot.y()), 1 - 2 * (rot.y() * rot.y() + rot.z() * rot.z()));
+        z = static_cast<float>(
+            std::atan2(2 * (rot.w() * rot.z() - rot.x() * rot.y()), 1 - 2 * (rot.y() * rot.y() + rot.z() * rot.z())));
     }
 
     return osg::Vec3f(-x, -y, -z);
@@ -99,7 +95,7 @@ float CSVRender::InstanceMode::roundFloatToMult(const float val, const double mu
 {
     if (mult == 0)
         return val;
-    return round(static_cast<double>(val) / mult) * mult;
+    return static_cast<float>(round(val / mult) * mult);
 }
 
 osg::Vec3 CSVRender::InstanceMode::calculateSnapPositionRelativeToTarget(osg::Vec3 initalPosition,
@@ -131,11 +127,11 @@ osg::Vec3 CSVRender::InstanceMode::calculateSnapPositionRelativeToTarget(osg::Ve
 osg::Vec3f CSVRender::InstanceMode::getSelectionCenter(const std::vector<osg::ref_ptr<TagBase>>& selection) const
 {
     osg::Vec3f center = osg::Vec3f(0, 0, 0);
-    int objectCount = 0;
+    std::int32_t objectCount = 0;
 
-    for (std::vector<osg::ref_ptr<TagBase>>::const_iterator iter(selection.begin()); iter != selection.end(); ++iter)
+    for (const auto& selectedTag : selection)
     {
-        if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(iter->get()))
+        if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(selectedTag.get()))
         {
             const ESM::Position& position = objectTag->mObject->getPosition();
             center += osg::Vec3f(position.pos[0], position.pos[1], position.pos[2]);
@@ -145,7 +141,7 @@ osg::Vec3f CSVRender::InstanceMode::getSelectionCenter(const std::vector<osg::re
     }
 
     if (objectCount > 0)
-        center /= objectCount;
+        center /= static_cast<float>(objectCount);
 
     return center;
 }
@@ -177,19 +173,19 @@ osg::Vec3f CSVRender::InstanceMode::getMousePlaneCoords(const QPoint& point, con
 
     /* calculate viewport normalized coordinates
        note: is there a reason to use getCamera()->getViewport()->computeWindowMatrix() instead? */
-    const float scale = getWorldspaceWidget().devicePixelRatioF();
+    const auto scale = static_cast<float>(getWorldspaceWidget().devicePixelRatioF());
     const osg::Viewport* viewport = getWorldspaceWidget().getCamera()->getViewport();
-    float x = static_cast<double>(point.x() * scale) / viewport->width();
-    float y = static_cast<double>(point.y() * scale) / viewport->height();
+    auto x = static_cast<float>(static_cast<double>(point.x()) * scale / viewport->width());
+    auto y = static_cast<float>(static_cast<double>(point.y()) * scale / viewport->height());
     x = x * 2.0f - 1.0f;
     y = 1.0f - y * 2.0f;
 
-    osg::Vec3f mousePlanePoint = osg::Vec3f(x, y, dragStart.z()) * combined;
+    osg::Vec3f mousePlanePoint = osg::Vec3f(x, y, static_cast<float>(dragStart.z())) * combined;
 
     return mousePlanePoint;
 }
 
-void CSVRender::InstanceMode::saveSelectionGroup(const int group)
+void CSVRender::InstanceMode::saveSelectionGroup(const std::int32_t group)
 {
     QStringList strings;
     QUndoStack& undoStack = getWorldspaceWidget().getDocument().getUndoStack();
@@ -198,7 +194,7 @@ void CSVRender::InstanceMode::saveSelectionGroup(const int group)
     std::string groupName = "project::" + std::to_string(group);
 
     const auto& selection = getWorldspaceWidget().getSelection(Mask_Reference);
-    const int selectionObjectsIndex
+    const std::int32_t selectionObjectsIndex
         = mSelectionGroups->findColumnIndex(CSMWorld::Columns::ColumnId_SelectionGroupObjects);
 
     if (dynamic_cast<CSVRender::PagedWorldspaceWidget*>(&getWorldspaceWidget()))
@@ -206,7 +202,7 @@ void CSVRender::InstanceMode::saveSelectionGroup(const int group)
     else
         groupName += "-" + getWorldspaceWidget().getCellId(osg::Vec3f(0, 0, 0));
 
-    CSMWorld::CreateCommand* newGroup = new CSMWorld::CreateCommand(*mSelectionGroups, groupName);
+    auto* newGroup = new CSMWorld::CreateCommand(*mSelectionGroups, groupName);
 
     newGroup->setType(CSMWorld::UniversalId::Type_SelectionGroup);
 
@@ -226,13 +222,13 @@ void CSVRender::InstanceMode::saveSelectionGroup(const int group)
     getWorldspaceWidget().clearSelection(Mask_Reference);
 }
 
-void CSVRender::InstanceMode::getSelectionGroup(const int group)
+void CSVRender::InstanceMode::getSelectionGroup(const std::int32_t group)
 {
     std::string groupName = "project::" + std::to_string(group);
     std::vector<std::string> targets;
 
     const auto& selection = getWorldspaceWidget().getSelection(Mask_Reference);
-    const int selectionObjectsIndex
+    const std::int32_t selectionObjectsIndex
         = mSelectionGroups->findColumnIndex(CSMWorld::Columns::ColumnId_SelectionGroupObjects);
 
     if (dynamic_cast<CSVRender::PagedWorldspaceWidget*>(&getWorldspaceWidget()))
@@ -256,7 +252,7 @@ void CSVRender::InstanceMode::getSelectionGroup(const int group)
 
 void CSVRender::InstanceMode::setDragAxis(const char axis)
 {
-    int newDragAxis;
+    std::int32_t newDragAxis = 0;
 
     const std::vector<osg::ref_ptr<TagBase>> selection = getWorldspaceWidget().getSelection(Mask_Reference);
 
@@ -286,7 +282,7 @@ void CSVRender::InstanceMode::setDragAxis(const char axis)
         mObjectsAtDragStart.clear();
 
         for (const auto& object : selection)
-            if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(object.get()))
+            if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(object.get()))
             {
                 const osg::Vec3f thisPoint = objectTag->mObject->getPosition().asVec3();
                 mDragStart = thisPoint;
@@ -317,7 +313,7 @@ QString CSVRender::InstanceMode::getTooltip()
 CSVRender::InstanceMode::InstanceMode(
     WorldspaceWidget* worldspaceWidget, osg::ref_ptr<osg::Group> parentNode, QWidget* parent)
     : EditMode(worldspaceWidget, Misc::ScalableIcon::load(":scenetoolbar/editing-instance"),
-        Mask_Reference | Mask_Terrain, getTooltip(), parent)
+          Mask_Reference | Mask_Terrain, getTooltip(), parent)
     , mSubMode(nullptr)
     , mSubModeId("move")
     , mSelectionMode(nullptr)
@@ -332,10 +328,10 @@ CSVRender::InstanceMode::InstanceMode(
 
     connect(this, &InstanceMode::requestFocus, worldspaceWidget, &WorldspaceWidget::requestFocus);
 
-    CSMPrefs::Shortcut* deleteShortcut = new CSMPrefs::Shortcut("scene-delete", worldspaceWidget);
+    auto* deleteShortcut = new CSMPrefs::Shortcut("scene-delete", worldspaceWidget);
     connect(deleteShortcut, qOverload<>(&CSMPrefs::Shortcut::activated), this, &InstanceMode::deleteSelectedInstances);
 
-    CSMPrefs::Shortcut* duplicateShortcut = new CSMPrefs::Shortcut("scene-duplicate", worldspaceWidget);
+    auto* duplicateShortcut = new CSMPrefs::Shortcut("scene-duplicate", worldspaceWidget);
 
     connect(
         duplicateShortcut, qOverload<>(&CSMPrefs::Shortcut::activated), this, &InstanceMode::cloneSelectedInstances);
@@ -343,7 +339,7 @@ CSVRender::InstanceMode::InstanceMode(
     connect(new CSMPrefs::Shortcut("scene-instance-drop", worldspaceWidget),
         qOverload<>(&CSMPrefs::Shortcut::activated), this, &InstanceMode::dropToCollision);
 
-    for (short i = 0; i <= 9; i++)
+    for (std::int16_t i = 0; i <= 9; i++)
     {
         connect(new CSMPrefs::Shortcut("scene-group-" + std::to_string(i), worldspaceWidget),
             qOverload<>(&CSMPrefs::Shortcut::activated), this, [this, i] { this->getSelectionGroup(i); });
@@ -364,7 +360,7 @@ CSVRender::InstanceMode::InstanceMode(
         connect(new CSMPrefs::Shortcut(std::string("scene-axis-") + axis, worldspaceWidget),
             qOverload<>(&CSMPrefs::Shortcut::activated), this, [this, axis] {
                 this->setDragAxis(axis);
-                std::string axisStr(1, toupper(axis));
+                std::string axisStr(1, static_cast<char>(toupper(axis)));
                 switch (getSubMode())
                 {
                     case (Object::Mode_Move):
@@ -375,6 +371,8 @@ CSVRender::InstanceMode::InstanceMode(
                         break;
                     case (Object::Mode_Scale):
                         axisStr += "_Axis_Scale";
+                        break;
+                    default:
                         break;
                 }
 
@@ -466,7 +464,7 @@ void CSVRender::InstanceMode::primaryOpenPressed(const WorldspaceHitResult& hit)
 {
     if (hit.tag)
     {
-        if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(hit.tag.get()))
+        if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(hit.tag.get()))
         {
             const std::string refId = objectTag->mObject->getReferenceId();
             emit requestFocus(refId);
@@ -489,7 +487,7 @@ void CSVRender::InstanceMode::primarySelectPressed(const WorldspaceHitResult& hi
     if (!hit.tag)
         return;
 
-    if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(hit.tag.get()))
+    if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(hit.tag.get()))
     {
         // hit an Object, select it
         CSVRender::Object* object = objectTag->mObject;
@@ -503,7 +501,7 @@ void CSVRender::InstanceMode::secondarySelectPressed(const WorldspaceHitResult& 
     if (!hit.tag)
         return;
 
-    if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(hit.tag.get()))
+    if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(hit.tag.get()))
     {
         // hit an Object, toggle its selection state
         CSVRender::Object* object = objectTag->mObject;
@@ -529,7 +527,7 @@ void CSVRender::InstanceMode::tertiarySelectPressed(const WorldspaceHitResult& h
     if (!hit.tag)
         return;
 
-    if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(hit.tag.get()))
+    if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(hit.tag.get()))
     {
         // hit an Object, toggle its selection state
         CSVRender::Object* object = objectTag->mObject;
@@ -553,7 +551,7 @@ bool CSVRender::InstanceMode::primaryEditStartDrag(const QPoint& pos)
         if (hit.tag && CSMPrefs::get()["3D Scene Input"]["context-select"].isTrue())
         {
             worldspaceWidget.clearSelection(Mask_Reference);
-            if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(hit.tag.get()))
+            if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(hit.tag.get()))
             {
                 CSVRender::Object* object = objectTag->mObject;
                 object->setSelected(true);
@@ -568,9 +566,9 @@ bool CSVRender::InstanceMode::primaryEditStartDrag(const QPoint& pos)
 
     mObjectsAtDragStart.clear();
 
-    for (std::vector<osg::ref_ptr<TagBase>>::iterator iter(selection.begin()); iter != selection.end(); ++iter)
+    for (auto& selectedTag : selection)
     {
-        if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(iter->get()))
+        if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(selectedTag.get()))
         {
             if (mSubModeId == "move")
             {
@@ -597,17 +595,17 @@ bool CSVRender::InstanceMode::primaryEditStartDrag(const QPoint& pos)
                 std::vector<osg::ref_ptr<TagBase>> editedSelection = getWorldspaceWidget().getEdited(Mask_Reference);
                 osg::Vec3f center = getScreenCoords(getSelectionCenter(editedSelection));
 
-                int widgetHeight = getWorldspaceWidget().height();
+                std::int32_t widgetHeight = getWorldspaceWidget().height();
 
-                float dx = pos.x() - center.x();
-                float dy = (widgetHeight - pos.y()) - center.y();
+                float dx = static_cast<float>(pos.x()) - center.x();
+                float dy = static_cast<float>((widgetHeight - pos.y())) - center.y();
 
                 mUnitScaleDist = std::sqrt(dx * dx + dy * dy);
             }
         }
     }
 
-    if (CSVRender::ObjectMarkerTag* objectTag = dynamic_cast<CSVRender::ObjectMarkerTag*>(hit.tag.get()))
+    if (auto* objectTag = dynamic_cast<CSVRender::ObjectMarkerTag*>(hit.tag.get()))
     {
         mDragAxis = objectTag->mAxis;
     }
@@ -633,7 +631,7 @@ bool CSVRender::InstanceMode::secondaryEditStartDrag(const QPoint& pos)
         if (hit.tag && CSMPrefs::get()["3D Scene Input"]["context-select"].isTrue())
         {
             worldspaceWidget.clearSelection(Mask_Reference);
-            if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(hit.tag.get()))
+            if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(hit.tag.get()))
             {
                 CSVRender::Object* object = objectTag->mObject;
                 object->setSelected(true);
@@ -648,9 +646,9 @@ bool CSVRender::InstanceMode::secondaryEditStartDrag(const QPoint& pos)
 
     mObjectsAtDragStart.clear();
 
-    for (std::vector<osg::ref_ptr<TagBase>>::iterator iter(selection.begin()); iter != selection.end(); ++iter)
+    for (auto& selectedTag : selection)
     {
-        if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(iter->get()))
+        if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(selectedTag.get()))
         {
             if (mSubModeId == "move")
             {
@@ -678,17 +676,17 @@ bool CSVRender::InstanceMode::secondaryEditStartDrag(const QPoint& pos)
                 std::vector<osg::ref_ptr<TagBase>> editedSelection = worldspaceWidget.getEdited(Mask_Reference);
                 osg::Vec3f center = getScreenCoords(getSelectionCenter(editedSelection));
 
-                int widgetHeight = worldspaceWidget.height();
+                std::int32_t widgetHeight = worldspaceWidget.height();
 
-                float dx = pos.x() - center.x();
-                float dy = (widgetHeight - pos.y()) - center.y();
+                float dx = static_cast<float>(pos.x()) - center.x();
+                float dy = static_cast<float>((widgetHeight - pos.y())) - center.y();
 
                 mUnitScaleDist = std::sqrt(dx * dx + dy * dy);
             }
         }
     }
 
-    if (CSVRender::ObjectMarkerTag* objectTag = dynamic_cast<CSVRender::ObjectMarkerTag*>(hit.tag.get()))
+    if (auto* objectTag = dynamic_cast<CSVRender::ObjectMarkerTag*>(hit.tag.get()))
     {
         mDragAxis = objectTag->mAxis;
     }
@@ -742,7 +740,7 @@ bool CSVRender::InstanceMode::secondarySelectStartDrag(const QPoint& pos)
     return true;
 }
 
-void CSVRender::InstanceMode::drag(const QPoint& pos, int diffX, int diffY, double speedFactor)
+void CSVRender::InstanceMode::drag(const QPoint& pos, std::int32_t diffX, std::int32_t diffY, double speedFactor)
 {
     osg::Vec3f offset;
     osg::Quat rotation;
@@ -758,21 +756,22 @@ void CSVRender::InstanceMode::drag(const QPoint& pos, int diffX, int diffY, doub
         osg::Vec3f eye, centre, up;
         getWorldspaceWidget().getCamera()->getViewMatrix().getLookAt(eye, centre, up);
 
-        float angle;
+        float angle = NAN;
         osg::Vec3f axis;
 
         if (mDragAxis == -1)
         {
             // Free rotate
-            float rotationFactor = CSMPrefs::get()["3D Scene Input"]["rotate-factor"].toDouble() * speedFactor;
+            float rotationFactor
+                = static_cast<float>(CSMPrefs::get()["3D Scene Input"]["rotate-factor"].toDouble() * speedFactor);
 
             osg::Quat cameraRotation = getWorldspaceWidget().getCamera()->getInverseViewMatrix().getRotate();
 
             osg::Vec3f camForward = centre - eye;
-            osg::Vec3f screenDir = cameraRotation * osg::Vec3f(diffX, diffY, 0);
+            osg::Vec3f screenDir = cameraRotation * osg::Vec3f(static_cast<float>(diffX), static_cast<float>(diffY), 0);
             screenDir.normalize();
 
-            angle = std::sqrt(diffX * diffX + diffY * diffY) * static_cast<double>(rotationFactor);
+            angle = static_cast<float>(std::sqrt(diffX * diffX + diffY * diffY) * rotationFactor);
             axis = screenDir ^ camForward;
         }
         else
@@ -780,7 +779,7 @@ void CSVRender::InstanceMode::drag(const QPoint& pos, int diffX, int diffY, doub
             // Global axis rotation
             osg::Vec3f camBack = eye - centre;
 
-            for (int i = 0; i < 3; ++i)
+            for (std::int32_t i = 0; i < 3; ++i)
             {
                 if (i == mDragAxis)
                     axis[i] = 1;
@@ -795,13 +794,13 @@ void CSVRender::InstanceMode::drag(const QPoint& pos, int diffX, int diffY, doub
             // Convert coordinate system
             osg::Vec3f screenCenter = getScreenCoords(getSelectionCenter(selection));
 
-            int widgetHeight = getWorldspaceWidget().height();
+            std::int32_t widgetHeight = getWorldspaceWidget().height();
 
-            float newX = pos.x() - screenCenter.x();
-            float newY = (widgetHeight - pos.y()) - screenCenter.y();
+            float newX = static_cast<float>(pos.x()) - screenCenter.x();
+            float newY = static_cast<float>((widgetHeight - pos.y())) - screenCenter.y();
 
-            float oldX = newX - diffX;
-            float oldY = newY - diffY; // diffY appears to already be flipped
+            float oldX = newX - static_cast<float>(diffX);
+            float oldY = newY - static_cast<float>(diffY); // diffY appears to already be flipped
 
             osg::Vec3f oldVec = osg::Vec3f(oldX, oldY, 0);
             if (oldVec.length2() != 0.0f)
@@ -812,13 +811,13 @@ void CSVRender::InstanceMode::drag(const QPoint& pos, int diffX, int diffY, doub
                 newVec.normalize();
 
             // Find angle and axis of rotation
-            angle = static_cast<double>(std::acos(std::clamp(oldVec * newVec, -1.0f, 1.0f))) * speedFactor;
+            angle = static_cast<float>(std::acos(std::clamp(oldVec * newVec, -1.0f, 1.0f)) * speedFactor);
             if (((oldVec ^ newVec) * camBack < 0) ^ (camBack.z() < 0))
                 angle *= -1;
         }
 
         rotation = osg::Quat(angle, axis);
-        if (rotation != rotation)
+        if (rotation.asVec4().isNaN())
             rotation = osg::Quat(); // NaN flush
     }
     else if (mDragMode == DragMode_Scale || mDragMode == DragMode_Scale_Snap)
@@ -826,10 +825,10 @@ void CSVRender::InstanceMode::drag(const QPoint& pos, int diffX, int diffY, doub
         osg::Vec3f center = getScreenCoords(getSelectionCenter(selection));
 
         // Calculate scaling distance/rate
-        int widgetHeight = getWorldspaceWidget().height();
+        std::int32_t widgetHeight = getWorldspaceWidget().height();
 
-        float dx = pos.x() - center.x();
-        float dy = (widgetHeight - pos.y()) - center.y();
+        float dx = static_cast<float>(pos.x()) - center.x();
+        float dy = static_cast<float>((widgetHeight - pos.y())) - center.y();
 
         float dist = std::sqrt(dx * dx + dy * dy);
         float scale = dist / mUnitScaleDist;
@@ -867,7 +866,7 @@ void CSVRender::InstanceMode::drag(const QPoint& pos, int diffX, int diffY, doub
     float numCenters = 0.0f;
     for (auto& item : selection)
     {
-        if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(item.get()))
+        if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(item.get()))
         {
             ESM::Position position = objectTag->mObject->getPosition();
             center.x() += position.pos[0];
@@ -880,10 +879,10 @@ void CSVRender::InstanceMode::drag(const QPoint& pos, int diffX, int diffY, doub
         center /= numCenters;
 
     // Apply
-    int i = 0;
+    std::int32_t i = 0;
     for (auto& item : selection)
     {
-        if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(item.get()))
+        if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(item.get()))
         {
             if (mDragMode == DragMode_Move || mDragMode == DragMode_Move_Snap)
             {
@@ -892,9 +891,9 @@ void CSVRender::InstanceMode::drag(const QPoint& pos, int diffX, int diffY, doub
                 float addToX = mousePos.x() - mDragStart.x();
                 float addToY = mousePos.y() - mDragStart.y();
                 float addToZ = mousePos.z() - mDragStart.z();
-                position.pos[0] = mObjectsAtDragStart[i].x() + addToX;
-                position.pos[1] = mObjectsAtDragStart[i].y() + addToY;
-                position.pos[2] = mObjectsAtDragStart[i].z() + addToZ;
+                position.pos[0] = mObjectsAtDragStart[static_cast<std::size_t>(i)].x() + addToX;
+                position.pos[1] = mObjectsAtDragStart[static_cast<std::size_t>(i)].y() + addToY;
+                position.pos[2] = mObjectsAtDragStart[static_cast<std::size_t>(i)].z() + addToZ;
 
                 if (mDragMode == DragMode_Move_Snap)
                 {
@@ -905,8 +904,9 @@ void CSVRender::InstanceMode::drag(const QPoint& pos, int diffX, int diffY, doub
                         osg::Vec3 translation(addToX, addToY, addToZ);
 
                         auto snapTargetPosition = snapTarget->mObject->getPosition();
-                        auto newPosition = calculateSnapPositionRelativeToTarget(mObjectsAtDragStart[i],
-                            snapTargetPosition.asVec3(), snapTargetPosition.asRotationVec3(), translation, snap);
+                        auto newPosition
+                            = calculateSnapPositionRelativeToTarget(mObjectsAtDragStart[static_cast<std::size_t>(i)],
+                                snapTargetPosition.asVec3(), snapTargetPosition.asRotationVec3(), translation, snap);
 
                         position.pos[0] = newPosition[0];
                         position.pos[1] = newPosition[1];
@@ -923,10 +923,10 @@ void CSVRender::InstanceMode::drag(const QPoint& pos, int diffX, int diffY, doub
                 // XYZ-locking
                 if (mDragAxis != -1)
                 {
-                    for (int j = 0; j < 3; ++j)
+                    for (std::int32_t j = 0; j < 3; ++j)
                     {
                         if (j != mDragAxis)
-                            position.pos[j] = mObjectsAtDragStart[i][j];
+                            position.pos[j] = mObjectsAtDragStart[static_cast<std::size_t>(i)][j];
                     }
                 }
 
@@ -1025,17 +1025,8 @@ void CSVRender::InstanceMode::dragCompleted(const QPoint& pos)
             description = "Scale Instances";
             break;
         case DragMode_Select_Only:
-            handleSelectDrag(pos);
-            return;
-            break;
         case DragMode_Select_Add:
-            handleSelectDrag(pos);
-            return;
-            break;
         case DragMode_Select_Remove:
-            handleSelectDrag(pos);
-            return;
-            break;
         case DragMode_Select_Invert:
             handleSelectDrag(pos);
             return;
@@ -1056,9 +1047,9 @@ void CSVRender::InstanceMode::dragCompleted(const QPoint& pos)
     CSMWorld::CommandMacro macro(undoStack, description);
 
     // Is this even supposed to be here?
-    for (std::vector<osg::ref_ptr<TagBase>>::iterator iter(selection.begin()); iter != selection.end(); ++iter)
+    for (auto& selectedTag : selection)
     {
-        if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(iter->get()))
+        if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(selectedTag.get()))
         {
             if (mDragMode == DragMode_Rotate_Snap)
             {
@@ -1075,9 +1066,9 @@ void CSVRender::InstanceMode::dragCompleted(const QPoint& pos)
                     auto rotation = snapTargetPosition.rot;
                     if (rotation)
                     {
-                        xOffset = remainder(rotation[0], osg::DegreesToRadians(snap));
-                        yOffset = remainder(rotation[1], osg::DegreesToRadians(snap));
-                        zOffset = remainder(rotation[2], osg::DegreesToRadians(snap));
+                        xOffset = static_cast<float>(remainder(rotation[0], osg::DegreesToRadians(snap)));
+                        yOffset = static_cast<float>(remainder(rotation[1], osg::DegreesToRadians(snap)));
+                        zOffset = static_cast<float>(remainder(rotation[2], osg::DegreesToRadians(snap)));
                     }
                 }
 
@@ -1105,7 +1096,7 @@ void CSVRender::InstanceMode::dragAborted()
     mDragMode = DragMode_None;
 }
 
-void CSVRender::InstanceMode::dragWheel(int diff, double speedFactor)
+void CSVRender::InstanceMode::dragWheel(std::int32_t diff, double speedFactor)
 {
     if (mDragMode == DragMode_Move || mDragMode == DragMode_Move_Snap)
     {
@@ -1117,21 +1108,21 @@ void CSVRender::InstanceMode::dragWheel(int diff, double speedFactor)
 
         osg::Vec3f offset = centre - eye;
         offset.normalize();
-        offset *= diff * speedFactor;
+        offset *= static_cast<float>(diff * speedFactor);
 
         std::vector<osg::ref_ptr<TagBase>> selection = getWorldspaceWidget().getEdited(Mask_Reference);
         auto snapTarget
             = dynamic_cast<CSVRender::ObjectTag*>(getWorldspaceWidget().getSnapTarget(Mask_Reference).get());
 
-        int j = 0;
+        std::int32_t j = 0;
 
-        for (std::vector<osg::ref_ptr<TagBase>>::iterator iter(selection.begin()); iter != selection.end(); ++iter, j++)
+        for (auto iter(selection.begin()); iter != selection.end(); ++iter, j++)
         {
-            if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(iter->get()))
+            if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(iter->get()))
             {
                 ESM::Position position = objectTag->mObject->getPosition();
                 auto preMovedObjectPosition = position.asVec3();
-                for (int i = 0; i < 3; ++i)
+                for (std::int32_t i = 0; i < 3; ++i)
                     position.pos[i] += offset[i];
 
                 if (mDragMode == DragMode_Move_Snap)
@@ -1140,7 +1131,8 @@ void CSVRender::InstanceMode::dragWheel(int diff, double speedFactor)
 
                     if (snapTarget)
                     {
-                        osg::Vec3 translation(snap, snap, snap);
+                        osg::Vec3 translation(
+                            static_cast<float>(snap), static_cast<float>(snap), static_cast<float>(snap));
 
                         auto snapTargetPosition = snapTarget->mObject->getPosition();
                         auto newPosition = calculateSnapPositionRelativeToTarget(preMovedObjectPosition,
@@ -1162,7 +1154,7 @@ void CSVRender::InstanceMode::dragWheel(int diff, double speedFactor)
                 osg::Vec3f thisPoint(position.pos[0], position.pos[1], position.pos[2]);
                 mDragStart = getMousePlaneCoords(
                     getWorldspaceWidget().mapFromGlobal(QCursor::pos()), getProjectionSpaceCoords(thisPoint));
-                mObjectsAtDragStart[j] = thisPoint;
+                mObjectsAtDragStart[static_cast<std::size_t>(j)] = thisPoint;
             }
         }
     }
@@ -1170,7 +1162,7 @@ void CSVRender::InstanceMode::dragWheel(int diff, double speedFactor)
 
 void CSVRender::InstanceMode::dragEnterEvent(QDragEnterEvent* event)
 {
-    if (const CSMWorld::TableMimeData* mime = dynamic_cast<const CSMWorld::TableMimeData*>(event->mimeData()))
+    if (const auto* mime = dynamic_cast<const CSMWorld::TableMimeData*>(event->mimeData()))
     {
         if (!mime->fromDocument(getWorldspaceWidget().getDocument()))
             return;
@@ -1182,7 +1174,7 @@ void CSVRender::InstanceMode::dragEnterEvent(QDragEnterEvent* event)
 
 void CSVRender::InstanceMode::dropEvent(QDropEvent* event)
 {
-    if (const CSMWorld::TableMimeData* mime = dynamic_cast<const CSMWorld::TableMimeData*>(event->mimeData()))
+    if (const auto* mime = dynamic_cast<const CSMWorld::TableMimeData*>(event->mimeData()))
     {
         CSMDoc::Document& document = getWorldspaceWidget().getDocument();
 
@@ -1194,8 +1186,7 @@ void CSVRender::InstanceMode::dropEvent(QDropEvent* event)
 
         std::string cellId = getWorldspaceWidget().getCellId(hit.worldPos);
 
-        CSMWorld::IdTree& cellTable
-            = dynamic_cast<CSMWorld::IdTree&>(*document.getData().getTableModel(CSMWorld::UniversalId::Type_Cells));
+        auto& cellTable = document.getData().getTableModel<CSMWorld::IdTree>(CSMWorld::UniversalId::Type_Cells);
 
         const bool noCell = document.getData().getCells().searchId(ESM::RefId::stringRefId(cellId)) == -1;
 
@@ -1209,16 +1200,16 @@ void CSVRender::InstanceMode::dropEvent(QDropEvent* event)
 
             if (mode == "Create cell and insert")
             {
-                std::unique_ptr<CSMWorld::CreateCommand> createCommand(new CSMWorld::CreateCommand(cellTable, cellId));
+                std::unique_ptr<CSMWorld::CreateCommand> createCommand
+                    = std::make_unique<CSMWorld::CreateCommand>(cellTable, cellId);
 
-                int parentIndex = cellTable.findColumnIndex(CSMWorld::Columns::ColumnId_Cell);
-                int index = cellTable.findNestedColumnIndex(parentIndex, CSMWorld::Columns::ColumnId_Interior);
+                std::int32_t parentIndex = cellTable.findColumnIndex(CSMWorld::Columns::ColumnId_Cell);
+                std::int32_t index = cellTable.findNestedColumnIndex(parentIndex, CSMWorld::Columns::ColumnId_Interior);
                 createCommand->addNestedValue(parentIndex, index, false);
 
                 document.getUndoStack().push(createCommand.release());
 
-                if (CSVRender::PagedWorldspaceWidget* paged
-                    = dynamic_cast<CSVRender::PagedWorldspaceWidget*>(&getWorldspaceWidget()))
+                if (auto* paged = dynamic_cast<CSVRender::PagedWorldspaceWidget*>(&getWorldspaceWidget()))
                 {
                     CSMWorld::CellSelection selection = paged->getCellSelection();
                     selection.add(CSMWorld::CellCoordinates::fromId(cellId).first);
@@ -1226,8 +1217,7 @@ void CSVRender::InstanceMode::dropEvent(QDropEvent* event)
                 }
             }
         }
-        else if (CSVRender::PagedWorldspaceWidget* paged
-            = dynamic_cast<CSVRender::PagedWorldspaceWidget*>(&getWorldspaceWidget()))
+        else if (auto* paged = dynamic_cast<CSVRender::PagedWorldspaceWidget*>(&getWorldspaceWidget()))
         {
             CSMWorld::CellSelection selection = paged->getCellSelection();
             if (!selection.has(CSMWorld::CellCoordinates::fromId(cellId).first))
@@ -1253,8 +1243,8 @@ void CSVRender::InstanceMode::dropEvent(QDropEvent* event)
 
         std::vector<CSMWorld::UniversalId> ids = mime->getData();
 
-        for (std::vector<CSMWorld::UniversalId>::const_iterator iter(ids.begin()); iter != ids.end(); ++iter)
-            if (mime->isReferencable(iter->getType()))
+        for (const auto& universalId : ids)
+            if (mime->isReferencable(universalId.getType()))
             {
                 // create reference
                 std::unique_ptr<CSMWorld::CreateCommand> createCommand(
@@ -1269,7 +1259,7 @@ void CSVRender::InstanceMode::dropEvent(QDropEvent* event)
                 createCommand->addValue(
                     referencesTable.findColumnIndex(CSMWorld::Columns::ColumnId_PositionZPos), hit.worldPos.z());
                 createCommand->addValue(referencesTable.findColumnIndex(CSMWorld::Columns::ColumnId_ReferenceableId),
-                    QString::fromUtf8(iter->getId().c_str()));
+                    QString::fromUtf8(universalId.getId().c_str()));
 
                 document.getUndoStack().push(createCommand.release());
 
@@ -1281,7 +1271,7 @@ void CSVRender::InstanceMode::dropEvent(QDropEvent* event)
     }
 }
 
-int CSVRender::InstanceMode::getSubMode() const
+std::int32_t CSVRender::InstanceMode::getSubMode() const
 {
     return mSubMode ? getSubModeFromId(mSubMode->getCurrentId()) : 0;
 }
@@ -1307,13 +1297,12 @@ void CSVRender::InstanceMode::deleteSelectedInstances()
         return;
 
     CSMDoc::Document& document = getWorldspaceWidget().getDocument();
-    CSMWorld::IdTable& referencesTable
-        = dynamic_cast<CSMWorld::IdTable&>(*document.getData().getTableModel(CSMWorld::UniversalId::Type_References));
+    auto& referencesTable = document.getData().getTableModel<CSMWorld::IdTable>(CSMWorld::UniversalId::Type_References);
     QUndoStack& undoStack = document.getUndoStack();
 
     CSMWorld::CommandMacro macro(undoStack, "Delete Instances");
-    for (osg::ref_ptr<TagBase> tag : selection)
-        if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(tag.get()))
+    for (const osg::ref_ptr<TagBase>& tag : selection)
+        if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(tag.get()))
             macro.push(new CSMWorld::DeleteCommand(referencesTable, objectTag->mObject->getReferenceId()));
 
     getWorldspaceWidget().clearSelection(Mask_Reference);
@@ -1326,13 +1315,12 @@ void CSVRender::InstanceMode::cloneSelectedInstances()
         return;
 
     CSMDoc::Document& document = getWorldspaceWidget().getDocument();
-    CSMWorld::IdTable& referencesTable
-        = dynamic_cast<CSMWorld::IdTable&>(*document.getData().getTableModel(CSMWorld::UniversalId::Type_References));
+    auto& referencesTable = document.getData().getTableModel<CSMWorld::IdTable>(CSMWorld::UniversalId::Type_References);
     QUndoStack& undoStack = document.getUndoStack();
 
     CSMWorld::CommandMacro macro(undoStack, "Clone Instances");
-    for (osg::ref_ptr<TagBase> tag : selection)
-        if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(tag.get()))
+    for (const osg::ref_ptr<TagBase>& tag : selection)
+        if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(tag.get()))
         {
             macro.push(new CSMWorld::CloneCommand(referencesTable, objectTag->mObject->getReferenceId(),
                 document.getData().getReferences().getNewId(), CSMWorld::UniversalId::Type_Reference));
@@ -1352,7 +1340,7 @@ float CSVRender::InstanceMode::calculateDropHeight(CSVRender::Object* object, fl
     osg::Vec3d point = object->getPosition().asVec3();
 
     osg::Vec3d start = point;
-    start.z() += static_cast<double>(objectHeight);
+    start.z() += objectHeight;
     osg::Vec3d end = point;
     end.z() = std::numeric_limits<float>::lowest();
 
@@ -1365,12 +1353,12 @@ float CSVRender::InstanceMode::calculateDropHeight(CSVRender::Object* object, fl
 
     mParentNode->accept(visitor);
 
-    osgUtil::LineSegmentIntersector::Intersections::iterator it = intersector->getIntersections().begin();
+    auto it = intersector->getIntersections().begin();
     if (it != intersector->getIntersections().end())
     {
-        osgUtil::LineSegmentIntersector::Intersection intersection = *it;
-        float collisionLevel = intersection.getWorldIntersectPoint().z();
-        return point.z() - static_cast<double>(collisionLevel) + static_cast<double>(objectHeight);
+        const osgUtil::LineSegmentIntersector::Intersection& intersection = *it;
+        float collisionLevel = static_cast<float>(intersection.getWorldIntersectPoint().z());
+        return static_cast<float>(point.z() - collisionLevel + objectHeight);
     }
 
     return 0.0f;
@@ -1389,11 +1377,11 @@ void CSVRender::InstanceMode::dropToCollision()
 
     DropObjectHeightHandler dropObjectDataHandler(&getWorldspaceWidget());
 
-    int counter = 0;
-    for (osg::ref_ptr<TagBase> tag : selection)
-        if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(tag.get()))
+    std::int32_t counter = 0;
+    for (const osg::ref_ptr<TagBase>& tag : selection)
+        if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(tag.get()))
         {
-            float objectHeight = dropObjectDataHandler.mObjectHeights[counter++];
+            float objectHeight = dropObjectDataHandler.mObjectHeights[static_cast<std::size_t>(counter++)];
             float dropHeight = calculateDropHeight(objectTag->mObject, objectHeight);
             dropInstance(objectTag->mObject, dropHeight);
             objectTag->mObject->apply(macro);
@@ -1404,9 +1392,9 @@ CSVRender::DropObjectHeightHandler::DropObjectHeightHandler(WorldspaceWidget* wo
     : mWorldspaceWidget(worldspacewidget)
 {
     std::vector<osg::ref_ptr<TagBase>> selection = mWorldspaceWidget->getSelection(Mask_Reference);
-    for (osg::ref_ptr<TagBase> tag : selection)
+    for (const osg::ref_ptr<TagBase>& tag : selection)
     {
-        if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(tag.get()))
+        if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(tag.get()))
         {
             osg::ref_ptr<osg::Group> objectNodeWithGUI = objectTag->mObject->getRootNode();
             osg::ref_ptr<osg::Group> objectNodeWithoutGUI = objectTag->mObject->getBaseNode();
@@ -1430,13 +1418,13 @@ CSVRender::DropObjectHeightHandler::DropObjectHeightHandler(WorldspaceWidget* wo
 CSVRender::DropObjectHeightHandler::~DropObjectHeightHandler()
 {
     std::vector<osg::ref_ptr<TagBase>> selection = mWorldspaceWidget->getSelection(Mask_Reference);
-    int counter = 0;
-    for (osg::ref_ptr<TagBase> tag : selection)
+    std::int32_t counter = 0;
+    for (const osg::ref_ptr<TagBase>& tag : selection)
     {
-        if (CSVRender::ObjectTag* objectTag = dynamic_cast<CSVRender::ObjectTag*>(tag.get()))
+        if (auto* objectTag = dynamic_cast<CSVRender::ObjectTag*>(tag.get()))
         {
             osg::ref_ptr<osg::Group> objectNodeWithGUI = objectTag->mObject->getRootNode();
-            objectNodeWithGUI->setNodeMask(mOldMasks[counter]);
+            objectNodeWithGUI->setNodeMask(mOldMasks[static_cast<std::size_t>(counter)]);
             counter++;
         }
     }

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -21,32 +22,36 @@
 #include <osg/Vec3f>
 #include <osg/Vec4f>
 
-#include <apps/components_tests/rtx/support/device/harness.hpp>
 #include <apps/components_tests/rtx/support/displaycurve.hpp>
 #include <apps/components_tests/rtx/support/geometry.hpp>
 #include <apps/components_tests/rtx/support/testcamera.hpp>
 #include <apps/components_tests/rtx/support/testtexture.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/scenestander.hpp>
 #include <components/rtx/common/runs.hpp>
-#include <components/rtx/environment/wavecascade.hpp>
-#include <components/rtx/environment/wavespectrum.hpp>
 #include <components/rtx/frame/camera.hpp>
 #include <components/rtx/frame/debuglines.hpp>
+#include <components/rtx/frame/exposurerule.hpp>
 #include <components/rtx/frame/frameoptions.hpp>
 #include <components/rtx/frame/reconstruction.hpp>
-#include <components/rtx/frame/sunglare.hpp>
 #include <components/rtx/frame/surfaceview.hpp>
 #include <components/rtx/frame/upscale.hpp>
 #include <components/rtx/image/texturedata.hpp>
+#include <components/rtx/renderer/framereport.hpp>
 #include <components/rtx/renderer/renderer.hpp>
 #include <components/rtx/renderer/slot.hpp>
 #include <components/rtx/scene/material.hpp>
 #include <components/rtx/scene/mesh.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
+#include <components/rtx/scene/sceneidentities.hpp>
 #include <components/rtx/scene/surface.hpp>
 #include <components/rtx/scene/texturetable.hpp>
 #include <components/rtx/shaders/visibility.h>
 #include <components/rtx/world/frameworld.hpp>
 #include <components/rtx/world/moon.hpp>
+#include <components/rtx/world/sunglare.hpp>
+#include <components/rtx/world/wavecascade.hpp>
+#include <components/rtx/world/wavespectrum.hpp>
 #include <components/rtxvulkan/scene/sceneacceleration.hpp>
 #include <components/rtxvulkan/scene/scenebuffers.hpp>
 #include <components/rtxvulkan/scene/skinpass.hpp>
@@ -54,10 +59,17 @@
 
 namespace Rtx::Testing
 {
-    /// A level sheet of water `extent` across at z = 0, with nothing under it.
-    inline SceneDesc makeOpenWater(float extent)
+    /// What the original's one is worth to the eye in a shot at the exposure every figure is derived at
+    /// (`Shot::mExposure`, one): `shownWhiteAt`. What a glow, a sheet and an additive blend are seen at.
+    inline float shownWhite()
     {
-        SceneDesc scene;
+        return Shaders::shownWhiteAt(1.0f);
+    }
+
+    /// A level sheet of water `extent` across at z = 0, with nothing under it.
+    inline SceneDesc makeOpenWater(SceneIdentities& identities, float extent)
+    {
+        SceneDesc scene(identities);
         Material water;
         water.mKind = MaterialKind::Water;
 
@@ -73,19 +85,16 @@ namespace Rtx::Testing
     ///
     /// The shape most of the water tests want: something to see through the water at, and the
     /// water to see it through.
-    inline SceneDesc makeFlooded(float extent, float depth)
+    inline SceneDesc makeFlooded(SceneIdentities& identities, float extent, float depth)
     {
-        SceneDesc scene = makeOpenWater(extent);
+        SceneDesc scene = makeOpenWater(identities, extent);
         addQuad(scene, sheetAt(extent, -depth));
 
         return scene;
     }
 
-    /// How bright the sun is in the tests that measure through water.
-    ///
-    /// Named because their arithmetic uses it as well: the number the shader is handed and the
-    /// number an expectation is computed from have to be one number, or the test quietly stops
-    /// describing the shader.
+    /// How bright the sun is in the tests that measure through water. Named because their arithmetic uses it
+    /// too: the shader's number and an expectation's must be one number.
     inline constexpr float sSunOverWater = 2.0f;
 
     /// Where the sun stands, from how far it is off the vertical. Its light travels back along
@@ -95,22 +104,16 @@ namespace Rtx::Testing
         return osg::Vec3f(0.0f, -std::sin(zenith), std::cos(zenith));
     }
 
-    /// Where the sun stands over the tests that measure through water — and it must not be
-    /// straight up.
-    ///
-    /// Overhead, the sun's own mirror image lands exactly where a camera looking straight down
-    /// sends its reflection ray, and a saturated disc of sun in the middle of the frame is not
-    /// what these are measuring. Two degrees puts it twelve disc-widths clear of the reflection
-    /// and costs the arithmetic a part in a thousand, which `throughFlatWater` accounts for
-    /// anyway.
+    /// Where the sun stands over the tests that measure through water, and not straight up: overhead, its mirror
+    /// image lands where a camera looking straight down sends its reflection ray, and a saturated disc in the
+    /// middle of the frame is not what these measure. Two degrees puts it twelve disc-widths clear and costs
+    /// the arithmetic a part in a thousand, which `throughFlatWater` accounts for.
     inline const float sNearlyOverhead = osg::DegreesToRadians(2.0f);
 
     /// Puts `camera` over a flooded scene with nothing in its sky but the sun.
     ///
-    /// The water level is the one `makeFlooded` builds to, and the sky is black — so apart from
-    /// the sun's own disc, the two per cent that reflects off the surface reflects nothing.
-    /// Every byte in the frame has then come up through the depth, which is what lets these
-    /// tests name an exact value.
+    /// The water level is the one `makeFlooded` builds to and the sky is black, so apart from the sun's disc
+    /// every byte in the frame has come up through the depth, which lets these tests name an exact value.
     inline void litThroughWater(Shaders::VisibilityConstants& camera, float zenith = sNearlyOverhead)
     {
         camera.mSun
@@ -120,12 +123,11 @@ namespace Rtx::Testing
         camera.mWaterLevel = 0.0f;
     }
 
-    /// An orthographic eye ten degrees over the water, which it sees from 500 to 100 units short of
-    /// y = 0: every pixel's reflection and refraction are parallel to every other pixel's, so a flat
-    /// sea sends each pixel's rays to the same angles, and Schlick's term is one number,
-    /// `0.02 + 0.98 (1 - sin 10°)^5` = 0.40. The reflection rises at ten degrees and meets y = 0
-    /// `0.176 |y|` up, 17.6 to 88 units: the height of `sGrazedWall`. The refraction bends to 47.6
-    /// degrees off the vertical and travels 1.09 of whatever depth it crosses toward it.
+    /// An orthographic eye ten degrees over the water, which it sees from 500 to 100 units short of y = 0:
+    /// every pixel's rays are parallel to every other's, so Schlick's term is one number,
+    /// `0.02 + 0.98 (1 - sin 10°)^5` = 0.40. The reflection meets y = 0 `0.176 |y|` up, 17.6 to 88 units (the
+    /// height of `sGrazedWall`); the refraction bends to 47.6 degrees off the vertical and travels 1.09 of
+    /// whatever depth it crosses toward it.
     inline Shaders::VisibilityConstants grazingTheWater(std::uint32_t size)
     {
         const float grazing = osg::DegreesToRadians(10.0f);
@@ -135,8 +137,8 @@ namespace Rtx::Testing
 
         // 400 units of water along the view, which the frame sees `sin 10°` of.
         const float across = 400.0f * std::sin(grazing);
-        Shaders::VisibilityConstants camera
-            = constantsFor(makeOrthographicCameraFromView(view, across, across, size, size, 1.0f, 5000.0f).value());
+        Shaders::VisibilityConstants camera = constantsFor(
+            makeOrthographicCameraFromView(view, across, across, size, size, 1.0f, 5000.0f).value(), SceneOrigin());
         camera.mWaterLevel = 0.0f;
         return camera;
     }
@@ -149,9 +151,9 @@ namespace Rtx::Testing
     ///
     /// @param scale what to stretch it by, for a frame taken far enough away that four hundred
     ///        units is a fraction of one pixel.
-    inline SceneDesc makeWall(float scale = 1.0f)
+    inline SceneDesc makeWall(SceneIdentities& identities, float scale = 1.0f)
     {
-        SceneDesc scene;
+        SceneDesc scene(identities);
         addQuad(scene, sWallQuad, std::nullopt, osg::Matrixf::scale(scale, 1.0f, scale));
         return scene;
     }
@@ -159,16 +161,16 @@ namespace Rtx::Testing
     /// One see-through quad in `scene`, of `colour` and its own alpha, faded as the game fades a
     /// placement. Returns its slot, which a test moves it by.
     ///
-    /// **The two numbers an opacity is made of, added the one way.** The shader multiplies a
-    /// material's alpha by a placement's fade, and a helper that built either of them its own way
-    /// would be holding up a surface this renderer does not have.
-    inline Index addPane(SceneDesc& scene, std::span<const osg::Vec3f, 4> quad, const osg::Vec4f& colour,
+    /// **The two numbers an opacity is made of, added the one way.** The shader multiplies a material's alpha
+    /// by a placement's fade, and a helper that built either its own way would hold up a surface this renderer
+    /// does not have.
+    inline PlacementIndex addPane(SceneDesc& scene, std::span<const osg::Vec3f, 4> quad, const osg::Vec4f& colour,
         float fade = 1.0f, bool twoSided = false, InstanceClass kind = InstanceClass::Static)
     {
         // A test states a pane as a colour and how much of it there is, which is the pair the
         // record states too. Linear already, so there is nothing to decode: `Rtx::decodeColour` is
         // for what a content file wrote.
-        const Index glass = scene.addMaterial(Material{
+        const MaterialIndex glass = scene.addMaterial(Material{
             .mDiffuseColour = osg::Vec3f(colour.r(), colour.g(), colour.b()),
             .mOpacity = colour.a(),
             .mAlphaMode = AlphaMode::Blend,
@@ -210,16 +212,15 @@ namespace Rtx::Testing
         };
     }
 
-    /// The eye and the sun every test over that wall stands it under: the sun along +Y, square to
-    /// the wall, and the eye off that axis at x = 100 looking at the middle of it.
+    /// The eye and the sun every test over that wall stands it under: the sun along +Y, square to the wall,
+    /// and the eye off that axis at x = 100 looking at the middle of it.
     ///
-    /// **One camera, because each of these tests is read as a ratio against the wall's own byte.**
-    /// The figures they are pinned to hold only while the wall, the eye and the sun are the same in
-    /// every one of them — and off the sun's axis is what lets a pane on the eye's ray leave the
-    /// patch of wall the centre pixel looks at fully lit.
+    /// One camera, because each test is read as a ratio against the wall's own byte and the figures hold only
+    /// while the wall, eye and sun are the same in all of them; off the sun's axis lets a pane on the eye's
+    /// ray leave the patch of wall the centre pixel sees fully lit.
     ///
-    /// @param origin,target where to aim it instead, for the one test that has to see the pane
-    ///        rather than what it shadows.
+    /// @param origin,target where to aim it instead, for the one test that has to see the pane rather than
+    ///        what it shadows.
     inline Shaders::VisibilityConstants wallCamera(std::uint32_t size, const osg::Vec3f& irradiance,
         const osg::Vec3f& origin = osg::Vec3f(100.0f, -100.0f, 0.0f), const osg::Vec3f& target = osg::Vec3f())
     {
@@ -243,25 +244,19 @@ namespace Rtx::Testing
         return centreOf(size) * 4;
     }
 
-    /// How brightly the sky is lit, in the tests that measure a wall through fog or against the
-    /// world's edge.
+    /// How brightly the sky is lit, in the tests that measure a wall through fog or against the world's edge.
+    /// Named like `sSunOverWater`: the arithmetic and the shader must use one number.
     ///
-    /// Named for the reason `sSunOverWater` is: each test's arithmetic uses it as well as handing
-    /// it to the shader, and the two have to be one number.
-    ///
-    /// **The sky rather than the cell's ambient, because a wall is lit by what it can see.** The
-    /// ambient is what terminates a path now, one bounce further along; what fills a surface the
-    /// eye is looking at is the hemisphere it gathers. A sky of one radiance makes that gather
-    /// exact rather than noisy — every direction returns the same number, so one sample is the
+    /// The sky and not the cell's ambient, because a wall is lit by what it can see: a sky of one radiance
+    /// makes the hemisphere gather exact, every direction returning the same number, so one sample is the
     /// whole answer.
     inline constexpr float sFoggySky = 0.6f;
 
     /// A texture that is white and wholly opaque, at one level.
     ///
-    /// **What `paintMipLadder` cannot be.** Its levels encode which one was sampled, so its alpha
-    /// is the level's own byte and its first is 40 of 255 — a sprite cut from it covers a sixth
-    /// of what is behind it, which is a fine thing to be seen through and no use at all for
-    /// asking what happens when a sprite owns a pixel.
+    /// `paintMipLadder` cannot be: its levels encode which one was sampled, so its first alpha is 40 of 255
+    /// and a sprite cut from it covers a sixth of what is behind it, no use for asking what happens when a
+    /// sprite owns a pixel.
     inline void paintOpaqueSheet(TestTexture& texture)
     {
         constexpr std::uint32_t extent = 4;
@@ -272,14 +267,12 @@ namespace Rtx::Testing
         texture.describe(extent, extent, "opaque sheet");
     }
 
-    /// What one render over this fixture came to: the composite before the display curve, how many
-    /// primary rays hit, and what was not finite.
+    /// What one render over this fixture came to: the composite before the display curve, how many primary
+    /// rays hit, and what was not finite.
     ///
-    /// **The radiance and not the picture.** `tone.comp` puts `toneMap` between the two, and that
-    /// curve is a display transform: it takes 0.04 off a shadow and rolls a highlight away from one,
-    /// neither of which a test about what the trace computed has an opinion on. A byte is the
-    /// display curve over the same radiance, computed when asked for, so a figure derived against
-    /// the display curve and one derived in radiance read the one frame.
+    /// The radiance and not the picture: `tone.comp`'s curve is a display transform that takes 0.04 off a
+    /// shadow and rolls a highlight away, which a test about what the trace computed has no opinion on. A
+    /// byte is the display curve over the same radiance, computed when asked for.
     struct Frame
     {
         /// Four values a pixel, row major.
@@ -293,16 +286,17 @@ namespace Rtx::Testing
 
         /// The mean of one channel over the frame.
         ///
-        /// **The frame and not a pixel, where every pixel of it is the same measurement.** The
-        /// estimator is one sample per pixel, so a frame lit evenly is as many samples as it has
-        /// pixels and its mean is the figure with that error divided down — which is what lets a
-        /// test hold a derived number to three decimal places over a stochastic renderer.
+        /// The frame and not a pixel, where every pixel is the same measurement: the estimator is one sample a
+        /// pixel, so an evenly lit frame's mean has that error divided down by the pixel count, which lets a
+        /// test hold a derived number to three decimals over a stochastic renderer.
         float mean(std::size_t channel = 0) const
         {
             float sum = 0.0f;
             for (std::size_t value = channel; value < mRadiance.size(); value += 4)
                 sum += mRadiance[value];
 
+            // A whole-number division on purpose.
+            // NOLINTNEXTLINE(bugprone-integer-division)
             return sum / static_cast<float>(mRadiance.size() / 4);
         }
 
@@ -317,6 +311,8 @@ namespace Rtx::Testing
                 squares += difference * difference;
             }
 
+            // A whole-number division on purpose.
+            // NOLINTNEXTLINE(bugprone-integer-division)
             return std::sqrt(squares / static_cast<float>(mRadiance.size() / 4));
         }
 
@@ -327,6 +323,8 @@ namespace Rtx::Testing
             for (std::size_t value = channel; value < mRadiance.size(); value += 4)
                 squares += mRadiance[value] * mRadiance[value];
 
+            // A whole-number division on purpose.
+            // NOLINTNEXTLINE(bugprone-integer-division)
             return std::sqrt(squares / static_cast<float>(mRadiance.size() / 4));
         }
 
@@ -351,15 +349,15 @@ namespace Rtx::Testing
         }
     };
 
-    /// The root mean square by which a running mean of `frames` frames, kept in halves rounded at
-    /// random `roundings` times a frame, stands from the mean of its frames in float: the root of
-    /// its expected square, at most, which a frame of thousands of pixels drawn apart stands close to.
+    /// The root mean square by which a running mean of `frames` frames, kept in halves rounded at random
+    /// `roundings` times a frame, stands from the mean of its frames in float: the root of its expected
+    /// square, at most, which a frame of thousands of pixels drawn apart stands close to.
     ///
-    /// A rounding moves a value `x` by a variance `f (1 - f) step²` for the fraction `f` it rounds,
-    /// so by `(x 2^-11)²` at most. Frame `k` blends by `1 / k`, which carries the error it made to
-    /// frame `n` times `(1 - 1/(k+1)) ... (1 - 1/n)` = `k / n`, and frame `k`'s history is a mean of
-    /// `k` frames, whose square stands at `level² + noise² / k` over the frame: `level` the converged
-    /// frame's root mean square and `noise` one raw frame's error from it. The variances add:
+    /// A rounding moves a value `x` by a variance `f (1 - f) step²` for the fraction `f` it rounds, so by
+    /// `(x 2^-11)²` at most. Frame `k` blends by `1 / k`, which carries the error it made to frame `n` times
+    /// `k / n`, and frame `k`'s history is a mean of `k` frames, whose square stands at `level² + noise² / k`:
+    /// `level` the converged frame's root mean square, `noise` one raw frame's error from it. The variances
+    /// add:
     ///
     ///     error² <= roundings 2^-22 sum over k of (k / n)² (level² + noise² / k)
     inline float halfRoundedMeanError(float level, float noise, std::uint32_t frames, std::uint32_t roundings)
@@ -376,29 +374,24 @@ namespace Rtx::Testing
 
     /// Everything a render over this fixture decides beyond the scene, the camera and the extent.
     ///
-    /// **Named rather than positional, because a tail of defaulted arguments says nothing.** Five
-    /// of these read at a call site as `SeaState{}, 16, false, true`, which no reader can tell from
-    /// `SeaState{}, 16, true, false` — and the two are a jittered run and a filtered one.
+    /// Named and not positional: `SeaState{}, 16, false, true` reads like `SeaState{}, 16, true, false` at a
+    /// call site, and the two are a jittered run and a filtered one.
     struct Shot
     {
         /// What the water is doing. A state with no height in it is a flat sea, which is what a
         /// test asserting an exact transmittance through one needs.
         SeaState mSea{};
 
-        /// How many frames the run draws, each at its own sampler index counting from
-        /// `mFirstFrame`, so the frames are different draws rather than one draw repeated.
-        ///
-        /// Zero draws one frame at the camera's own index and leaves it there, which is what a test
-        /// that sets `mFrame` for itself needs.
+        /// How many frames the run draws, each at its own sampler index counting from `mFirstFrame`, so the
+        /// frames are different draws. Zero draws one frame at the camera's own index and leaves it there, for
+        /// a test that sets `mFrame` itself.
         std::uint32_t mFrames = 0;
 
-        /// Whether the composite averages the run into one picture, rather than leaving each frame
-        /// to stand on its own.
+        /// Whether the composite averages the run into one picture, rather than leaving each frame to stand on
+        /// its own.
         ///
-        /// **Off is what a test of the accumulator wants.** Averaged, a run arrives as its mean and
-        /// nothing is left of how far the frames stood from each other; unaveraged, the only thing
-        /// combining them is the accumulator under test. Nothing either way where `mFrames` is
-        /// zero, since one frame is not a run.
+        /// Off is what a test of the accumulator wants: averaged, nothing is left of how far the frames stood
+        /// from each other. Nothing either way where `mFrames` is zero, since one frame is not a run.
         bool mAverage = true;
 
         /// The sampler's frame the run starts at, so a run can be handed a stream of its own rather
@@ -439,15 +432,17 @@ namespace Rtx::Testing
         /// names another.
         std::uint32_t mBounceRays = 1;
 
+        /// Whether a split water pixel is blended with its split neighbours — `SamplingSwitches`', on
+        /// unless a test names it off.
+        bool mWaterInterleave = true;
+
         /// Where the trace draws from: the tile every figure over this fixture was derived against,
         /// unless a test names the other.
         NoiseSource mNoise = NoiseSource::BlueNoiseTile;
 
-        /// What the past of the run's frame `mLossAt` is worth (`FrameOptions::mLoss`). A shot that
-        /// sets its scene has lost every history at its first frame already, as a new world does.
-        ///
-        /// **A one-frame baseline taken after a longer run is a baseline that already has a history
-        /// in it**, which reads as the accumulator doing nothing at all.
+        /// What the past of the run's frame `mLossAt` is worth (`FrameOptions::mLoss`). A shot that sets its
+        /// scene has lost every history at its first frame already, as a new world does, so a one-frame
+        /// baseline taken after a longer run already has a history in it.
         HistoryLoss mLoss = HistoryLoss::None;
         std::uint32_t mLossAt = 0;
 
@@ -459,21 +454,18 @@ namespace Rtx::Testing
         /// `RenderProfile::mGamma` for the shot. One, which leaves the picture as the curve wrote it.
         float mGamma = 1.0f;
 
-        /// How far the water's clock moves a frame, which is what the ripple field steps by and the
-        /// waves run on. A step of nought stands the field still, which is what every test that is
-        /// not about it wants. The clock stands `mFirstFrame` steps in on the run's first frame, so
-        /// a run that carries on from another carries its clock on too. What disturbs the water is
-        /// the scene's own list, `SceneDesc::addRipple`, kept when the scene is placed and pressed
-        /// once, on the run's first frame: a frame the clock did not move on presses nothing.
+        /// How far the water's clock moves a frame, which the ripple field steps by and the waves run on; nought
+        /// stands the field still. The clock stands `mFirstFrame` steps in on the run's first frame. The
+        /// scene's `SceneDesc::addRipple` list is pressed once, on the run's first frame: a frame the clock did
+        /// not move on presses nothing.
         float mWaterStep = 0.0f;
 
         /// What the debug modes drew, over the picture. Nothing, for every test not about it.
         DebugLines mDebug{};
 
-        /// What every pixel is painted with and how much painted light is divided out, over the
-        /// harness's profile — which paints the light and divides out none (`describeRenderer`).
+        /// What every pixel is painted with, over the harness's profile, which paints the light
+        /// (`describeRenderer`).
         std::optional<SurfaceView> mShow{};
-        std::optional<float> mDelight{};
 
         /// `RenderProfile::mLitEnvironmentMaps` over the harness's, which leaves a sheet unlit.
         std::optional<bool> mLitEnvironmentMaps{};
@@ -481,9 +473,9 @@ namespace Rtx::Testing
         /// `RenderProfile::mDither` over the harness's, which dithers nothing.
         std::optional<bool> mDither{};
 
-        /// Seconds since the frame before, `FrameOptions::mSinceLast`, which a measured exposure
-        /// adapts over. Nought, so a frame moves no eye, unless a test settles one.
-        float mSinceLast = 0.0f;
+        /// How far the world's clock moved since the frame before, `FrameOptions::mWorldSinceLast`,
+        /// which a measured exposure adapts over. Nought, so a frame moves no eye, unless a test settles one.
+        float mWorldSinceLast = 0.0f;
 
         /// `RenderProfile::mAnisotropy` for the shot. One, so the level a cone names is the level
         /// read, which is what every test that measures a level off the mip ladder relies on.
@@ -500,25 +492,19 @@ namespace Rtx::Testing
         /// The sun glare fader over the picture. None, for every test not about it.
         SunGlare mGlare{};
 
-        /// What Night-Eye adds to the ambient (`WorldOptions::mNightEye`). None, for every test not
-        /// about it.
+        /// What Night-Eye adds to the ambient (`VisibilityConstants::mNightEye`), over the camera's. None, for
+        /// every test not about it.
         osg::Vec3f mNightEye{};
 
         /// Run once each frame of the run is finished, with that frame, for a caller measuring what
         /// moves between two frames rather than what a run of them averages to.
         std::function<void(const Frame&)> mEachFrame{};
-
-        /// Whether the test puts a NaN or an infinity into the frame on purpose, and reads
-        /// `Frame::mNotFinite` for itself. **Every other run asserts that no module stored one**,
-        /// so each test over this fixture is a test that what it draws is finite.
-        bool mMakesNotFinite = false;
     };
 
-    /// A run of `frames` filtered frames with the history let build from nothing, each frame
-    /// standing on its own.
+    /// A run of `frames` filtered frames with the history let build from nothing, each frame standing on its
+    /// own.
     ///
-    /// @param first the sampler's frame the run starts at, so a run can be handed a stream of its
-    ///        own rather than the one every other run in the test consumed.
+    /// @param first the sampler's frame the run starts at, so a run gets a stream of its own.
     /// @param antilag off for a test of a filter's own law, which the clamp moves off it
     ///        (`Shot::mAntilag`).
     inline Shot filteredRun(std::uint32_t frames, std::uint32_t first = 0, bool antilag = true)
@@ -534,11 +520,18 @@ namespace Rtx::Testing
     class RtxVisibilityTest : public Testing::RendererTest
     {
     protected:
+        /// On the renderer the binary shares, validated but for `RtxSettlingTest`'s.
+        explicit RtxVisibilityTest(Testing::Validation validation = Testing::Validation::Validated)
+            : RendererTest(validation)
+        {
+        }
+
         /// Hands `scene` over as the world, with `textures` at the slots it numbers them by, as
         /// `shoot` hands its own: for a test that reads the shown picture, which `shoot` does not.
         void setWorld(const SceneDesc& scene, std::span<const TextureData> textures)
         {
-            mRenderer.setScene(Rtx::SceneSlot::world(), scene, inSceneOrder(scene, textures));
+            Testing::standerOf(mRenderer).setScene(
+                mRenderer, Rtx::SceneSlot::world(), scene, inSceneOrder(scene, textures));
         }
 
         /// What `shoot` hands the renderer before its frames: `scene` at `size` square, and the
@@ -555,7 +548,7 @@ namespace Rtx::Testing
             if (shot.mSetScene)
                 setWorld(scene, textures);
             else
-                mRenderer.placeScene(Rtx::SceneSlot::world(), scene);
+                Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), scene);
         }
 
         /// Draws `scene` at `size` square and returns the last frame of the shot.
@@ -567,13 +560,26 @@ namespace Rtx::Testing
         {
             prepare(scene, textures, size, shot);
 
-            // One frame per sample, each waited out before the next, which orders them — and the
-            // renderer's own history barrier is what makes each sum visible to the next.
+            // **Each frame's result collected a frame behind**, as the game runs, so the card draws one frame
+            // while the host records the next: the queue orders them, and the renderer's own history barrier
+            // makes each sum visible to the next. A shot that reads every frame's pixels waits each one out.
             const std::uint32_t drawn = std::max(shot.mFrames, 1u);
             Frame frame;
+            // Every frame hits the same primary geometry, so the last one's count is the answer rather than a
+            // sum to be divided back down.
+            const auto collect = [&] {
+                const std::optional<FrameResult> finished = mRenderer.finishFrame();
+                if (!finished.has_value())
+                    throw std::runtime_error("the renderer drew a frame and gave none back");
+
+                frame.mHits = finished->mHits;
+                frame.mNotFinite.add(finished->mNotFinite);
+                EXPECT_EQ(finished->mWalksCut, 0u) << "pixels whose walk the trace cut short";
+            };
             for (std::uint32_t at = 0; at < drawn; ++at)
             {
                 Shaders::VisibilityConstants sampled = camera;
+                sampled.mNightEye = shot.mNightEye;
                 if (shot.mFrames > 0)
                     sampled.mFrame = shot.mFirstFrame + at;
                 const double waterSeconds
@@ -582,66 +588,59 @@ namespace Rtx::Testing
                     sampled.mWaterTime = splitSeconds(waterSeconds);
                 mProbe.traceFrame(sampled,
                     FrameOptions{ .mAccumulate = shot.mFrames > 0 && shot.mAverage ? at + 1 : 0,
-                        .mSinceLast = shot.mSinceLast,
+                        .mWorldSinceLast = shot.mWorldSinceLast,
                         .mLoss = at == shot.mLossAt ? shot.mLoss : HistoryLoss::None,
                         .mReconstruction = ReconstructionRequest{ .mDenoise = shot.mFilter,
                             .mJitter = shot.mJitter,
                             .mLevelEpsilon = shot.mLevelEpsilon,
-                            .mSampling = { .mNoise = shot.mNoise,
-                                .mShadowFloor = shot.mShadowFloor,
+                            .mNoise = shot.mNoise,
+                            .mSampling = { .mShadowFloor = shot.mShadowFloor,
                                 .mLampCandidates = shot.mLampCandidates,
                                 .mIndirect = shot.mIndirect,
-                                .mBounceRays = shot.mBounceRays },
+                                .mBounceRays = shot.mBounceRays,
+                                .mWaterInterleave = shot.mWaterInterleave },
                             .mFilters = { .mAntilag = shot.mAntilag } },
                         .mExposure = shot.mExposure.has_value() ? ExposureRule(FixedExposure{ *shot.mExposure })
                                                                 : ExposureRule(MeasuredExposure{}),
-                        .mDelight = shot.mDelight,
                         .mShow = shot.mShow,
                         .mLitEnvironmentMaps = shot.mLitEnvironmentMaps,
                         .mDither = shot.mDither,
                         .mJitter = shot.mOffset,
                         .mDebug = shot.mDebug },
-                    WorldOptions{ .mGlare = shot.mGlare, .mNightEye = shot.mNightEye, .mWaterSeconds = waterSeconds });
+                    WorldOptions{ .mGlare = shot.mGlare, .mWaterSeconds = waterSeconds });
 
-                // Every frame hits the same primary geometry, so the last one's count is the answer
-                // rather than a sum to be divided back down.
-                const std::optional<FrameResult> finished = mRenderer.finishFrame();
-                if (!finished.has_value())
-                    throw std::runtime_error("the renderer drew a frame and gave none back");
-
-                frame.mHits = finished->mHits;
-                frame.mNotFinite.add(finished->mNotFinite);
-                EXPECT_EQ(finished->mWalksCut, 0u) << "pixels whose walk the trace cut short";
-
-                if (shot.mEachFrame || at + 1 == drawn)
-                    readFrame(size, frame);
                 if (shot.mEachFrame)
+                {
+                    collect();
+                    readFrame(size, frame);
                     shot.mEachFrame(frame);
+                }
+                else if (at > 0)
+                    collect();
             }
 
-            if (!shot.mMakesNotFinite)
-                for (const NotFiniteStores& kernel : frame.mNotFinite.kernels())
-                    ADD_FAILURE() << kernel.mStores << " stores not finite in " << kernel.mKernel;
-
+            if (!shot.mEachFrame)
+            {
+                collect();
+                readFrame(size, frame);
+            }
             return frame;
         }
 
-        /// The luminance of every pixel of a frame that holds nothing but air, from a camera
-        /// standing in white fog of one thickness.
+        /// The luminance of every pixel of a frame that holds nothing but air, from a camera standing in white
+        /// fog of one thickness.
         ///
-        /// **A wall behind the camera, because a scene has to hold something.** Every ray runs
-        /// to `FOG_REACH` and comes back with air and the sky, which is what makes the frame a
-        /// measurement of the air alone — and what lets two tests ask about the field's amount
-        /// and the field's motion off one fixture.
+        /// A wall behind the camera, because a scene has to hold something: every ray runs to `FOG_REACH` and
+        /// comes back with air and the sky, so the frame measures the air alone.
         ///
-        /// @param camera has its fog colour and thickness set here; whatever else a test set on
-        ///        it — the coverage, the wind, the moment — stays.
+        /// @param camera has its fog colour and thickness set here; whatever else a test set on it stays.
         std::vector<float> airThrough(Shaders::VisibilityConstants camera, std::uint32_t size)
         {
+            SceneIdentities identities;
             camera.mFogColour = osg::Vec3f(1.0f, 1.0f, 1.0f);
             camera.mFogExtinction = 3.0e-6f;
 
-            const Frame frame = shoot(makeWall(), {}, camera, size);
+            const Frame frame = shoot(makeWall(identities), {}, camera, size);
 
             std::vector<float> luminance(std::size_t{ size } * size);
             for (std::size_t i = 0; i < luminance.size(); ++i)
@@ -649,13 +648,12 @@ namespace Rtx::Testing
             return luminance;
         }
 
-        /// The picture a display would show: this pass's own tone curve and display curve over
-        /// the exposure the frame measured for itself.
+        /// The picture a display would show: this pass's own tone curve and display curve over the exposure the
+        /// frame measured for itself.
         ///
-        /// **The one thing here that wants the picture rather than the radiance**, because what
-        /// it measures is the exposure pass. **Settled**: the scene's first frame has no past and
-        /// holds a day's exposure (`EXPOSURE_DAY`), so the same frame is drawn again over a time the
-        /// eye closes the whole gap in, and that is the picture read.
+        /// The one thing here that wants the picture, because it measures the exposure pass. Settled: the
+        /// scene's first frame has no past and holds a day's exposure (`EXPOSURE_DAY`), so the same frame is
+        /// drawn again over a time the eye closes the whole gap in, and that is the picture read.
         void renderPicture(const SceneDesc& scene, std::span<const TextureData> textures,
             const Shaders::VisibilityConstants& camera, std::uint32_t size, std::vector<std::uint8_t>& pixels,
             Shot shot = {})
@@ -663,7 +661,7 @@ namespace Rtx::Testing
             shot.mExposure = std::nullopt;
             shoot(scene, textures, camera, size, shot);
             shot.mSetScene = false;
-            shot.mSinceLast = 1000.0f;
+            shot.mWorldSinceLast = 1000.0f;
             shoot(scene, textures, camera, size, shot);
             mRenderer.readPixels(pixels);
 
@@ -679,33 +677,30 @@ namespace Rtx::Testing
             return frame;
         }
 
-        /// A wall square to the sun with one pane held in front of it, as the byte its centre
-        /// pixel comes back as.
+        /// A wall square to the sun with one pane held in front of it, as the byte its centre pixel comes back
+        /// as.
         ///
-        /// **Shared by the three tests that hold a pane up to different rays.** One asks what
-        /// the pane let past to a shadow ray, one asks what the eye saw through it, and one
-        /// fades the placement rather than the material. The evidence in all three is that the
-        /// answer lands where a sun of half the irradiance lands. That is evidence only while
-        /// none of them can drift from the others' scene.
+        /// Shared by the three tests that hold a pane up to different rays (a shadow ray, the eye, a faded
+        /// placement); their evidence is that the answer lands where a sun of half the irradiance lands, which
+        /// holds only while none can drift from the others' scene.
         ///
-        /// @param pane where to put the quad — on the sun's path to the wall for a shadow, on
-        ///        the eye's path for a peel.
-        /// @param colour what the pane is made of, its own alpha included, or nothing at all for
-        ///        the wall on its own.
-        /// @param fade how much of the pane the game is showing, which is the other of the two
-        ///        numbers a surface's opacity is made of.
-        /// @param where the caller's own line, never passed. **One test holds five panes up, and
-        ///        every failure would otherwise report at this helper's own line**, which says which
-        ///        helper broke and not which pane.
+        /// @param pane where to put the quad: on the sun's path to the wall for a shadow, on the eye's path
+        ///        for a peel.
+        /// @param colour what the pane is made of, its own alpha included, or nothing for the wall alone.
+        /// @param fade how much of the pane the game is showing, the other number a surface's opacity is made of.
+        /// @param where the caller's own line, never passed: one test holds five panes up, and a failure would
+        ///        otherwise report at this helper's line.
         std::uint8_t litThroughPane(std::span<const osg::Vec3f, 4> pane, std::optional<osg::Vec4f> colour,
             const osg::Vec3f& irradiance, float fade = 1.0f,
             std::source_location where = std::source_location::current())
         {
-            const ::testing::ScopedTrace trace(where.file_name(), static_cast<int>(where.line()), "litThroughPane");
+            const ::testing::ScopedTrace trace(
+                where.file_name(), static_cast<std::int32_t>(where.line()), "litThroughPane");
 
             constexpr std::uint32_t size = 33;
+            SceneIdentities identities;
 
-            SceneDesc scene = makeWall();
+            SceneDesc scene = makeWall(identities);
             if (colour.has_value())
                 addPane(scene, pane, *colour, fade);
 
@@ -717,37 +712,43 @@ namespace Rtx::Testing
             return frame.byte(centreValueOf(size));
         }
 
-        /// A wall square to the sun with a stack of panes strung along the eye's own ray, as the
-        /// byte its centre pixel comes back as.
+        /// A wall square to the sun with a stack of panes strung along the eye's own ray, as the byte its
+        /// centre pixel comes back as. A stack of one is `litThroughPane`'s own answer, so its figures carry
+        /// over.
         ///
-        /// **The wall, the camera and the sun `litThroughPane` holds one pane up to**, so a stack of
-        /// one is that helper's own answer and the figures the tests around it are pinned to carry
-        /// over to this.
-        ///
-        /// The eye stands at x = 100 and looks at the origin, so its ray runs at x = -y the whole
-        /// way: each pane is centred there, ten units to a side, and so is clear of the sun's own
-        /// path to the middle of the wall — which travels along +Y at x = 0. The panes stand ten
-        /// units apart, nearest to the eye first.
+        /// The eye stands at x = 100 and looks at the origin, so its ray runs at x = -y: each pane is centred
+        /// there, ten units to a side, clear of the sun's path to the middle of the wall (along +Y at x = 0),
+        /// and `apart` units apart from y = -60, nearest the eye first.
         ///
         /// @param layers what each pane is made of, its own alpha included, from the eye inwards.
+        /// @param apart how far apart the panes stand along y: ten for a stack of six at most, and closer for a
+        ///        deeper one, which has to stand clear of the wall too.
+        /// @param onArms how many of the nearest panes stand on the player's arms, whose eye is the world's here,
+        ///        and the rest in the world.
         /// @param where the caller's own line, never passed, for the reason `litThroughPane` gives.
         std::uint8_t litThroughStack(std::span<const osg::Vec4f> layers, const osg::Vec3f& irradiance,
-            std::source_location where = std::source_location::current())
+            float apart = 10.0f, std::size_t onArms = 0, std::source_location where = std::source_location::current())
         {
-            const ::testing::ScopedTrace trace(where.file_name(), static_cast<int>(where.line()), "litThroughStack");
+            assert(onArms <= layers.size());
+            assert(layers.empty() || -60.0f + apart * static_cast<float>(layers.size() - 1) < 0.0f);
+
+            const ::testing::ScopedTrace trace(
+                where.file_name(), static_cast<std::int32_t>(where.line()), "litThroughStack");
 
             constexpr std::uint32_t size = 33;
+            SceneIdentities identities;
 
-            SceneDesc scene = makeWall();
+            SceneDesc scene = makeWall(identities);
             for (std::size_t at = 0; at < layers.size(); ++at)
             {
-                const float away = -60.0f + 10.0f * static_cast<float>(at);
+                const float away = -60.0f + apart * static_cast<float>(at);
 
                 std::array<osg::Vec3f, 4> pane = uprightQuadAt(10.0f, away);
                 for (osg::Vec3f& corner : pane)
                     corner.x() -= away;
 
-                addPane(scene, pane, layers[at]);
+                addPane(scene, pane, layers[at], 1.0f, false,
+                    at < onArms ? InstanceClass::FirstPerson : InstanceClass::Static);
             }
 
             const Shaders::VisibilityConstants camera = wallCamera(size, irradiance);
@@ -758,29 +759,29 @@ namespace Rtx::Testing
             return frame.byte(centreValueOf(size));
         }
 
-        /// A wall square to the sun with a pane held twenty units across at y = -50, as the three
-        /// bytes its centre pixel comes back as.
+        /// A wall square to the sun with a pane held twenty units across at y = -50, as the three bytes its
+        /// centre pixel comes back as.
         ///
-        /// **What the water test and the first-person test share**, each placing the pane its
-        /// own way through `place`. The camera stands off the sun's axis, so the centre pixel
-        /// lands on the patch of wall the pane shadows without the camera's own ray having to
-        /// cross the pane — it passes y = -50 at x = 50, and the pane reaches 20 — or at the pane,
-        /// to see it at all: from ten units above its middle, because water is a horizontal plane
-        /// to the renderer, which names its sides by which way a ray climbs, and a level ray
-        /// climbs neither way.
+        /// What the water test and the first-person test share, each placing the pane its own way through
+        /// `place`. The camera stands off the sun's axis, so the centre pixel lands on the patch of wall the
+        /// pane shadows without the camera's own ray crossing the pane (it passes y = -50 at x = 50, the pane
+        /// reaches 20), or at the pane, from ten units above its middle: water is a horizontal plane to the
+        /// renderer, which names its sides by which way a ray climbs, and a level ray climbs neither way.
         /// @param where the caller's own line, never passed, for the reason `litThroughPane` gives.
         std::array<std::uint8_t, 3> paneOverWall(
             const std::function<void(SceneDesc&, std::span<const osg::Vec3f, 4>)>& place, bool lookAtIt,
             std::source_location where = std::source_location::current())
         {
-            const ::testing::ScopedTrace trace(where.file_name(), static_cast<int>(where.line()), "paneOverWall");
+            const ::testing::ScopedTrace trace(
+                where.file_name(), static_cast<std::int32_t>(where.line()), "paneOverWall");
 
             constexpr std::uint32_t size = 33;
             constexpr std::size_t centre = centreValueOf(size);
 
             const std::array pane = uprightQuadAt(20.0f, -50.0f);
 
-            SceneDesc scene = makeWall();
+            SceneIdentities identities;
+            SceneDesc scene = makeWall(identities);
             place(scene, pane);
 
             const osg::Vec3f bright(2.0f, 2.0f, 2.0f);
@@ -795,12 +796,9 @@ namespace Rtx::Testing
 
         /// What a probe read back, against the frame it asked for.
         ///
-        /// **A throw and not an assertion of either kind.** Every caller indexes the buffer by a
-        /// number it worked out from `size`, so a short read-back has to stop the test rather than
-        /// mark it: `<cassert>` is compiled out of the build a figure is taken in, and an
-        /// `ASSERT_EQ` here would return from this function and leave the caller indexing past the
-        /// end of what it was handed. The message names both sizes, which is what a located failure
-        /// would have had to say anyway.
+        /// A throw and not an assertion: every caller indexes the buffer by a number worked out from `size`,
+        /// and `<cassert>` is compiled out of the build a figure is taken in, while an `ASSERT_EQ` would
+        /// return and leave the caller indexing past the end. The message names both sizes.
         template <class T>
         static void requireFrame(const std::vector<T>& read, std::uint32_t size)
         {
@@ -825,30 +823,45 @@ namespace Rtx::Testing
 
         /// The fixture's textures, numbered the way its scene added them.
         ///
-        /// **A convention of these tests and not of the renderer.** Every test here builds its
-        /// descriptions in the order its scene calls `addTexture`, so position is slot. The slot is
-        /// written here rather than assumed of every caller, because a scene that has given a slot
-        /// back has a hole in its table and none in its descriptions.
-        ///
-        /// **The span reaches into `mNumbered` and the next render overwrites it**, which is safe
-        /// because `setWorld` is the one caller and hands it straight to `setScene`.
-        /// `textures` at the slots `scene` numbers them by, each under the encoding the slot was
-        /// taken as: what `SceneTextures` makes of a scene's table, so a normal map is described as
-        /// one and stood with its spread whatever the test's own description says.
+        /// A convention of these tests and not of the renderer: descriptions are built in the order the scene
+        /// calls `addTexture`, so position is slot. The slot is written here because a scene that has given a
+        /// slot back has a hole in its table and none in its descriptions. The span reaches into `mNumbered`,
+        /// which the next render overwrites; safe because `setWorld` is the one caller and hands it straight to
+        /// `setScene`. `textures` at the slots `scene` numbers them by, each under the encoding the slot was
+        /// taken as, as residency describes the table.
         std::span<const TextureData> inSceneOrder(const SceneDesc& scene, std::span<const TextureData> textures)
         {
-            const std::span<const TextureRow> rows = scene.textures().getRows();
+            const auto rows = scene.textures().getRows();
             mNumbered.assign(textures.begin(), textures.end());
-            for (std::size_t at = 0; at < mNumbered.size(); ++at)
+            for (const TextureIndex slot : everyRow<TextureIndex>(mNumbered.size()))
             {
-                mNumbered[at].mSlot = static_cast<std::uint32_t>(at);
-                if (at < rows.size() && scene.textures().isLive(static_cast<Index>(at)))
-                    mNumbered[at].mEncoding = rows[at].mEncoding;
+                TextureData& numbered = mNumbered[slot.at()];
+                numbered.mSlot = slot;
+                if (rows.holds(slot) && scene.textures().isLive(slot))
+                    numbered.mEncoding = rows[slot].mEncoding;
             }
 
             return mNumbered;
         }
 
         std::vector<TextureData> mNumbered;
+    };
+
+    /// **A test whose claim is a statistic over many frames**: a history settled, a trail behind a moving
+    /// occluder, a mean that holds still from frame to frame, over dozens to hundreds of frames.
+    ///
+    /// **Unvalidated** (`getUnvalidatedRenderer`), as Dawn's end-to-end tests run at a validation level below full
+    /// for the layers' cost, **where the layers held such a test past a second**: they check how a frame is recorded,
+    /// which is the same at its fortieth frame as at its second, and cost a small frame two to three times its own.
+    /// The layers' checks of these frames are left to the suite's validated tests and to the gate's `check` and
+    /// `repeat`, which draw the real places with the layers loaded: a configuration only a settling test draws is
+    /// checked by neither.
+    class RtxSettlingTest : public RtxVisibilityTest
+    {
+    protected:
+        RtxSettlingTest()
+            : RtxVisibilityTest(Testing::Validation::Unvalidated)
+        {
+        }
     };
 }

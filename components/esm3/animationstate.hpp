@@ -1,5 +1,4 @@
-#ifndef OPENMW_ESM_ANIMATIONSTATE_H
-#define OPENMW_ESM_ANIMATIONSTATE_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -25,7 +24,7 @@ namespace ESM
             std::string mGroup;
             float mTime;
             bool mAbsolute;
-            uint64_t mLoopCount;
+            std::uint64_t mLoopCount;
         };
 
         typedef std::vector<ScriptedAnimation> ScriptedAnimations;
@@ -37,5 +36,3 @@ namespace ESM
         void save(ESMWriter& esm) const;
     };
 }
-
-#endif

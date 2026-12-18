@@ -1,12 +1,11 @@
-#ifndef OPENMW_MWRENDER_AGENTSPATHS_H
-#define OPENMW_MWRENDER_AGENTSPATHS_H
-
-#include "apps/openmw/mwworld/ptr.hpp"
-
-#include <osg/ref_ptr>
+#pragma once
 
 #include <deque>
 #include <map>
+
+#include <osg/ref_ptr>
+
+#include <apps/openmw/mwworld/ptr.hpp>
 
 namespace osg
 {
@@ -27,6 +26,8 @@ namespace MWRender
     public:
         ActorsPaths(const osg::ref_ptr<osg::Group>& root, bool enabled);
         ~ActorsPaths();
+        ActorsPaths(const ActorsPaths&) = delete;
+        ActorsPaths& operator=(const ActorsPaths&) = delete;
 
         bool toggle();
 
@@ -60,5 +61,3 @@ namespace MWRender
         osg::ref_ptr<osg::StateSet> mDebugDrawStateSet;
     };
 }
-
-#endif

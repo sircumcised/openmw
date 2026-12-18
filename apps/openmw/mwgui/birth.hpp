@@ -1,8 +1,10 @@
-#ifndef MWGUI_BIRTH_H
-#define MWGUI_BIRTH_H
+#pragma once
+
+#include <cstddef>
+
+#include <components/esm/refid.hpp>
 
 #include "windowbase.hpp"
-#include <components/esm/refid.hpp>
 
 namespace MWGui
 {
@@ -18,7 +20,7 @@ namespace MWGui
         };
 
         const ESM::RefId& getBirthId() const { return mCurrentBirthId; }
-        void setBirthId(const ESM::RefId& raceId);
+        void setBirthId(const ESM::RefId& birthId);
 
         void setNextButtonShow(bool shown);
         void onOpen() override;
@@ -41,9 +43,9 @@ namespace MWGui
         EventHandle_WindowBase eventDone;
 
     protected:
-        void onSelectBirth(MyGUI::ListBox* sender, size_t index);
+        void onSelectBirth(MyGUI::ListBox* sender, std::size_t index);
 
-        void onAccept(MyGUI::ListBox* sender, size_t index);
+        void onAccept(MyGUI::ListBox* sender, std::size_t index);
         void onOkClicked(MyGUI::Widget* sender);
         void onBackClicked(MyGUI::Widget* sender);
 
@@ -51,16 +53,15 @@ namespace MWGui
         void updateBirths();
         void updateSpells();
 
-        MyGUI::ListBox* mBirthList;
-        MyGUI::ScrollView* mSpellArea;
-        MyGUI::ImageBox* mBirthImage;
+        MyGUI::ListBox* mBirthList{};
+        MyGUI::ScrollView* mSpellArea{};
+        MyGUI::ImageBox* mBirthImage{};
         std::vector<MyGUI::Widget*> mSpellItems;
-        MyGUI::Button* mBackButton;
-        MyGUI::Button* mOkButton;
+        MyGUI::Button* mBackButton{};
+        MyGUI::Button* mOkButton{};
 
         ESM::RefId mCurrentBirthId;
 
         bool onControllerButtonEvent(const SDL_GamepadButtonEvent& arg) override;
     };
 }
-#endif

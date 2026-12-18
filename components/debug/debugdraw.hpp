@@ -1,13 +1,13 @@
-#ifndef OPENMW_COMPONENTS_DEBUG_DEBUGDRAW_H
-#define OPENMW_COMPONENTS_DEBUG_DEBUGDRAW_H
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <vector>
 
 #include <osg/Drawable>
 #include <osg/Vec3>
 #include <osg/ref_ptr>
-
-#include <array>
-#include <memory>
-#include <vector>
 
 namespace osg
 {
@@ -49,7 +49,7 @@ namespace Debug
         osg::Vec3f mDims;
         osg::Vec3f mColor;
 
-        DrawShape mDrawShape;
+        DrawShape mDrawShape{};
 
         static DrawCall cube(osg::Vec3f pos, osg::Vec3 dims = osg::Vec3(50., 50., 50.), osg::Vec3 color = colorWhite)
         {
@@ -87,14 +87,14 @@ namespace Debug
         osg::ref_ptr<osg::Geometry> mSphereGeometry;
         osg::ref_ptr<osg::Geometry> mWireCubeGeometry;
 
-        virtual void drawImplementation(osg::RenderInfo&) const override;
+        void drawImplementation(osg::RenderInfo&) const override;
     };
 
     struct DebugDrawer : public osg::Node
     {
         DebugDrawer() = default;
         DebugDrawer(const DebugDrawer& copy, const osg::CopyOp& copyop);
-        DebugDrawer(Shader::ShaderManager& shaderManager);
+        explicit DebugDrawer(Shader::ShaderManager& shaderManager);
 
         META_Node(Debug, DebugDrawer)
 
@@ -108,9 +108,8 @@ namespace Debug
         void addLine(const osg::Vec3& start, const osg::Vec3& end, const osg::Vec3 color = colorWhite);
 
     private:
-        unsigned int mCurrentFrame = 0;
+        std::uint32_t mCurrentFrame = 0;
 
         std::array<osg::ref_ptr<DebugCustomDraw>, 2> mCustomDebugDrawer;
     };
 }
-#endif // !

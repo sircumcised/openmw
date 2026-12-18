@@ -1,6 +1,7 @@
-#ifndef COMPONENTS_LUA_SCRIPTTRACKER_H
-#define COMPONENTS_LUA_SCRIPTTRACKER_H
+#pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <queue>
 #include <utility>
@@ -11,7 +12,7 @@ namespace LuaUtil
 {
     class ScriptTracker
     {
-        using Frame = unsigned int;
+        using Frame = std::uint32_t;
         using TrackedScriptContainer = std::pair<ScriptsContainerWeakPtr, Frame>;
         std::queue<TrackedScriptContainer> mLoadedScripts;
         Frame mFrame = 0;
@@ -24,5 +25,3 @@ namespace LuaUtil
         std::size_t size() const { return mLoadedScripts.size(); }
     };
 }
-
-#endif // COMPONENTS_LUA_SCRIPTTRACKER_H

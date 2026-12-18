@@ -21,9 +21,9 @@
 
  */
 
-#ifndef OPENMW_COMPONENTS_NIF_RECORD_HPP
-#define OPENMW_COMPONENTS_NIF_RECORD_HPP
+#pragma once
 
+#include <cstdint>
 #include <string>
 
 namespace Nif
@@ -325,7 +325,7 @@ namespace Nif
     {
         RecordType mRecordType{ RC_MISSING };
         std::string mRecordName;
-        unsigned int mRecordIndex{ ~0u };
+        std::uint32_t mRecordIndex{ ~0u };
 
         Record() = default;
 
@@ -335,8 +335,7 @@ namespace Nif
         /// Does post-processing, after the entire tree is loaded
         virtual void post(Reader& nif) {}
 
-        virtual ~Record() {}
+        virtual ~Record() = default;
     };
 
 } // Namespace
-#endif

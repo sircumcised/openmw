@@ -1,5 +1,7 @@
-#ifndef CSM_WOLRD_NESTEDTABLEWRAPPER_H
-#define CSM_WOLRD_NESTEDTABLEWRAPPER_H
+#pragma once
+
+#include <cstddef>
+#include <utility>
 
 namespace CSMWorld
 {
@@ -7,7 +9,10 @@ namespace CSMWorld
     {
         virtual ~NestedTableWrapperBase() = default;
 
-        virtual size_t size() const = 0;
+        virtual std::size_t size() const = 0;
+
+        template <typename NestedTable>
+        const NestedTable& get() const;
     };
 
     template <typename NestedTable>
@@ -15,17 +20,22 @@ namespace CSMWorld
     {
         NestedTable mNestedTable;
 
-        NestedTableWrapper(const NestedTable& nestedTable)
-            : mNestedTable(nestedTable)
+        explicit NestedTableWrapper(NestedTable nestedTable)
+            : mNestedTable(std::move(nestedTable))
         {
         }
 
         ~NestedTableWrapper() override = default;
 
-        size_t size() const override
+        std::size_t size() const override
         {
             return mNestedTable.size(); // i hope that this will be enough
         }
     };
+
+    template <typename NestedTable>
+    const NestedTable& NestedTableWrapperBase::get() const
+    {
+        return static_cast<const NestedTableWrapper<NestedTable>&>(*this).mNestedTable;
+    }
 }
-#endif

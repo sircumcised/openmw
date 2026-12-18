@@ -1,9 +1,9 @@
 /// Main header for reading .nif files
 
-#ifndef OPENMW_COMPONENTS_NIF_NIFFILE_HPP
-#define OPENMW_COMPONENTS_NIF_NIFFILE_HPP
+#pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -66,6 +66,8 @@ namespace Nif
     class FileView
     {
     public:
+        // A NIF file is read through its view.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         FileView(const NIFFile& file)
             : mFile(&file)
         {
@@ -106,7 +108,6 @@ namespace Nif
 
         /// File name, used for error messages and opening the file
         std::string_view mFilename;
-        std::string& mHash;
 
         /// Record list
         std::vector<std::unique_ptr<Record>>& mRecords;
@@ -135,7 +136,7 @@ namespace Nif
         void parse(Files::IStreamPtr&& stream);
 
         /// Get a given record
-        Record* getRecord(size_t index) const { return mRecords.at(index).get(); }
+        Record* getRecord(std::size_t index) const { return mRecords.at(index).get(); }
 
         /// Get a given string from the file's string table
         std::string getString(std::uint32_t index) const;
@@ -156,9 +157,8 @@ namespace Nif
         /// Get the Bethesda version of the NIF format used
         std::uint32_t getBethVersion() const { return mBethVersion; }
 
-        static void setWriteNifDebugLog(bool load);
+        static void setWriteNifDebugLog(bool value);
     };
     using NIFFilePtr = std::shared_ptr<const Nif::NIFFile>;
 
 } // Namespace
-#endif

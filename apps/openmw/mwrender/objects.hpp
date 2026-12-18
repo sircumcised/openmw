@@ -1,5 +1,4 @@
-#ifndef GAME_RENDER_OBJECTS_H
-#define GAME_RENDER_OBJECTS_H
+#pragma once
 
 #include <cstdint>
 #include <map>
@@ -8,7 +7,7 @@
 
 #include <osg/ref_ptr>
 
-#include "../mwworld/ptr.hpp"
+#include <apps/openmw/mwworld/ptr.hpp>
 
 namespace osg
 {
@@ -57,6 +56,8 @@ namespace MWRender
         osg::Group& cellRootOf(const MWWorld::CellStore* cell);
 
     public:
+        void operator=(const Objects&) = delete;
+        Objects(const Objects&) = delete;
         Objects(Resource::ResourceSystem* resourceSystem, const osg::ref_ptr<osg::Group>& rootNode,
             SceneUtil::UnrefQueue& unrefQueue);
         ~Objects();
@@ -65,10 +66,10 @@ namespace MWRender
         std::uint64_t takeIdentity() { return mNextIdentity++; }
 
         /// @param allowLight If false, no lights will be created, and particles systems will be removed.
-        void insertModel(const MWWorld::Ptr& ptr, const std::string& model, bool allowLight = true);
+        void insertModel(const MWWorld::Ptr& ptr, const std::string& mesh, bool allowLight = true);
 
         void insertNPC(const MWWorld::Ptr& ptr);
-        void insertCreature(const MWWorld::Ptr& ptr, const std::string& model, bool weaponsShields);
+        void insertCreature(const MWWorld::Ptr& ptr, const std::string& mesh, bool weaponsShields);
 
         Animation* getAnimation(const MWWorld::Ptr& ptr);
         const Animation* getAnimation(const MWWorld::ConstPtr& ptr) const;
@@ -82,8 +83,5 @@ namespace MWRender
         void updatePtr(const MWWorld::Ptr& old, const MWWorld::Ptr& cur);
 
     private:
-        void operator=(const Objects&);
-        Objects(const Objects&);
     };
 }
-#endif

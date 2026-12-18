@@ -4,7 +4,7 @@
 // The census of stores that were not finite, `Census` in `counts.h`.
 //
 // **Compiled in or out, `RTX_CENSUS`, and never specialized away**: every shader is built twice
-// (`rtx_compile_shader`), and only the harness's set counts.
+// (`openmw_rtx_shader`), and only the harness's set counts.
 
 #ifndef RTX_CENSUS
 #error "every shader is compiled with RTX_CENSUS 0 or 1"
@@ -25,11 +25,19 @@ layout(set = SET_PASS, binding = BIND_CENSUS, scalar) buffer CensusBlock
     Census census;
 };
 
-/// Counts `value` against this module where any component of it is a NaN or an infinity.
+/// Counts `value` against this module where any component of it is a NaN or an infinity, and keeps where
+/// the module first stored one: the invocation that asked, `RTX_INVOCATION`, which the build names for each
+/// stage that has a place on a frame or a launch. A vertex has none, and its stage names none.
 void countNotFinite(vec4 value)
 {
     if (any(notFinite(value)))
+    {
         atomicAdd(census.mNotFinite[CENSUS_KERNEL], 1u);
+#ifdef RTX_INVOCATION
+        const uvec2 at = RTX_INVOCATION;
+        atomicMax(census.mFirst[CENSUS_KERNEL], censusFirst(at.x, at.y));
+#endif
+    }
 }
 
 #else
@@ -62,6 +70,17 @@ void countNotFinite(float value)
         const vec4 crossing = (value);                                                                                 \
         countNotFinite(crossing);                                                                                      \
         imageStore((target), (at), crossing);                                                                          \
+    }
+
+/// Stores `value` into the history `target` at `at`, counted first, and each component that is not
+/// finite as nought: **one sample that is not a number dies with its frame**, where a history kept
+/// it in the slow mean through `mix`, and the wavelet that reads the history spread it every frame
+/// after. The census still counts it, so a source of such samples is still found.
+#define RTX_STORE_HISTORY(target, at, value)                                                                           \
+    {                                                                                                                  \
+        const vec4 crossing = (value);                                                                                 \
+        countNotFinite(crossing);                                                                                      \
+        imageStore((target), (at), finiteOrNought(crossing));                                                          \
     }
 
 /// Stores the words `value` into the integer image `target` at `at`, uncounted: bits and packs,

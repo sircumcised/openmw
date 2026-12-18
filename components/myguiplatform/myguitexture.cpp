@@ -1,22 +1,34 @@
 #include "myguitexture.hpp"
 
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
+#include <MyGUI_IRenderTarget.h>
+#include <MyGUI_ITexture.h>
 #include <osg/StateSet>
 #include <osg/Texture2D>
-#include <osgDB/ReadFile>
+#include <osg/Texture>
+#include <osg/ref_ptr>
+#include <osgDB/ReaderWriter>
+#include <osgDB/Registry>
 
 #include <components/debug/debuglog.hpp>
 #include <components/files/memorystream.hpp>
 #include <components/resource/imagemanager.hpp>
+#include <components/vfs/pathutil.hpp>
 
 #include "guirendermanager.hpp"
 
 namespace MyGUIPlatform
 {
 
-    OSGTexture::OSGTexture(const std::string& name, Resource::ImageManager* imageManager)
-        : mName(name)
+    OSGTexture::OSGTexture(std::string name, Resource::ImageManager* imageManager)
+        : mName(std::move(name))
         , mImageManager(imageManager)
         , mFormat(MyGUI::PixelFormat::Unknow)
         , mUsage(MyGUI::TextureUsage::Default)
@@ -40,10 +52,11 @@ namespace MyGUIPlatform
 
     OSGTexture::~OSGTexture() {}
 
-    void OSGTexture::createManual(int width, int height, MyGUI::TextureUsage usage, MyGUI::PixelFormat format)
+    void OSGTexture::createManual(
+        std::int32_t width, std::int32_t height, MyGUI::TextureUsage usage, MyGUI::PixelFormat format)
     {
         GLenum glfmt = GL_NONE;
-        size_t numelems = 0;
+        std::size_t numelems = 0;
         switch (format.getValue())
         {
             case MyGUI::PixelFormat::L8:
@@ -61,6 +74,8 @@ namespace MyGUIPlatform
             case MyGUI::PixelFormat::R8G8B8A8:
                 glfmt = GL_RGBA;
                 numelems = 4;
+                break;
+            default:
                 break;
         }
         if (glfmt == GL_NONE)

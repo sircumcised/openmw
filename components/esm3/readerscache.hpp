@@ -1,13 +1,12 @@
-#ifndef OPENMW_COMPONENTS_ESM3_READERSCACHE_H
-#define OPENMW_COMPONENTS_ESM3_READERSCACHE_H
-
-#include "esmreader.hpp"
+#pragma once
 
 #include <cstddef>
 #include <list>
 #include <map>
 #include <optional>
 #include <string>
+
+#include "esmreader.hpp"
 
 namespace ESM
 {
@@ -74,5 +73,3 @@ namespace ESM
         inline void releaseItem(std::list<Item>::iterator it) noexcept;
     };
 }
-
-#endif

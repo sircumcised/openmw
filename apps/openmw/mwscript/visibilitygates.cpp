@@ -3,11 +3,16 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <format>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include <apps/openmw/mwrender/objectstorage.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/compiler/context.hpp>
 #include <components/compiler/errorhandler.hpp>
 #include <components/compiler/exception.hpp>
@@ -23,9 +28,6 @@
 #include <components/esm3/loadscpt.hpp>
 #include <components/interpreter/types.hpp>
 #include <components/misc/strings/lower.hpp>
-
-#include "../mwrender/objectstorage.hpp"
-#include "../mwworld/esmstore.hpp"
 
 namespace MWScript
 {
@@ -53,10 +55,10 @@ namespace MWScript
             std::vector<ESM::RefId> mNames;
         };
 
-        /// **Read off the code and not off a run**, because a run takes one path and a name on
-        /// another would be a name no gate decides. The compiler pushes an explicit reference as an
-        /// integer literal holding the name's index among the string literals, and fetches it, just
-        /// before the instruction (`Compiler::Extensions::generateInstructionCode`).
+        /// Read off the code and not off a run, which takes one path and would miss a name on another. The
+        /// compiler pushes an explicit reference as an integer literal holding the name's index among the
+        /// string literals, and fetches it, just before the instruction
+        /// (`Compiler::Extensions::generateInstructionCode`).
         Toggled toggledBy(const Interpreter::Program& program)
         {
             using Compiler::Generator::segment5;
@@ -101,11 +103,10 @@ namespace MWScript
             std::string mLocal;
         };
 
-        /// **The member writes of a script's text, read off the compiler's own tokens** and not off
-        /// the text: the scanner knows a string, a comment and a keyword, and a member write is the
-        /// four tokens `set`, a name, `.` and a name, however the text spaces or quotes them. Not
-        /// off the code, because a dialogue result compiles only against its speaker's locals.
-        /// OpenMW-CS's highlighter reads scripts the same way (`CSVWorld::ScriptHighlighter`).
+        /// The member writes of a script's text, read off the compiler's own tokens: the scanner knows a
+        /// string, a comment and a keyword, and a member write is the four tokens `set`, a name, `.` and a
+        /// name however the text spaces or quotes them. Not off the code, because a dialogue result compiles
+        /// only against its speaker's locals (`CSVWorld::ScriptHighlighter` reads scripts the same way).
         class MemberWrites final : public Compiler::Parser
         {
         public:
@@ -116,7 +117,7 @@ namespace MWScript
             {
             }
 
-            bool parseInt(int, const Compiler::TokenLoc&, Compiler::Scanner&) override { return other(); }
+            bool parseInt(std::int32_t, const Compiler::TokenLoc&, Compiler::Scanner&) override { return other(); }
             bool parseFloat(float, const Compiler::TokenLoc&, Compiler::Scanner&) override { return other(); }
             bool parseComment(const std::string&, const Compiler::TokenLoc&, Compiler::Scanner&) override
             {
@@ -124,7 +125,7 @@ namespace MWScript
             }
             void parseEOF(Compiler::Scanner&) override {}
 
-            bool parseKeyword(int keyword, const Compiler::TokenLoc&, Compiler::Scanner&) override
+            bool parseKeyword(std::int32_t keyword, const Compiler::TokenLoc&, Compiler::Scanner&) override
             {
                 mState = keyword == Compiler::Scanner::K_set ? State::Set : State::Line;
                 return true;
@@ -148,7 +149,7 @@ namespace MWScript
                 return true;
             }
 
-            bool parseSpecial(int code, const Compiler::TokenLoc&, Compiler::Scanner&) override
+            bool parseSpecial(std::int32_t code, const Compiler::TokenLoc&, Compiler::Scanner&) override
             {
                 if (code == Compiler::Scanner::S_newline)
                     mState = State::Line;
@@ -393,11 +394,28 @@ namespace MWScript
         }
     }
 
-    std::string VisibilityGates::describe(const std::uint32_t gate) const
+    std::string VisibilityGates::describe(const std::span<const std::uint32_t> gates) const
     {
-        const Gate& described = mGates[gate];
-        const std::string script = mScripts[described.mScript].mId.toDebugString();
-        return described.mName.empty() ? script : script + " naming " + described.mName.toDebugString();
+        std::string out;
+        for (std::size_t at = 0; at < gates.size(); ++at)
+        {
+            const std::uint32_t script = mGates[gates[at]].mScript;
+            const auto sameScript = [&](const std::uint32_t gate) { return mGates[gate].mScript == script; };
+            if (std::any_of(gates.begin(), gates.begin() + static_cast<std::ptrdiff_t>(at), sameScript))
+                continue;
+
+            out += std::format("{}{} (", out.empty() ? "" : "; ", mScripts[script].mId.toDebugString());
+            bool first = true;
+            for (const std::uint32_t gate : gates | std::views::drop(at) | std::views::filter(sameScript))
+            {
+                const Gate& described = mGates[gate];
+                out += first ? "" : ", ";
+                out += described.mName.empty() ? "its own" : described.mName.toDebugString();
+                first = false;
+            }
+            out += ')';
+        }
+        return out;
     }
 
     void VisibilityGates::reset()

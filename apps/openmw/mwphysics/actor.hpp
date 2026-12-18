@@ -1,15 +1,15 @@
-#ifndef OPENMW_MWPHYSICS_ACTOR_H
-#define OPENMW_MWPHYSICS_ACTOR_H
+#pragma once
 
+#include <cstdint>
 #include <memory>
 #include <mutex>
 
-#include "ptrholder.hpp"
+#include <osg/Quat>
+#include <osg/Vec3f>
 
 #include <components/detournavigator/collisionshapetype.hpp>
 
-#include <osg/Quat>
-#include <osg/Vec3f>
+#include "ptrholder.hpp"
 
 class btCollisionShape;
 class btCollisionWorld;
@@ -53,7 +53,7 @@ namespace MWPhysics
         void setProjectileCollision(bool projectile);
 
         void updateScale();
-        void setRotation(osg::Quat quat);
+        void setRotation(const osg::Quat& quat);
 
         /**
          * Return true if the collision shape looks the same no matter how its Z rotated.
@@ -64,7 +64,9 @@ namespace MWPhysics
          * Used by the physics simulation to store the simulation result. Used in conjunction with mWorldPosition
          * to account for e.g. scripted movements
          */
-        void setSimulationPosition(const osg::Vec3f& position);
+        // Hides the base's member on purpose: it is called through the derived type.
+        // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
+        void setSimulationPosition(const Misc::WorldPosition& position);
 
         void updateCollisionObjectPosition();
 
@@ -83,22 +85,24 @@ namespace MWPhysics
          * @note The collision shape's origin is in its center, so the position returned can be described as center of
          * the actor collision box in world space.
          */
-        osg::Vec3f getCollisionObjectPosition() const;
+        osg::Vec3d getCollisionObjectPosition() const;
 
         /**
          * Store the current position into mPreviousPosition, then move to this position.
          * Returns true if the new position is different.
          */
-        bool setPosition(const osg::Vec3f& position);
+        // Hides the base's member on purpose: it is called through the derived type.
+        // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
+        bool setPosition(const osg::Vec3d& position);
 
         // force set actor position to be as in Ptr::RefData
         void updatePosition();
 
         // register a position offset that will be applied during simulation.
-        void adjustPosition(const osg::Vec3f& offset);
+        void adjustPosition(const osg::Vec3d& offset);
 
         // apply position offset. Can't be called during simulation
-        osg::Vec3f applyOffsetChange();
+        osg::Vec3d applyOffsetChange();
 
         /**
          * Returns the half extents of the collision body (scaled according to rendering scale)
@@ -136,11 +140,11 @@ namespace MWPhysics
         MWWorld::Ptr getStandingOnPtr() const;
         void setStandingOnPtr(const MWWorld::Ptr& ptr);
 
-        unsigned int getStuckFrames() const { return mStuckFrames; }
-        void setStuckFrames(unsigned int frames) { mStuckFrames = frames; }
+        std::uint32_t getStuckFrames() const { return mStuckFrames; }
+        void setStuckFrames(std::uint32_t frames) { mStuckFrames = frames; }
 
-        const osg::Vec3f& getLastStuckPosition() const { return mLastStuckPosition; }
-        void setLastStuckPosition(osg::Vec3f position) { mLastStuckPosition = position; }
+        const osg::Vec3d& getLastStuckPosition() const { return mLastStuckPosition; }
+        void setLastStuckPosition(osg::Vec3d position) { mLastStuckPosition = position; }
 
         bool canMoveToWaterSurface(float waterlevel, const btCollisionWorld* world) const;
 
@@ -154,8 +158,8 @@ namespace MWPhysics
         MWWorld::Ptr mStandingOnPtr;
         /// Removes then re-adds the collision object to the dynamics world
         void updateCollisionMask();
-        void addCollisionMask(int collisionMask);
-        int getCollisionMask() const;
+        void addCollisionMask(std::int32_t collisionMask);
+        std::int32_t getCollisionMask() const;
 
         /// Returns the mesh translation, scaled and rotated as necessary
         osg::Vec3f getScaledMeshTranslation() const;
@@ -177,12 +181,12 @@ namespace MWPhysics
         osg::Quat mRotation;
 
         osg::Vec3f mScale;
-        osg::Vec3f mPositionOffset;
+        osg::Vec3d mPositionOffset;
         bool mSkipSimulation = true;
         mutable std::mutex mPositionMutex;
 
-        unsigned int mStuckFrames;
-        osg::Vec3f mLastStuckPosition;
+        std::uint32_t mStuckFrames;
+        osg::Vec3d mLastStuckPosition;
 
         osg::Vec3f mForce;
         bool mOnGround;
@@ -200,5 +204,3 @@ namespace MWPhysics
     };
 
 }
-
-#endif

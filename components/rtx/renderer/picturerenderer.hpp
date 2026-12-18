@@ -53,7 +53,7 @@ namespace Rtx
     class PictureRenderer : public SceneHolder
     {
     public:
-        virtual ~PictureRenderer() = default;
+        ~PictureRenderer() override = default;
 
         PictureRenderer(const PictureRenderer&) = delete;
         PictureRenderer& operator=(const PictureRenderer&) = delete;
@@ -66,16 +66,14 @@ namespace Rtx
 
         /// Traces the scene from `view` into a GUI texture rather than into the frame: a map
         /// tile, the inventory doll. Not the frame's chain — nothing upscales or averages and the
-        /// exposure is one, because a still has no previous frame. Recorded and not run: the picture
-        /// rides the next submit, reads the copy of the scene its last placement wrote, and the next
-        /// placement of that scene waits for the frame it rode. Whether it recorded the picture:
-        /// false for a view of no pixels, which records nothing.
+        /// exposure is one. Recorded and not run: the picture rides the next submit, reads the copy of
+        /// the scene its last placement wrote, and the next placement of that scene waits for the
+        /// frame it rode. Whether it recorded the picture: false for a view of no pixels.
         ///
         /// @param scene what to trace against: a slot `addViewScene` gave out, or the world's for the
         ///        one the frame is drawn from. A map tile is a picture of the world; a doll is not.
         virtual bool traceGuiTexture(
-            GuiSlot texture, SceneSlot scene, const Viewpoint& view, const GuiTraceOptions& options)
-            = 0;
+            GuiSlot texture, SceneSlot scene, const Viewpoint& view, const GuiTraceOptions& options) = 0;
 
         /// The copy the last `traceGuiTexture` with `mReadBack` left of `texture`, four bytes a
         /// pixel, tightly packed, row zero first, into `into` as far as it reaches. False until the

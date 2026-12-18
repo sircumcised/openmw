@@ -1,5 +1,6 @@
 #include "factioncheck.hpp"
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <utility>
@@ -7,14 +8,11 @@
 #include <apps/opencs/model/doc/messages.hpp>
 #include <apps/opencs/model/prefs/category.hpp>
 #include <apps/opencs/model/prefs/setting.hpp>
+#include <apps/opencs/model/prefs/state.hpp>
 #include <apps/opencs/model/world/idcollection.hpp>
 #include <apps/opencs/model/world/record.hpp>
 #include <apps/opencs/model/world/universalid.hpp>
-
 #include <components/esm3/loadfact.hpp>
-#include <components/esm3/loadskil.hpp>
-
-#include "../prefs/state.hpp"
 
 CSMTools::FactionCheckStage::FactionCheckStage(const CSMWorld::IdCollection<ESM::Faction>& factions)
     : mFactions(factions)
@@ -22,14 +20,14 @@ CSMTools::FactionCheckStage::FactionCheckStage(const CSMWorld::IdCollection<ESM:
     mIgnoreBaseRecords = false;
 }
 
-int CSMTools::FactionCheckStage::setup()
+std::int32_t CSMTools::FactionCheckStage::setup()
 {
     mIgnoreBaseRecords = CSMPrefs::get()["Reports"]["ignore-base-records"].isTrue();
 
     return mFactions.getSize();
 }
 
-void CSMTools::FactionCheckStage::perform(int stage, CSMDoc::Messages& messages)
+void CSMTools::FactionCheckStage::perform(std::int32_t stage, CSMDoc::Messages& messages)
 {
     const CSMWorld::Record<ESM::Faction>& record = mFactions.getRecord(stage);
 
@@ -46,10 +44,9 @@ void CSMTools::FactionCheckStage::perform(int stage, CSMDoc::Messages& messages)
         messages.add(id, "Name is missing", "", CSMDoc::Message::Severity_Error);
 
     // test for invalid attributes
-    std::map<ESM::RefId, int> attributeCount;
-    for (size_t i = 0; i < faction.mData.mAttribute.size(); ++i)
+    std::map<ESM::RefId, std::int32_t> attributeCount;
+    for (const ESM::RefId& attribute : faction.mData.mAttribute)
     {
-        ESM::RefId attribute = faction.mData.mAttribute[i];
         if (!attribute.empty())
         {
             auto it = attributeCount.find(attribute);
@@ -65,7 +62,7 @@ void CSMTools::FactionCheckStage::perform(int stage, CSMDoc::Messages& messages)
     }
 
     // test for non-unique skill
-    std::map<ESM::RefId, int> skills; // ID, number of occurrences
+    std::map<ESM::RefId, std::int32_t> skills; // ID, number of occurrences
 
     for (const ESM::RefId& skill : faction.mData.mSkills)
         if (!skill.empty())

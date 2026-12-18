@@ -1,12 +1,12 @@
-#ifndef OPENMW_MWRENDER_SKYUTIL_H
-#define OPENMW_MWRENDER_SKYUTIL_H
+#pragma once
+
+#include <cstdint>
 
 #include <osg/Matrixf>
 #include <osg/Texture2D>
 #include <osg/Transform>
 #include <osg/Vec2f>
 #include <osg/Vec4f>
-
 #include <osgParticle/ConstantRateCounter>
 #include <osgParticle/Shooter>
 
@@ -85,7 +85,7 @@ namespace MWRender
         float getRainDiameter() const;
         float getRainMinHeight() const;
         float getRainMaxHeight() const;
-        int getRainMaxRaindrops() const;
+        std::int32_t getRainMaxRaindrops() const;
         bool getIsStorm() const;
         bool getOcclusionEnabled() const;
         bool getRipplesEnabled() const;
@@ -126,7 +126,7 @@ namespace MWRender
     class AtmosphereNightUpdater : public SceneUtil::StateSetUpdater
     {
     public:
-        AtmosphereNightUpdater(Resource::ImageManager* imageManager);
+        explicit AtmosphereNightUpdater(Resource::ImageManager* imageManager);
 
         void setFade(float fade);
 
@@ -145,7 +145,7 @@ namespace MWRender
     public:
         CloudUpdater();
 
-        void setTexture(osg::ref_ptr<osg::Texture2D> texture);
+        void setTexture(const osg::ref_ptr<osg::Texture2D>& texture);
 
         void setEmissionColor(const osg::Vec4f& emissionColor);
         void setOpacity(float opacity);
@@ -194,7 +194,7 @@ namespace MWRender
     class UnderwaterSwitchCallback : public SceneUtil::NodeCallback<UnderwaterSwitchCallback>
     {
     public:
-        UnderwaterSwitchCallback(CameraRelativeTransform* cameraRelativeTransform);
+        explicit UnderwaterSwitchCallback(CameraRelativeTransform* cameraRelativeTransform);
         bool isUnderwater();
 
         void operator()(osg::Node* node, osg::NodeVisitor* nv);
@@ -211,7 +211,8 @@ namespace MWRender
     class CelestialBody
     {
     public:
-        CelestialBody(osg::Group* parentNode, float scaleFactor, int numUvSets, unsigned int visibleMask = ~0u);
+        CelestialBody(
+            osg::Group* parentNode, float scaleFactor, std::int32_t numUvSets, std::uint32_t visibleMask = ~0u);
 
         virtual ~CelestialBody() = default;
 
@@ -220,7 +221,7 @@ namespace MWRender
         void setVisible(bool visible);
 
     protected:
-        unsigned int mVisibleMask;
+        std::uint32_t mVisibleMask;
         static const float mDistance;
         osg::ref_ptr<osg::PositionAttitudeTransform> mTransform;
         osg::ref_ptr<osg::Geometry> mGeom;
@@ -231,7 +232,9 @@ namespace MWRender
     public:
         Sun(osg::Group* parentNode, Resource::SceneManager& sceneManager);
 
-        ~Sun();
+        ~Sun() override;
+        Sun(const Sun&) = delete;
+        Sun& operator=(const Sun&) = delete;
 
         void setColor(const osg::Vec4f& color);
         void adjustTransparency(const float ratio) override;
@@ -271,7 +274,9 @@ namespace MWRender
 
         Moon(osg::Group* parentNode, Resource::SceneManager& sceneManager, float scaleFactor, Type type);
 
-        ~Moon();
+        ~Moon() override;
+        Moon(const Moon&) = delete;
+        Moon& operator=(const Moon&) = delete;
 
         void adjustTransparency(const float ratio) override;
         void setState(const MoonState state);
@@ -289,7 +294,7 @@ namespace MWRender
     class RainCounter : public osgParticle::ConstantRateCounter
     {
     public:
-        int numParticlesToCreate(double dt) const override;
+        std::int32_t numParticlesToCreate(double dt) const override;
     };
 
     class RainShooter : public osgParticle::Shooter
@@ -321,7 +326,7 @@ namespace MWRender
             Clouds
         };
 
-        ModVertexAlphaVisitor(MeshType type);
+        explicit ModVertexAlphaVisitor(MeshType type);
 
         void apply(osg::Geometry& geometry) override;
 
@@ -329,5 +334,3 @@ namespace MWRender
         MeshType mType;
     };
 }
-
-#endif

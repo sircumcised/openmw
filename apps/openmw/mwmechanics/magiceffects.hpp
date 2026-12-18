@@ -1,6 +1,6 @@
-#ifndef GAME_MWMECHANICS_MAGICEFFECTS_H
-#define GAME_MWMECHANICS_MAGICEFFECTS_H
+#pragma once
 
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
@@ -26,12 +26,15 @@ namespace MWMechanics
 
         EffectKey();
 
+        // An effect converts to the key that names it.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         EffectKey(ESM::RefId id, ESM::RefId arg = {})
             : mId(id)
             , mArg(arg)
         {
         }
 
+        // NOLINTNEXTLINE(google-explicit-constructor)
         EffectKey(const ESM::ENAMstruct& effect);
 
         std::string toString() const;
@@ -46,7 +49,7 @@ namespace MWMechanics
         // Note usually this would be int, but applying partial resistance might introduce a decimal point.
         float mModifier;
 
-        int mBase;
+        std::int32_t mBase;
 
     public:
         /// Get the total magnitude including base and modifier.
@@ -56,12 +59,14 @@ namespace MWMechanics
         float getModifier() const;
 
         /// Change mBase by \a diff
-        void modifyBase(int diff);
-        void setBase(int base);
-        int getBase() const;
+        void modifyBase(std::int32_t diff);
+        void setBase(std::int32_t base);
+        std::int32_t getBase() const;
 
         EffectParam();
 
+        // A magnitude converts to the effect parameter it sets.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         EffectParam(float magnitude)
             : mModifier(magnitude)
             , mBase(0)
@@ -104,7 +109,7 @@ namespace MWMechanics
 
         void add(const EffectKey& key, const EffectParam& param);
 
-        void modifyBase(const EffectKey& key, int diff);
+        void modifyBase(const EffectKey& key, std::int32_t diff);
 
         EffectParam getOrDefault(const EffectKey& key) const;
         EffectParam getOrDefault(ESM::RefId effectId) const;
@@ -115,5 +120,3 @@ namespace MWMechanics
     std::string getMagicEffectString(
         const ESM::MagicEffect& effect, const ESM::Attribute* attribute, const ESM::Skill* skill);
 }
-
-#endif

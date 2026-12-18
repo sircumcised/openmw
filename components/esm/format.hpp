@@ -1,11 +1,10 @@
-#ifndef COMPONENT_ESM_FORMAT_H
-#define COMPONENT_ESM_FORMAT_H
-
-#include "components/esm/fourcc.hpp"
+#pragma once
 
 #include <cstdint>
 #include <iosfwd>
 #include <string_view>
+
+#include "fourcc.hpp"
 
 namespace ESM
 {
@@ -19,5 +18,3 @@ namespace ESM
 
     Format parseFormat(std::string_view value);
 }
-
-#endif

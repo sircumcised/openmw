@@ -1,13 +1,11 @@
-#ifndef OPENCS_VIEW_CELLARROW_H
-#define OPENCS_VIEW_CELLARROW_H
-
-#include "tagbase.hpp"
+#pragma once
 
 #include <QString>
-
 #include <osg/ref_ptr>
 
-#include "../../model/world/cellcoordinates.hpp"
+#include <apps/opencs/model/world/cellcoordinates.hpp>
+
+#include "tagbase.hpp"
 
 namespace osg
 {
@@ -25,7 +23,7 @@ namespace CSVRender
         CellArrow* mArrow;
 
     public:
-        CellArrowTag(CellArrow* arrow);
+        explicit CellArrowTag(CellArrow* arrow);
 
         CellArrow* getCellArrow() const;
 
@@ -35,6 +33,8 @@ namespace CSVRender
     class CellArrow
     {
     public:
+        CellArrow(const CellArrow&) = delete;
+        CellArrow& operator=(const CellArrow&) = delete;
         enum Direction
         {
             Direction_North = 1,
@@ -45,8 +45,6 @@ namespace CSVRender
 
     private:
         // not implemented
-        CellArrow(const CellArrow&);
-        CellArrow& operator=(const CellArrow&);
 
         Direction mDirection;
         osg::Group* mParentNode;
@@ -67,5 +65,3 @@ namespace CSVRender
         Direction getDirection() const;
     };
 }
-
-#endif

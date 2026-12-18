@@ -1,10 +1,11 @@
-#ifndef OPENMW_ESM_WEATHERSTATE_H
-#define OPENMW_ESM_WEATHERSTATE_H
+#pragma once
 
-#include <components/esm/refid.hpp>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
+
+#include <components/esm/refid.hpp>
 
 namespace ESM
 {
@@ -14,16 +15,16 @@ namespace ESM
     struct RegionWeatherState
     {
         RefId mWeather;
-        std::map<RefId, uint8_t> mChances;
+        std::map<RefId, std::uint8_t> mChances;
     };
 
     struct WeatherState
     {
         ESM::RefId mCurrentRegion;
-        float mTimePassed;
-        bool mFastForward;
-        float mWeatherUpdateTime;
-        float mTransitionFactor;
+        float mTimePassed{};
+        bool mFastForward{};
+        float mWeatherUpdateTime{};
+        float mTransitionFactor{};
         RefId mCurrentWeather;
         RefId mNextWeather;
         RefId mQueuedWeather;
@@ -33,5 +34,3 @@ namespace ESM
         void save(ESMWriter& esm) const;
     };
 }
-
-#endif

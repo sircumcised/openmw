@@ -1,5 +1,4 @@
-#ifndef OPENMW_ESSIMPORT_KLST_H
-#define OPENMW_ESSIMPORT_KLST_H
+#pragma once
 
 #include <cstdint>
 #include <map>
@@ -19,11 +18,9 @@ namespace ESSImport
     {
         void load(ESM::ESMReader& esm);
 
-        std::map<ESM::RefId, int32_t> mKillCounter;
+        std::map<ESM::RefId, std::int32_t> mKillCounter;
 
-        int32_t mWerewolfKills;
+        std::int32_t mWerewolfKills{};
     };
 
 }
-
-#endif

@@ -1,10 +1,10 @@
-#ifndef CSM_PREFS_BOOLSETTING_H
-#define CSM_PREFS_BOOLSETTING_H
+#pragma once
 
-#include "setting.hpp"
-
+#include <cstdint>
 #include <string>
 #include <utility>
+
+#include "setting.hpp"
 
 class QCheckBox;
 
@@ -32,8 +32,6 @@ namespace CSMPrefs
 
     private slots:
 
-        void valueChanged(int value);
+        void valueChanged(std::int32_t value);
     };
 }
-
-#endif

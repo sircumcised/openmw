@@ -1,6 +1,6 @@
-#ifndef CSM_PREFS_SETTING_H
-#define CSM_PREFS_SETTING_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 #include <utility>
 
@@ -60,8 +60,7 @@ namespace CSMPrefs
         }
 
     public:
-        explicit Setting(
-            Category* parent, QMutex* mutex, std::string_view key, const QString& label, Settings::Index& index);
+        explicit Setting(Category* parent, QMutex* mutex, std::string_view key, QString label, Settings::Index& index);
 
         ~Setting() override = default;
 
@@ -80,7 +79,7 @@ namespace CSMPrefs
 
         const QString& getLabel() const { return mLabel; }
 
-        int toInt() const { return getValueImpl<int>(); }
+        std::int32_t toInt() const { return getValueImpl<std::int32_t>(); }
 
         double toDouble() const { return getValueImpl<double>(); }
 
@@ -114,5 +113,3 @@ namespace CSMPrefs
     bool operator!=(const Setting& setting, const std::string& fullKey);
     bool operator!=(const std::string& fullKey, const Setting& setting);
 }
-
-#endif

@@ -24,9 +24,9 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_NPC__H
-#define ESM4_NPC__H
+#pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -81,7 +81,7 @@ namespace ESM4
         };
 
         // In FO4 flags seem to be the same.
-        enum ActorBaseFlagsTes5
+        enum ActorBaseFlagsTes5 : std::uint32_t
         {
             TES5_Female = 0x00000001,
             TES5_Essential = 0x00000002,
@@ -117,7 +117,7 @@ namespace ESM4
                                          // gift filter
             Template_UseAIPackage = 0x0020, // only the basic Packages listed on the AI Packages tab;
                                             // rest of tab controlled by Def Pack List
-            Template_UseModel = 0x0040, // FO3, FONV; probably not used in TES5+
+            Template_UseModel = 0x0040, // FO3, FNV; probably not used in TES5+
             Template_UseBaseData = 0x0080, // including name and short name, and flags for Essential, Protected,
                                            // Respawn, Summonable, Simple Actor, and Doesn't affect stealth meter
             Template_UseInventory = 0x0100, // Inventory tab, including all outfits and geared-up item,
@@ -135,87 +135,113 @@ namespace ESM4
 #pragma pack(push, 1)
         struct SkillValues
         {
-            std::uint8_t armorer;
-            std::uint8_t athletics;
-            std::uint8_t blade;
-            std::uint8_t block;
-            std::uint8_t blunt;
-            std::uint8_t handToHand;
-            std::uint8_t heavyArmor;
-            std::uint8_t alchemy;
-            std::uint8_t alteration;
-            std::uint8_t conjuration;
-            std::uint8_t destruction;
-            std::uint8_t illusion;
-            std::uint8_t mysticism;
-            std::uint8_t restoration;
-            std::uint8_t acrobatics;
-            std::uint8_t lightArmor;
-            std::uint8_t marksman;
-            std::uint8_t mercantile;
-            std::uint8_t security;
-            std::uint8_t sneak;
-            std::uint8_t speechcraft;
+            std::uint8_t mArmorer;
+            std::uint8_t mAthletics;
+            std::uint8_t mBlade;
+            std::uint8_t mBlock;
+            std::uint8_t mBlunt;
+            std::uint8_t mHandToHand;
+            std::uint8_t mHeavyArmor;
+            std::uint8_t mAlchemy;
+            std::uint8_t mAlteration;
+            std::uint8_t mConjuration;
+            std::uint8_t mDestruction;
+            std::uint8_t mIllusion;
+            std::uint8_t mMysticism;
+            std::uint8_t mRestoration;
+            std::uint8_t mAcrobatics;
+            std::uint8_t mLightArmor;
+            std::uint8_t mMarksman;
+            std::uint8_t mMercantile;
+            std::uint8_t mSecurity;
+            std::uint8_t mSneak;
+            std::uint8_t mSpeechcraft;
         };
 
         struct HairColour
         {
-            std::uint8_t red;
-            std::uint8_t green;
-            std::uint8_t blue;
-            std::uint8_t custom; // alpha?
+            std::uint8_t mRed;
+            std::uint8_t mGreen;
+            std::uint8_t mBlue;
+            std::uint8_t mCustom; // alpha?
         };
 
         struct Data
         {
-            SkillValues skills;
-            std::uint32_t health;
-            AttributeValues attribs;
+            SkillValues mSkills;
+            std::uint32_t mHealth;
+            AttributeValues mAttribs;
         };
 
 #pragma pack(pop)
 
+        enum TintDataType // TES5 placeholder, FO4 TETI
+        {
+            TintData_ValueAndColor = 1,
+            TintData_Value = 2, // drops RGBA and preset
+        };
+
+        struct TintLayer // TES5, FO4 face tint layer
+        {
+            std::uint16_t mDataType = TintData_ValueAndColor;
+            std::uint16_t mIndex = 0; // see Race::TintLayer::mIndex
+            std::int32_t mValue = 0; // 0-100
+            std::uint8_t mRed = 0, mGreen = 0, mBlue = 0, mAlpha = 0; // FO4 doesn't use alpha
+            std::int16_t mPreset = -1; // see Race::TintPreset::mIndex
+        };
+
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
         ESM::GameFormat mGameFormat = ESM::GameFormat::Unknown; // assumed per-file from context clues
 
         std::string mEditorId;
         std::string mFullName;
-        ESM::Path mModel; // skeleton model (can be a marker in FO3/FONV)
+        ESM::Path mModel; // skeleton model (can be a marker in FO3/FNV)
 
         ESM::FormId mRace;
         ESM::FormId mClass;
         ESM::FormId mHair; // not for TES5, see mHeadParts
         ESM::FormId mEyes;
 
-        std::vector<ESM::FormId> mHeadParts; // FO3/FONV/TES5
+        float mHeight = 0.f; // FO3/FNV race override; TES5 multiplier; FO4 minimum
+        float mHeightMax = 0.f; // only FO4 for rolling height variation
+        float mWeight = 0.f; // FO3/FNV race override; TES5 multiplier; FO4 unused
 
-        float mHairLength;
-        HairColour mHairColour; // TES4/FO3/FONV
+        std::vector<ESM::FormId> mHeadParts; // FO3/FNV/TES5
+
+        float mHairLength{};
+        HairColour mHairColour{}; // TES4/FO3/FNV
         ESM::FormId mHairColourId; // TES5
         ESM::FormId mBeardColourId; // FO4
+
+        // TES5, FO4 face
+        std::vector<float> mFaceMorphs;
+        std::vector<std::int32_t> mFaceParts; // nose, brow, eyes and lip presets
+        std::array<float, 4> mTextureLighting{}; // skin colour and strength
+        ESM::FormId mFaceTextureSet;
+        std::vector<TintLayer> mTintLayers;
 
         ESM::FormId mDeathItem;
         std::vector<ESM::FormId> mSpell;
         ESM::FormId mScriptId;
 
-        AIData mAIData;
+        AIData mAIData{};
         std::vector<ESM::FormId> mAIPackages; // seems to be in priority order, 0 = highest priority
-        ActorBaseConfig mBaseConfig; // union
-        ActorFaction mFaction;
-        Data mData;
+        ActorBaseConfig mBaseConfig{}; // union
+        ActorFaction mFaction{};
+        Data mData{};
         ESM::FormId mCombatStyle;
         ESM::FormId mSoundBase;
         ESM::FormId mSound;
-        std::uint8_t mSoundChance;
-        float mFootWeight;
+        std::uint8_t mSoundChance{};
+        float mFootWeight{};
 
-        float mBoundRadius;
+        float mBoundRadius{};
         std::vector<std::string> mKf; // filenames only, get directory path from mModel
 
         std::vector<InventoryItem> mInventory;
 
-        ESM::FormId mBaseTemplate; // FO3/FONV/TES5
+        ESM::FormId mBaseTemplate; // FO3/FNV/TES5
         ESM::FormId mWornArmor; // TES5 only?
 
         ESM::FormId mDefaultOutfit; // TES5 OTFT
@@ -225,7 +251,7 @@ namespace ESM4
         std::vector<float> mSymShapeModeCoefficients; // size 0 or 50
         std::vector<float> mAsymShapeModeCoefficients; // size 0 or 30
         std::vector<float> mSymTextureModeCoefficients; // size 0 or 50
-        std::int16_t mFgRace;
+        std::int16_t mFgRace{};
 
         void load(ESM4::Reader& reader);
         // void save(ESM4::Writer& writer) const;
@@ -234,5 +260,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_NPC_4;
     };
 }
-
-#endif // ESM4_NPC__H

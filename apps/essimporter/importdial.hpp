@@ -1,5 +1,4 @@
-#ifndef OPENMW_ESSIMPORT_IMPORTDIAL_H
-#define OPENMW_ESSIMPORT_IMPORTDIAL_H
+#pragma once
 
 #include <cstdint>
 
@@ -13,11 +12,9 @@ namespace ESSImport
 
     struct DIAL
     {
-        int32_t mIndex; // Journal index
+        std::int32_t mIndex; // Journal index
 
         void load(ESM::ESMReader& esm);
     };
 
 }
-
-#endif

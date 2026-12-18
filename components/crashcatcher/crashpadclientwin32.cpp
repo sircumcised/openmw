@@ -1,6 +1,6 @@
-#include "crashpadclientsystem.hpp"
-
+#include <array>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -17,6 +17,7 @@
 #include <components/misc/windows.hpp>
 
 #include "crashnote.hpp"
+#include "crashpadclientsystem.hpp"
 #include "crashsummary.hpp"
 
 namespace Crash::Client
@@ -25,14 +26,18 @@ namespace Crash::Client
     {
         /// A crash reported the way the system's own would not be, which ends the process.
         ///
-        /// **Through Crashpad's unhandled-exception path and not its simulated crash**, which waits
-        /// for the dump with no limit: where the monitor had died before, the game hung for good
-        /// rather than crashing. This one waits sixty seconds and ends the process either way. Under
-        /// `sSimulatedException`, so the monitor reads the dump as one the game asked for, and the
-        /// notes say why.
+        /// **Through Crashpad's unhandled-exception path and not its simulated crash**, which waits for the
+        /// dump with no limit and hung the game for good where the monitor had died. This one waits sixty
+        /// seconds and ends the process either way, and is skipped where the monitor is known to have ended.
+        /// Under `sSimulatedException`, so the monitor reads the dump as one the game asked for.
         [[noreturn]] void reportAndEnd(std::string_view reason)
         {
-            finalReport(ReportKind::Crash, reason);
+            endingReason(reason);
+            if (!monitorRuns())
+            {
+                sayUnreported(reason);
+                std::_Exit(3);
+            }
 
             CONTEXT context;
             crashpad::CaptureContext(&context);
@@ -44,21 +49,10 @@ namespace Crash::Client
             std::_Exit(3);
         }
 
-        /// **A fault waits out a report another thread is writing**, as the POSIX half's does, and for
-        /// a worse reason here: the fault's dump ends the process, and took the report another
-        /// thread had begun with it, which then left no dump at all. Bounded at two seconds, for
-        /// the reason the POSIX half gives. Then Crashpad's own filter takes the fault.
-        bool onFault(EXCEPTION_POINTERS*)
-        {
-            for (int waited = 0; takeForFault() == FaultGate::Other && waited < 2000; ++waited)
-                Sleep(1);
-            return false;
-        }
-
         // Three ways MSVC's runtime ends a process without an exception the filter sees: `abort`
         // raises SIGABRT and then fails fast, and a pure virtual call and an invalid parameter go
         // to handlers of their own.
-        void onAbort(int)
+        void onAbort(std::int32_t)
         {
             reportAndEnd("abort()");
         }
@@ -68,25 +62,39 @@ namespace Crash::Client
             reportAndEnd("a pure virtual function was called");
         }
 
-        void onInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, uintptr_t)
+        void onInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, std::uint32_t, std::uintptr_t)
         {
             reportAndEnd("the C runtime was given an invalid parameter");
         }
 
-        /// **Stack a thread keeps for its own stack overflow**, Windows's counterpart of the alternate
-        /// signal stack. The overflow is dispatched on the thread whose stack is spent, and where the
-        /// dispatch and Crashpad's filter need more than the guard page left, the thread faults again
-        /// and the process ends with no dump: the matrix's stack overflow on the main thread did, one
-        /// run in three. What `SetThreadStackGuarantee` reserves is there for exactly that: 64 KiB,
-        /// far more than the dispatch and a filter that signals its handler and waits take, and a
-        /// sixteenth of the megabyte a thread's stack reserves by default.
+        /// The hooks `lostHooks` checks are still the catcher's, by name, in `SystemState::mHooks`'s
+        /// order. Not the unhandled exception filter, which Windows reads only by setting it, and which
+        /// would stand unset for that moment.
+        constexpr std::array<std::string_view, 3> sHooked{
+            "SIGABRT",
+            "the pure virtual call handler",
+            "the invalid parameter handler",
+        };
+
+        /// What each hook of `sHooked` is now.
+        std::array<std::uintptr_t, 8> currentHooks()
+        {
+            return { reinterpret_cast<std::uintptr_t>(std::signal(SIGABRT, SIG_GET)),
+                reinterpret_cast<std::uintptr_t>(_get_purecall_handler()),
+                reinterpret_cast<std::uintptr_t>(_get_invalid_parameter_handler()) };
+        }
+
+        /// **Stack a thread keeps for its own stack overflow**, Windows's counterpart of the alternate signal
+        /// stack. Without it the dispatch and Crashpad's filter can fault again on the spent stack and the
+        /// process ends with no dump, as the main thread's overflow did one run in three. 64 KiB is far more
+        /// than they take.
         void guaranteeStack()
         {
             ULONG guarantee = 64 * 1024;
             SetThreadStackGuarantee(&guarantee);
         }
 
-        /// The file name of Crashpad's WER module, which `link.cmake` gives it and puts beside the
+        /// The file name of Crashpad's WER module, which `CMakeLists.txt` gives it and puts beside the
         /// executables.
         constexpr std::string_view sWerModule = OPENMW_WER_MODULE;
 
@@ -102,8 +110,8 @@ namespace Crash::Client
             const std::filesystem::path named(value);
             const std::wstring ours = wer.filename().wstring();
             const std::wstring theirs = named.filename().wstring();
-            if (CompareStringOrdinal(
-                    theirs.c_str(), static_cast<int>(theirs.size()), ours.c_str(), static_cast<int>(ours.size()), TRUE)
+            if (CompareStringOrdinal(theirs.c_str(), static_cast<std::int32_t>(theirs.size()), ours.c_str(),
+                    static_cast<std::int32_t>(ours.size()), TRUE)
                 != CSTR_EQUAL)
                 return false;
 
@@ -120,7 +128,7 @@ namespace Crash::Client
             std::wstring name(16384, L'\0');
             for (DWORD index = 0;; ++index)
             {
-                DWORD length = static_cast<DWORD>(name.size());
+                auto length = static_cast<DWORD>(name.size());
                 const LSTATUS read
                     = RegEnumValueW(key, index, name.data(), &length, nullptr, nullptr, nullptr, nullptr);
                 if (read != ERROR_SUCCESS)
@@ -200,10 +208,49 @@ namespace Crash::Client
     void hookEveryEnd()
     {
         _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
-        std::signal(SIGABRT, onAbort);
+        static_cast<void>(std::signal(SIGABRT, onAbort));
         _set_purecall_handler(onPureCall);
         _set_invalid_parameter_handler(onInvalidParameter);
-        crashpad::CrashpadClient::SetFirstChanceExceptionHandler(onFault);
+        systemState().mHooks = currentHooks();
+    }
+
+    void lostHooks(std::vector<std::string_view>& into)
+    {
+        const std::array<std::uintptr_t, 8> now = currentHooks();
+        const std::array<std::uintptr_t, 8>& hooks = systemState().mHooks;
+        for (std::size_t at = 0; at < sHooked.size(); ++at)
+            if (now[at] != hooks[at])
+                into.push_back(sHooked[at]);
+    }
+
+    std::string describeReading()
+    {
+        return "a suspended process";
+    }
+
+    std::string_view unreadable()
+    {
+        // A process reads every other of its user's.
+        return {};
+    }
+
+    bool monitorRuns()
+    {
+        // Before the monitor has answered, `StartHandler` returned once it ran.
+        const std::intptr_t held = systemState().mMonitor;
+        return held < 0 || WaitForSingleObject(reinterpret_cast<HANDLE>(held), 0) == WAIT_TIMEOUT;
+    }
+
+    void watchMonitor(std::uint32_t process)
+    {
+        if (const HANDLE handle = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(process)); handle != nullptr)
+            systemState().mMonitor = reinterpret_cast<std::intptr_t>(handle);
+    }
+
+    std::string_view letMonitorRead(std::uint32_t)
+    {
+        // A process of the user's reads this one already.
+        return {};
     }
 
     std::string_view catchPastTheProcess(crashpad::CrashpadClient& client, const std::filesystem::path& executable)
@@ -254,15 +301,9 @@ namespace Crash::Client
 }
 
 // The loader calls every pointer in `.CRT$XL*` at each thread's start. The two names keep the
-// linker from dropping the table and the entry, which nothing else refers to; a 32-bit build
-// spells a C name with a leading underscore.
-#if defined(_M_IX86)
-#pragma comment(linker, "/INCLUDE:__tls_used")
-#pragma comment(linker, "/INCLUDE:_openmwCrashThreadStart")
-#else
+// linker from dropping the table and the entry, which nothing else refers to.
 #pragma comment(linker, "/INCLUDE:_tls_used")
 #pragma comment(linker, "/INCLUDE:openmwCrashThreadStart")
-#endif
 #pragma section(".CRT$XLY", long, read)
-extern "C" __declspec(
-    allocate(".CRT$XLY")) const PIMAGE_TLS_CALLBACK openmwCrashThreadStart = Crash::Client::onThreadStart;
+extern "C" __declspec(allocate(".CRT$XLY")) const PIMAGE_TLS_CALLBACK openmwCrashThreadStart
+    = Crash::Client::onThreadStart;

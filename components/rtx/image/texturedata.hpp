@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include <components/rtx/common/index.hpp>
@@ -39,10 +40,11 @@ namespace Rtx
         }
     };
 
-    /// The largest side of a file whose completed chain stays loose (`TextureData::encodesChain`):
-    /// the largest of the hundred and eighty-seven single-level files Morrowind ships, so no
-    /// vanilla picture moves.
-    inline constexpr std::uint32_t sLargestLooseChainSide = 512;
+    /// **The most levels a chain holds**: a side of 32768 down to one texel, twice the longest side a device is asked
+    /// to stand (`Shaders::TEXTURE_SIDE_MOST`), so a file of that side still stands from its second level. What every
+    /// table indexed by a level is sized by; an image of a longer side is refused where it is described
+    /// (`checkUploadable`).
+    inline constexpr std::size_t sChainLevelsMost = 16;
 
     /// How many levels a chain from `width` by `height` down to one texel has: what
     /// `MipPyramid::layOutTo1x1` lays out, for an image made to hold one.
@@ -76,7 +78,8 @@ namespace Rtx
         std::size_t offsetOf(std::uint32_t level, std::uint32_t x, std::uint32_t y, std::size_t stride) const
         {
             const MipLevel& which = getLevel(level);
-            assert(x < which.mWidth && y < which.mHeight && "a texel outside its level");
+            assert(x < which.mWidth && "a texel outside its level");
+            assert(y < which.mHeight && "a texel outside its level");
 
             return which.texelOffset(x, y, stride);
         }
@@ -91,18 +94,16 @@ namespace Rtx
         std::size_t layOutLike(std::span<const MipLevel> shape, const TexelLayout& laid);
     };
 
-    /// What stands in a texture slot, which decides what a description carries and how a backend
-    /// builds it. Stated rather than deduced from two sentinels, for the reason
-    /// `Rtx::TextureKind` gives of the table a description is built from: a reader that has to
-    /// work out which of four a value is works it out in its own order, and two orders are one
-    /// rule written twice.
+    /// What stands in a texture slot, which decides what a description carries and how a backend builds it. Stated
+    /// rather than deduced from sentinels: a reader that works out which of four a value is works it out in its own
+    /// order, and two orders are one rule written twice.
     enum class TextureSource : std::uint8_t
     {
         /// A file the content named, decoded. `TextureData::mBytes` and `mLevels` are the file's
-        /// own, and `mCompleteChain` says whether the device finishes a chain it did not carry.
+        /// own, or the chain the host made of it (`MadeLayout`).
         File,
 
-        /// The light bake of a sprite texture — `TextureKind::SpriteLight` says what a bake is —
+        /// The light bake of a sprite texture — `SpriteLightTexture` says what a bake is —
         /// made on the device from that texture's alpha. `TextureData::mFrom` is the slot it is made
         /// from, and it carries no bytes: a bake is shaped like its source.
         SpriteBake,
@@ -128,10 +129,8 @@ namespace Rtx
     /// of them a memory budget is spent on. The stand-in costs a slot nothing and is not here.
     struct TextureSourceBytes
     {
-        /// A file standing as the content carried its chain, and one whose chain the device completed
-        /// from its one level (`TextureData::mCompleteChain`).
+        /// A file, with the chain it carried or the one the host made of it.
         std::uint64_t mFiles = 0;
-        std::uint64_t mCompletedFiles = 0;
 
         std::uint64_t mSpriteBakes = 0;
 
@@ -148,7 +147,7 @@ namespace Rtx
         /// Which row of the backend's texture array this is, which is the slot a material holds.
         /// Carried rather than implied by position, because a slot a departing cell freed is taken
         /// over wherever it sits.
-        Index mSlot = 0;
+        TextureIndex mSlot = TextureIndex(0);
 
         /// How the slot is addressed past its edges, which is the sampler a backend binds it
         /// through. The scene's table says, per slot.
@@ -158,105 +157,75 @@ namespace Rtx
         TextureSource mSource = TextureSource::File;
 
         /// What the source names, by the source: the sprite texture a bake is made from, or the
-        /// material row whose ground a composite or its gloss is. `sNoIndex` under `File` and
+        /// material row whose ground a composite or its gloss is. Nothing under `File` and
         /// `StandIn`, which are made from nothing but their own bytes.
-        Index mFrom = sNoIndex;
+        std::variant<std::monostate, TextureIndex, MaterialIndex> mFrom{};
+
+        /// The slots a bake made on the device reads, which stand their own textures and never the stand-in when it is
+        /// made (`CompositeQueue`): a ground composite's or its gloss's layers. Empty under every other source.
+        std::span<const TextureIndex> mReads{};
 
         TextureFormat mFormat = TextureFormat::Bc1RgbaSrgb;
 
         /// What the slot's texels are, which the scene's table says per slot and `mFormat` follows.
         TextureEncoding mEncoding = TextureEncoding::Colour;
 
-        /// Which channels carry what the file holds, as its own format said before `describeImage`
-        /// widened it: a widened `R8G8` is RGBA8 with a blue of nought that only this tells from a
-        /// colour's.
-        HeldChannels mHeld = HeldChannels::All;
-
         std::uint32_t mWidth = 0;
         std::uint32_t mHeight = 0;
 
-        /// Every level, back to back. The levels index into this. Empty under `SpriteBake`,
+        /// The first level a file's readers want it from (`TextureTable::getWant`): what it stands whole from
+        /// (`topLevel`). Nought for every other source, which stands from its finest.
+        std::uint8_t mWant = 0;
+
+        /// Every level, back to back, the levels indexing into it. Empty under `SpriteBake`,
         /// `GroundComposite` and `GroundGloss`, whose bytes are the device's.
         std::span<const std::byte> mBytes{};
-        std::span<const MipLevel> mLevels{};
 
-        /// Whether a backend completes the chain the file did not carry, on the device, from the
-        /// one level here down to one texel. Set by the builder where `wantsCompletedChain` says,
-        /// and never for a texture a test paints to be read at its one level. Under `File` alone.
-        bool mCompleteChain = false;
+        std::span<const MipLevel> mLevels{};
 
         /// What to call it in a capture — the file it came from. Spans storage the description's
         /// owner holds, like everything else here. Empty is allowed and only costs a nameless object
         /// in a debugger; every backend has somewhere to put it.
         std::string_view mName{};
 
-        /// What stands beside it: the neutral shading map for a composite, whose painted light came
-        /// off per tile in the bake and would come off twice; a bake, which nothing divides; the
-        /// stand-in, which is one grey; and data, which is no picture of anything lit. A colour
-        /// file's painted light, estimated on the device as it arrives, and a normal map's spread,
-        /// measured on it the same way. Derived, because the source and the encoding decide it.
+        /// What stands beside it: a normal map file's spread, measured on the device as it arrives, and
+        /// nothing beside any other. Derived, because the source and the encoding decide it.
         TextureCompanion getCompanion() const
         {
-            if (mSource != TextureSource::File || mEncoding == TextureEncoding::Data)
-                return TextureCompanion::Neutral;
-            return mEncoding == TextureEncoding::Normal ? TextureCompanion::Spread : TextureCompanion::Shading;
+            return mSource == TextureSource::File && mEncoding == TextureEncoding::Normal ? TextureCompanion::Spread
+                                                                                          : TextureCompanion::Neutral;
         }
 
-        /// The first level no wider and no taller than `side`, or nothing where every level is
-        /// larger: where a texture held to that side begins. The levels halve, so every level
-        /// after it is within the side too.
-        std::optional<std::uint32_t> firstLevelWithin(std::uint32_t side) const
+        /// **Where the texture stands whole from**: the level its readers want (`mWant`), its last where they want
+        /// past it, and never a level wider or taller than `side`; nothing where every level is larger than the side.
+        /// The levels halve, so every level after it is within the side too (`docs/architecture.md`, "A texture stands
+        /// from the level its nearest user asks").
+        std::optional<std::uint32_t> topLevel(std::uint32_t side) const
         {
             for (std::uint32_t level = 0; level < mLevels.size(); ++level)
                 if (std::max(mLevels[level].mWidth, mLevels[level].mHeight) <= side)
-                    return level;
+                    return std::max(
+                        level, std::min<std::uint32_t>(mWant, static_cast<std::uint32_t>(mLevels.size() - 1)));
 
             return std::nullopt;
         }
 
-        /// How many bytes the levels from `level` on take: what an upload that begins there copies.
-        std::size_t bytesFrom(std::uint32_t level) const
+        /// `level`'s own bytes, as its format lays it.
+        std::span<const std::byte> bytesOf(std::uint32_t level) const
         {
             assert(level < mLevels.size() && "a level past the end of the chain");
-            return mBytes.size() - mLevels[level].mOffset;
+            const MipLevel& at = mLevels[level];
+            return mBytes.subspan(at.mOffset, layoutOf(mFormat).levelBytes(at.mWidth, at.mHeight));
         }
 
-        /// Whether this is a file whose chain a backend completes: one level, and more than a texel.
-        ///
-        /// **Only a file that carried no chain at all.** Morrowind ships a hundred and eighty-seven
-        /// such textures and its rain is one: read at its finest, a drop's peak alpha is 0.400 where
-        /// the missing levels hold 0.283, 0.129 and 0.068, so a storm comes out as hard white marks
-        /// that flicker; the rasterizer has the driver generate them. Morrowind's own chains stop
-        /// short of a single texel — a 256-square texture ships six levels and ends at 8 by 8, and
-        /// that last level is already the texture's own mean to within what a ray can tell —
-        /// and rebuilding those would decompress the whole game to gain nothing. A texel has no
-        /// level below it, and a level with no extent has no texel to read. **Completed in loose
-        /// texels** up to `sLargestLooseChainSide`, and not compressed again, because a level in
-        /// another format is a level read differently: `Bc7EncodePass` writes every level of an
-        /// image, the file's own among them, and its mode 6 shares one low bit across an endpoint's
-        /// channels, which a decoded BC1 or BC3 texel does not survive — a vanilla picture moved for
-        /// a renderer's bookkeeping. Past that side, `encodesChain` says.
-        bool wantsCompletedChain() const;
+        /// How many bytes the levels from `level` on take as its format lays them: what an upload that
+        /// begins there copies.
+        std::size_t bytesFrom(std::uint32_t level) const;
 
-        /// Whether a chain completed for this file is encoded to BC7 rather than kept loose: a side
-        /// past `sLargestLooseChainSide`, where no vanilla file stands. A replacer's 4096-square BC1
-        /// with no levels is 8 MB on disk, 89 MB as a loose chain and 22 MB as a BC7 one, and the
-        /// budget cannot stand a completed chain from a coarser level. Its own level moves by the
-        /// low bit the comment above names.
-        bool encodesChain() const;
-
-        /// The format a chain completed for this file is encoded to where `encodesChain` says: BC4 or
-        /// BC5 for a linear file of one channel or two, and BC7 for every other, in the file's
-        /// encoding.
-        /// **The file's own channels and none other**, because a format that shares one lowest bit
-        /// across four channels stores a BC5 normal map's blue of nought beside its alpha of one as
-        /// one step above nought, and the trace reads a blue above nought as a normal map's height
-        /// (`decodeNormal`): normals into the surface, a block in two.
-        TextureFormat encodedChainFormat() const;
-
-        /// Whether every level lies inside `mBytes` at its format's layout: what `describeImage`
-        /// guarantees and a reader of the bytes asserts rather than clamps, so a description short
-        /// of its bytes fails where it is read and is not read as opaque or as nothing.
+        /// Whether every level lies inside the bytes it indexes at its format's layout: what
+        /// `describeImage` guarantees and a reader of the bytes asserts rather than clamps, so a
+        /// description short of its bytes fails where it is read and is not read as opaque or as
+        /// nothing.
         bool levelsFit() const;
     };
 

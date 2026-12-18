@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <sstream>
 #include <stack>
@@ -22,7 +25,7 @@
 
 namespace Compiler
 {
-    int ExprParser::getPriority(char op)
+    std::int32_t ExprParser::getPriority(char op)
     {
         switch (op)
         {
@@ -52,17 +55,19 @@ namespace Compiler
             case 'm':
 
                 return 4;
+            default:
+                break;
         }
 
         return 0;
     }
 
-    char ExprParser::getOperandType(int index) const
+    char ExprParser::getOperandType(std::int32_t index) const
     {
         assert(!mOperands.empty());
         assert(index >= 0);
-        assert(index < static_cast<int>(mOperands.size()));
-        return mOperands[mOperands.size() - 1 - index];
+        assert(std::cmp_less(index, mOperands.size()));
+        return mOperands[mOperands.size() - 1 - static_cast<std::size_t>(index)];
     }
 
     char ExprParser::getOperator() const
@@ -164,7 +169,7 @@ namespace Compiler
         }
     }
 
-    void ExprParser::pushIntegerLiteral(int value)
+    void ExprParser::pushIntegerLiteral(std::int32_t value)
     {
         mNextOperand = false;
         mOperands.push_back('l');
@@ -195,7 +200,7 @@ namespace Compiler
         popOperator();
     }
 
-    int ExprParser::parseArguments(const std::string& arguments, Scanner& scanner)
+    std::int32_t ExprParser::parseArguments(const std::string& arguments, Scanner& scanner)
     {
         return parseArguments(arguments, scanner, mCode);
     }
@@ -235,7 +240,7 @@ namespace Compiler
     {
     }
 
-    bool ExprParser::parseInt(int value, const TokenLoc& loc, Scanner& scanner)
+    bool ExprParser::parseInt(std::int32_t value, const TokenLoc& loc, Scanner& scanner)
     {
         if (!mExplicit.empty())
             return Parser::parseInt(value, loc, scanner);
@@ -334,7 +339,7 @@ namespace Compiler
             // This is terrible, but of course we must have this for legacy content.
             // Convert the string to a number even if it's impossible and use it as a number literal.
             // Can't use stof/atof or to_string out of locale concerns.
-            float number;
+            float number = NAN;
             std::stringstream stream(name2);
             stream >> number;
             stream.str(std::string());
@@ -353,11 +358,11 @@ namespace Compiler
         }
     }
 
-    bool ExprParser::parseKeyword(int keyword, const TokenLoc& loc, Scanner& scanner)
+    bool ExprParser::parseKeyword(std::int32_t keyword, const TokenLoc& loc, Scanner& scanner)
     {
         if (const Extensions* extensions = getContext().getExtensions())
         {
-            char returnType; // ignored
+            char returnType = 0; // ignored
             std::string argumentType; // ignored
             bool hasExplicit = false; // ignored
             bool isInstruction = extensions->isInstruction(keyword, argumentType, hasExplicit);
@@ -395,7 +400,7 @@ namespace Compiler
                 // check for custom extensions
                 if (const Extensions* extensions = getContext().getExtensions())
                 {
-                    char returnType;
+                    char returnType = 0;
                     std::string argumentType;
 
                     bool hasExplicit = true;
@@ -410,7 +415,7 @@ namespace Compiler
                         start();
 
                         mTokenLoc = loc;
-                        int optionals = parseArguments(argumentType, scanner);
+                        std::int32_t optionals = parseArguments(argumentType, scanner);
 
                         extensions->generateFunctionCode(keyword, mCode, mLiterals, mExplicit, optionals);
                         mOperands.push_back(returnType);
@@ -433,7 +438,7 @@ namespace Compiler
             {
                 start();
 
-                char returnType;
+                char returnType = 0;
                 std::string argumentType;
 
                 bool hasExplicit = false;
@@ -441,7 +446,7 @@ namespace Compiler
                 if (extensions->isFunction(keyword, returnType, argumentType, hasExplicit))
                 {
                     mTokenLoc = loc;
-                    int optionals = parseArguments(argumentType, scanner);
+                    std::int32_t optionals = parseArguments(argumentType, scanner);
 
                     extensions->generateFunctionCode(keyword, mCode, mLiterals, "", optionals);
                     mOperands.push_back(returnType);
@@ -460,7 +465,7 @@ namespace Compiler
         return Parser::parseKeyword(keyword, loc, scanner);
     }
 
-    bool ExprParser::parseSpecial(int code, const TokenLoc& loc, Scanner& scanner)
+    bool ExprParser::parseSpecial(std::int32_t code, const TokenLoc& loc, Scanner& scanner)
     {
         if (!mExplicit.empty())
         {
@@ -578,6 +583,8 @@ namespace Compiler
                 case Scanner::S_cmpGE:
                     c = 'G';
                     break;
+                default:
+                    break;
             }
 
             if (c)
@@ -634,11 +641,11 @@ namespace Compiler
         return mOperands[0];
     }
 
-    int ExprParser::parseArguments(const std::string& arguments, Scanner& scanner,
-        std::vector<Interpreter::Type_Code>& code, int ignoreKeyword, bool expectNames)
+    std::int32_t ExprParser::parseArguments(const std::string& arguments, Scanner& scanner,
+        std::vector<Interpreter::Type_Code>& code, std::int32_t ignoreKeyword, bool expectNames)
     {
         bool optional = false;
-        int optionalCount = 0;
+        std::int32_t optionalCount = 0;
 
         ExprParser parser(getErrorHandler(), getContext(), mLocals, mLiterals, true);
         StringParser stringParser(getErrorHandler(), getContext(), mLiterals);

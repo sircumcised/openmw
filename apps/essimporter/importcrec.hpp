@@ -1,9 +1,10 @@
-#ifndef OPENMW_ESSIMPORT_CREC_H
-#define OPENMW_ESSIMPORT_CREC_H
+#pragma once
+
+#include <cstdint>
+
+#include <components/esm3/aipackage.hpp>
 
 #include "importinventory.hpp"
-#include <components/esm3/aipackage.hpp>
-#include <cstdint>
 
 namespace ESM
 {
@@ -16,7 +17,7 @@ namespace ESSImport
     /// Creature changes
     struct CREC
     {
-        int32_t mIndex;
+        std::int32_t mIndex{};
 
         Inventory mInventory;
         ESM::AIPackageList mAiPackages;
@@ -25,5 +26,3 @@ namespace ESSImport
     };
 
 }
-
-#endif

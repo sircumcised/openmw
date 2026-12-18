@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_TXST_H
-#define ESM4_TXST_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -41,7 +40,7 @@ namespace ESM4
     struct TextureSet
     {
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
         std::string mFilter;
@@ -57,7 +56,7 @@ namespace ESM4
         std::string mSmoothSpecular;
         std::string mLighting;
         std::string mFlow;
-        std::uint16_t mDataFlags;
+        std::uint16_t mDataFlags{};
         std::string mMaterial;
 
         void load(ESM4::Reader& reader);
@@ -67,5 +66,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_TXST4;
     };
 }
-
-#endif // ESM4_TXST_H

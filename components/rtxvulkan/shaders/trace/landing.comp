@@ -7,10 +7,8 @@
 // (`StageConstants`; `bounce.comp` traced it and listed the pixel): the landing resolved off the hit the
 // bounce stored, its light worked out whole before any ray (`landingLightOf`), its rays traced
 // (`pathEndSeenOf`), and what the bounce brought back written, or added to what the rays before it brought
-// (`storeBounced`).
-//
-// **A stage apart from the bounce** (`BounceRun`), so no record of the bounce's is live through the
-// landing's traversals.
+// (`storeBounced`). A stage apart from the bounce (`BounceRun`), so no record of the bounce's is live through
+// the landing's traversals.
 
 #include "shared/traceconstants.h"
 #include "camera.h"
@@ -23,7 +21,8 @@
 #include "lib/frame.glsl"
 #include "lib/hash.glsl"
 #include "lib/pixels.glsl"
-#include "lib/shading.glsl"
+#include "lib/landing.glsl"
+#include "lib/response.glsl"
 #include "lib/stage.glsl"
 #include "lib/traversal.glsl"
 #include "lib/underwater.glsl"
@@ -46,14 +45,16 @@ void main()
 
     const ivec2 stored = storedAt(ivec2(pixel), frame.mEyes.mWorld.mWidth, fieldSwapOf(frame.mFrame));
     const StageRecord record = unpackStageRecord(imageLoad(stageRecord, stored));
-    const StoredBounce handed = storedBounceAt(stored);
 
-    const LandingLight light = landingLightOf(
-        storedLandingOf(record, stored, ray), record.mBounceLobe, pixel, handed.mWeight, bounceSeedsAt(ray));
+    // **What the bounce handed on read where each half is used**, the weight once the landing is resolved and
+    // the modulation past its rays, so neither the resolve nor a traversal holds what it does not read.
+    const Surface landing = storedLandingOf(record, stored, ray);
+    const LandingLight light
+        = landingLightOf(landing, record.mBounceLobe, pixel, storedBounceAt(stored).mWeight, bounceSeedsAt(ray));
 
     const PathEndSeen seen = pathEndSeenOf(light.mRays);
     const vec3 fill = light.mFill * seen.mAmbient;
     const vec3 whole = light.mGlow + fill + light.mSky * seen.mSky + light.mLamp * seen.mLamp;
 
-    storeBounced(pixel, record, Arriving(whole, fill), handed.mModulation, ray > 0u);
+    storeBounced(pixel, record, Arriving(whole, fill), storedBounceAt(stored).mModulation, ray > 0u);
 }

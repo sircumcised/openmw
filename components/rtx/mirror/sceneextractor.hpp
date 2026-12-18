@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -8,32 +10,34 @@
 #include <span>
 #include <vector>
 
-#include <boost/unordered/unordered_flat_map.hpp>
 #include <osg/Matrix>
-#include <osg/Matrixf>
+#include <osg/Matrixd>
 #include <osg/Node>
 #include <osg/Vec3f>
 #include <osg/ref_ptr>
 
+#include <components/misc/worldposition.hpp>
 #include <components/rtx/common/runs.hpp>
+#include <components/rtx/common/steadymap.hpp>
 #include <components/rtx/common/stepped.hpp>
 #include <components/rtx/frame/camera.hpp>
-#include <components/rtx/mirror/lightbuilder.hpp>
+#include <components/rtx/image/specularlayout.hpp>
 #include <components/rtx/preprocess/contentpreprocessor.hpp>
 #include <components/rtx/scene/mesh.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
-#include <components/rtx/scene/specularlayout.hpp>
 
 #include "chainkeys.hpp"
 #include "emitterresolver.hpp"
 #include "extractionstats.hpp"
 #include "frozenroots.hpp"
+#include "lightbuilder.hpp"
 #include "materialresolver.hpp"
 #include "meshreader.hpp"
 #include "meshresolver.hpp"
 #include "mirroridentity.hpp"
 #include "mirrorpass.hpp"
 #include "nodekind.hpp"
+#include "pastroom.hpp"
 #include "released.hpp"
 #include "sceneadopter.hpp"
 #include "shading.hpp"
@@ -61,7 +65,7 @@ namespace SceneUtil
 
 namespace Rtx
 {
-    class CellRing;
+    class CellStreamer;
 
     /// What an extractor's identity maps are made with room for (`SceneExtractor`'s constructor).
     struct ExtractorRoom
@@ -78,12 +82,15 @@ namespace Rtx
         std::size_t mFrozen = 0;
 
         /// Effects a walk can be handed before its list of glows grows: every bolt in the air,
-        /// every burst and every cast, which a fight of a dozen casters does not reach.
+        /// every burst and every cast, which a fight of a dozen casters does not reach, and every
+        /// actor with a flame or a lamp, which a town's torches do not.
         std::size_t mEffects = 0;
     };
 
-    /// The world's: past what every view of the suites reaches at the default ten cells of land, on
-    /// vanilla content and under the Fullrest Repack with Tamriel Rebuilt, which `rooms-held` holds.
+    /// The world's, each the most its table holds at once (`SteadyMap::reserve`): past what every view of the
+    /// suites reaches at the default ten cells of land, on vanilla content and under the Fullrest Repack with Tamriel
+    /// Rebuilt, which `rooms-held` holds. The frozen roots past the Repack tour's, which met 46,265 at once on leg 40,
+    /// over cell 46,11.
     inline constexpr ExtractorRoom sWorldExtractorRoom{ .mPlacements = 65536,
         .mMeshes = 16384,
         .mDeformers = 2048,
@@ -91,7 +98,7 @@ namespace Rtx
         .mTextures = 8192,
         .mAnimated = 4096,
         .mEmitters = 2048,
-        .mFrozen = 8192,
+        .mFrozen = 65536,
         .mEffects = 256 };
 
     /// A picture's subject: a doll dressed in every slot with a weapon drawn and a spell held, with
@@ -106,6 +113,29 @@ namespace Rtx
         .mFrozen = 0,
         .mEffects = 64 };
 
+    /// **What a walk is told of its frame, at its call**: read while the walk runs and kept past it by nothing, so no
+    /// span outlives the call that lent it and nothing told for one walk stands for the next.
+    struct WalkTold
+    {
+        /// The game's own frame, which is what tells a semi-active `SceneUtil::Skeleton` it was reached. A caller with
+        /// no actors in its graph can leave it.
+        std::size_t mFrame = 0;
+
+        /// Where the walk is looked at from, for a billboard to face: the camera's own basis, `viewBasisOf` its
+        /// inverse view. Nothing leaves a billboard at its base rotation.
+        ///
+        /// **Read per billboard, because a `NifOsg::AutoTransform` turns only under a cull visitor** (`computeMatrix`
+        /// asks the visitor for a `CullStack` and takes its last rotation otherwise) and no walk in this renderer is
+        /// one. What a cull hands it is the eye, the look and the up in the node's own frame, and that is what the
+        /// walk hands `computeMatrixForFrame` instead.
+        std::optional<ViewBasis> mEye{};
+
+        /// The stable identities of the nodes the game put somewhere else in one step since the last walk (a door, a
+        /// teleport), whose placements the walk stands with no motion (`PlacementTable::jump`), so a history from
+        /// where they stood is refused where they stand. Ascending, each once.
+        std::span<const std::uint64_t> mJumped{};
+    };
+
     /// Mirrors an OpenSceneGraph subtree into a `SceneDesc`. The identity maps live across calls,
     /// so the same geometry met again resolves to the mesh already uploaded rather than to a copy,
     /// and the mirror is incremental instead of a rebuild per frame.
@@ -115,153 +145,115 @@ namespace Rtx
         /// @param context what every walk on this thread shares — `WalkContext`. The game hands the
         ///        frame thread's to the world's walk and to every traced view's.
         /// @param room what the identity maps are reserved at, once, so no frame rehashes one.
-        SceneExtractor(SceneDesc& scene, WalkContext& context, const ExtractorRoom& room);
+        /// @param placed what the walk's placements hold their rows at: the world's are shown, a picture's forced.
+        SceneExtractor(SceneDesc& scene, WalkContext& context, const ExtractorRoom& room, HoldTier placed);
 
         /// Gives back every hold the maps took on the scene — every placement, every row, every
         /// texture — so a scene that outlives this holds nothing of it. The scene outlives it by
         /// the reference this keeps.
-        ~SceneExtractor();
+        ~SceneExtractor() override;
 
         /// Pinned: its resolvers and its keys hold references to its scene, its pass and one another.
         SceneExtractor(const SceneExtractor&) = delete;
         SceneExtractor& operator=(const SceneExtractor&) = delete;
-        SceneExtractor(SceneExtractor&&) = delete;
-        SceneExtractor& operator=(SceneExtractor&&) = delete;
 
-        /// Which nodes the walks may descend into, as an `osg` traversal mask: what keeps the
-        /// mirror out of subtrees the ray tracer answers for itself, such as the sky's mask,
-        /// without knowing what a sky is, and out of what the content hides.
+        /// Which nodes the walks may descend into, as an `osg` traversal mask: what keeps the mirror out of subtrees
+        /// the ray tracer answers for itself, such as the sky's mask, without knowing what a sky is, and out of what
+        /// the content hides.
         ///
-        /// **Every node, until an owner states less.** The bit a hidden node carries is the
-        /// engine's own and this component cannot name it, so a default that subtracted it had to
-        /// ask `NifOsg::Loader` at the moment the extractor was built — an answer that depends on
-        /// whether anything has told the loader yet, and in the game nothing has. A default that is
-        /// plainly everything is wrong where it shows rather than wrong where it does not.
+        /// **Every node, until an owner states less.** The bit a hidden node carries is the engine's own and this
+        /// component cannot name it, so a default that subtracted it had to ask `NifOsg::Loader` at the moment the
+        /// extractor was built, an answer that depends on whether anything has told the loader yet. A default that is
+        /// plainly everything is wrong where it shows rather than where it does not.
         void setTraversalMask(osg::Node::NodeMask mask) { mTraversalMask = mask; }
 
-        /// Which nodes are the world's water, as an `osg` node mask. None by default. Water reaches
-        /// here as an ordinary blended quad, so without this it is shaded as a painted surface:
-        /// every shallow goes black under a shadow ray and there are no waves or caustics. A
-        /// drawable is water when its own mask carries no bit outside this one, because a node
-        /// mask defaults to all ones. The harness places an analytic sea of its own (`addWater`).
+        /// Which nodes are the world's water, as an `osg` node mask. None by default. Water reaches here as an ordinary
+        /// blended quad, so without this it is shaded as a painted surface: every shallow goes black under a shadow ray
+        /// and there are no waves or caustics. A drawable is water when its own mask carries no bit outside this one,
+        /// because a node mask defaults to all ones. The harness places an analytic sea of its own (`addWater`).
         void setWaterMask(osg::Node::NodeMask mask) { mWaterMask = mask; }
 
-        /// Names the node mask the game puts on the root of a class of thing — an actor, an effect,
-        /// the player's own arms in first person — by the same rule as the water's: a node whose
-        /// mask carries no bit outside this one. Everything under such a node is placed as that
-        /// class, for a camera's cull mask to keep or leave out (`InstanceClass`). The harness names
-        /// nothing here, so everything it walks is `Static`.
+        /// Names the node mask the game puts on the root of a class of thing (an actor, an effect, the player's own
+        /// arms in first person) by the same rule as the water's. Everything under such a node is placed as that class,
+        /// for a camera's cull mask to keep or leave out (`InstanceClass`). The harness names nothing here, so
+        /// everything it walks is `Static`.
         void setClassMask(InstanceClass what, osg::Node::NodeMask mask);
 
-        /// How far under a walk's root a `SceneUtil::StableIdentity` is looked for: nought is the
-        /// root alone, which is what a caller that stamps nothing wants. The game stamps the
-        /// scene root's children and grandchildren — a cell root, and a reference root under it —
-        /// and says two; a look deeper than the stamps go is a line of every node loaded for
-        /// nothing.
-        void setStampDepth(unsigned int depth) { mStampDepth = depth; }
+        /// How far under a walk's root a `SceneUtil::StableIdentity` is looked for: nought is the root alone, which is
+        /// what a caller that stamps nothing wants. The game stamps the scene root's children and grandchildren and
+        /// says two; a look deeper than the stamps go is a line of every node loaded for nothing.
+        void setStampDepth(std::uint32_t depth) { mStampDepth = depth; }
 
-        /// Where the walks that follow are looked at from, for a billboard to face: the camera's
-        /// own basis, `viewBasisOf` its inverse view. Nothing, which is what a fresh extractor
-        /// holds, leaves a billboard at its base rotation.
+        /// The world's clock, in seconds, once per frame: what everything the graph animates is driven by.
+        /// `SceneUtil::FrameTimeSource` reads the simulation time off the visitor's frame stamp, so a mirror with a
+        /// clock of its own would run the game's fires while the game is paused.
         ///
-        /// **Told per walk and read per billboard, because a `NifOsg::AutoTransform` turns only
-        /// under a cull visitor** — `computeMatrix` asks the visitor for a `CullStack` and takes
-        /// its last rotation otherwise — and no walk in this renderer is one. What a cull hands it
-        /// is the eye, the look and the up in the node's own frame, and that is what the walk
-        /// hands `computeMatrixForFrame` instead.
-        void setEye(const std::optional<ViewBasis>& eye) { mEye = eye; }
+        /// **And the emitters' clock, moved on by `step`**: the world's step this frame stands for, however a script
+        /// scales it, and nought where the game stood paused, as the rasterizer's cull hands `osgParticle` the world's
+        /// step. A step and not the gap since the last call, because the clock may be set as well as stepped (a harness
+        /// standing a world at a moment) and a gap of an hour is three hundred and sixty thousand particles of a plume
+        /// in one frame. The first call only starts it, and a step backward is none. Also the sequence every emitter's
+        /// once-per-frame guard is kept against, so however many walks reach one, exactly one of them steps it.
+        void stepClock(double seconds, double step);
 
-        /// The nodes the game put somewhere else in one step since the last walk — a door, a
-        /// teleport — whose placements the walks that follow stand with no motion
-        /// (`PlacementTable::jump`), so a history from where they stood is refused where they
-        /// stand. Told per walk, as the eye is, and kept alive by the caller over the walks it is
-        /// told for.
-        void setJumped(std::span<const osg::Node* const> jumped) { mJumped = jumped; }
-
-        /// The world's clock, in seconds, once per frame: what everything the graph animates is
-        /// driven by. `SceneUtil::FrameTimeSource` reads the simulation time off the visitor's frame
-        /// stamp, so a mirror with a clock of its own would run the game's fires while the game is
-        /// paused.
+        /// Walks `node` and places what it finds by `transform`, under `anchor`. A subtree, and it never reaches the
+        /// ring: the precipitation node would otherwise place the ground a second time. `extractWorld` is the call that
+        /// means the whole of it.
         ///
-        /// **And the emitters' clock, moved on by `step`**: the world's step this frame stands for,
-        /// however a script scales it, and nought where the game stood paused, as the rasterizer's
-        /// cull hands `osgParticle` the world's step. A step and not the gap since the last call,
-        /// because the clock may be set as well as stepped — a harness standing a world at a
-        /// moment — and a gap of an hour is three hundred and sixty thousand particles of a plume
-        /// in one frame. The first call only starts it, and a step backward is none. Also the
-        /// sequence every emitter's once-per-frame guard is kept against, so however many walks
-        /// reach one, exactly one of them steps it.
-        void setSimulationTime(double seconds, double step);
-
-        /// Walks `node` and places what it finds by `transform`, under `anchor`. A subtree, and it
-        /// never reaches the ring: the precipitation node would otherwise place the ground a
-        /// second time. `extractWorld` is the call that means the whole of it.
-        ///
-        /// @param anchor what the caller is placing, stable for as long as it stands. A node path
-        ///        does not identify a placement on its own: OpenMW hands out one template node per
-        ///        model, and a hundred crates are a hundred calls on that node differing only in
-        ///        `transform`. A caller that walks one whole graph can pass zero.
-        /// @param frame the game's own, which is what tells a semi-active `SceneUtil::Skeleton` it
-        ///        was reached. A caller with no actors in its graph can leave it.
+        /// @param anchor what the caller is placing, stable for as long as it stands. A node path does not identify a
+        ///        placement on its own: OpenMW hands out one template node per model, and a hundred crates are a
+        ///        hundred calls on that node differing only in `transform`. A caller that walks one whole graph can
+        ///        pass zero.
+        /// @param told what the walk is told of its frame (`WalkTold`), read at this call and kept past it by nothing.
         ExtractionStats extract(
-            const osg::Node& node, const osg::Matrixf& transform, std::size_t anchor, std::size_t frame = 0);
+            const osg::Node& node, const osg::Matrixd& transform, std::size_t anchor, const WalkTold& told = {});
 
-        /// The same, for the walk that is the whole world — the one `retire` is sound after — with
-        /// what the graph does not parent walked inside it: the cell ring's ground, statics and
-        /// lamps, which have no node anywhere. A reference and not a stored pointer, so no caller
-        /// can be the one that forgets it and has the distant ground swept on every frame after the
-        /// first, and the extractor holds nothing of the ring between two walks.
+        /// The same, for the walk that is the whole world (the one `retire` is sound after) with what the graph does
+        /// not parent walked inside it: the cell ring's ground, statics and lamps, which have no node anywhere. A
+        /// reference and not a stored pointer, so no caller can forget it and have the distant ground swept on every
+        /// frame after the first, and the extractor holds nothing of the ring between two walks.
         ///
-        /// **`ring` is collected for `frame`**, the walk's own: a ring told one frame and walked for
-        /// another adopts twice on a frame walked twice.
+        /// **`ring` is collected for `told.mFrame`**, the walk's own: a ring told one frame and walked for another
+        /// adopts twice on a frame walked twice.
         ///
-        /// **At the world's own frame and no transform above it**, because what it freezes is
-        /// keyed on each root's face (`FrozenRoots`), and a root that moved would
-        /// leave every frozen run where it stood.
+        /// **At the world's own frame and no transform above it**, because what it freezes is keyed on each root's face
+        /// (`FrozenRoots`), and a root that moved would leave every frozen run where it stood.
         ///
         /// @param ring one made on this extractor, which is what it adopts through; asserted.
-        ExtractionStats extractWorld(const osg::Node& root, std::size_t anchor, std::size_t frame, CellRing& ring);
+        ExtractionStats extractWorld(
+            const osg::Node& root, std::size_t anchor, const WalkTold& told, CellStreamer& ring);
 
-        /// `extract`, for what the weather drops: every emitter met under `fall` is placed as one
-        /// whose sprites a roof keeps off — `MirrorPass::mFalls`. The precipitation's walk and
-        /// nothing else, because a hearth's smoke under a roof is where it belongs.
+        /// `extract`, for what the weather drops: every emitter met under `fall` is placed as one whose sprites a roof
+        /// keeps off (`MirrorPass::mFalls`). The precipitation's walk and nothing else, because a hearth's smoke under
+        /// a roof is where it belongs.
         ///
-        /// **Stood at `eye`**: the drops hang under the sky's camera-relative transform, so their
-        /// particles are placed about the origin, and the eye they were driven with is the one place
-        /// the box travels nowhere — a sprite's travel between two frames is then its fall.
+        /// **Stood at `eye`**: the drops hang under the sky's camera-relative transform, so their particles are placed
+        /// about the origin, and the eye they were driven with is the one place the box travels nowhere: a sprite's
+        /// travel between two frames is then its fall.
         ///
-        /// @param fall the sky manager's rain box or its driven effect, or null for a world with
-        ///        nothing of that kind over it or a fall the game hides — under water it freezes the
-        ///        drops where they stand, and walked anyway they hang in the air.
-        /// @param anchor as `extract` takes it: the rain and the driven effect are two roots the walk
-        ///        cannot tell apart by structure.
+        /// @param fall the sky manager's rain box or its driven effect, or null for a world with nothing of that kind
+        ///        over it or a fall the game hides: under water it freezes the drops where they stand, and walked
+        ///        anyway they hang in the air.
+        /// @param anchor as `extract` takes it: the rain and the driven effect are two roots the walk cannot tell apart
+        ///        by structure.
         ExtractionStats extractPrecipitation(
-            const osg::Node* fall, const osg::Vec3f& eye, std::size_t anchor, std::size_t frame = 0);
+            const osg::Node* fall, const Misc::WorldPosition& eye, std::size_t anchor, const WalkTold& told = {});
 
-        /// What this thread's walks share. Its preprocessor's counts are the thread's and not a
-        /// walk's, so whoever owns the frame takes them once, after the frame's last walk.
-        WalkContext& getContext() { return mContext; }
+        /// Lets go of everything the walks stood and the ring held, for a world that is detached: the ring's holds are
+        /// given back (the two releases read nothing of a walk) and then a retire at a fresh epoch, which keeps nothing
+        /// but what is held, because a walk that will not happen has met nothing. What is left of the world in the
+        /// scene is nothing, which `SceneDesc::isEmpty` says. Between walks, and the ring already told of no world.
+        Retirement detach(CellStreamer& ring);
 
-        SpecularLayout getSpecularLayout() const override { return mContext.mSpecular; }
-
-        /// Lets go of everything the walks stood and the ring held, for a world that is detached:
-        /// the ring's holds are given back — the two releases read nothing of a walk — and then a
-        /// retire at a fresh epoch, which keeps nothing but what is held, because a walk that will
-        /// not happen has met nothing. What is left of the world in the scene is nothing, which
-        /// `SceneDesc::isEmpty` says. Between walks, and the ring already told of no world.
-        Retirement detach(CellRing& ring);
-
-        /// Drops everything the walks since the last call did not find — placements included — and
-        /// with it the holds those entries took on the scene's rows, which a row goes with the last
-        /// of. Only sound where the walks were the whole of what the scene is of, which every
-        /// caller's are: the world's frame and a picture's subject are each re-walked whole. Also
-        /// the only thing that lets go of the identity maps, which own their keys, so a caller that
-        /// never retires holds every drawable it has ever walked.
+        /// Drops everything the walks since the last call did not find, placements included, and with it the holds
+        /// those entries took on the scene's rows, which a row goes with the last of. Only sound where the walks were
+        /// the whole of what the scene is of, which every caller's are: the world's frame and a picture's subject are
+        /// each re-walked whole. Also the only thing that lets go of the identity maps, which own their keys, so a
+        /// caller that never retires holds every drawable it has ever walked.
         ///
-        /// **Between the last walk and the hand-over, which the scene enforces.** Handed over
-        /// before this, the scene still holds what the walk stopped finding, where the last frame
-        /// left it: `SceneDesc::noteWalked` marks the scene at every walk and this is what clears
-        /// the mark, and a hand-over of a marked scene is a call out of its turn.
+        /// **Between the last walk and the hand-over, which the scene enforces.** Handed over before this, the scene
+        /// still holds what the walk stopped finding: `SceneDesc::noteWalked` marks the scene at every walk and this is
+        /// what clears the mark, and a hand-over of a marked scene is a call out of its turn.
         Retirement retire();
 
         /// What the sweeps and the thaws let go of since the owner last handed it over: the roots
@@ -270,13 +262,17 @@ namespace Rtx
         /// keeps a cell the world unloaded alive.
         Released& getReleased() { return mReleased; }
 
-        /// How many entries arrived past the room this was made with (`ExtractorRoom`), ever, every
-        /// map and the list of glows together: each a rehash or a growth on the frame it happened. Nought is what the
-        /// room promises, and a harness's `rooms-held` check asks it.
-        std::uint32_t countPastRoom() const
+        /// How many entries arrived past the room this was made with (`ExtractorRoom`), ever, by table, the list of
+        /// glows among them: each a rehash or a growth on the frame it happened.
+        PastRoom countPastRoom() const
         {
-            return mPlacements.getPastRoom() + mMeshes.countPastRoom() + mMaterials.countPastRoom()
-                + mEmitters.countPastRoom() + mFrozen.getPastRoom() + mChainKeys.getPastRoom() + mGlowsPastRoom;
+            return PastRoom{ .mPlacements = mPlacements.getPastRoom(),
+                .mMeshes = mMeshes.countPastRoom(),
+                .mMaterials = mMaterials.countPastRoom() + mAnimator.getPastRoom(),
+                .mEmitters = mEmitters.countPastRoom(),
+                .mFrozen = mFrozen.getPastRoom(),
+                .mChainKeys = mChainKeys.getPastRoom(),
+                .mGlows = mGlowsPastRoom };
         }
 
     private:
@@ -289,38 +285,40 @@ namespace Rtx
             Walking,
         };
 
-        /// The pass opened for one walk and closed however the walk ends: the counts pointer back
-        /// to null, the falls flag cleared, no reference's record left open and the phase back to
-        /// `Between`, on the ordinary return and on a throw alike. A resolver reached after a walk
-        /// that threw would otherwise count into an unwound local, and the next walk's first
-        /// reference would be recorded inside the one the throw left.
+        /// Whether what a walk places stands or falls, as the precipitation's does (`MirrorPass::mFalls`).
+        enum class Placed : std::uint8_t
+        {
+            Standing,
+            Falling,
+        };
+
+        /// The pass opened for one walk and closed however the walk ends: the counts pointer back to null, the falls
+        /// flag cleared, no reference's record left open and the phase back to `Between`, on the ordinary return and on
+        /// a throw alike. A resolver reached after a walk that threw would otherwise count into an unwound local.
         class WalkGuard
         {
         public:
-            WalkGuard(MirrorPass& pass, Stepped<Phase>& phase, ExtractionStats& stats, bool falls, FrozenRoots& frozen);
+            WalkGuard(SceneExtractor& extractor, ExtractionStats& stats, Placed placed);
             ~WalkGuard();
 
             WalkGuard(const WalkGuard&) = delete;
             WalkGuard& operator=(const WalkGuard&) = delete;
 
         private:
-            MirrorPass& mPass;
-            Stepped<Phase>& mPhase;
-            FrozenRoots& mFrozen;
+            SceneExtractor& mExtractor;
         };
 
-        /// What the ring may do, and nothing else may. `Rtx::SceneAdopter` is implemented
-        /// privately, so its calls are reachable through that interface and not in front of every
-        /// reader of this class. The two adoptions mean anything only inside a walk; the
-        /// two releases are allowed between walks as well — `detach` — because giving a hold
-        /// back reads nothing of a walk.
-        Index adoptMesh(const osg::Drawable& drawable, const MeshReading& reading) override
+        /// What the ring may do, and nothing else may. `Rtx::SceneAdopter` is implemented privately, so its calls are
+        /// reachable through that interface and not in front of every reader of this class. The two adoptions mean
+        /// anything only inside a walk; the two releases are allowed between walks as well (`detach`) because giving a
+        /// hold back reads nothing of a walk.
+        MeshIndex adoptMesh(const osg::Drawable& drawable, const PackedMesh& reading) override
         {
             mPhase.expect(Phase::Walking);
             return mMeshes.adopt(drawable, reading);
         }
-        MaterialResolver::Resolved adoptMaterial(
-            const MaterialReading& reading, std::span<const osg::StateSet* const> chain) override;
+        MaterialResolver::Resolved adoptMaterial(const MaterialReading& reading,
+            std::span<const osg::StateSet* const> chain, std::span<const FlippedMap> flipped) override;
         void releaseMesh(const osg::Drawable& drawable) override { mMeshes.release(drawable); }
         void releaseMaterial(const osg::StateSet* key) override { mMaterials.release(key); }
         SceneDesc& getScene() override { return mScene; }
@@ -330,49 +328,62 @@ namespace Rtx
         /// below, which nothing else may make.
         class Traversal;
 
-        /// Places one light. The graph and not the content files, because that is where a light
-        /// that moves with the thing carrying it exists: a torch in an NPC's hand is no cell
-        /// record, and neither is a lamp something picked up and put down.
-        ///
-        /// @param glow the effect the light hangs on, where the walk is inside one.
-        /// @param owner the class of the placement the light hangs under, which a view hides it with.
-        void addLight(const SceneUtil::LightSource& source, const osg::Matrixf& place, double simulationTime,
-            std::optional<std::size_t> glow, InstanceClass owner);
+        /// The glows a walk is inside, as indices into the extractor's.
+        struct WalkGlows
+        {
+            /// The effect's. Opened where the class first turns `Effect` and carried down as the class
+            /// is: an effect stated anywhere under an effect is the outer one's.
+            std::optional<std::size_t> mEffect;
 
-        /// Opens the glow of a magic effect the walk has entered — `Rtx::Glow` — and returns its
-        /// index, which the walk carries down the effect's subtree. Not yet a lamp, because the
-        /// effect's flames are read after the walk, with the other emitters; `walk` makes the
-        /// lamps once they are. `owner` is the class the effect stands under, which its lamp answers
-        /// to.
+            /// The actor's, where something under it asked (`flameGlow`). Read only under an actor, whose
+            /// root clears it, so what a child opened its siblings share.
+            std::optional<std::size_t> mActor;
+        };
+
+        /// Places one light. The graph and not the content files, because that is where a light that moves with the
+        /// thing carrying it exists: a torch in an NPC's hand is no cell record.
+        /// @param glows what the walk is inside, whose glow the light takes the place of.
+        /// @param owner the class of the placement the light hangs under, which a view hides it with.
+        void addLight(const SceneUtil::LightSource& source, const osg::Matrixd& place, double simulationTime,
+            WalkGlows& glows, InstanceClass owner);
+
+        /// Opens the glow of a magic effect the walk has entered (`Rtx::Glow`) and returns its index, which the walk
+        /// carries down the effect's subtree. Not yet a lamp, because the effect's flames are read after the walk, with
+        /// the other emitters; `walk` makes the lamps once they are. `owner` is the class the effect stands under,
+        /// which its lamp answers to.
         std::size_t openGlow(InstanceClass owner);
 
-        /// Resolves one drawable and places it. `place` is handed over rather than worked out from
-        /// `path`, because `osg::computeLocalToWorld` rebuilds the whole chain from the root for
-        /// every drawable. A drawable and not an `osg::Geometry`, because a skinned body is an
-        /// `osg::Drawable` over a source geometry — the bind pose — beside the rig that poses it.
+        /// The glow a flame or a lamp under a placement of class `what` belongs to: the effect the walk
+        /// is inside, or else an actor's, opened by the first thing under the actor to ask, so an actor
+        /// with no flame and no lamp costs the list of glows nothing. Nothing outside both.
+        std::optional<std::size_t> flameGlow(WalkGlows& glows, InstanceClass what);
+
+        /// Resolves one drawable and places it. `place` is handed over rather than worked out from `path`, because
+        /// `osg::computeLocalToWorld` rebuilds the whole chain from the root for every drawable. A drawable and not an
+        /// `osg::Geometry`, because a skinned body is an `osg::Drawable` over a source geometry (the bind pose) beside
+        /// the rig that poses it.
         ///
-        /// @param glow the effect the drawable stands under, where the walk is inside one.
-        /// @param jumped whether the drawable stands under a node `setJumped` named.
-        /// @param lampBody whether the drawable is the model of a light that gives light
-        ///        (`MeshInstance::mLampBody`).
+        /// @param glows what the walk is inside: an effect's takes the drawable's sheets as well as its flames, and an
+        ///        actor's its flames alone.
+        /// @param jumped whether the drawable stands under a node `WalkTold::mJumped` names.
+        /// @param lampBody whether the drawable is the model of a light that gives light (`MeshInstance::mLampBody`).
         /// @param path the walk's path to the drawable — `MeshResolver::resolve`.
         ///
-        /// Answers whether the placement changes between frames on its own — a particle system,
-        /// the sea, a mesh that deforms — which keeps a reference root above it walked.
+        /// Answers whether the placement changes between frames on its own — a particle system, the sea, a mesh that
+        /// deforms — which keeps a reference root above it walked.
         bool addDrawable(const osg::Drawable& drawable, std::size_t who, std::span<const Shading> shading,
-            const osg::Matrixf& place, InstanceClass what, std::optional<std::size_t> glow, bool jumped, bool lampBody,
+            const osg::Matrixd& place, InstanceClass what, WalkGlows& glows, bool jumped, bool lampBody,
             std::span<osg::Node* const> path);
 
-        /// The state set a controller wrote over a node this frame, or null where none writes one —
-        /// `MaterialResolver::animate`, which says why a node under one needs none. Applied here rather
-        /// than left to a callback: a `SceneUtil::StateSetUpdater` as a cull callback writes a state
-        /// set that exists only inside a cull traversal, and as an update callback alternates the
-        /// node's own between two copies, so a material keyed on the address is added and swept
-        /// once a frame. One state set per placement of the node, rewritten in place, keeps the
-        /// address stable.
+        /// The state set a controller wrote over a node this frame, or null where none writes one, with its flipbooks:
+        /// `MaterialResolver::animate`, which says why a node under one needs none. Applied here rather than left to a
+        /// callback: a `SceneUtil::StateSetUpdater` as a cull callback writes a state set that exists only inside a
+        /// cull traversal, and as an update callback alternates the node's own between two copies, so a material keyed
+        /// on the address is added and swept once a frame. One state set per placement of the node, rewritten in place,
+        /// keeps the address stable.
         ///
         /// @param placement the identity of the path the walk reached `node` by.
-        const osg::StateSet* animate(osg::Node& node, std::size_t placement);
+        StateSetAnimator::Animation animate(osg::Node& node, std::size_t placement);
 
         /// Whether a drawable carrying `mask` is the world's water.
         bool isWater(osg::Node::NodeMask mask) const;
@@ -386,8 +397,8 @@ namespace Rtx
 
         /// What the three walks are, differing only in whether the ring's geometry is asked for
         /// and whether what is placed falls.
-        ExtractionStats walk(const osg::Node& node, const osg::Matrixf& transform, std::size_t anchor,
-            std::size_t frame, CellRing* ring, bool falls);
+        ExtractionStats walk(const osg::Node& node, const osg::Matrixd& transform, std::size_t anchor,
+            const WalkTold& told, CellStreamer* ring, Placed placed);
 
         /// The maps a frozen root's keys are held in, handed to `mFrozen` at each call.
         FrozenRoots::Holders frozenHolders() { return { mPlacements, mMeshes, mMaterials, mReleased }; }
@@ -406,11 +417,14 @@ namespace Rtx
         /// What this thread's walks share, the owner's.
         WalkContext& mContext;
 
+        /// What the walk's placements hold their rows at.
+        HoldTier mPlaced;
+
         /// Every node until the owner states a mask (`setTraversalMask`).
         osg::Node::NodeMask mTraversalMask;
 
         /// See `setStampDepth`.
-        unsigned int mStampDepth = 0;
+        std::uint32_t mStampDepth = 0;
 
         /// Which drawables are the sea. Zero means none of them, which is every caller that has not
         /// said otherwise.
@@ -420,17 +434,11 @@ namespace Rtx
         /// means the class is never stated, which is every caller that has not said otherwise.
         struct ClassMask
         {
-            InstanceClass mClass;
+            InstanceClass mClass{};
             osg::Node::NodeMask mMask = 0;
         };
         std::array<ClassMask, 4> mClassMasks{ ClassMask{ InstanceClass::Actor }, ClassMask{ InstanceClass::Effect },
             ClassMask{ InstanceClass::FirstPerson }, ClassMask{ InstanceClass::ShadowOnly } };
-
-        /// See `setEye`.
-        std::optional<ViewBasis> mEye;
-
-        /// See `setJumped`.
-        std::span<const osg::Node* const> mJumped;
 
         /// Every effect this walk entered, in the order it entered them. Which of them the walk
         /// is inside is the traversal's, carried down the subtree beside the class. Reserved once,
@@ -450,13 +458,16 @@ namespace Rtx
 
         /// Which slot each placement holds, and when it was last met. One lookup a placement a
         /// frame, and the scene keeps the transform.
-        Kept<boost::unordered_flat_map<std::size_t, Known>> mPlacements{ mPass };
+        Kept<SteadyMap<std::size_t, Known<PlacementIndex>>> mPlacements{ mPass };
 
         /// The drawables the walk met, and what poses the ones that deform.
         MeshResolver mMeshes{ mScene, mPass, mContext.mContent.mPreprocessor };
 
+        /// The state sets the graph's controllers write, a placement each. Before the materials read off them.
+        StateSetAnimator mAnimator{ mPass };
+
         /// What the content says each surface is, and the textures those name.
-        MaterialResolver mMaterials{ mScene, mPass, mContext.mContent, mContext.mSpecular };
+        MaterialResolver mMaterials{ mScene, mPass, mContext.mContent, mAnimator };
 
         /// The keys the walk's chains of state sets fold to, which `mMaterials` holds its entries
         /// under, and the ring's readings as they are adopted.
@@ -478,7 +489,7 @@ namespace Rtx
         /// The number of the world walk in progress or last made, which a frozen run it met
         /// carries, and the traversal mask the frozen subtrees were walked under: a mask that
         /// changes is a view that sees another part of every subtree.
-        unsigned int mWorldWalk = 0;
+        std::uint32_t mWorldWalk = 0;
         osg::Node::NodeMask mFrozenMask = 0;
 
         /// How many meshes and materials the scene had freed at the last retire, which the next

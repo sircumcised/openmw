@@ -1,5 +1,7 @@
 #include "existinginstallationpage.hpp"
 
+#include <cstdint>
+
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -47,7 +49,7 @@ Wizard::ExistingInstallationPage::ExistingInstallationPage(QWidget* parent)
     connect(browseButton, &QPushButton::clicked, this, &ExistingInstallationPage::browseButtonClicked);
 
     // Add a placeholder item to the list of installations
-    QListWidgetItem* emptyItem = new QListWidgetItem(tr("No existing installations detected"), installationsList);
+    auto* emptyItem = new QListWidgetItem(tr("No existing installations detected"), installationsList);
     emptyItem->setFlags(Qt::NoItemFlags);
 
     connect(installationsList, &QListWidget::currentTextChanged, this, &ExistingInstallationPage::textChanged);
@@ -146,7 +148,7 @@ void Wizard::ExistingInstallationPage::browseButtonClicked()
         // Hide the default item
         installationsList->item(0)->setHidden(true);
 
-        QListWidgetItem* item = new QListWidgetItem(path, installationsList);
+        auto* item = new QListWidgetItem(path, installationsList);
         installationsList->setCurrentItem(item); // Select it too
     }
     else
@@ -171,7 +173,7 @@ bool Wizard::ExistingInstallationPage::isComplete() const
     return installationsList->selectionModel()->hasSelection();
 }
 
-int Wizard::ExistingInstallationPage::nextId() const
+std::int32_t Wizard::ExistingInstallationPage::nextId() const
 {
     return MainWizard::Page_LanguageSelection;
 }

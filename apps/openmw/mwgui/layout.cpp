@@ -1,5 +1,7 @@
 #include "layout.hpp"
 
+#include <cstdint>
+
 #include <MyGUI_Gui.h>
 #include <MyGUI_LayoutManager.h>
 #include <MyGUI_TextBox.h>
@@ -37,7 +39,7 @@ namespace MWGui
         mListWindowRoot.clear();
     }
 
-    void Layout::setCoord(int x, int y, int w, int h)
+    void Layout::setCoord(std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h)
     {
         mMainWidget->setCoord(x, y, w, h);
     }
@@ -49,14 +51,14 @@ namespace MWGui
 
     void Layout::setText(std::string_view name, std::string_view caption)
     {
-        MyGUI::Widget* pt;
+        MyGUI::Widget* pt = nullptr;
         getWidget(pt, name);
         static_cast<MyGUI::TextBox*>(pt)->setCaption(MyGUI::UString(caption));
     }
 
     void Layout::setTitle(std::string_view title)
     {
-        MyGUI::Window* window = static_cast<MyGUI::Window*>(mMainWidget);
+        auto* window = static_cast<MyGUI::Window*>(mMainWidget);
 
         if (window->getCaption() != title)
             window->setCaptionWithReplacing(MyGUI::UString(title));

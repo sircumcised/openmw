@@ -1,13 +1,12 @@
 #include "quest.hpp"
 
 #include <algorithm>
+#include <cstdint>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/esm3/queststate.hpp>
-
-#include "../mwbase/luamanager.hpp"
-#include "../mwworld/esmstore.hpp"
-
-#include "../mwbase/environment.hpp"
 
 namespace MWDialogue
 {
@@ -36,20 +35,19 @@ namespace MWDialogue
     {
         const ESM::Dialogue* dialogue = MWBase::Environment::get().getESMStore()->get<ESM::Dialogue>().find(mTopic);
 
-        for (ESM::Dialogue::InfoContainer::const_iterator iter(dialogue->mInfo.begin()); iter != dialogue->mInfo.end();
-             ++iter)
-            if (iter->mQuestStatus == ESM::DialInfo::QS_Name)
-                return iter->mResponse;
+        for (const auto& entry : dialogue->mInfo)
+            if (entry.mQuestStatus == ESM::DialInfo::QS_Name)
+                return entry.mResponse;
 
         return {};
     }
 
-    int Quest::getIndex() const
+    std::int32_t Quest::getIndex() const
     {
         return mIndex;
     }
 
-    void Quest::setIndex(int index)
+    void Quest::setIndex(std::int32_t index)
     {
         // The index must be set even if no related journal entry was found
         MWBase::Environment::get().getLuaManager()->questUpdated(mTopic, index);
@@ -86,8 +84,8 @@ namespace MWDialogue
             MWBase::Environment::get().getLuaManager()->questUpdated(mTopic, mIndex);
         }
 
-        for (TEntryIter iter(mEntries.begin()); iter != mEntries.end(); ++iter)
-            if (iter->mInfoId == entry.mInfoId)
+        for (const auto& eachEntry : mEntries)
+            if (eachEntry.mInfoId == entry.mInfoId)
                 return info->mQuestStatus == ESM::DialInfo::QS_Restart;
 
         mEntries.push_back(entry); // we want slicing here

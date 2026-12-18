@@ -1,6 +1,6 @@
-#ifndef OPENMW_COMPONENTS_KEYFRAMEMANAGER_H
-#define OPENMW_COMPONENTS_KEYFRAMEMANAGER_H
+#pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -31,7 +31,7 @@ namespace Resource
         bool belongsToTorso(const std::string& name);
 
         void addKeyframeController(const std::string& name, const osg::Node& node);
-        virtual void apply(osg::Node& node) override;
+        void apply(osg::Node& node) override;
 
     private:
         SceneUtil::KeyframeHolder& mTarget;
@@ -48,24 +48,25 @@ namespace Resource
 
     /// @brief Managing of keyframe resources
     /// @note May be used from any thread.
-    class KeyframeManager : public ResourceManager<std::shared_ptr<const SceneUtil::KeyframeHolder>>
+    class KeyframeManager : public BudgetedResourceManager<std::shared_ptr<const SceneUtil::KeyframeHolder>>
     {
     public:
-        explicit KeyframeManager(const VFS::Manager* vfs, SceneManager* sceneManager, double expiryDelay,
+        explicit KeyframeManager(const VFS::Manager* vfs, SceneManager* sceneManager, CacheBudget& budget,
             const ToUTF8::StatelessUtf8Encoder* encoder);
-        ~KeyframeManager() = default;
+        ~KeyframeManager() override = default;
 
         /// Retrieve a read-only keyframe resource by name (case-insensitive).
         /// @note Throws an exception if the resource is not found.
         std::shared_ptr<const SceneUtil::KeyframeHolder> get(VFS::Path::NormalizedView name);
 
-        void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
+        void reportStats(std::uint32_t frameNumber, osg::Stats* stats) const override;
 
     private:
+        /// The keyframes at `name` read from the files: `get`'s one load.
+        Loaded<std::shared_ptr<const SceneUtil::KeyframeHolder>> load(VFS::Path::NormalizedView name);
+
         SceneManager* mSceneManager;
         const ToUTF8::StatelessUtf8Encoder* mEncoder;
     };
 
 }
-
-#endif

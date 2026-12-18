@@ -1,5 +1,6 @@
 #include "scriptedit.hpp"
 
+#include <cstdint>
 #include <vector>
 
 #include <QApplication>
@@ -9,17 +10,16 @@
 #include <QString>
 #include <QTextDocumentFragment>
 
+#include <apps/opencs/model/doc/document.hpp>
 #include <apps/opencs/model/prefs/category.hpp>
 #include <apps/opencs/model/prefs/setting.hpp>
+#include <apps/opencs/model/prefs/shortcut.hpp>
+#include <apps/opencs/model/prefs/state.hpp>
 #include <apps/opencs/model/world/data.hpp>
-#include <apps/opencs/view/world/scripthighlighter.hpp>
+#include <apps/opencs/model/world/tablemimedata.hpp>
+#include <apps/opencs/model/world/universalid.hpp>
 
-#include "../../model/doc/document.hpp"
-
-#include "../../model/prefs/shortcut.hpp"
-#include "../../model/prefs/state.hpp"
-#include "../../model/world/tablemimedata.hpp"
-#include "../../model/world/universalid.hpp"
+#include "scripthighlighter.hpp"
 
 namespace
 {
@@ -55,7 +55,7 @@ bool CSVWorld::ScriptEdit::event(QEvent* event)
     // ignore undo and redo shortcuts
     if (event->type() == QEvent::ShortcutOverride)
     {
-        QKeyEvent* keyEvent = static_cast<QKeyEvent*>(event);
+        auto* keyEvent = static_cast<QKeyEvent*>(event);
 
         if (keyEvent->matches(QKeySequence::Undo) || keyEvent->matches(QKeySequence::Redo))
             return true;
@@ -149,12 +149,12 @@ CSVWorld::ScriptEdit::ScriptEdit(const CSMDoc::Document& document, ScriptHighlig
 
     mCommentAction = new QAction(tr("Comment Selection"), this);
     connect(mCommentAction, &QAction::triggered, this, &ScriptEdit::commentSelection);
-    CSMPrefs::Shortcut* commentShortcut = new CSMPrefs::Shortcut("script-editor-comment", this);
+    auto* commentShortcut = new CSMPrefs::Shortcut("script-editor-comment", this);
     commentShortcut->associateAction(mCommentAction);
 
     mUncommentAction = new QAction(tr("Uncomment Selection"), this);
     connect(mUncommentAction, &QAction::triggered, this, &ScriptEdit::uncommentSelection);
-    CSMPrefs::Shortcut* uncommentShortcut = new CSMPrefs::Shortcut("script-editor-uncomment", this);
+    auto* uncommentShortcut = new CSMPrefs::Shortcut("script-editor-uncomment", this);
     uncommentShortcut->associateAction(mUncommentAction);
 
     mHighlighter = new ScriptHighlighter(document.getData(), mode, ScriptEdit::document());
@@ -198,7 +198,7 @@ bool CSVWorld::ScriptEdit::isChangeLocked() const
 
 void CSVWorld::ScriptEdit::dragEnterEvent(QDragEnterEvent* event)
 {
-    const CSMWorld::TableMimeData* mime = dynamic_cast<const CSMWorld::TableMimeData*>(event->mimeData());
+    const auto* mime = dynamic_cast<const CSMWorld::TableMimeData*>(event->mimeData());
     if (!mime)
         QPlainTextEdit::dragEnterEvent(event);
     else
@@ -210,7 +210,7 @@ void CSVWorld::ScriptEdit::dragEnterEvent(QDragEnterEvent* event)
 
 void CSVWorld::ScriptEdit::dragMoveEvent(QDragMoveEvent* event)
 {
-    const CSMWorld::TableMimeData* mime = dynamic_cast<const CSMWorld::TableMimeData*>(event->mimeData());
+    const auto* mime = dynamic_cast<const CSMWorld::TableMimeData*>(event->mimeData());
     if (!mime)
         QPlainTextEdit::dragMoveEvent(event);
     else
@@ -222,7 +222,7 @@ void CSVWorld::ScriptEdit::dragMoveEvent(QDragMoveEvent* event)
 
 void CSVWorld::ScriptEdit::dropEvent(QDropEvent* event)
 {
-    const CSMWorld::TableMimeData* mime = dynamic_cast<const CSMWorld::TableMimeData*>(event->mimeData());
+    const auto* mime = dynamic_cast<const CSMWorld::TableMimeData*>(event->mimeData());
     if (!mime) // May happen when non-records (e.g. plain text) are dragged and dropped
     {
         QPlainTextEdit::dropEvent(event);
@@ -235,17 +235,17 @@ void CSVWorld::ScriptEdit::dropEvent(QDropEvent* event)
     {
         std::vector<CSMWorld::UniversalId> records(mime->getData());
 
-        for (std::vector<CSMWorld::UniversalId>::iterator it = records.begin(); it != records.end(); ++it)
+        for (auto& universalId : records)
         {
-            if (mAllowedTypes.contains(it->getType()))
+            if (mAllowedTypes.contains(universalId.getType()))
             {
-                if (stringNeedsQuote(it->getId()))
+                if (stringNeedsQuote(universalId.getId()))
                 {
-                    insertPlainText(QString::fromUtf8(('"' + it->getId() + '"').c_str()));
+                    insertPlainText(QString::fromUtf8(('"' + universalId.getId() + '"').c_str()));
                 }
                 else
                 {
-                    insertPlainText(QString::fromUtf8(it->getId().c_str()));
+                    insertPlainText(QString::fromUtf8(universalId.getId().c_str()));
                 }
             }
         }
@@ -329,29 +329,29 @@ void CSVWorld::ScriptEdit::updateHighlighting()
     mHighlighter->rehighlight();
 }
 
-int CSVWorld::ScriptEdit::lineNumberAreaWidth()
+std::int32_t CSVWorld::ScriptEdit::lineNumberAreaWidth()
 {
     if (!mShowLineNum)
         return 0;
 
-    int digits = 1;
-    int max = qMax(1, blockCount());
+    std::int32_t digits = 1;
+    std::int32_t max = qMax(1, blockCount());
     while (max >= 10)
     {
         max /= 10;
         ++digits;
     }
 
-    int space = 3 + fontMetrics().horizontalAdvance(QLatin1Char('9')) * digits;
+    std::int32_t space = 3 + fontMetrics().horizontalAdvance(QLatin1Char('9')) * digits;
     return space;
 }
 
-void CSVWorld::ScriptEdit::updateLineNumberAreaWidth(int /* newBlockCount */)
+void CSVWorld::ScriptEdit::updateLineNumberAreaWidth(std::int32_t /* newBlockCount */)
 {
     setViewportMargins(lineNumberAreaWidth(), 0, 0, 0);
 }
 
-void CSVWorld::ScriptEdit::updateLineNumberArea(const QRect& rect, int dy)
+void CSVWorld::ScriptEdit::updateLineNumberArea(const QRect& rect, std::int32_t dy)
 {
     if (dy)
         mLineNumberArea->scroll(0, dy);
@@ -406,7 +406,7 @@ void CSVWorld::ScriptEdit::uncommentSelection()
             continue;
 
         // get first nonspace character in line
-        qsizetype index;
+        qsizetype index = 0;
         for (index = 0; index != line.size(); ++index)
         {
             if (!line[index].isSpace())
@@ -439,7 +439,7 @@ void CSVWorld::ScriptEdit::contextMenuEvent(QContextMenuEvent* event)
 
     // remove redo/undo since they are disabled
     QList<QAction*> menuActions = menu->actions();
-    for (QList<QAction*>::iterator i = menuActions.begin(); i < menuActions.end(); ++i)
+    for (auto i = menuActions.begin(); i < menuActions.end(); ++i)
     {
         if ((*i)->text().contains("Undo") || (*i)->text().contains("Redo"))
         {
@@ -458,16 +458,16 @@ void CSVWorld::ScriptEdit::lineNumberAreaPaintEvent(QPaintEvent* event)
     QPainter painter(mLineNumberArea);
 
     QTextBlock block = firstVisibleBlock();
-    int blockNumber = block.blockNumber();
-    int top = (int)blockBoundingGeometry(block).translated(contentOffset()).top();
-    int bottom = top + (int)blockBoundingRect(block).height();
+    std::int32_t blockNumber = block.blockNumber();
+    std::int32_t top = static_cast<std::int32_t>(blockBoundingGeometry(block).translated(contentOffset()).top());
+    std::int32_t bottom = top + static_cast<std::int32_t>(blockBoundingRect(block).height());
 
-    int startBlock = textCursor().blockNumber();
-    int endBlock = textCursor().blockNumber();
+    std::int32_t startBlock = textCursor().blockNumber();
+    std::int32_t endBlock = textCursor().blockNumber();
     if (textCursor().hasSelection())
     {
         QString str = textCursor().selection().toPlainText();
-        int offset = str.count("\n");
+        std::int32_t offset = static_cast<std::int32_t>(str.count("\n"));
         if (textCursor().position() < textCursor().anchor())
             endBlock += offset;
         else
@@ -502,7 +502,7 @@ void CSVWorld::ScriptEdit::lineNumberAreaPaintEvent(QPaintEvent* event)
 
         block = block.next();
         top = bottom;
-        bottom = top + (int)blockBoundingRect(block).height();
+        bottom = top + static_cast<std::int32_t>(blockBoundingRect(block).height());
         ++blockNumber;
     }
 }

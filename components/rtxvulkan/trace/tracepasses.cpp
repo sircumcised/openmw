@@ -1,19 +1,25 @@
 #include "tracepasses.hpp"
 
+#include <cassert>
+
+#include <components/rtxvulkan/frame/gbuffer.hpp>
+
 #include "fogvolume.hpp"
-#include "gbuffer.hpp"
 
 namespace Rtx
 {
-    TracePasses::TracePasses(
-        const Device& device, const SetLayout& textureLayout, const bool counting, const bool specialize)
-        : mChannels(GBuffer::describeLayout(device))
+    TracePasses::TracePasses(const Device& device, const SetLayout& textureLayout, const bool counting,
+        const bool specialize, const UpscaleMasks masks)
+        : mMasks(masks)
+        , mChannels(GBuffer::describeLayout(device))
         , mFog(FogVolume::describeLayout(device))
-        , mVisibility(device, textureLayout, mChannels, mFog, counting, specialize)
-        , mComposite(device)
+        , mInputs(device, textureLayout, mChannels, mFog)
+        , mKernels(device, mInputs.layouts(),
+              KernelOptions{ .mCounting = counting, .mSpecialize = specialize, .mMasks = masks })
+        , mComposite(device, masks)
         , mSpriteBin(device)
         , mSpriteShade(device)
-        , mDenoise(device)
+        , mDenoise(device, masks)
     {
     }
 }

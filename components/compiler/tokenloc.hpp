@@ -1,6 +1,6 @@
-#ifndef COMPILER_TOKENLOC_H_INCLUDED
-#define COMPILER_TOKENLOC_H_INCLUDED
+#pragma once
 
+#include <cstdint>
 #include <string>
 
 namespace Compiler
@@ -9,8 +9,8 @@ namespace Compiler
 
     struct TokenLoc
     {
-        int mColumn;
-        int mLine;
+        std::int32_t mColumn;
+        std::int32_t mLine;
         std::string mLiteral;
 
         TokenLoc()
@@ -21,5 +21,3 @@ namespace Compiler
         }
     };
 }
-
-#endif // TOKENLOC_H_INCLUDED

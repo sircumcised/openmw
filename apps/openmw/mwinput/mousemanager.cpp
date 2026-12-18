@@ -2,27 +2,23 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 #include <MyGUI_Button.h>
 #include <MyGUI_InputManager.h>
 #include <MyGUI_RenderManager.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/inputmanager.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwrender/renderer.hpp>
+#include <apps/openmw/mwworld/player.hpp>
 #include <components/lua_ui/input.hpp>
 #include <components/sdlutil/sdlinputwrapper.hpp>
 #include <components/sdlutil/sdlmappings.hpp>
 #include <components/settings/values.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/inputmanager.hpp"
-#include "../mwbase/luamanager.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwgui/settingswindow.hpp"
-
-#include "../mwrender/renderer.hpp"
-
-#include "../mwworld/player.hpp"
 
 #include "actions.hpp"
 #include "bindingsmanager.hpp"
@@ -53,7 +49,7 @@ namespace MWInput
     MyGUI::IntPoint MouseManager::cursorPoint() const
     {
         const osg::Vec2f cursor = cursorInInterface();
-        return MyGUI::IntPoint(static_cast<int>(cursor.x()), static_cast<int>(cursor.y()));
+        return MyGUI::IntPoint(static_cast<std::int32_t>(cursor.x()), static_cast<std::int32_t>(cursor.y()));
     }
 
     void MouseManager::placeCursor(const osg::Vec2f position)
@@ -82,7 +78,7 @@ namespace MWInput
             mGuiCursor = mRenderer.getPresentation().toFrame(osg::Vec2f(arg.x, arg.y));
 
             if (arg.zrel != 0)
-                mMouseWheel = static_cast<int>(arg.z);
+                mMouseWheel = static_cast<std::int32_t>(arg.z);
 
             const MyGUI::IntPoint cursor = cursorPoint();
             MyGUI::InputManager::getInstance().injectMouseMove(cursor.left, cursor.top, mMouseWheel);
@@ -112,8 +108,9 @@ namespace MWInput
             MWBase::World* world = MWBase::Environment::get().getWorld();
 
             const float cameraSensitivity = Settings::input().mCameraSensitivity;
-            float x = arg.xrel * cameraSensitivity * (Settings::input().mInvertXAxis ? -1 : 1) / 256.f;
-            float y = arg.yrel * cameraSensitivity * (Settings::input().mInvertYAxis ? -1 : 1)
+            float x
+                = arg.xrel * cameraSensitivity * static_cast<float>((Settings::input().mInvertXAxis ? -1 : 1)) / 256.f;
+            float y = arg.yrel * cameraSensitivity * static_cast<float>((Settings::input().mInvertYAxis ? -1 : 1))
                 * Settings::input().mCameraYMultiplier / 256.f;
 
             float rot[3];
@@ -198,8 +195,7 @@ namespace MWInput
                 && guiMode;
             if (MyGUI::InputManager::getInstance().getMouseFocusWidget() != nullptr)
             {
-                MyGUI::Button* b
-                    = MyGUI::InputManager::getInstance().getMouseFocusWidget()->castType<MyGUI::Button>(false);
+                auto* b = MyGUI::InputManager::getInstance().getMouseFocusWidget()->castType<MyGUI::Button>(false);
                 if (b && b->getEnabled() && id == SDL_BUTTON_LEFT)
                 {
                     MWBase::Environment::get().getWindowManager()->playSound(ESM::RefId::stringRefId("Menu Click"));
@@ -240,10 +236,13 @@ namespace MWInput
         }
     }
 
-    void MouseManager::update(float dt)
+    void MouseManager::takeFrameMotion()
     {
         SDL_GetRelativeMouseState(&mMouseMoveX, &mMouseMoveY);
+    }
 
+    void MouseManager::update(float dt)
+    {
         if (!mMouseLookEnabled)
             return;
 
@@ -254,10 +253,11 @@ namespace MWInput
 
         const float cameraSensitivity = Settings::input().mCameraSensitivity;
         const float rot[3] = {
-            -yAxis * dt * 1000.0f * cameraSensitivity * (Settings::input().mInvertYAxis ? -1 : 1)
+            -yAxis * dt * 1000.0f * cameraSensitivity * static_cast<float>((Settings::input().mInvertYAxis ? -1 : 1))
                 * Settings::input().mCameraYMultiplier / 256.f,
             0.0f,
-            -xAxis * dt * 1000.0f * cameraSensitivity * (Settings::input().mInvertXAxis ? -1 : 1) / 256.f,
+            -xAxis * dt * 1000.0f * cameraSensitivity * static_cast<float>((Settings::input().mInvertXAxis ? -1 : 1))
+                / 256.f,
         };
 
         // Only actually turn player when we're not in vanity mode
@@ -291,7 +291,7 @@ namespace MWInput
     void MouseManager::injectMouseMove(float xMove, float yMove, float mouseWheelMove)
     {
         placeCursor(cursorInInterface() + osg::Vec2f(xMove, yMove));
-        mMouseWheel += static_cast<int>(mouseWheelMove);
+        mMouseWheel += static_cast<std::int32_t>(mouseWheelMove);
 
         const MyGUI::IntPoint cursor = cursorPoint();
         MyGUI::InputManager::getInstance().injectMouseMove(cursor.left, cursor.top, mMouseWheel);
@@ -320,8 +320,9 @@ namespace MWInput
 
     void MouseManager::warpMouseToWidget(MyGUI::Widget* widget)
     {
-        const osg::Vec2f target(static_cast<float>(widget->getAbsoluteCoord().left) + widget->getWidth() / 2.f,
-            static_cast<float>(widget->getAbsoluteCoord().top) + widget->getHeight() / 4.f);
+        const osg::Vec2f target(
+            static_cast<float>(widget->getAbsoluteCoord().left) + static_cast<float>(widget->getWidth()) / 2.f,
+            static_cast<float>(widget->getAbsoluteCoord().top) + static_cast<float>(widget->getHeight()) / 4.f);
         const osg::Vec2f cursor = cursorInInterface();
         if (std::abs(cursor.x() - target.x()) > 1 || std::abs(cursor.y() - target.y()) > 1)
         {

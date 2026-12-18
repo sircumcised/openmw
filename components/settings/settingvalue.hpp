@@ -1,17 +1,6 @@
-#ifndef OPENMW_COMPONENTS_SETTINGS_SETTINGVALUE_H
-#define OPENMW_COMPONENTS_SETTINGS_SETTINGVALUE_H
+#pragma once
 
-#include "gyroscopeaxis.hpp"
-#include "navmeshrendermode.hpp"
-#include "sanitizer.hpp"
-#include "settings.hpp"
-
-#include <components/debug/debuglog.hpp>
-#include <components/detournavigator/collisionshapetype.hpp>
-#include <components/rtx/frame/upscale.hpp>
-#include <components/rtx/scene/specularlayout.hpp>
-#include <components/vfs/pathutil.hpp>
-
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -19,6 +8,16 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <components/debug/debuglog.hpp>
+#include <components/detournavigator/collisionshapetype.hpp>
+#include <components/rtx/frame/upscale.hpp>
+#include <components/vfs/pathutil.hpp>
+
+#include "gyroscopeaxis.hpp"
+#include "navmeshrendermode.hpp"
+#include "sanitizer.hpp"
+#include "settings.hpp"
 
 namespace Settings
 {
@@ -46,7 +45,7 @@ namespace Settings
         VSyncMode,
         NormalizedPath,
         Upscale,
-        SpecularLayout,
+        Upscaler,
     };
 
     template <class T>
@@ -59,36 +58,40 @@ namespace Settings
     }
 
     template <>
-    inline constexpr SettingValueType getSettingValueType<int>()
+    inline constexpr SettingValueType getSettingValueType<std::int32_t>()
     {
         return SettingValueType::Int;
     }
 
     template <>
-    inline constexpr SettingValueType getSettingValueType<unsigned int>()
+    inline constexpr SettingValueType getSettingValueType<std::uint32_t>()
     {
         return SettingValueType::UnsignedInt;
     }
 
     template <>
+    // NOLINTNEXTLINE(google-runtime-int): a setting may be of each integer type
     inline constexpr SettingValueType getSettingValueType<long>()
     {
         return SettingValueType::Long;
     }
 
     template <>
+    // NOLINTNEXTLINE(google-runtime-int): a setting may be of each integer type
     inline constexpr SettingValueType getSettingValueType<unsigned long>()
     {
         return SettingValueType::UnsignedLong;
     }
 
     template <>
+    // NOLINTNEXTLINE(google-runtime-int): a setting may be of each integer type
     inline constexpr SettingValueType getSettingValueType<long long>()
     {
         return SettingValueType::LongLong;
     }
 
     template <>
+    // NOLINTNEXTLINE(google-runtime-int): a setting may be of each integer type
     inline constexpr SettingValueType getSettingValueType<unsigned long long>()
     {
         return SettingValueType::UnsignedLongLong;
@@ -185,9 +188,9 @@ namespace Settings
     }
 
     template <>
-    inline constexpr SettingValueType getSettingValueType<Rtx::SpecularLayout>()
+    inline constexpr SettingValueType getSettingValueType<Rtx::UpscalerChoice>()
     {
-        return SettingValueType::SpecularLayout;
+        return SettingValueType::Upscaler;
     }
 
     inline constexpr std::string_view getSettingValueTypeName(SettingValueType type)
@@ -238,8 +241,8 @@ namespace Settings
                 return "normalized path";
             case SettingValueType::Upscale:
                 return "upscale mode";
-            case SettingValueType::SpecularLayout:
-                return "specular map layout";
+            case SettingValueType::Upscaler:
+                return "upscaler";
         }
         return "unsupported";
     }
@@ -276,11 +279,14 @@ namespace Settings
 
         BaseSettingValue(const BaseSettingValue& other) = delete;
 
+        // Registers the moved-to value, which may allocate.
+        // NOLINTNEXTLINE(performance-noexcept-move-constructor,cppcoreguidelines-noexcept-move-operations)
         BaseSettingValue(BaseSettingValue&& other);
 
         BaseSettingValue& operator=(const BaseSettingValue& other) = delete;
 
         BaseSettingValue& operator=(BaseSettingValue&& other) = delete;
+        ~BaseSettingValue() = default;
 
     private:
         Index& mIndex;
@@ -324,6 +330,7 @@ namespace Settings
         mIndex.insert(this);
     }
 
+    // NOLINTNEXTLINE(performance-noexcept-move-constructor,cppcoreguidelines-noexcept-move-operations)
     inline BaseSettingValue::BaseSettingValue(BaseSettingValue&& other)
         : mType(other.mType)
         , mCategory(other.mCategory)
@@ -354,6 +361,8 @@ namespace Settings
         {
         }
 
+        // Reads the setting again, and throws where it is missing, which a test holds it to.
+        // NOLINTNEXTLINE(performance-noexcept-move-constructor,cppcoreguidelines-noexcept-move-operations,bugprone-exception-escape)
         SettingValue(SettingValue&& other)
             : BaseSettingValue(std::move(other))
             , mSanitizer(std::move(other.mSanitizer))
@@ -367,9 +376,12 @@ namespace Settings
         SettingValue& operator=(const SettingValue& other) = delete;
 
         SettingValue& operator=(SettingValue&& other) = delete;
+        ~SettingValue() = default;
 
         const T& get() const { return mValue; }
 
+        // A setting reads as its value wherever one is asked for, which is the point of the type.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         operator const T&() const { return mValue; }
 
         void set(const T& value)
@@ -394,7 +406,7 @@ namespace Settings
             friend std::ostream& operator<<(std::ostream& stream, const WriteValue& value)
             {
                 if constexpr (std::is_enum_v<T>)
-                    return stream << static_cast<std::underlying_type_t<T>>(value.mValue);
+                    return stream << +static_cast<std::underlying_type_t<T>>(value.mValue);
                 else if constexpr (std::is_same_v<T, std::vector<std::string>>)
                 {
                     bool first = true;
@@ -412,7 +424,7 @@ namespace Settings
                     // Vector types have no operator<< of their own. <osg/io_utils>
                     // supplies one, but pulling a rendering library into the settings
                     // headers for the sake of one warning message is not worth it.
-                    for (int i = 0; i < T::num_components; ++i)
+                    for (std::int32_t i = 0; i < T::num_components; ++i)
                     {
                         if (i != 0)
                             stream << ' ';
@@ -480,5 +492,3 @@ namespace Settings
         Index& mIndex;
     };
 }
-
-#endif

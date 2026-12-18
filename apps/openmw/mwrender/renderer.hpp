@@ -1,11 +1,13 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,16 +18,21 @@
 #include <osg/Vec3f>
 #include <osg/ref_ptr>
 
-#include <components/misc/frameratelimiter.hpp>
+#include <components/misc/cstringview.hpp>
 #include <components/misc/presentation.hpp>
+#include <components/misc/worldposition.hpp>
+#include <components/rtx/frame/upscale.hpp>
 #include <components/sdlutil/graphicslistener.hpp>
 #include <components/sdlutil/vsyncmode.hpp>
 #include <components/settings/categories.hpp>
 #include <components/vfs/pathutil.hpp>
 
+#include "framepacer.hpp"
+#include "framesaside.hpp"
 #include "ground.hpp"
 #include "rendermode.hpp"
 #include "rendersupport.hpp"
+#include "worldchange.hpp"
 
 namespace osg
 {
@@ -34,6 +41,7 @@ namespace osg
     class FrameStamp;
     class Group;
     class Image;
+    class Node;
     class Stats;
 }
 
@@ -60,6 +68,11 @@ namespace Loading
 namespace Misc
 {
     class LoopClock;
+}
+
+namespace MWWorld
+{
+    class ESMStore;
 }
 
 namespace Resource
@@ -90,15 +103,25 @@ namespace MWRender
     class RenderingManager;
     struct SceneFrame;
 
-    /// What a renderer is given to exist. The rasterizer reads none of it: its shaders come
-    /// through the resource system's shader path and it compiles nothing it keeps.
+    /// What a renderer is given to exist, all of it known before the window is.
     struct RendererSpec
     {
-        /// Where a renderer's own files are read from: the ray tracer's shaders.
-        std::filesystem::path mResourceDir;
+        /// The host's clock: what time it is and how long the frame now open stands for, which outlives the renderer.
+        /// The ray tracer stamps what it says, which is what makes a stated step a run that repeats.
+        Misc::LoopClock& mClock;
 
-        /// Where a renderer keeps what it compiled: regenerable, so the cache directory.
-        std::filesystem::path mCachePath;
+        /// `[Video] framerate limit`, in frames a second, or nought for none: the launcher's, not offered while the
+        /// game runs.
+        float mFrameRateLimit = 0.0f;
+
+        /// Where a renderer keeps what it compiled: regenerable, so the cache directory. The rasterizer compiles
+        /// nothing it keeps.
+        std::filesystem::path mCachePath{};
+
+        /// Where the player's own local data is, and where the game's own files are: the folders a renderer
+        /// looks in for a library the player installs beside the game, as an upscaler's runtime.
+        std::filesystem::path mUserLocalData{};
+        std::filesystem::path mGameFiles{};
     };
 
     class Renderer;
@@ -129,25 +152,34 @@ namespace MWRender
         Renderer* mRenderer = nullptr;
     };
 
-    /// One image of the world on the screen, and the window it goes in. Nothing below this line is
-    /// abstracted — contexts, swapchains, render bins and acceleration structures belong to a
-    /// renderer outright, and an interface over them would be a mini-GL that Vulkan does not fit.
-    /// Every member is a question the game asks; a pure virtual is one both renderers answer, and
-    /// a default is an empty answer — a loading budget the ray tracer has no compiler to spend, or
-    /// a world-space change the rasterizer has no history to lose. What the game must never be handed is one
-    /// renderer's mechanism to poke at, because every caller of that grows a null test that is a
-    /// renderer test in disguise; the two that remain, the shader chain and the compile operation,
-    /// are there for upstream callers that cannot be changed.
+    /// One image of the world on the screen, and the window it goes in. Contexts, swapchains, render
+    /// bins and acceleration structures belong to a renderer outright: an interface over them would
+    /// be a mini-GL that Vulkan does not fit. Every member is a question the game asks; a pure
+    /// virtual is one both renderers answer, a default an empty answer. The game is never handed a
+    /// renderer's mechanism, since each caller would grow a null test that is a renderer test in
+    /// disguise; the shader chain and the compile operation remain for upstream callers.
     ///
-    /// The window's own moments — its size, the function keys — reach the renderer as an
-    /// `SDLUtil::GraphicsListener`, from `SDLUtil::InputWrapper`.
-    class Renderer : public SDLUtil::GraphicsListener
+    /// The window's own moments — its size, the function keys — reach the renderer through
+    /// `MWInput::RendererKeys`, the one `SDLUtil::GraphicsListener` `SDLUtil::InputWrapper` is handed, which
+    /// tells the player of a key the renderer declines: a renderer is no listener of its own, so no route
+    /// reaches it past that.
+    class Renderer
     {
     public:
         virtual ~Renderer();
 
         Renderer(const Renderer&) = delete;
         Renderer& operator=(const Renderer&) = delete;
+
+        /// The events of one frame are about to be read (`SDLUtil::GraphicsListener::beginEvents`).
+        virtual void beginEvents() {}
+
+        /// F1 to F12, as `index` nought to eleven (`SDLUtil::GraphicsListener::functionKey`): taken, or why this
+        /// renderer declines the key, which the caller tells the player as it goes down. Empty where it takes it.
+        [[nodiscard]] virtual std::string_view functionKey(std::int32_t index, SDLUtil::KeyChange change) = 0;
+
+        /// The window's drawable size changed, in pixels (`SDLUtil::GraphicsListener::windowResized`).
+        virtual void windowResized(std::int32_t x, std::int32_t y, std::int32_t width, std::int32_t height) {}
 
         /// The resource system exists; keep it, and tell its scene manager what this renderer needs
         /// of every model it loads. Called once, before any model is loaded and before anything
@@ -163,23 +195,18 @@ namespace MWRender
         /// shown in.
         const Misc::Presentation& getPresentation() const { return mPresentation; }
 
-        /// The ground of one worldspace and the distance over it, as this renderer draws them. The
-        /// rasterizer builds upstream's chunked world with its paging and groundcover; a renderer
-        /// that stands the ground itself hands back a `Terrain::World` that holds the storage, the
-        /// worldspace and the active grid and builds nothing, because chunks beside `Rtx::CellRing`
-        /// would be built for nobody, inside `Scene::changeCellGrid`'s synchronous wait. Once per
-        /// worldspace, and everything the game says about the distance from then on — a script's
-        /// toggle, a moved object, a new game — is said to what this hands back.
+        /// The ground of one worldspace and the distance over it, as this renderer draws them. A
+        /// renderer that stands the ground itself hands back a `Terrain::World` that builds nothing,
+        /// because chunks beside `Rtx::CellStreamer` would be built for nobody, inside
+        /// `Scene::changeCellGrid`'s synchronous wait. Once per worldspace; everything the game says
+        /// about the distance from then on is said to what this hands back.
         virtual std::unique_ptr<Ground> createGround(const GroundSpec& spec) = 0;
 
-        /// The world's own events, as `RenderingManager` receives them: a cell comes and goes, an
-        /// actor that makes ripples comes and goes, something splashes. The rasterizer's water
-        /// listens; a renderer with no effect to hang on them hears nothing.
+        /// The world's own events, as `RenderingManager` receives them: a cell comes and goes. The rasterizer's
+        /// water listens; a renderer with no effect to hang on them hears nothing. What rings the water is no
+        /// event of a renderer's: the game decides it and the frame carries it (`SceneFrame::mRings`).
         virtual void addCell(const MWWorld::CellStore* cell) {}
         virtual void removeCell(const MWWorld::CellStore* cell) {}
-        virtual void addWaterRippleEmitter(const MWWorld::Ptr& ptr) {}
-        virtual void removeWaterRippleEmitter(const MWWorld::Ptr& ptr) {}
-        virtual void emitWaterRipple(const osg::Vec3f& position) {}
 
         /// Brings `drawable`'s own vertices to the pose this frame shows before a ray cast on the CPU
         /// reads them: `SceneUtil::RigGeometry` and `MorphGeometry` pose that copy in a cull alone.
@@ -193,15 +220,14 @@ namespace MWRender
         {
         }
 
+        /// A model the game's cell preloader loaded for a cell it expects the player to enter, told **on the preload
+        /// worker**, once by each cell's preload that names it: what a renderer that stands a texture before a frame
+        /// shows it reads ahead of the cell. Nothing for one that reads a model's textures as it draws it.
+        virtual void notePreloaded(const osg::Node& model) {}
+
         /// How far from the eye ground is built, straight ahead: what the local map is a map of.
         /// Nought where the ground reaches no further than the cells the simulation has loaded.
         virtual float getGroundReach() const = 0;
-
-        /// Whether the grounds this makes hear what a visibility gate says (`Ground::setGate`),
-        /// which is whether the game builds the gates and keeps them up to date at all: the scripts
-        /// they are compiled from and the values they watch cost a frame nothing a renderer reads
-        /// where no ground listens.
-        virtual bool groundReadsGates() const { return false; }
 
         /// The node the game hangs the world under: the rasterizer's light manager, with the
         /// lighting method it draws with, or a plain group for a renderer that gathers lights on its
@@ -209,14 +235,10 @@ namespace MWRender
         virtual osg::ref_ptr<osg::Group> createSceneRoot() = 0;
 
         /// The world exists; build whatever goes between it and the screen. A second phase because
-        /// the renderer is made before there is a world, and what the rasterizer puts in front of
-        /// the world needs the world to talk to. Called from `RenderingManager`'s constructor, with
-        /// no world attached. `world` is for what is built once off it — upstream's
-        /// `PostProcessor`, whose constructor takes it, the sun light the light manager is given,
-        /// the precipitation root the rasterizer puts state on, the resource system the ray
-        /// tracer's pictures resolve through. What changes per frame comes through `describeFrame`
-        /// and never through this reference. The world stays attached while what this hands back
-        /// stands.
+        /// the renderer is made before there is a world. Called from `RenderingManager`'s
+        /// constructor, with no world attached. `world` is for what is built once off it; what
+        /// changes per frame comes through `describeFrame` and never through this reference. The
+        /// world stays attached while what this hands back stands.
         WorldAttachment attachWorld(RenderingManager& world, osg::Group& worldRoot, SceneUtil::UnrefQueue& released);
 
         /// Whatever the renderer wants culled and drawn, from the top — the rasterizer's
@@ -236,8 +258,8 @@ namespace MWRender
         /// one vocabulary both renderers read, the rasterizer as its cull mask and the ray tracer
         /// as `describeView`. Kept here, so a screen that covers the world (`showWorld`) parks the
         /// rasterizer's camera without the game's answer moving.
-        void setViewMask(unsigned int mask);
-        unsigned int getViewMask() const { return mViewMask; }
+        void setViewMask(std::uint32_t mask);
+        std::uint32_t getViewMask() const { return mViewMask; }
 
         /// Whether the world is being shown at all; the interface is drawn either way. A loading
         /// screen and the main menu's cover say no, and want nothing animating behind them. Said as
@@ -246,19 +268,17 @@ namespace MWRender
         void showWorld(bool shown);
         bool isWorldShown() const { return mWorldShown; }
 
-        /// A render mode this renderer owns, turned off and back on, and which it now is:
-        /// `Render_Scene` is the `tws` console command — a second reason apart from `showWorld`,
-        /// because a loading screen that ends while `tws` is off must not bring the world back,
-        /// and a world `tws` hides is still updated — and the rest are the renderer's own
-        /// (`Render_Wireframe` is the rasterizer's polygon mode). The game keeps the modes that
-        /// are its own nodes (paths, meshes, the pathgrid) and the water.
+        /// A render mode this renderer owns, turned off and back on, and which it now is.
+        /// `Render_Scene` is the `tws` console command, a second reason apart from `showWorld`: a
+        /// loading screen that ends while `tws` is off must not bring the world back, and a world
+        /// `tws` hides is still updated. The game keeps the modes that are its own nodes and the water.
         bool toggleRenderMode(RenderMode mode);
         bool isWorldToggled() const { return mWorldToggled; }
 
         /// What the eye sees while the world is shown: the view mask, less `sToggleWorldMask`
         /// where `tws` hides the world. The sky, the water, the player and the effects stay, and
         /// both renderers draw them. Only the eye's: a map tile and the doll keep their own masks.
-        unsigned int worldViewMask() const;
+        std::uint32_t worldViewMask() const;
 
         /// The shader chain over the frame, or null where this renderer has none. Owned here,
         /// because what happens between the scene and the screen is the whole of what a renderer is
@@ -269,32 +289,21 @@ namespace MWRender
         virtual PostProcessor* getPostProcessor() { return nullptr; }
 
         /// Recompiles every shader this renderer draws with, from source: the debug package's
-        /// `triggerShaderReload`. The rasterizer recompiles its GLSL and its chain.
-        virtual void reloadShaders() {}
+        /// `triggerShaderReload`. Answers why it does not where it cannot, empty where it did.
+        [[nodiscard]] virtual std::string_view reloadShaders() = 0;
 
         /// Whether a shader edited on disk is recompiled as it changes, `setShaderHotReloadEnabled`.
-        virtual void setLiveShaderReload(bool enabled) {}
+        /// Answers why it does not where it cannot, empty where it took it.
+        [[nodiscard]] virtual std::string_view setLiveShaderReload(bool enabled) = 0;
 
         /// The scripts were reset, so nothing a script asked of this renderer holds: the rasterizer
         /// drops the techniques scripts enabled. From `LuaManager::clear`.
         virtual void forgetScriptState() {}
 
-        /// The host's clock: what time it is and how long the frame now open stands for. Handed
-        /// over once, before the first frame, and outlives this. The rasterizer's viewer stamps the
-        /// wall for itself; the ray tracer stamps what this says, which is what makes a stated step
-        /// a run that repeats.
-        void setLoopClock(Misc::LoopClock& clock) { mClock = &clock; }
-
-        /// `[Video] framerate limit`, in frames a second, or nought for none. Once, beside the
-        /// clock and before the first frame: the setting is the launcher's and is not offered while
-        /// the game runs. The one route the limit reaches a renderer by.
-        void setFrameRateLimit(float limit);
-
         /// Holds the game in the frame-rate limit until the next frame may begin, and says how long
         /// the last one stood for on the wall. Once per loop, before input is read, because what is
-        /// read after this is what the frame shows. The limiter is the one the engine's loop used
-        /// to hold, one call earlier in the loop, which is the same point in the cycle, and it
-        /// answers as it did: the limit's own length for a frame it slept for.
+        /// read after this is what the frame shows. Answers the limit's own length for a frame it
+        /// slept for.
         std::chrono::steady_clock::duration awaitFrame();
 
         /// Opens the game loop's next frame: held by `awaitFrame`, and the clock moved on by what
@@ -307,14 +316,13 @@ namespace MWRender
         /// what it stood for. Answers how long it stands for, which a nested loop steps its
         /// interface by: nought under a stated step, whose clock counts the loop's frames alone and
         /// holds for this one, so that whatever reads the clock's step inside the frame reads the
-        /// same nought. Without it a nested frame was paced by a limiter of its own, and stamped and
-        /// stepped the interface by the outer frame's time.
+        /// same nought.
         float openNestedFrame();
 
-        /// What `setFrameRateLimit` handed over, nought before it has: what the loading screen holds
+        /// The spec's frame-rate limit (`RendererSpec::mFrameRateLimit`): what the loading screen holds
         /// its own rate under. The main menu's video paces a thread of its own by the environment's
         /// copy, as upstream's does.
-        float getFrameRateLimit() const { return mFrameRateLimit; }
+        float getFrameRateLimit() const { return mPacer.getFrameRateLimit(); }
 
         /// Stamps the next frame. Simulation time stops when the game is paused; reference time
         /// does not.
@@ -334,8 +342,9 @@ namespace MWRender
         virtual void describeFrame(const SceneFrame& frame) {}
 
         /// The world, and the GUI over it. Once per frame, from the main loop, after the update
-        /// traversal, with the frame `describeFrame` was handed.
-        virtual void renderFrame(const SceneFrame& frame) = 0;
+        /// traversal, with the frame `describeFrame` was handed: drawn by `drawFrame`, with what the
+        /// wall spent aside since the last one.
+        void renderFrame(const SceneFrame& frame);
 
         /// The eye did not travel here: a change of worldspace, a teleport inside one, a time
         /// skip — the game's own, `World::advanceTime` past its frame's step, which a rest, a wait,
@@ -343,8 +352,8 @@ namespace MWRender
         /// step from, which a renderer reconstructing across frames needs telling and a rasterizer
         /// does not. Only the simulation knows, because a cell load looks like a step from below
         /// the seam. A script's write to the clock (`set GameHour`) is a skip where it moves the hour
-        /// by more than the frame's step (`MWWorld::DateTimeManager::jumps`); one that holds the
-        /// hour, as a clock script does on every frame, is not.
+        /// a quarter of an hour past the frame's step (`MWWorld::HourWatch`); one that holds the
+        /// hour, as a clock script does on every frame, or passes a minute, is not.
         virtual void notifyCut() {}
 
         /// The worldspace changed, which is one kind of cut and the one kind that ends what a
@@ -398,11 +407,19 @@ namespace MWRender
         virtual void endLoading() {}
 
         /// Holds the game on the loading screen until whatever this renderer draws the world with is
-        /// compiled, telling `listener` the step and how far it has come. Each report draws a frame
-        /// of the screen, which is what keeps the window answering and the crash catcher's heartbeat
-        /// going. Once, at start, inside the loading screen the content is read under. The
+        /// compiled, and whatever it derives from `store`'s content is prepared, telling `listener` the
+        /// step and how far it has come. Each report draws a frame of the screen, which is what keeps the
+        /// window answering and the crash catcher's heartbeat going. Once, at start, inside the loading
+        /// screen the content is read under, handed the content rather than reaching for it. The
         /// rasterizer compiles as it draws and has nothing to wait for.
-        virtual void awaitShaders(Loading::Listener& listener) {}
+        virtual void prepareContent(const MWWorld::ESMStore& store, Loading::Listener& listener) {}
+
+        /// **Holds the game until the world around `changed.mPosition` stands whole**, where the cells changed: what a
+        /// frame would show of it stands, so nothing pops in after the change — the cells the game stands for itself,
+        /// the distance streaming in behind, unless the run holds the whole reach. `frame` is the world as it stands,
+        /// still. It waits under `listener`'s screen only where it has to wait at all, and a crossing whose band
+        /// already stands returns with no frame. The rasterizer draws what the graph holds and waits on nothing.
+        virtual void standWhole(const SceneFrame& frame, const WorldChanged& changed, Loading::Listener& listener) {}
 
         /// One frame of the loading screen, at the rate the screen is drawn at, opened as
         /// `openNestedFrame` opens one.
@@ -413,14 +430,15 @@ namespace MWRender
         /// reads the last picture it traced, which is this frame's world wherever the world is
         /// shown, `tws` included. Under a cover the two differ: the rasterizer's frame has no world
         /// in it, and the ray tracer's is the last world it showed.
-        virtual void capture(osg::Image& image, int width, int height) = 0;
+        virtual void capture(osg::Image& image, std::int32_t width, std::int32_t height) = 0;
 
         /// The screenshot key, which writes a file rather than handing back an image, through the
         /// writer `Engine` handed over.
         virtual void saveScreenshot() = 0;
 
-        /// The writer both renderers hand a captured frame to: `Engine`'s, alive for as long as the
-        /// renderer is. Handed over after construction, where upstream built it.
+        /// The writer both renderers hand a captured frame to: `Engine`'s, which stops it and lets it go before the
+        /// renderer, so nothing of the renderer's teardown may write. Handed over after construction, where upstream
+        /// built it.
         void setScreenshotWriter(SceneUtil::AsyncScreenCaptureOperation& writer);
 
         /// Between these two nothing is reading the scene graph, so it can be mutated. A renderer
@@ -444,6 +462,11 @@ namespace MWRender
         /// otherwise branch on which renderer it has: the console, Lua, the changed settings.
         virtual const RenderSupport& support() const = 0;
 
+        /// The upscalers the settings window offers under this renderer: the ones its device can
+        /// run (`Rtx::offeredUpscalers`), in the menu's order. Asked of the renderer and not of the
+        /// system's adapters, which name a card this renderer may not draw on.
+        virtual std::span<const Rtx::UpscalerChoice> getUpscalers() const = 0;
+
         /// Settings the player changed in the menu, as `Settings::Manager` reports them, of which
         /// the renderer is handed the ones its `support` honours.
         void processChangedSettings(const Settings::CategorySettingVector& changed);
@@ -456,12 +479,12 @@ namespace MWRender
         /// menu, before there is a world, off the resource system `prepareResources` kept. Where
         /// the interface goes in the graph, if it goes anywhere, is the renderer's to decide.
         virtual std::unique_ptr<MyGUIPlatform::Platform> createGuiPlatform(
-            float scalingFactor, VFS::Path::NormalizedView resourcePath, const std::filesystem::path& logPath)
-            = 0;
+            float scalingFactor, VFS::Path::NormalizedView resourcePath, const std::filesystem::path& logPath) = 0;
 
     protected:
-        /// Out of line with the destructor, so a subclass needs none of what the handles point at.
-        Renderer();
+        /// Paced by the spec's clock and limit from the start. Out of line with the destructor, so a subclass needs
+        /// none of what the handles point at.
+        explicit Renderer(const RendererSpec& spec);
 
         /// `attachWorld`'s hook. A throw attaches nothing. `released` is the queue the game releases
         /// its own objects through, off the frame thread, which a renderer that lets go of what the
@@ -479,6 +502,11 @@ namespace MWRender
         /// or the camera the ray tracer walks from.
         virtual void adoptTraversalRoot(osg::Group& root) = 0;
 
+        /// `renderFrame`'s hook: the world and the GUI over it, and what the wall spent since the last one on frames
+        /// that drew no world, which a renderer timing its frames takes out of the game's update and the rest
+        /// ignore.
+        virtual void drawFrame(const SceneFrame& frame, const AsideSpan& aside) = 0;
+
         /// `prepareResources`'s hook, with the resource system already kept and the companion-map
         /// switches already set. The rasterizer sets how many textures a shader may sample and the
         /// switches its shader visitor reads; the ray tracer turns that visitor off, because it
@@ -489,11 +517,11 @@ namespace MWRender
         /// through it. Asserts that it has.
         Resource::ResourceSystem& getResources() const;
 
-        /// What `setLoopClock` handed over. Asserts that it has.
-        const Misc::LoopClock& getLoopClock() const;
+        /// The spec's clock (`RendererSpec::mClock`).
+        const Misc::LoopClock& getLoopClock() const { return mPacer.getClock(); }
 
         /// How long the last `awaitFrame` held the game in the limiter.
-        std::chrono::steady_clock::duration getLastHold() const { return mLastHold; }
+        std::chrono::steady_clock::duration getLastHold() const { return mPacer.getLastHold(); }
 
         /// The view mask has changed; put `getViewMask()` where this renderer reads it from.
         virtual void applyViewMask() = 0;
@@ -537,18 +565,16 @@ namespace MWRender
         void detachWorld();
 
         Resource::ResourceSystem* mResources = nullptr;
-        Misc::LoopClock* mClock = nullptr;
-        float mFrameRateLimit = 0.0f;
-
-        /// What `awaitFrame` sleeps in, made anew by `setFrameRateLimit`.
-        Misc::FrameRateLimiter mLimiter{ std::chrono::steady_clock::duration::zero() };
-        std::chrono::steady_clock::duration mLastHold{};
-        osg::ref_ptr<SceneUtil::AsyncScreenCaptureOperation> mScreenshotWriter;
+        /// The frame-rate limit, the host's clock and what stood aside between two frames of the world.
+        FramePacer mPacer;
+        /// Borrowed from `Engine`, which stops it and lets it go before the renderer: held here, it was the work
+        /// queue's last holder, and its threads joined after the ray tracer's members were gone.
+        SceneUtil::AsyncScreenCaptureOperation* mScreenshotWriter = nullptr;
         osg::ref_ptr<osg::Camera> mCamera;
         osg::ref_ptr<osg::FrameStamp> mFrameStamp;
         osg::ref_ptr<osg::Stats> mStats;
         osg::ref_ptr<osg::Group> mTraversalRoot;
-        unsigned int mViewMask = ~0u;
+        std::uint32_t mViewMask = ~0u;
         Misc::Presentation mPresentation;
         Misc::FrameBounds mFrameBounds;
 
@@ -578,24 +604,13 @@ namespace MWRender
     /// The kind as the log and a crash report name it.
     std::string_view nameOf(RendererKind kind);
 
+    /// The game window's title, which the ray tracer's frame timer writes its figures after: the fork's name, apart
+    /// from an upstream OpenMW's, as the C string a window takes.
+    inline constexpr Misc::CStringView sWindowTitle = "OpenMW RTX";
+
     /// The game's own choice. A host with a renderer of its own — the harness, with its run —
     /// makes it itself, as the engine's host (`OMW::EngineHost::createRenderer`).
     std::unique_ptr<Renderer> createRenderer(RendererKind kind, const RendererSpec& spec);
-
-    /// What a player is told where the ray tracer could not start: what failed, the folder whose
-    /// log says the rest, and, where the machine cannot run it (`Rtx::Unsupported`), the hardware
-    /// the build needs. A fault of the renderer's own does not name the card, which is not its
-    /// cause.
-    std::string describeStartFailure(const std::exception& failure, const std::filesystem::path& logFolder);
-
-    /// Makes the ray tracer: `createRenderer` in the game, a renderer of its own in a test.
-    using RendererFactory = std::function<std::unique_ptr<Renderer>()>;
-
-    /// **The ray tracer or nothing.** The game starts no other renderer: the OpenGL renderer stays
-    /// in the build, where upstream's code keeps it, and is never chosen. A failure of any kind,
-    /// a machine that cannot run the ray tracer (`Rtx::Unsupported`) among them, ends the start
-    /// with `describeStartFailure`'s words, which the fatal error box shows.
-    std::unique_ptr<Renderer> startRenderer(const RendererFactory& create, const std::filesystem::path& logFolder);
 
     /// The window a renderer draws into, as the video settings ask for it: hidden, on the display
     /// `[Video] screen` names and in its window mode, or null with SDL's error to read. Windowed, it

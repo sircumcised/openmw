@@ -21,8 +21,9 @@
 
  */
 
-#ifndef OPENMW_COMPONENTS_NIF_NIFTYPES_HPP
-#define OPENMW_COMPONENTS_NIF_NIFTYPES_HPP
+#pragma once
+
+#include <cstdint>
 
 #include <osg/Matrixf>
 #include <osg/Quat>
@@ -35,19 +36,19 @@ namespace Nif
 
     struct Matrix3
     {
-        float mValues[3][3];
+        float mValues[3][3]{};
 
         Matrix3()
         {
-            for (int i = 0; i < 3; ++i)
-                for (int j = 0; j < 3; ++j)
+            for (std::int32_t i = 0; i < 3; ++i)
+                for (std::int32_t j = 0; j < 3; ++j)
                     mValues[i][j] = (i == j) ? 1.f : 0.f;
         }
 
         bool isIdentity() const
         {
-            for (int i = 0; i < 3; ++i)
-                for (int j = 0; j < 3; ++j)
+            for (std::int32_t i = 0; i < 3; ++i)
+                for (std::int32_t j = 0; j < 3; ++j)
                     if ((i == j) != (mValues[i][j] == 1))
                         return false;
             return true;
@@ -57,8 +58,8 @@ namespace Nif
         {
             osg::Matrixf osgMat;
 
-            for (int i = 0; i < 3; ++i)
-                for (int j = 0; j < 3; ++j)
+            for (std::int32_t i = 0; i < 3; ++i)
+                for (std::int32_t j = 0; j < 3; ++j)
                     osgMat(i, j) = mValues[j][i]; // NB: column/row major difference
 
             return osgMat;
@@ -69,15 +70,15 @@ namespace Nif
     {
         Matrix3 mRotation; // this can contain scale components too, including negative and nonuniform scales
         osg::Vec3f mTranslation;
-        float mScale;
+        float mScale{};
 
         osg::Matrixf toMatrix() const
         {
             osg::Matrixf transform;
             transform.setTrans(mTranslation);
 
-            for (int i = 0; i < 3; ++i)
-                for (int j = 0; j < 3; ++j)
+            for (std::int32_t i = 0; i < 3; ++i)
+                for (std::int32_t j = 0; j < 3; ++j)
                     transform(j, i) = mRotation.mValues[i][j] * mScale; // NB column/row major difference
 
             return transform;
@@ -96,13 +97,13 @@ namespace Nif
     {
         osg::Vec3f mTranslation;
         osg::Quat mRotation;
-        float mScale;
+        float mScale{};
 
         osg::Matrixf toMatrix() const
         {
             osg::Matrixf transform(mRotation);
             transform.setTrans(mTranslation);
-            for (int i = 0; i < 3; i++)
+            for (std::int32_t i = 0; i < 3; i++)
                 transform(i, i) *= mScale;
 
             return transform;
@@ -118,4 +119,3 @@ namespace Nif
     };
 
 } // Namespace
-#endif

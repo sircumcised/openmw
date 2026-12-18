@@ -8,11 +8,14 @@
 #include <vulkan/vulkan_core.h>
 
 #include <components/rtx/common/index.hpp>
+#include <components/rtx/common/rowvector.hpp>
 #include <components/rtx/image/texturedata.hpp>
 #include <components/rtx/renderer/renderer.hpp>
+#include <components/rtx/renderer/scenestats.hpp>
 #include <components/rtx/scene/instancerecord.hpp>
 #include <components/rtx/scene/mesh.hpp>
 #include <components/rtx/scene/refusal.hpp>
+#include <components/rtx/scene/sceneorigin.hpp>
 #include <components/rtx/scene/sceneroom.hpp>
 #include <components/rtx/scene/structurerevision.hpp>
 #include <components/rtx/shaders/scene.h>
@@ -28,31 +31,30 @@
 namespace Rtx
 {
     class Batch;
+    class ContentArena;
     class Device;
     class GpuTimer;
     class SceneDesc;
+    class Uploads;
     struct Placing;
     struct ScenePasses;
 
     /// Everything one scene is traced against, on the device — the world's, or a picture's in
-    /// the interface — the same objects for both, which is what lets `Rtx::SceneUploader` hand a
+    /// the interface — the same objects for both, which is what lets `Rtx::handScene` hand a
     /// doll over exactly as a cell. Made whole from one description in one submit, and torn down
-    /// whole: a scene that is replaced is destroyed before its successor is built, so the two are
-    /// never held at once — a cell's structures and textures are most of what a renderer occupies.
+    /// whole: a scene that is replaced is destroyed before its successor is built, since a cell's
+    /// structures and textures are most of what a renderer occupies.
     ///
     /// The passes are shared and stay with the renderer: every texture array declares the same
     /// bindless layout, and identically defined layouts are compatible.
     class DeviceScene
     {
     public:
-        /// Builds every structure, table and texture of `scene` into `batch`, which the caller
-        /// flushes: one submit for the whole cell, where a round trip apiece would be hundreds for
-        /// a town. Every scene is traced by two frames at once, the doll's included — a picture
-        /// inside the interface rides the frame it was asked on, and the next frame may place it
-        /// again while that one is still tracing — so every table has `sFrameSlots` copies. The
-        /// structures before the textures, because a mesh left out is worse than a texture held to
-        /// a smaller side, and the textures are held to what the structures left — what the device
-        /// had no room for is `getRefusals`.
+        /// Builds every table of `scene` into `batch`, which the caller flushes: one submit for the whole cell, not
+        /// a round trip apiece. Every scene is traced by two frames at once, the doll's included (a picture rides the
+        /// frame it was asked on and the next frame may place it again), so every table has `sFrameSlots` copies.
+        /// No structure and no texture stands until residency stands it, every texture drawing the stand-in and
+        /// every mesh placing nothing until then.
         ///
         /// @param passes what poses this scene's bodies, at the build and at every placement, what
         ///        every texture is made with as it arrives, and what flattens every chunk's stack
@@ -62,22 +64,25 @@ namespace Rtx
         /// @param anisotropy `RenderProfile::mAnisotropy`, which the textures are read along a
         ///        footprint by.
         DeviceScene(const Device& device, Batch& batch, const ScenePasses& passes, TextureArrival& arrival,
-            const SceneDesc& scene, std::span<const TextureData> textures, std::uint32_t anisotropy,
-            const SceneRoom& room);
+            const SceneDesc& scene, std::uint32_t anisotropy, const SceneRoom& room);
 
         /// `TextureArray::setAnisotropy`.
         void setAnisotropy(std::uint32_t anisotropy) { mTextures.setAnisotropy(anisotropy); }
 
-        /// Takes in what the scene says arrived: the meshes where the mesh table's revision moved —
-        /// the geometry blocks are appended to rather than replaced, so every address a structure
-        /// was built from is still its own — and then the textures, for the reason the constructor
-        /// gives. The revision and not the count, because a freed slot taken over holds different
-        /// geometry at the same size. Into `batch`, which the caller defers or flushes.
-        ///
-        /// @param arrival the textures' arrival, as the constructor takes it.
-        /// @param timer where the arrived meshes' build is timed, or null for a picture's scene.
-        void extend(Batch& batch, TextureArrival& arrival, const SceneDesc& scene, std::span<const TextureData> arrived,
-            GpuTimer* timer);
+        /// What one `extend` records with: the batch, the arrival textures are recorded through, the arena they stand
+        /// in, and where the work is timed, or null.
+        struct Extending
+        {
+            Batch& mBatch;
+            TextureArrival& mArrival;
+            const ContentArena& mArena;
+            GpuTimer* mTimer = nullptr;
+        };
+
+        /// Appends what the scene gained since its last build or extension — its meshes' geometry and its materials'
+        /// runs — and does residency's operations, structures and textures, every texture slot the table took since
+        /// drawing the stand-in until something stands in it. Does not place.
+        void extend(const Extending& extending, const SceneDesc& scene, std::span<const ResidencyOp> ops);
 
         /// Everything a placement of this scene is, recorded and written where `placing` says. True
         /// where anything was recorded, which is whether its command buffer is worth submitting.
@@ -88,9 +93,6 @@ namespace Rtx
         /// writes from the host. Asked of each table, which carries the value itself.
         void finishReads(FrameSlot slot) const;
 
-        /// Destroys the images of `textures`, leaving the slots where they are: `TextureArray::drop`.
-        void dropTextures(std::span<const Index> textures) { mTextures.drop(textures); }
-
         /// Which copy of the tables the last placement wrote — what a trace of this scene reads,
         /// and the copy the next placement leaves alone. A placement's parity and not a frame's,
         /// because a frame need not place; per scene, so a doll redrawn on consecutive frames
@@ -99,29 +101,26 @@ namespace Rtx
         void placed(FrameSlot into) { mSlot = into; }
 
         /// Whether a picture of `slot`'s copy is recorded and carried by nothing yet — it rides
-        /// `next`, the submit that is next when this is asked. Until it is carried its trace has to
-        /// find the copy as it was placed for it: the top level a deferred placement built and the
-        /// rows a later placement wrote from the host would otherwise disagree about which instance
-        /// is which. So a placement into such a copy carries the picture first. Not a memory hazard,
-        /// which the tables' own stamps answer.
+        /// `next`, the submit that is next when this is asked. Until then its trace has to find the
+        /// copy as it was placed for it: the top level a deferred placement built and the rows a
+        /// later host placement wrote would otherwise disagree about which instance is which. So a
+        /// placement into such a copy carries the picture first. Not a memory hazard, which the
+        /// tables' own stamps answer.
         bool pictureRides(FrameSlot slot, std::uint64_t next) const { return mPictureRides[slot.get()] == next; }
         void notePictureRide(FrameSlot slot, std::uint64_t value) { mPictureRides[slot.get()] = value; }
 
         /// What this scene holds, as `SceneHolder::describeHeld` answers it.
         SceneHeld describe() const;
 
-        /// Whether the room the scene was built and extended in held any of it back: a texture stood
-        /// smaller than its file, or a texture or a structure left out. A scene built again in more
-        /// room would stand more of it.
-        bool wasHeldBack() const { return mTextures.wasHeldBack() || mAcceleration.wasRefusedRoom(); }
+        /// The origin the last placement's lists are described about and its top level was packed about: what a
+        /// frame traced against them is described about, every part of its block that names a place.
+        const SceneOrigin& getOrigin() const { return mOrigin; }
 
-        /// What the build or the last `extend` left out for want of room on the device, or for a
-        /// side the device does not take — `SceneHolder::getRefusals`.
-        std::span<const Refusal> getRefusals() const { return mRefusals; }
+        /// `BottomLevelStore::readAnswers`, as `slot`'s.
+        void readAnswers(const SceneSlot slot, std::vector<TightSize>& into) { mAcceleration.readAnswers(slot, into); }
 
-        /// Reads all of `stats`: at every placement, a build and an extension. Every figure is a
-        /// total kept as it changes, so a placement on the frame path reads them all.
-        void readStats(SceneStats& stats) const;
+        /// What the scene is made of. Every figure is a total kept as it changes, so asking costs a read of each.
+        SceneStats getStats() const;
 
         /// What the copy the last placement wrote counts as, as the scene counted it then: the
         /// trace of that copy reads this, and the scene may have moved on since.
@@ -154,17 +153,9 @@ namespace Rtx
         Skinning skinning(const SceneDesc& scene, FrameSlot slot, GpuTimer* timer = nullptr);
 
         /// Records the bake of every composite that arrived since the last, over `slot`'s copy of
-        /// the tables — the copy just written, whose set is synced. True where one was recorded.
-        /// Timed on `timer`, null where nothing is timed.
-        bool bakeGround(VkCommandBuffer commands, FrameSlot slot, GpuTimer* timer);
-
-        /// Gives back the structures of the meshes the scene freed since the last hand-over, once
-        /// per hand-over whichever of `extend` and `place` meets them first. Departures before
-        /// arrivals, and their rooms cool rather than going straight back, so an arrival cannot be
-        /// built into room a frame in flight is still tracing. The two lists are disjoint, so a
-        /// slot handed out again appears only among the arrivals, and `buildArrived` buries what
-        /// the slot held.
-        void releaseFreed(const SceneDesc& scene);
+        /// the tables — the copy just written through `uploads`, which this orders, and whose set is
+        /// synced. True where one was recorded. Timed on `timer`, null where nothing is timed.
+        bool bakeGround(VkCommandBuffer commands, FrameSlot slot, GpuTimer* timer, Uploads& uploads);
 
         const ScenePasses& mPasses;
 
@@ -172,18 +163,18 @@ namespace Rtx
         /// with the rows the scene says changed rewritten by each placement. Here rather than in
         /// either half, because the acceleration structure and the instance table need the same
         /// rows, and each building its own was fifty thousand matrix inverses on a nine-by-nine
-        /// exterior. Before the halves, which are built from it.
-        std::vector<InstanceRecord> mRecords;
+        /// exterior.
+        RowVector<InstanceRecord, PlacementIndex> mRecords;
 
         /// Which of those `updateInstanceRecords` wrote this placement, cleared and refilled. One
         /// list read by both halves, because two answers to which changed is one of them wrong and
         /// terrain a frame behind.
-        std::vector<Index> mChangedRecords;
+        std::vector<PlacementIndex> mChangedRecords;
 
         /// Every mesh slot the scene was built with, which the halves write and build the whole scene
         /// through, down the path a list of arrivals takes. Here, as the records are, because both
         /// read it. Before the halves.
-        std::vector<Index> mEveryMesh;
+        std::vector<MeshIndex> mEveryMesh;
 
         SceneAcceleration mAcceleration;
         SceneBuffers mBuffers;
@@ -196,28 +187,22 @@ namespace Rtx
         /// a scene that only gained textures from one that gained geometry too.
         std::uint64_t mBuiltMeshes = 0;
 
-        /// `MeshTable::getFreedCount` as `releaseFreed` last gave its list back, which a list
-        /// already given back in this hand-over matches.
-        std::uint64_t mReleasedFreed = 0;
-
         /// The revision of the whole structure this was built from: what `describe` answers and
         /// an uploader appends against.
         StructureRevision mBuiltStructure;
 
         /// Which description that was — `SceneDesc::getIdentity` — as `SceneHeld::mIdentity`
         /// reports it, and what every placement and extension is asserted against.
-        std::uint64_t mBuiltFrom = 0;
+        SceneIdentity mBuiltFrom{};
 
         FrameSlot mSlot;
 
         /// The scene's counts as they stood at the last placement — `PlacementTable::getCounts`,
         /// copied because the placement is the last time this reads the scene before its trace.
         InstanceCounts mCounts;
+        SceneOrigin mOrigin;
 
         /// The submit a picture of each copy rides, as the timeline value it was recorded for.
         std::array<std::uint64_t, sFrameSlots> mPictureRides{};
-
-        /// Filled by the build, refilled by every `extend`, and never freed.
-        std::vector<Refusal> mRefusals;
     };
 }

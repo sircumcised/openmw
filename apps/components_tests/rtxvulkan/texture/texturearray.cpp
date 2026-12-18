@@ -1,8 +1,12 @@
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -10,20 +14,30 @@
 #include <vulkan/vulkan_core.h>
 
 #include <apps/components_tests/rtx/support/death.hpp>
-#include <apps/components_tests/rtx/support/device/harness.hpp>
-#include <apps/components_tests/rtx/support/device/heldsubmit.hpp>
-#include <apps/components_tests/rtx/support/device/memorylimits.hpp>
 #include <apps/components_tests/rtx/support/testtexture.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/heldsubmit.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/hostwritten.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/scenestander.hpp>
+#include <components/rtx/common/index.hpp>
+#include <components/rtx/image/imageshape.hpp>
 #include <components/rtx/image/texturedata.hpp>
-#include <components/rtx/image/textureencoding.hpp>
-#include <components/rtx/scene/refusal.hpp>
+#include <components/rtx/image/textureformat.hpp>
+#include <components/rtx/renderer/residencyop.hpp>
 #include <components/rtx/shaders/hosttypes.h>
 #include <components/rtx/shaders/scene.h>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
 #include <components/rtxvulkan/device/handles.hpp>
+#include <components/rtxvulkan/device/memory/batch.hpp>
+#include <components/rtxvulkan/device/memory/contentarena.hpp>
 #include <components/rtxvulkan/device/memory/frameslots.hpp>
+#include <components/rtxvulkan/device/memory/image.hpp>
 #include <components/rtxvulkan/device/memory/memory.hpp>
+#include <components/rtxvulkan/device/memory/stagingring.hpp>
+#include <components/rtxvulkan/device/physicaldevice.hpp>
+#include <components/rtxvulkan/device/timeline.hpp>
+#include <components/rtxvulkan/texture/groundcompositepass.hpp>
 #include <components/rtxvulkan/texture/texture.hpp>
 #include <components/rtxvulkan/texture/texturearrival.hpp>
 #include <components/rtxvulkan/texture/texturecost.hpp>
@@ -37,15 +51,19 @@ namespace Rtx
         {
         };
 
-        /// Writing a set's descriptors waits for the submit that bound the set, and for nothing
-        /// else.
+        /// Pays what `slot`'s set owes, its texel words through a batch flushed here.
+        void syncSet(TextureArray& textures, CommandPool& pool, const FrameSlot slot)
+        {
+            Testing::flushWriting(pool, [&](Uploads& uploads) { textures.sync(slot, uploads); });
+        }
+
+        /// Writing a set's descriptors waits for the submit that bound the set, and for nothing else.
         ///
-        /// **The one per-copy resource that is not a buffer.** A set is bound by handle, so no
-        /// address names it, and its bindings allow an update after a bind — but not of a
-        /// descriptor a pending trace samples, and a trace samples whichever slots its materials
-        /// name. `getSet` is the hand-out and stamps the set the way `Buffer::addressFor` stamps a
-        /// buffer; `finishReads` waits for that stamp. Held on the queue while this thread waits,
-        /// so the wait cannot return before the hold opens and lasts at least the hold's length.
+        /// **The one per-copy resource that is not a buffer.** A set is bound by handle, so no address names it, and
+        /// its bindings allow an update after a bind, but not of a descriptor a pending trace samples, and a trace
+        /// samples whichever slots its materials name. `getSet` stamps the set the way `Buffer::addressFor` stamps a
+        /// buffer; `finishReads` waits for that stamp. Held on the queue while this thread waits, so the wait cannot
+        /// return before the hold opens.
         TEST_F(RtxTextureArrayTest, syncingASetWaitsForTheSubmitThatBoundIt)
         {
             Device& device = getDevice();
@@ -55,23 +73,30 @@ namespace Rtx
             const TexturePasses passes(device);
             TextureArrival rooms(device);
             Batch setup(pool);
-            TextureArray textures(device, setup, layout, passes, rooms, 1);
+            Testing::ArenaDevice arena(device);
+            Testing::SceneStander stander(arena);
+            TextureArray textures(device, setup, layout, passes, rooms, 2);
             setup.flush();
+            const auto stand = [&](Batch& batch, const TextureData& arrived) {
+                textures.execute(
+                    TextureArray::Executing{
+                        .mBatch = batch, .mPasses = passes, .mArrival = rooms, .mArena = device.getContent() },
+                    stander.operationsFor(arena, SceneSlot::world(), std::span(&arrived, 1)));
+                stander.handedOver(DeviceEpoch{ .mValue = device.getTimeline().getNext() });
+            };
 
             // An arrival, owed to every set and paid before either is bound: a set is handed out
             // only once `sync` has written what it owes. Ahead of the hold, because a flush behind
             // a held submit waits for the hold.
             const std::array<std::uint8_t, 4> white{ 255, 255, 255, 255 };
-            const TextureData arrived = Testing::describeTexel(white, 0);
+            const TextureData arrived = Testing::describeTexel(white, TextureIndex(0));
             Batch arrival(pool);
-            std::vector<Refusal> refused;
-            textures.write(arrival, passes, rooms, std::span(&arrived, 1), refused);
-            EXPECT_TRUE(refused.empty());
+            stand(arrival, arrived);
             arrival.flush();
             Testing::expectAssertDies([&] { static_cast<void>(textures.getSet(FrameSlot{ 0 })); },
                 "a texture set sampled before `sync` paid what it owes");
-            textures.sync(FrameSlot{ 0 });
-            textures.sync(FrameSlot{ 1 });
+            syncSet(textures, pool, FrameSlot{ 0 });
+            syncSet(textures, pool, FrameSlot{ 1 });
 
             Testing::HeldSubmit hold(device);
             const LentCommands binder = pool.lend(1);
@@ -80,417 +105,322 @@ namespace Rtx
 
             // A second arrival, owed to both again once the first set is bound: what `sync` has to
             // write once that set is free. Deferred, so it rides ahead of the held submit.
-            const TextureData second = Testing::describeTexel(white, 1);
+            const TextureData second = Testing::describeTexel(white, TextureIndex(1));
             Batch secondArrival(pool);
-            textures.write(secondArrival, passes, rooms, std::span(&second, 1), refused);
-            EXPECT_TRUE(refused.empty());
+            stand(secondArrival, second);
             secondArrival.defer();
-            hold.submit(std::move(binding));
+            const std::uint64_t bound = hold.submit(std::move(binding));
 
-            // Long enough that a wait which returned at once is told from one that waited, under three
-            // shards of this binary sharing the device.
-            constexpr std::chrono::milliseconds held{ 200 };
-            const auto asked = std::chrono::steady_clock::now();
-            hold.releaseAfter(held);
+            // The other set, which nothing bound, waits for nothing: it returns with the binder still held.
+            const Timeline& timeline = device.getTimeline();
+            textures.finishReads(FrameSlot{ 1 });
+            EXPECT_FALSE(timeline.hasFinished(bound)) << "the set nothing bound waited for the other's binder";
 
+            // A wait that returned at once is told from one that waited by the submit having run when it returns.
+            hold.releaseAfter(std::chrono::milliseconds(20));
             textures.finishReads(FrameSlot{ 0 });
-            EXPECT_GE(std::chrono::steady_clock::now() - asked, held) << "the sync did not wait for the set's binder";
+            EXPECT_TRUE(timeline.hasFinished(bound)) << "the sync did not wait for the set's binder";
 
             // A wait that returned early writes this into a set a submit the hold still keeps on
             // the queue has bound, which is the write the assert fires on.
-            textures.sync(FrameSlot{ 0 });
-
-            // And the other set, which nothing bound, waits for nothing.
-            const auto other = std::chrono::steady_clock::now();
-            textures.finishReads(FrameSlot{ 1 });
-            EXPECT_LT(std::chrono::steady_clock::now() - other, held);
-            textures.sync(FrameSlot{ 1 });
+            syncSet(textures, pool, FrameSlot{ 0 });
+            syncSet(textures, pool, FrameSlot{ 1 });
         }
 
-        /// An arrival is held to the largest side it fits the room at, the whole of it to the one
-        /// side: a file from its first level within the side, a bake as large as its source is held
-        /// to, and a composite, whose side is the renderer's own, at what it costs. Where the
-        /// arrival fits at no side, its files are held to the side they fit at without the
-        /// composite, which gives way.
-        ///
-        /// **Hand-computed.** The ladder is 64, 32 and 16 texels square, four bytes a texel: 16384,
-        /// 4096 and 1024 bytes, 21504 from the top, 5120 from the second level and 1024 from the
-        /// third, and every texture brings a shading map of 32 by 32 halves, 2048 bytes. The
-        /// ladder alone is 23552 bytes whole, 7168 held to 32 and 3072 held to 16, and no smaller
-        /// for anything below 16, where it has no level. A bake of it is four bytes a texel over the
-        /// levels the ladder stands with — 5376 texels from 64 and 1280 from 32, which with its map
-        /// is what the ladder itself comes to. A composite is 512 square in BC7 with its chain, a block
-        /// of sixteen bytes a 4 by 4 and one each for the two levels under a block: 16384 + 4096 +
-        /// 1024 + 256 + 64 + 16 + 4 + 1 + 1 + 1 = 21847 blocks, 349552 bytes, 351600 with its map,
-        /// whatever the side. The scene's first composite brings the canvas it is baked on, a chain of
-        /// 349525 texels at four bytes, and the blocks it is encoded through, 1398100 + 349552 =
-        /// 1747652, and 2099252 with the composite — so a byte short of it and the ladder's least,
-        /// the arrival fits nowhere and the ladder is held as though the composite were not there.
-        ///
-        /// **The companions and what a texture is made through count too.** The ladder as a normal
-        /// map brings a spread of half its side to one texel, a byte a texel, and the sixteen-byte
-        /// means it is built through, which are the arrival's room and priced once as what it grows
-        /// by — all of it here, where the array holds none yet: from 64, 32 square down is 1365
-        /// texels, 1365 + 21840 bytes beside the 21504, 44709 in all; from 32, 341 texels and 5120,
-        /// 10917; from 16, 85 texels and 1024, 2469. A one-level 64 square the device completes is its chain to one
-        /// texel, 5461 texels and 21844 bytes, the 16384 bytes of the level uploaded to make it, and its map, 40276 —
-        /// whatever the side, because the file has no smaller level — and a bake of it is the whole chain again with a
-        /// map, 23892, and not its one level.
-        TEST_F(RtxTextureArrayTest, anArrivalIsHeldToTheLargestSideItFitsTheRoomAt)
+        /// **A change of anisotropy is in every set when it returns**, on a queue that binds none of them: a set left
+        /// owing its samplers until its next placement was a picture's scene traced unplaced through samplers the
+        /// graveyard had destroyed. A set bound by a submit still on the queue is a contract the renderer's drain
+        /// keeps, and the write dies under it.
+        TEST_F(RtxTextureArrayTest, aChangeOfAnisotropyIsInEverySetWhenItReturns)
         {
             Device& device = getDevice();
+            CommandPool& pool = getPool();
+
             const SetLayout layout = TextureArray::describeLayout(device);
             const TexturePasses passes(device);
             TextureArrival rooms(device);
-            Batch setup(getPool());
-            const TextureArray textures(device, setup, layout, passes, rooms, 3);
+            Batch setup(pool);
+            TextureArray textures(device, setup, layout, passes, rooms, 1, 1);
             setup.flush();
+            syncSet(textures, pool, FrameSlot{ 0 });
+            syncSet(textures, pool, FrameSlot{ 1 });
 
-            const std::uint32_t limit = textures.getSideLimit();
+            // Handed out with no sync between: the sets owe nothing.
+            textures.setAnisotropy(16);
+            const LentCommands binder = pool.lend(1);
+            Recording binding = pool.begin(binder[0]);
+            EXPECT_NE(textures.getSet(FrameSlot{ 0 }), VK_NULL_HANDLE);
+            EXPECT_NE(textures.getSet(FrameSlot{ 1 }), VK_NULL_HANDLE);
 
-            Testing::TestTexture ladder;
-            Testing::paintLevels(ladder, 64, 64, 3, "ladder");
-            const TextureData composite{ .mSlot = 1, .mSource = TextureSource::GroundComposite, .mFrom = 0 };
-            const TextureData bake{ .mSlot = 2, .mSource = TextureSource::SpriteBake, .mFrom = 0 };
-
-            Testing::TestTexture normals;
-            Testing::paintLevels(normals, 64, 64, 3, "normals");
-            normals.mData.mEncoding = TextureEncoding::Normal;
-            Testing::TestTexture completed;
-            Testing::paintLevels(completed, 64, 64, 1, "completed");
-            completed.mData.mCompleteChain = true;
-
-            const std::array alone{ ladder.mData };
-            const std::array ground{ ladder.mData, composite };
-            const std::array baked{ ladder.mData, bake };
-            const std::array spread{ normals.mData };
-            const std::array chained{ completed.mData, bake };
-
-            const TextureCost atTop = priceFile(normals.mData, 0);
-            EXPECT_EQ(atTop.mImage, 21504u);
-            EXPECT_EQ(atTop.mCompanion, 1365u);
-            EXPECT_EQ(atTop.mTransient, 0u) << "a file priced the means its arrival's room holds";
-            EXPECT_EQ(spreadMeansBytes(normals.mData, 0), 21840u);
-            EXPECT_EQ(atTop.standing(), 21504u + 1365u) << "a standing texture keeps no means";
-            EXPECT_EQ(priceFile(completed.mData, 0).mTransient, 16384u);
-
-            struct Case
-            {
-                std::span<const TextureData> mArrived;
-                VkDeviceSize mRoom;
-                std::uint32_t mSide;
-            };
-            const std::array cases{
-                Case{ alone, 23552, limit },
-                Case{ alone, 23551, 32 },
-                Case{ alone, 7168, 32 },
-                Case{ alone, 7167, 16 },
-                Case{ alone, 3072, 16 },
-                Case{ alone, 3071, 1 },
-                Case{ alone, 0, 1 },
-                Case{ ground, 2099252 + 23552, limit },
-                Case{ ground, 2099252 + 23551, 32 },
-                Case{ ground, 2099252 + 3072, 16 },
-                Case{ ground, 2099251 + 3072, limit },
-                Case{ ground, 23551, 32 },
-                Case{ baked, 23552 + 23552, limit },
-                Case{ baked, 23552 + 23551, 32 },
-                Case{ baked, 7168 + 7168, 32 },
-                Case{ baked, 7168 + 7167, 16 },
-                Case{ spread, 44709, limit },
-                Case{ spread, 44708, 32 },
-                Case{ spread, 10917, 32 },
-                Case{ spread, 10916, 16 },
-                Case{ spread, 2469, 16 },
-                Case{ spread, 2468, 1 },
-                Case{ chained, 40276 + 23892, limit },
-                Case{ chained, 40276 + 23891, 1 },
-            };
-
-            for (const Case& one : cases)
-                EXPECT_EQ(textures.chooseSide(one.mArrived, one.mRoom, rooms), one.mSide)
-                    << one.mArrived.size() << " textures in " << one.mRoom << " bytes";
+            Testing::HeldSubmit hold(device);
+            const std::uint64_t bound = hold.submit(std::move(binding));
+            Testing::expectAssertDies(
+                [&] { textures.setAnisotropy(8); }, "samplers written under a submit still bound to their set");
+            hold.release();
+            device.waitFor(bound, "the binder");
+            textures.setAnisotropy(8);
         }
 
-        /// **An arrival is priced only what its means room must grow by.** The normal map of
-        /// `anArrivalIsHeldToTheLargestSideItFitsTheRoomAt` costs 44709 at the top, 21840 of it means,
-        /// where the array holds none: a byte short of that and it is held to 32. Once one such map
-        /// has arrived, the room holds its 21840 and the next pays none of it: 22869 is the top, and a
-        /// byte short of it 32, in that array and in any other the room is handed to.
-        TEST_F(RtxTextureArrayTest, anArrivalIsPricedWhatItsMeansRoomMustGrowBy)
+        /// **A load's staging stays at the kept size**: six files of 16 MiB each, 96 MiB past the kept 64, are
+        /// recorded and flushed once four have staged, so the last two reuse the four's blocks and the ring makes four
+        /// and not six. Every file stands.
+        TEST_F(RtxTextureArrayTest, aLoadsStagingStaysAtTheKeptSize)
         {
             Device& device = getDevice();
+            CommandPool& pool = getPool();
             const SetLayout layout = TextureArray::describeLayout(device);
             const TexturePasses passes(device);
             TextureArrival rooms(device);
-            Batch setup(getPool());
-            TextureArray textures(device, setup, layout, passes, rooms, 2);
+            constexpr std::uint32_t sFiles = 6;
+            Batch setup(pool);
+            Testing::ArenaDevice arena(device);
+            Testing::SceneStander stander(arena);
+            TextureArray textures(device, setup, layout, passes, rooms, sFiles);
             setup.flush();
-            const std::uint32_t limit = textures.getSideLimit();
-
-            Testing::TestTexture first;
-            Testing::paintLevels(first, 64, 64, 3, "normals");
-            first.mData.mEncoding = TextureEncoding::Normal;
-            Testing::TestTexture second;
-            Testing::paintLevels(second, 64, 64, 3, "normals again");
-            second.mData.mEncoding = TextureEncoding::Normal;
-            second.mData.mSlot = 1;
-
-            EXPECT_EQ(textures.chooseSide(std::span(&first.mData, 1), 44709, rooms), limit);
-            EXPECT_EQ(textures.chooseSide(std::span(&first.mData, 1), 44708, rooms), 32u);
-
-            std::vector<Refusal> refused;
-            Batch arrival(getPool());
-            textures.write(arrival, passes, rooms, std::span(&first.mData, 1), refused);
-            arrival.flush();
-            ASSERT_TRUE(refused.empty());
-
-            EXPECT_EQ(textures.chooseSide(std::span(&second.mData, 1), 44709 - 21840, rooms), limit)
-                << "the means the room holds were priced again";
-            EXPECT_EQ(textures.chooseSide(std::span(&second.mData, 1), 44709 - 21840 - 1, rooms), 32u);
-
-            // **And so is another scene's array**: the rooms are the renderer's, one for every scene.
-            Batch other(getPool());
-            const TextureArray elsewhere(device, other, layout, passes, rooms, 2);
-            other.flush();
-            EXPECT_EQ(elsewhere.chooseSide(std::span(&second.mData, 1), 44709 - 21840, rooms), limit)
-                << "a second scene priced the means the shared room holds";
-        }
-
-        /// **A one-level file past the loose side stands as BC7**, encoded off the loose chain the
-        /// device makes, and one at the side stays loose, so no vanilla file moves. 1024 square to one
-        /// texel is eleven levels of 65536, 16384, 4096, 1024, 256, 64, 16, 4, 1, 1 and 1 blocks:
-        /// 87383 blocks of sixteen bytes, 1398128, beside its shading map's 2048. The loose chain it is
-        /// encoded off is 1398101 texels of four bytes, 5592404, which goes with the batch as the
-        /// upload's four mebibytes do; the blocks are priced beside them, as the room they need.
-        TEST_F(RtxTextureArrayTest, aCompletedChainPastTheLooseSideStandsAsBc7)
-        {
-            Device& device = getDevice();
-            const SetLayout layout = TextureArray::describeLayout(device);
-            const TexturePasses passes(device);
-            TextureArrival rooms(device);
-            Batch setup(getPool());
-            TextureArray textures(device, setup, layout, passes, rooms, 1);
-            setup.flush();
-
-            Testing::TestTexture vanilla;
-            Testing::paintLevels(vanilla, sLargestLooseChainSide, sLargestLooseChainSide, 1, "vanilla");
-            EXPECT_FALSE(vanilla.mData.encodesChain()) << "a vanilla side was encoded";
-            Testing::TestTexture row;
-            Testing::paintLevels(row, sLargestLooseChainSide + 1, 1, 1, "row");
-            EXPECT_TRUE(row.mData.encodesChain()) << "one past the side on either axis";
+            device.waitIdle();
+            const std::uint64_t finished = device.getTimeline().getKnownFinished();
+            pool.getStaging().releaseThrough(finished, finished);
 
             Testing::TestTexture large;
-            Testing::paintLevels(large, 1024, 1024, 1, "large");
-            large.mData.mCompleteChain = true;
-            ASSERT_TRUE(large.mData.encodesChain());
+            Testing::paintLevels(large, 2048, 2048, 1, "large");
+            ASSERT_EQ(large.mBytes.size(), std::size_t{ 16 } << 20);
+            ASSERT_EQ(sStagingKept, VkDeviceSize{ 64 } << 20) << "the arithmetic above is written against this";
+            std::vector<TextureData> arrived(sFiles, large.mData);
+            for (std::uint32_t slot = 0; slot < sFiles; ++slot)
+                arrived[slot].mSlot = TextureIndex(slot);
 
-            // The upload alone is the file's own, and the loose chain and the blocks the arrival's,
-            // priced once for it: a chain of 1024 to one texel at four bytes a texel, 5,592,404, and
-            // its BC7, a byte a texel, 1,398,128.
-            const TextureCost cost = priceFile(large.mData, 0);
-            EXPECT_EQ(cost.mImage, 1398128u);
-            EXPECT_EQ(cost.mTransient, VkDeviceSize{ 1024 } * 1024 * 4);
-            const EncodeCost encode = priceEncode(large.mData, 0);
-            EXPECT_EQ(encode.mLoose, 5592404u);
-            EXPECT_EQ(encode.mBlocks, 1398128u);
-            EXPECT_EQ(priceEncode(vanilla.mData, 0).mLoose, 0u) << "a file that is not encoded priced a canvas";
-
-            std::vector<Refusal> refused;
-            {
-                Batch arrival(getPool());
-                textures.write(arrival, passes, rooms, std::array{ large.mData }, refused);
-                arrival.flush();
-            }
-
-            EXPECT_TRUE(refused.empty());
-            EXPECT_EQ(textures.getHeld().mBySource.mCompletedFiles, 1398128u + 2048u);
-            textures.drop(std::array{ 0u });
-        }
-
-        /// A texture past the side the device takes stands from its first level within the side,
-        /// and one with no level within it draws the stand-in, refused and saying why.
-        ///
-        /// **One texel wider than the device takes**, so the case is the device's own and no
-        /// larger than a row: the second level is half that, within the side, and is what stands —
-        /// four bytes a texel and the map's 2048.
-        ///
-        /// **The slot's texel word says which stands**: the level's count, and the stand-in's four by
-        /// four with `TEXTURE_STANDS_IN` over it — as it does for a slot described as the stand-in,
-        /// which is how the builder describes a file that does not read.
-        TEST_F(RtxTextureArrayTest, aTexturePastTheDevicesSideBeginsAtItsFirstLevelWithinIt)
-        {
-            Device& device = getDevice();
-            const SetLayout layout = TextureArray::describeLayout(device);
-            const TexturePasses passes(device);
-            TextureArrival rooms(device);
-            Batch setup(getPool());
-            TextureArray textures(device, setup, layout, passes, rooms, 2);
-            setup.flush();
-
-            const std::uint32_t limit = textures.getSideLimit();
-
-            Testing::TestTexture wide;
-            Testing::paintLevels(wide, limit + 1, 1, 2, "wide");
-            Testing::TestTexture single;
-            Testing::paintLevels(single, limit + 1, 1, 1, "single");
-            single.mData.mSlot = 1;
-            Testing::TestTexture unread;
-            Testing::paintLevels(unread, 4, 4, 1, "unread");
-            unread.mData.mSlot = 2;
-            unread.mData.mSource = TextureSource::StandIn;
-
-            const std::array arrived{ wide.mData, single.mData, unread.mData };
-            std::vector<Refusal> refused;
-            Batch arrival(getPool());
-            textures.write(arrival, passes, rooms, arrived, refused);
+            const std::span<const ResidencyOp> ops = stander.operationsFor(arena, SceneSlot::world(), arrived);
+            const std::size_t blocks = pool.getStaging().getBlockCount();
+            Batch arrival(pool);
+            textures.execute(
+                TextureArray::Executing{
+                    .mBatch = arrival, .mPasses = passes, .mArrival = rooms, .mArena = device.getContent() },
+                ops);
             arrival.flush();
-
-            ASSERT_EQ(refused.size(), 1u);
-            EXPECT_EQ(refused[0].mKind, Refused::Texture);
-            EXPECT_EQ(refused[0].mName, "single");
-            EXPECT_EQ(refused[0].mWhy,
-                "its smallest level is " + std::to_string(limit + 1) + " by 1 texels, and the device takes "
-                    + std::to_string(limit) + " a side");
-
-            const TexturesHeld held = textures.getHeld();
-            EXPECT_EQ(held.mCount, 1u) << "a texture the device takes at no level stood";
-            EXPECT_EQ(held.mBytes, VkDeviceSize{ 4 } * ((limit + 1) >> 1) + 2048);
-            EXPECT_EQ(held.mReduced, 1u) << "a texture standing from its second level was not counted as smaller";
-            EXPECT_EQ(held.mBySource.mFiles, held.mBytes) << "a file counted under another source";
-            EXPECT_EQ(held.mBySource.mCompletedFiles + held.mBySource.mSpriteBakes + held.mBySource.mGroundComposites
-                    + held.mBySource.mGroundGloss,
-                0u);
-            EXPECT_EQ(textures.getSide(), limit) << "the device's side is not the room's";
-
-            EXPECT_EQ(textures.getTexels(0), (limit + 1) >> 1) << "the level that stands";
-            EXPECT_EQ(textures.getTexels(1), Shaders::TEXTURE_STANDS_IN | 16u) << "past the side";
-            EXPECT_EQ(textures.getTexels(2), Shaders::TEXTURE_STANDS_IN | 16u) << "described as the stand-in";
-
-            // Across and down apart, which a texel count is not: the second level of a row past the
-            // side is half the row by the one texel a level never goes under.
-            EXPECT_EQ(textures.getExtent(0), Shaders::uvec2((limit + 1) >> 1, 1u)) << "the level that stands";
-            EXPECT_EQ(textures.getExtent(1), Shaders::uvec2(4u, 4u)) << "the stand-in's, past the side";
-
-            // **The totals follow a slot given back**, which they are kept by and not walked for:
-            // the one texture that stood is dropped, and nothing stands, nothing is smaller, and
-            // nothing costs. Dropping the stand-in's slot as well takes nothing off.
-            textures.drop(std::array{ 0u, 1u });
-            const TexturesHeld dropped = textures.getHeld();
-            EXPECT_EQ(dropped.mCount, 0u);
-            EXPECT_EQ(dropped.mBytes, 0u);
-            EXPECT_EQ(dropped.mReduced, 0u);
-            EXPECT_EQ(dropped.mBySource.mFiles, 0u);
-
-            // **And each source under its own name**: a one-level 64 square the device completes and
-            // a bake of it, each standing at its whole chain and a map, 23892 bytes
-            // (`anArrivalIsHeldToTheLargestSideItFitsTheRoomAt` derives it).
-            Testing::TestTexture completed;
-            Testing::paintLevels(completed, 64, 64, 1, "completed");
-            completed.mData.mCompleteChain = true;
-            const TextureData bake{
-                .mSlot = 1, .mSource = TextureSource::SpriteBake, .mFrom = 0, .mFormat = TextureFormat::Rgba8Unorm
-            };
-            {
-                Batch again(getPool());
-                textures.write(again, passes, rooms, std::array{ completed.mData, bake }, refused);
-                again.flush();
-            }
-            const TexturesHeld bySource = textures.getHeld();
-            EXPECT_EQ(bySource.mBySource.mCompletedFiles, 23892u);
-            EXPECT_EQ(bySource.mBySource.mSpriteBakes, 23892u);
-            EXPECT_EQ(bySource.mBySource.mFiles, 0u) << "a completed chain counted as a file as it came";
-            EXPECT_EQ(bySource.mBytes, 2u * 23892u);
+            stander.handedOver(DeviceEpoch{ .mValue = device.getTimeline().getNext() });
+            EXPECT_EQ(textures.getHeld().mCount, sFiles);
+            EXPECT_LE(pool.getStaging().getBlockCount() - blocks, 4u) << "the load's staging grew past the kept size";
         }
 
-        /// A texture the device has no room for comes down a level at a time, and one it has room
-        /// for at no level draws the stand-in, refused and saying why.
-        ///
-        /// **Room for one block, and every gap filled.** The ladder's first level, 3072 square at
-        /// four bytes, is 36 MiB, past half a block and so an allocation of its own; its map comes
-        /// first and opens the block, which leaves a megabyte under the ceiling, and the level is
-        /// refused although the side chosen for the arrival counted the block as room for it. Its
-        /// second level, 1536 square, is 9 MiB and fits the block: 9437184 bytes and the map's 2048.
-        /// The single level of the same 36 MiB has nothing further down. The slot's texel word says
-        /// the stand-in while it stands in, and is the file's own count once it stands.
-        TEST_F(RtxTextureArrayTest, aTextureTheDeviceHasNoRoomForComesDownALevelOrDrawsTheStandIn)
+        /// **An image of a side past the device's has no price**, so residency plans from the first level within it,
+        /// and one within is priced at least its texels: a 256-square RGBA8 chain, 349 524 bytes of texels, with its
+        /// alignment a power of two, and the same past the side refused.
+        TEST_F(RtxTextureArrayTest, anImagePastTheDevicesSideHasNoPrice)
+        {
+            const Device& device = getDevice();
+            const std::uint32_t side
+                = std::min(device.getPhysicalDevice().getTextureSide(), std::uint32_t{ Shaders::TEXTURE_SIDE_MOST });
+            const std::optional<ContentPrice> within = Texture::price(device,
+                ImageShape{ .mFormat = TextureFormat::Rgba8Unorm, .mWidth = 256, .mHeight = 256, .mLevels = 9 });
+            ASSERT_TRUE(within.has_value());
+            EXPECT_GE(within->mBytes, 349'524u);
+            EXPECT_TRUE(std::has_single_bit(within->mAlignment));
+            EXPECT_EQ(
+                Texture::price(device,
+                    ImageShape{ .mFormat = TextureFormat::Rgba8Unorm, .mWidth = 2 * side, .mHeight = 1, .mLevels = 1 }),
+                std::nullopt);
+        }
+
+        /// **A normal map moved keeps the spread measured of it, and one lowered has it measured again**: a 64-square
+        /// normal map whose texels tilt across it stands, its spread measured through the arrival's means. Moved
+        /// whole through an arrival of its own, as out of a draining slab, that arrival measures nothing, its means
+        /// never made, and the spread that stands is the first's byte for byte, every level. Lowered a level, the
+        /// spread is measured again.
+        TEST_F(RtxTextureArrayTest, aNormalMapMovedKeepsItsSpread)
         {
             Device& device = getDevice();
-            MemoryAllocator& memory = device.getMemory();
+            CommandPool& pool = getPool();
+            const TexturePasses passes(device);
+            Testing::TestTexture file;
+            Testing::paintLevels(file, 64, 64, 7, "normal map");
+            for (std::size_t at = 0; at < file.mBytes.size(); at += 4)
+            {
+                file.mBytes[at] = static_cast<std::uint8_t>(96 + (at / 4 * 37) % 64);
+                file.mBytes[at + 1] = static_cast<std::uint8_t>(96 + (at / 4 * 11) % 64);
+                file.mBytes[at + 2] = 255;
+            }
+            file.mData.mEncoding = TextureEncoding::Normal;
+            std::vector<VkBufferImageCopy> regions;
+
+            const auto record = [&](TextureArrival& arrival) {
+                Batch batch(pool);
+                arrival.record(batch, passes, nullptr);
+                batch.flush();
+            };
+            const auto spreadOf = [](const Texture& texture) {
+                std::vector<std::vector<std::uint8_t>> levels(texture.getCompanion().getMipLevels());
+                for (std::uint32_t level = 0; level < levels.size(); ++level)
+                    texture.getCompanion().read(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, levels[level], level);
+                return levels;
+            };
+
+            TextureArrival arriving(device);
+            Texture stood;
+            {
+                Batch batch(pool);
+                stood.standFile(device, batch, arriving, file.mData, 0, "stood", regions, TexturePlace{});
+                arriving.record(batch, passes, nullptr);
+                batch.flush();
+            }
+            ASSERT_TRUE(stood.hasCompanion());
+            ASSERT_GT(arriving.getMeansBytes(), 0u);
+            const std::vector<std::vector<std::uint8_t>> measured = spreadOf(stood);
+            ASSERT_EQ(measured.size(), 6u) << "from half the map's side down to a texel";
+            ASSERT_TRUE(std::ranges::any_of(measured[0], [](const std::uint8_t byte) { return byte != 0; }))
+                << "a tilted map measured as flat";
+
+            TextureArrival moving(device);
+            Texture moved;
+            moved.standMovedDown(device, moving, stood, 0, "moved", TexturePlace{});
+            record(moving);
+            EXPECT_EQ(moving.getMeansBytes(), 0u) << "a move measured its spread again";
+            EXPECT_EQ(spreadOf(moved), measured);
+
+            TextureArrival lowering(device);
+            Texture lowered;
+            lowered.standMovedDown(device, lowering, stood, 1, "lowered", TexturePlace{});
+            record(lowering);
+            EXPECT_GT(lowering.getMeansBytes(), 0u) << "a lowering's spread was not measured";
+            EXPECT_EQ(lowered.getCompanion().getMipLevels(), 5u);
+            device.waitIdle();
+
+            // **What a texture was moved out of holds no bytes**: its images went with the move, and a husk that
+            // still answered its size was counted beside the texture it became.
+            const VkDeviceSize bytes = lowered.getBytes();
+            ASSERT_GT(bytes, 0u);
+            const Texture kept = std::move(lowered);
+            EXPECT_EQ(kept.getBytes(), bytes);
+            // NOLINTNEXTLINE(bugprone-use-after-move): the husk is what is asked.
+            EXPECT_EQ(lowered.getBytes(), 0u);
+        }
+
+        /// **An operation stands what it says, and a slot that stands nothing draws the stand-in from the moment it is
+        /// there**: the array's one slot is marked so before anything stands (`TEXTURE_STANDS_IN`), and the two it
+        /// grows by as the table does. A 64-square RGBA8 file stood from level 1 is 32 texels a side and no stand-in,
+        /// a lowering a level further copies it to 16, and a drop leaves the slot drawing the stand-in again. **A drop
+        /// names the slot the texture stands in, and what stands fits the room its slot gives**: one from another slot
+        /// dies, and so does a stand into room a byte short.
+        TEST_F(RtxTextureArrayTest, anOperationStandsWhatItSays)
+        {
+            Device& device = getDevice();
+            CommandPool& pool = getPool();
             const SetLayout layout = TextureArray::describeLayout(device);
             const TexturePasses passes(device);
             TextureArrival rooms(device);
-            Batch setup(getPool());
-            TextureArray textures(device, setup, layout, passes, rooms, 2);
+            Batch setup(pool);
+            Testing::ArenaDevice arena(device);
+            Testing::SceneStander stander(arena);
+            TextureArray textures(device, setup, layout, passes, rooms, 1);
             setup.flush();
+            const auto execute = [&](std::span<const ResidencyOp> ops) {
+                Batch batch(pool);
+                textures.execute(
+                    TextureArray::Executing{
+                        .mBatch = batch, .mPasses = passes, .mArrival = rooms, .mArena = device.getContent() },
+                    ops);
+                batch.flush();
+                stander.handedOver(DeviceEpoch{ .mValue = device.getTimeline().getNext() });
+            };
 
-            Testing::TestTexture ladder;
-            Testing::paintLevels(ladder, 3072, 3072, 2, "ladder");
-            Testing::TestTexture lone;
-            Testing::paintLevels(lone, 3072, 3072, 1, "lone");
-            lone.mData.mSlot = 1;
+            EXPECT_NE(textures.getTexels(TextureIndex(0)) & Shaders::TEXTURE_STANDS_IN, 0u);
+            textures.reserve(3);
+            textures.reserve(2);
+            ASSERT_EQ(textures.getCount(), 3u) << "an array shrunk under its table";
+            EXPECT_NE(textures.getTexels(TextureIndex(2)) & Shaders::TEXTURE_STANDS_IN, 0u);
+            EXPECT_EQ(textures.getExtent(TextureIndex(2)), textures.getExtent(TextureIndex(0)));
 
-            const Testing::NoRoomForContent full(device);
-            EXPECT_FALSE(textures.wasHeldBack()) << "an array that stands nothing held something back";
+            Testing::TestTexture file;
+            Testing::paintLevels(file, 64, 64, 7, "file");
+            file.mData.mSlot = TextureIndex(0);
+            file.mData.mWant = 1;
+            const std::span<const ResidencyOp> arrived
+                = stander.operationsFor(arena, SceneSlot::world(), std::span(&file.mData, 1));
+            ASSERT_EQ(arrived.size(), 1u);
+            StandImage tight = std::get<StandImage>(arrived[0]);
+            tight.mBytes = Texture::price(device, Texture::shapeOf(file.mData, 1))->mBytes - 1;
+            Testing::expectAssertDies(
+                [&] { execute(std::array{ ResidencyOp(tight) }); }, "a texture stood past the room its slot gives");
+            execute(arrived);
+            EXPECT_EQ(textures.getExtent(TextureIndex(0)), Shaders::uvec2(32, 32));
+            EXPECT_EQ(textures.getTexels(TextureIndex(0)) & Shaders::TEXTURE_STANDS_IN, 0u);
+            EXPECT_EQ(textures.getHeld().mCount, 1u);
 
-            const Testing::BudgetLimit oneBlock(
-                memory, Testing::budgetAbove(memory, MemoryUse::Texture, VkDeviceSize{ 65 } << 20));
+            // **What it holds is what stands, at what the device prices it, under what it was made from.**
+            const auto bytesFrom = [&](const std::uint32_t level) {
+                return Texture::price(device, Texture::shapeOf(file.mData, level))->mBytes;
+            };
+            EXPECT_EQ(textures.getHeld().mBytes, bytesFrom(1));
+            EXPECT_EQ(textures.getHeld().mBySource.mFiles, bytesFrom(1));
+            ASSERT_GT(bytesFrom(1), bytesFrom(2));
 
-            std::vector<Refusal> refused;
-            {
-                Batch arrival(getPool());
-                textures.write(arrival, passes, rooms, std::span(&ladder.mData, 1), refused);
-                arrival.flush();
-            }
-            EXPECT_TRUE(refused.empty()) << "a texture with a level the device had room for was refused";
-            EXPECT_EQ(textures.getSide(), textures.getSideLimit()) << "the room chose the level, and not the device";
-            EXPECT_EQ(textures.getHeld().mBytes, VkDeviceSize{ 1536 } * 1536 * 4 + 2048);
-            EXPECT_EQ(textures.getHeld().mReduced, 1u);
-            EXPECT_TRUE(textures.wasHeldBack()) << "a texture stood smaller than its file and held nothing back";
+            // A lowering names the slot it stood in, and copies on the device into another.
+            const std::span<const ResidencyOp> stood = stander.operationsFor(arena, SceneSlot::world(), {});
+            ASSERT_TRUE(stood.empty());
+            TextureData lowered = file.mData;
+            lowered.mWant = 2;
+            const std::span<const ResidencyOp> restood
+                = stander.operationsFor(arena, SceneSlot::world(), std::span(&lowered, 1));
+            ASSERT_EQ(restood.size(), 1u);
+            StandImage lowering = std::get<StandImage>(restood[0]);
+            lowering.mFromLevel = 1;
+            lowering.mLevel = 2;
+            lowering.mTexels = nullptr;
+            execute(std::span<const ResidencyOp>(std::vector<ResidencyOp>{ lowering }));
+            EXPECT_EQ(textures.getExtent(TextureIndex(0)), Shaders::uvec2(16, 16));
+            EXPECT_EQ(textures.getHeld().mCount, 1u);
+            EXPECT_EQ(textures.getHeld().mBytes, bytesFrom(2));
+            EXPECT_EQ(textures.getHeld().mBySource.mFiles, bytesFrom(2));
 
-            {
-                Batch arrival(getPool());
-                textures.write(arrival, passes, rooms, std::span(&lone.mData, 1), refused);
-                arrival.flush();
-            }
-            ASSERT_EQ(refused.size(), 1u);
-            EXPECT_EQ(refused[0].mKind, Refused::Texture);
-            EXPECT_EQ(refused[0].mName, "lone");
-            EXPECT_EQ(refused[0].mWhy, "no device memory is left for it");
-            EXPECT_EQ(textures.getHeld().mCount, 1u) << "a texture with no room stood";
-            EXPECT_EQ(textures.getTexels(0), 1536u * 1536u);
-            EXPECT_EQ(textures.getTexels(1), Shaders::TEXTURE_STANDS_IN | 16u) << "no room";
-            EXPECT_EQ(textures.getExtent(0), Shaders::uvec2(1536u, 1536u)) << "the level the room took";
+            const std::vector<ResidencyOp> elsewhere{ DropImage{
+                .mTexture = TextureIndex(0), .mFrom = *lowering.mFrom } };
+            Testing::expectAssertDies(
+                [&] { execute(elsewhere); }, "a texture dropped from another slot than it stands in");
+            const std::vector<ResidencyOp> drop{ DropImage{
+                .mTexture = TextureIndex(0), .mFrom = lowering.mTo.mSlot } };
+            execute(drop);
+            EXPECT_NE(textures.getTexels(TextureIndex(0)) & Shaders::TEXTURE_STANDS_IN, 0u);
+            EXPECT_EQ(textures.getHeld().mCount, 0u);
+            EXPECT_EQ(textures.getHeld().mBytes, 0u);
+            EXPECT_EQ(textures.getHeld().mBySource.mFiles, 0u);
+            EXPECT_EQ(textures.getHeld().mCanvasBytes, 0u) << "no canvas before the first composite";
 
-            refused.clear();
-            {
-                const Testing::BudgetLimit ample(memory, ~VkDeviceSize{ 0 });
-                Batch arrival(getPool());
-                textures.write(arrival, passes, rooms, std::span(&lone.mData, 1), refused);
-                arrival.flush();
-            }
-            EXPECT_TRUE(refused.empty());
-            EXPECT_EQ(textures.getHeld().mCount, 2u);
-            EXPECT_EQ(textures.getHeld().mReduced, 1u) << "a texture standing as its file was counted as smaller";
-            EXPECT_EQ(textures.getTexels(1), 3072u * 3072u) << "a slot that stands at last still says the stand-in";
-            EXPECT_EQ(textures.getExtent(1), Shaders::uvec2(3072u, 3072u)) << "and still measures it";
+            // **A composite that arrives and goes before a placement bakes it is no bake**: its slot holds nothing,
+            // and a bake of nothing is nothing to record. While it stands it is counted as a ground's, and the canvas
+            // and the blocks a scene's composites are baked through are made with the first and stay.
+            constexpr std::uint32_t extent = Shaders::GROUND_COMPOSITE_EXTENT;
+            const TextureData composite{
+                .mSlot = TextureIndex(1),
+                .mSource = TextureSource::GroundComposite,
+                .mFrom = MaterialIndex(0),
+                .mFormat = TextureFormat::Bc7Srgb,
+            };
+            const VkDeviceSize compositeBytes = Texture::price(device,
+                ImageShape{ .mSource = TextureSource::GroundComposite,
+                    .mFormat = TextureFormat::Bc7Srgb,
+                    .mWidth = extent,
+                    .mHeight = extent,
+                    .mLevels = static_cast<std::uint8_t>(levelsTo1x1(extent, extent)) })
+                                                    ->mBytes;
+            const VkDeviceSize canvasBytes = priceCanvas().standing() + priceBlocks().standing();
+            execute(stander.operationsFor(arena, SceneSlot::world(), std::span(&composite, 1)));
+            EXPECT_EQ(textures.getHeld().mCount, 1u);
+            EXPECT_EQ(textures.getHeld().mBytes, compositeBytes);
+            EXPECT_EQ(textures.getHeld().mBySource.mGroundComposites, compositeBytes);
+            EXPECT_EQ(textures.getHeld().mBySource.mGroundGloss, 0u);
+            EXPECT_EQ(textures.getHeld().mCanvasBytes, canvasBytes);
 
-            // **A refusal is kept past the slot that went without**: the ladder stood again whole
-            // leaves nothing smaller than its file, and the array still says the room held it back.
-            {
-                const Testing::BudgetLimit ample(memory, ~VkDeviceSize{ 0 });
-                Batch arrival(getPool());
-                textures.write(arrival, passes, rooms, std::span(&ladder.mData, 1), refused);
-                arrival.flush();
-            }
-            EXPECT_TRUE(refused.empty());
-            EXPECT_EQ(textures.getHeld().mReduced, 0u);
-            EXPECT_TRUE(textures.wasHeldBack()) << "a refusal was forgotten once its slot stood";
+            constexpr std::array<TextureIndex, 1> gone{ TextureIndex(1) };
+            execute(stander.operationsFor(arena, SceneSlot::world(), {}, gone));
+            EXPECT_EQ(textures.getHeld().mCount, 0u);
+            EXPECT_EQ(textures.getHeld().mBySource.mGroundComposites, 0u);
+            EXPECT_EQ(textures.getHeld().mCanvasBytes, canvasBytes);
 
-            // Before the array goes: what the writes replaced is buried, and the fillers give their
-            // room back after it.
-            device.waitIdle();
-            device.collectIdle();
+            syncSet(textures, pool, FrameSlot{});
+            const GroundCompositePass ground(device, layout);
+            Batch bake(pool);
+            EXPECT_FALSE(
+                textures.bakeComposites(bake.getCommands(), ground, FrameSlot{}, Shaders::GpuTables{}, nullptr));
+            bake.flush();
         }
     }
 }

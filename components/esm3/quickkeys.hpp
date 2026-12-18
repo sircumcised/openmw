@@ -1,10 +1,9 @@
-#ifndef OPENMW_COMPONENTS_ESM_QUICKKEYS_H
-#define OPENMW_COMPONENTS_ESM_QUICKKEYS_H
-
-#include "components/esm/refid.hpp"
+#pragma once
 
 #include <string>
 #include <vector>
+
+#include <components/esm/refid.hpp>
 
 namespace ESM
 {
@@ -24,7 +23,7 @@ namespace ESM
 
         struct QuickKey
         {
-            Type mType;
+            Type mType{};
             RefId mId; // Spell or Item ID
         };
 
@@ -35,5 +34,3 @@ namespace ESM
     };
 
 }
-
-#endif

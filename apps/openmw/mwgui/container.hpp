@@ -1,11 +1,13 @@
-#ifndef MGUI_CONTAINER_H
-#define MGUI_CONTAINER_H
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+#include <components/misc/notnullptr.hpp>
 
 #include "itemmodel.hpp"
 #include "referenceinterface.hpp"
 #include "windowbase.hpp"
-
-#include <components/misc/notnullptr.hpp>
 
 namespace MyGUI
 {
@@ -56,17 +58,17 @@ namespace MWGui
         Misc::NotNullPtr<DragAndDrop> mDragAndDrop;
         Misc::NotNullPtr<ItemTransfer> mItemTransfer;
 
-        MWGui::ItemView* mItemView;
+        MWGui::ItemView* mItemView{};
         SortFilterItemModel* mSortModel;
         ItemModel* mModel;
-        int mSelectedItem;
+        std::int32_t mSelectedItem;
         bool mUpdateNextFrame;
         bool mTreatNextOpenAsLoot;
-        MyGUI::Button* mDisposeCorpseButton;
-        MyGUI::Button* mTakeButton;
-        MyGUI::Button* mCloseButton;
+        MyGUI::Button* mDisposeCorpseButton{};
+        MyGUI::Button* mTakeButton{};
+        MyGUI::Button* mCloseButton{};
 
-        void onItemSelected(int index);
+        void onItemSelected(std::int32_t index);
         void onBackgroundSelected();
         void dragItem(MyGUI::Widget* sender, std::size_t count);
         void transferItem(MyGUI::Widget* sender, std::size_t count);
@@ -78,4 +80,3 @@ namespace MWGui
         void onReferenceUnavailable() override;
     };
 }
-#endif // CONTAINER_H

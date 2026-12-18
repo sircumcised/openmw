@@ -1,5 +1,6 @@
-#ifndef OPENMW_ESM_LTEX_H
-#define OPENMW_ESM_LTEX_H
+#pragma once
+
+#include <cstdint>
 
 #include <components/esm/defs.hpp>
 #include <components/esm/path.hpp>
@@ -26,7 +27,7 @@ namespace ESM
         static std::string_view getRecordType() { return "LandTexture"; }
 
         RefId mId;
-        uint32_t mIndex;
+        std::uint32_t mIndex{};
         Path mTexture;
 
         void load(ESMReader& esm, bool& isDeleted);
@@ -36,4 +37,3 @@ namespace ESM
         void blank();
     };
 }
-#endif

@@ -1,6 +1,8 @@
 #include "loadcrea.hpp"
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/concepts.hpp>
@@ -14,24 +16,24 @@ namespace ESM
     {
         struct EsmNPDTstruct
         {
-            int32_t mType;
-            int32_t mLevel;
-            std::array<int32_t, Attribute::Length> mAttributes;
-            int32_t mHealth, mMana, mFatigue;
-            int32_t mSoul;
-            int32_t mCombat, mMagic, mStealth;
-            int32_t mAttack[6];
-            int32_t mGold;
+            std::int32_t mType;
+            std::int32_t mLevel;
+            std::array<std::int32_t, Attribute::Length> mAttributes;
+            std::int32_t mHealth, mMana, mFatigue;
+            std::int32_t mSoul;
+            std::int32_t mCombat, mMagic, mStealth;
+            std::int32_t mAttack[6];
+            std::int32_t mGold;
         };
 
         void toBinary(const Creature::NPDTstruct& src, EsmNPDTstruct& dst)
         {
             dst.mType = src.mType;
             dst.mLevel = src.mLevel;
-            for (int i = 0; i < ESM::Attribute::Length; ++i)
+            for (std::int32_t i = 0; i < ESM::Attribute::Length; ++i)
             {
                 const ESM::RefId id = ESM::Attribute::indexToRefId(i);
-                dst.mAttributes[i] = src.getAttribute(id);
+                dst.mAttributes[static_cast<std::size_t>(i)] = src.getAttribute(id);
             }
             dst.mHealth = src.mHealth;
             dst.mMana = src.mMana;
@@ -50,10 +52,10 @@ namespace ESM
             dst.mType = src.mType;
             dst.mLevel = src.mLevel;
             dst.mAttributes.clear();
-            for (int i = 0; i < ESM::Attribute::Length; ++i)
+            for (std::int32_t i = 0; i < ESM::Attribute::Length; ++i)
             {
                 const ESM::RefId id = ESM::Attribute::indexToRefId(i);
-                dst.mAttributes.emplace(id, src.mAttributes[i]);
+                dst.mAttributes.emplace(id, src.mAttributes[static_cast<std::size_t>(i)]);
             }
             dst.mHealth = src.mHealth;
             dst.mMana = src.mMana;
@@ -68,19 +70,22 @@ namespace ESM
         }
     }
 
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
     template <Misc::SameAsWithoutCvref<EsmNPDTstruct> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         f(v.mType, v.mLevel, v.mAttributes, v.mHealth, v.mMana, v.mFatigue, v.mSoul, v.mCombat, v.mMagic, v.mStealth,
             v.mAttack, v.mGold);
     }
 
     template <Misc::SameAsWithoutCvref<Creature::NPDTstruct> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         f(v.mType, v.mLevel, v.mHealth, v.mMana, v.mFatigue, v.mSoul, v.mCombat, v.mMagic, v.mStealth, v.mAttack,
             v.mGold);
     }
+    // NOLINTEND(misc-use-anonymous-namespace)
 
     void Creature::load(ESMReader& esm, bool& isDeleted)
     {
@@ -125,7 +130,7 @@ namespace ESM
                 {
                     if (esm.getFormatVersion() <= MaxFixedStatsFormatVersion)
                     {
-                        EsmNPDTstruct data;
+                        EsmNPDTstruct data{};
                         esm.getSubComposite(data);
                         fromBinary(data, mData);
                     }
@@ -135,7 +140,7 @@ namespace ESM
                         while (esm.isNextSub("ATTR"))
                         {
                             esm.getSubHeader();
-                            int32_t value;
+                            std::int32_t value = 0;
                             esm.getT(value);
                             ESM::RefId attribute = esm.getRefId(esm.getSubSize() - sizeof(value));
                             mData.mAttributes.emplace(attribute, value);
@@ -145,12 +150,14 @@ namespace ESM
                     break;
                 }
                 case fourCC("FLAG"):
-                    int flags;
+                {
+                    std::int32_t flags = 0;
                     esm.getHT(flags);
                     mFlags = flags & 0xFF;
                     mBloodType = ((flags >> 8) & 0xFF) >> 2;
                     hasFlags = true;
                     break;
+                }
                 case fourCC("XSCL"):
                     esm.getHT(mScale);
                     break;
@@ -180,11 +187,13 @@ namespace ESM
                     isDeleted = true;
                     break;
                 case fourCC("INDX"):
+                {
                     // seems to occur only in .ESS files, unsure of purpose
-                    int index;
+                    std::int32_t index = 0;
                     esm.getHT(index);
                     Log(Debug::Warning) << "Creature::load: Unhandled INDX " << index;
                     break;
+                }
                 default:
                     esm.fail("Unknown subrecord");
                     break;
@@ -215,7 +224,7 @@ namespace ESM
         esm.writeHNOCRefId("SCRI", mScript);
         if (esm.getFormatVersion() <= MaxFixedStatsFormatVersion)
         {
-            EsmNPDTstruct data;
+            EsmNPDTstruct data{};
             toBinary(mData, data);
             esm.writeNamedComposite("NPDT", data);
         }
@@ -234,7 +243,7 @@ namespace ESM
             }
         }
         esm.writeHNT("FLAG", ((mBloodType << 10) + mFlags));
-        if (mScale != 1.0f)
+        if (mScale != 1.0)
         {
             esm.writeHNT("XSCL", mScale);
         }
@@ -255,8 +264,8 @@ namespace ESM
         mData.mHealth = mData.mMana = mData.mFatigue = 0;
         mData.mSoul = 0;
         mData.mCombat = mData.mMagic = mData.mStealth = 0;
-        for (int i = 0; i < 6; ++i)
-            mData.mAttack[i] = 0;
+        for (std::int32_t& i : mData.mAttack)
+            i = 0;
         mData.mGold = 0;
         mBloodType = 0;
         mFlags = 0;
@@ -279,7 +288,7 @@ namespace ESM
         return mTransport.mList;
     }
 
-    int32_t Creature::NPDTstruct::getAttribute(ESM::RefId id) const
+    std::int32_t Creature::NPDTstruct::getAttribute(ESM::RefId id) const
     {
         const auto it = mAttributes.find(id);
         if (it != mAttributes.end())

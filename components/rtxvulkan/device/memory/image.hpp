@@ -7,13 +7,14 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <volk.h>
 
 #include <components/misc/result.hpp>
+#include <components/rtx/common/emptying.hpp>
 #include <components/rtxvulkan/device/owned.hpp>
-#include <components/rtxvulkan/device/readstamp.hpp>
 
 #include "imageuse.hpp"
 #include "memory.hpp"
@@ -36,7 +37,7 @@ namespace Rtx
         VkImageUsageFlags mUsage = 0;
 
         /// How many halvings the image holds, including the full one. Levels past the first hold
-        /// nothing until `Image::buildMips` fills them, and one is an image with no chain at all.
+        /// nothing until a `MipChainPass` fills them, and one is an image with no chain at all.
         std::uint32_t mMipLevels = 1;
 
         /// How many slices it holds. One is a 2D image, which is what everything a camera writes or
@@ -45,17 +46,16 @@ namespace Rtx
         std::uint32_t mDepth = 1;
 
         /// The format a storage descriptor sees the image in, where that is not `mFormat`: an `SRGB`
-        /// image has no storage view of its own, so a dispatch that writes one stores
-        /// display-encoded bytes through a `UNORM` view of the same bits, and the sampler decodes
-        /// them through the other. `VK_FORMAT_UNDEFINED` is `mFormat` itself, which is every image
-        /// but such a one.
+        /// image has no storage view of its own, so a dispatch that writes one stores display-encoded
+        /// bytes through a `UNORM` view of the same bits, and the sampler decodes them through the
+        /// other. `VK_FORMAT_UNDEFINED` is `mFormat` itself.
         VkFormat mStorageFormat = VK_FORMAT_UNDEFINED;
 
         bool operator==(const ImageDescription& other) const = default;
     };
 
     /// An image, its allocation and its view.
-    class Image
+    class Image final
     {
     public:
         /// A slot with nothing in it yet: what a holder that has no extent until later keeps, and
@@ -80,43 +80,35 @@ namespace Rtx
         /// asks, which an arena places it by.
         static VkMemoryRequirements requirementsFor(const Device& device, const ImageDescription& description);
 
-        /// The same, for an image something stands in for: why there is none where the device has
-        /// no room for it as `use` — `MemoryAllocator::tryTake`.
-        static Misc::Result<Image, std::string_view> tryMake(
-            MemoryUse use, const Device& device, const ImageDescription& description, std::string_view name);
+        /// What the image was made as, which an image made again to stand in its place is made of.
+        const ImageDescription& getDescription() const { return mDescription; }
 
-        /// Movable, because the channels of a g-buffer are built by a loop over a table rather
-        /// than by a member list. The husk is a default-made image, by construction and by
-        /// assignment alike, as a buffer's is: its size, format and stamp go with the move. The
-        /// assignment buries what this held in the order the destruction does.
-        Image(Image&& other) noexcept;
-        Image& operator=(Image&& other) noexcept;
+        /// Movable, because the channels of a g-buffer are built by a loop over a table rather than a
+        /// member list. The husk is a default-made image, as a buffer's is: its size and format go
+        /// with the move. The assignment buries what this held in the order the destruction does (`takeOver`).
+        Image(Image&& other) noexcept = default;
+        Image& operator=(Image&& other) noexcept
+        {
+            takeOver(*this, std::move(other));
+            return *this;
+        }
+        ~Image() = default;
 
         VkImage getHandle() const { return mHandle.get(); }
 
         bool isEmpty() const { return mHandle.get() == VK_NULL_HANDLE; }
 
-        /// The view a sampler reads, which covers every level. A hand-out: names the image for
-        /// the next submit, as every way a submit can reach it does.
-        VkImageView getView() const
-        {
-            nameForNext();
-            return mView.get();
-        }
+        /// The view a sampler reads, which covers every level.
+        VkImageView getView() const { return mView.get(); }
 
         /// The view a storage descriptor takes for `level`: one level alone, because Vulkan will
         /// not let a storage image name a chain. An image without a chain hands back the only view
-        /// it has, and `level` must be one it holds. A hand-out, as `getView` is.
+        /// it has, and `level` must be one it holds.
         VkImageView getStorageView(std::uint32_t level = 0) const
         {
-            nameForNext();
-            assert(level < mMipLevels);
+            assert(level < mDescription->mMipLevels);
             return mLevelViewCount == 0 ? mView.get() : mLevelViews[level].get();
         }
-
-        /// Blocks until every submit naming this image has run — `ReadStamp::waitIdle`. `what`
-        /// names the wait in the error a device that stops answering produces.
-        void waitIdle(const char* what) const;
 
         /// This image as a storage descriptor takes it: `level`'s storage view, in `GENERAL`.
         /// Every storage image this renderer binds rests in `GENERAL`, and the view is the one a
@@ -134,21 +126,19 @@ namespace Rtx
             return VkDescriptorImageInfo{ sampler, getView(), layout };
         }
 
-        std::uint32_t getWidth() const { return mWidth; }
-        std::uint32_t getHeight() const { return mHeight; }
-        VkFormat getFormat() const { return mFormat; }
+        std::uint32_t getWidth() const { return mDescription->mWidth; }
+        std::uint32_t getHeight() const { return mDescription->mHeight; }
+        VkFormat getFormat() const { return mDescription->mFormat; }
 
         /// What this image was created able to do, kept so a mismatch can be asserted: an image
         /// sampled without `VK_IMAGE_USAGE_SAMPLED_BIT` reads as zero with no validation message.
-        VkImageUsageFlags getUsage() const { return mUsage; }
+        VkImageUsageFlags getUsage() const { return mDescription->mUsage; }
 
-        /// Adds the dependency between two uses of every level to `barriers`, for a caller
-        /// collecting a run of them into one command: an image barrier where the layout moves, and
-        /// where it does not, the two uses merged into the run's one memory barrier. From
-        /// `Use::sAliased`, both: the layout's transition, and the writes another image made in this
-        /// one's memory. An image
-        /// barrier that moves no layout says nothing a memory barrier does not, and a run of them
-        /// over the images of one pass is one memory barrier.
+        /// Adds the dependency between two uses of every level to `barriers`, for a caller collecting a
+        /// run of them into one command: an image barrier where the layout moves, and where it does not,
+        /// the two uses merged into the run's one memory barrier, as an image barrier that moves no layout
+        /// says nothing a memory barrier does not. From `Use::sAliased`, both: the layout's transition,
+        /// and the writes another image made in this one's memory.
         void addTransition(Barriers& barriers, const ImageUse& from, const ImageUse& to) const;
 
         /// Moves every level of the image from one use to the next, recording into `commands`, by
@@ -168,18 +158,6 @@ namespace Rtx
         /// `into` in `intoLayout`, which is the caller's to arrange either side.
         void copyTo(VkCommandBuffer commands, VkImageLayout layout, const Image& into, VkImageLayout intoLayout,
             VkExtent2D extent) const;
-
-        /// Fills every level below the first of each of `images` by halving the one above it, in
-        /// `VK_FILTER_LINEAR` — a box filter, which is what a moment wants: a channel carrying a
-        /// square averages to a mean square. Takes and leaves each image in
-        /// `VK_IMAGE_LAYOUT_GENERAL`, ordered against a sampled read. Needs both transfer usage bits.
-        ///
-        /// **The chains in step, and one barrier a level for all of them.** A level waits on the
-        /// level above it in its own chain and on nothing else, so the same level of every chain is
-        /// blitted and the queue drained once. Built one image at a time, the sea's four chains
-        /// drained it forty-four times a frame, over levels most of which are a few texels wide and
-        /// cost nothing but the drain.
-        static void buildMips(VkCommandBuffer commands, std::span<const Image* const> images);
 
         /// Copies one level to host memory, one texel's bytes per pixel, tightly packed, row by row,
         /// into `pixels`, which holds `getReadBytes(level)`. Lands in `landing`, a read-back buffer
@@ -208,15 +186,29 @@ namespace Rtx
 
         /// How wide, how tall and how deep `level` is, which is the full size halved that many
         /// times and never below one texel.
-        std::uint32_t getWidthAt(std::uint32_t level) const { return std::max(mWidth >> level, 1u); }
-        std::uint32_t getHeightAt(std::uint32_t level) const { return std::max(mHeight >> level, 1u); }
-        std::uint32_t getDepthAt(std::uint32_t level) const { return std::max(mDepth >> level, 1u); }
+        std::uint32_t getWidthAt(std::uint32_t level) const { return std::max(mDescription->mWidth >> level, 1u); }
+        std::uint32_t getHeightAt(std::uint32_t level) const { return std::max(mDescription->mHeight >> level, 1u); }
+        std::uint32_t getDepthAt(std::uint32_t level) const { return std::max(mDescription->mDepth >> level, 1u); }
         // Read by the tests and by nothing else.
-        std::uint32_t getMipLevels() const { return mMipLevels; }
+        std::uint32_t getMipLevels() const { return mDescription->mMipLevels; }
+
+        /// What the image's memory holds of the range it was placed in, nought for an image bound into an arena's.
+        VkDeviceSize getMemoryBytes() const { return mMemory.getSize(); }
+
+        /// The range the image was placed in, empty for an image bound into an arena's.
+        const DeviceMemory& getMemory() const { return mMemory; }
+
+        /// The coarsest power of two its range starts at, its offset's lowest bit: what a texture waiting on room
+        /// matches its alignment against once this image's range is freed (`FitBytes::mAlignment`). The largest power
+        /// of two a size holds for a range at its block's start.
+        VkDeviceSize getMemoryAlignment() const
+        {
+            const VkDeviceSize offset = mMemory.getOffset();
+            return offset == 0 ? VkDeviceSize{ 1 } << 63 : offset & (~offset + 1);
+        }
 
     private:
-        /// The handle alone, with no memory bound and no view: what the constructor and `tryMake`
-        /// both begin with, before either knows whether there is room.
+        /// The handle alone, with no memory bound and no view: what the constructor begins with.
         struct Unbound
         {
         };
@@ -226,12 +218,7 @@ namespace Rtx
         /// a constructor does.
         void bind(VkDeviceMemory memory, VkDeviceSize offset, std::string_view name);
 
-        /// Names this image for the next submit — every hand-out to a command or a descriptor
-        /// funnels through here, which is what makes `waitIdle` exact.
-        void nameForNext() const;
-
-        const Device* mDevice = nullptr;
-        ReadStamp mRead;
+        Emptying<const Device*> mDevice;
 
         /// Declared before the handle and the handle before the views, so the views are buried
         /// first and the memory last as the image goes.
@@ -247,21 +234,16 @@ namespace Rtx
         /// format that is not the image's; none for an image that is neither, which is nearly every
         /// one. Held in place rather than on the heap, because images arrive while the game runs.
         std::array<Owned<VkImageView, vkDestroyImageView>, sMaxLevels> mLevelViews;
-        std::uint32_t mLevelViewCount = 0;
-        std::uint32_t mWidth = 0;
-        std::uint32_t mHeight = 0;
-        std::uint32_t mDepth = 1;
-        VkFormat mFormat = VK_FORMAT_UNDEFINED;
+        Emptying<std::uint32_t> mLevelViewCount;
+
+        /// What the image was made as. Its storage format is the one a storage view is made in, where it is not
+        /// the image's, which `bind` reads.
+        Emptying<ImageDescription> mDescription;
+
         /// The image barrier between two uses over a run of levels: every level where `addTransition`
-        /// moves the layout, and a run of them in `buildMips`.
+        /// moves the layout.
         VkImageMemoryBarrier2 describeLevels(
             std::uint32_t base, std::uint32_t count, const ImageUse& from, const ImageUse& to) const;
-
-        VkImageUsageFlags mUsage = 0;
-        std::uint32_t mMipLevels = 1;
-
-        /// The format a storage view is made in, where it is not `mFormat`, which `bind` reads.
-        VkFormat mStorageFormat = VK_FORMAT_UNDEFINED;
     };
 
     /// An image handed from the pass that wrote it to the pass that reads it next, with the use the

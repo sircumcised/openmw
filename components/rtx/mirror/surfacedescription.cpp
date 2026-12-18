@@ -18,34 +18,28 @@ namespace Rtx
         }
     }
 
+    TextureUse textureUseOf(const osg::Texture& texture)
+    {
+        return TextureUse{ .mImage = texture.getImage(0),
+            .mWrap = textureWrapOf(
+                clamps(texture.getWrap(osg::Texture::WRAP_S)), clamps(texture.getWrap(osg::Texture::WRAP_T))) };
+    }
+
     void SurfaceDescription::setTexture(SurfaceMap map, const osg::Texture* texture)
     {
-        TextureUse& use = mTextures[static_cast<std::size_t>(map)];
-        if (texture == nullptr)
-        {
-            use = TextureUse{};
-            return;
-        }
-
-        use.mImage = texture->getImage(0);
-        use.mWrap = textureWrapOf(
-            clamps(texture->getWrap(osg::Texture::WRAP_S)), clamps(texture->getWrap(osg::Texture::WRAP_T)));
+        mTextures[static_cast<std::size_t>(map)] = texture != nullptr ? textureUseOf(*texture) : TextureUse{};
     }
 
     std::string_view whyUnread(const UnreadState state)
     {
         switch (state)
         {
-            case UnreadState::Role:
-                return "a detail, decal, gloss or bump map is not read";
             case UnreadState::BlendPair:
                 return "a blend other than the shipped four is drawn as the nearest of them";
             case UnreadState::BlendEquation:
                 return "a blend equation other than addition is drawn as addition";
             case UnreadState::CulledFront:
                 return "a cull of the front faces is drawn as a cull of the back";
-            case UnreadState::PolygonMode:
-                return "lines or points are drawn as faces";
             case UnreadState::Fog:
                 return "a fog of its own is not read; the air along the ray is";
             case UnreadState::Stencil:
@@ -60,5 +54,39 @@ namespace Rtx
                 return "an attribute or mode the material reader has no rule for is not read";
         }
         return {};
+    }
+
+    TextureEncoding SurfaceDescription::encodingOf(const SurfaceMap map, const SpecularLayout specular) const
+    {
+        const bool paired = getTexture(SurfaceMap::Diffuse) != nullptr && getTexture(SurfaceMap::Specular) != nullptr;
+        const bool classic = paired && specular == SpecularLayout::Classic;
+        switch (map)
+        {
+            case SurfaceMap::Normal:
+                return TextureEncoding::Normal;
+            case SurfaceMap::Specular:
+                return classic ? TextureEncoding::ConvertedSpecular : TextureEncoding::Data;
+            case SurfaceMap::Diffuse:
+                return classic ? TextureEncoding::ConvertedColour : TextureEncoding::Colour;
+
+            // Offsets and a luma, read as they are stored, as the rasterizer's sampler reads them.
+            case SurfaceMap::Bump:
+                return TextureEncoding::Data;
+            default:
+                return TextureEncoding::Colour;
+        }
+    }
+
+    const osg::Image* SurfaceDescription::partnerOf(const SurfaceMap map, const SpecularLayout specular) const
+    {
+        switch (encodingOf(map, specular))
+        {
+            case TextureEncoding::ConvertedColour:
+                return getTexture(SurfaceMap::Specular);
+            case TextureEncoding::ConvertedSpecular:
+                return getTexture(SurfaceMap::Diffuse);
+            default:
+                return nullptr;
+        }
     }
 }

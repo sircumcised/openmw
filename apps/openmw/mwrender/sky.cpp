@@ -1,16 +1,22 @@
 #include "sky.hpp"
 
+#include <cstdint>
+
 #include <osg/Depth>
 #include <osg/PositionAttitudeTransform>
-
-#include <osgParticle/BoxPlacer>
 #include <osgParticle/ModularEmitter>
 #include <osgParticle/ModularProgram>
 #include <osgParticle/Operator>
 #include <osgParticle/ParticleSystemUpdater>
 
-#include <components/settings/values.hpp>
-
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwworld/datetimemanager.hpp>
+#include <apps/openmw/mwworld/weather.hpp>
+#include <components/misc/resourcehelpers.hpp>
+#include <components/nifosg/particle.hpp>
+#include <components/resource/imagemanager.hpp>
+#include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/controller.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/material.hpp>
@@ -18,24 +24,10 @@
 #include <components/sceneutil/shadow.hpp>
 #include <components/sceneutil/texturetype.hpp>
 #include <components/sceneutil/visitor.hpp>
-
-#include <components/resource/imagemanager.hpp>
-#include <components/resource/scenemanager.hpp>
-
-#include <components/vfs/manager.hpp>
-
-#include <components/misc/resourcehelpers.hpp>
-#include <components/stereo/stereomanager.hpp>
-
-#include <components/nifosg/particle.hpp>
-
+#include <components/settings/values.hpp>
 #include <components/sky/skyclock.hpp>
-
-#include "../mwworld/datetimemanager.hpp"
-#include "../mwworld/weather.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/world.hpp"
+#include <components/stereo/stereomanager.hpp>
+#include <components/vfs/manager.hpp>
 
 #include "renderbin.hpp"
 #include "skystate.hpp"
@@ -78,13 +70,13 @@ namespace
                 toLocal.invert(toWorld);
             }
 
-            for (int i = 0; i < ps->numParticles(); ++i)
+            for (std::int32_t i = 0; i < ps->numParticles(); ++i)
             {
                 osgParticle::Particle* p = ps->getParticle(i);
                 p->setPosition(toWorld.preMult(p->getPosition()));
                 p->setPosition(p->getPosition() - positionDifference);
 
-                for (int j = 0; j < 3; ++j) // wrap-around in all 3 dimensions
+                for (std::int32_t j = 0; j < 3; ++j) // wrap-around in all 3 dimensions
                 {
                     osg::Vec3 pos = p->getPosition();
 
@@ -141,7 +133,7 @@ namespace
     {
     public:
         /// @param alpha the variable alpha value is recovered from
-        AlphaFader(const float& alpha)
+        explicit AlphaFader(const float& alpha)
             : mAlpha(alpha)
         {
         }
@@ -149,15 +141,13 @@ namespace
         void setDefaults(osg::StateSet* stateset) override
         {
             // need to create a deep copy of StateAttributes we will modify
-            SceneUtil::Material* mat
-                = static_cast<SceneUtil::Material*>(stateset->getAttribute(osg::StateAttribute::MATERIAL));
+            auto* mat = static_cast<SceneUtil::Material*>(stateset->getAttribute(osg::StateAttribute::MATERIAL));
             stateset->setAttribute(osg::clone(mat, osg::CopyOp::DEEP_COPY_ALL), osg::StateAttribute::ON);
         }
 
         void apply(osg::StateSet* stateset, osg::NodeVisitor* nv) override
         {
-            SceneUtil::Material* mat
-                = static_cast<SceneUtil::Material*>(stateset->getAttribute(osg::StateAttribute::MATERIAL));
+            auto* mat = static_cast<SceneUtil::Material*>(stateset->getAttribute(osg::StateAttribute::MATERIAL));
             mat->setDiffuse(osg::Vec4f(0.f, 0.f, 0.f, mAlpha));
         }
 
@@ -169,7 +159,7 @@ namespace
     class SetupVisitor : public osg::NodeVisitor
     {
     public:
-        SetupVisitor(const float& alpha)
+        explicit SetupVisitor(const float& alpha)
             : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
             , mAlpha(alpha)
         {
@@ -213,8 +203,9 @@ namespace
     {
     public:
         SkyRTT(osg::Vec2f size, osg::Group* earlyRenderBinRoot)
-            : RTTNode(static_cast<int>(size.x()), static_cast<int>(size.y()), 0, false, 1, StereoAwareness::Aware,
-                MWRender::shouldAddMSAAIntermediateTarget())
+            : RTTNode(static_cast<std::uint32_t>(static_cast<std::int32_t>(size.x())),
+                  static_cast<std::uint32_t>(static_cast<std::int32_t>(size.y())), 0, false, 1, StereoAwareness::Aware,
+                  MWRender::shouldAddMSAAIntermediateTarget())
             , mEarlyRenderBinRoot(earlyRenderBinRoot)
         {
             setDepthBufferInternalFormat(GL_DEPTH24_STENCIL8);
@@ -429,7 +420,7 @@ namespace MWRender
         osg::ref_ptr<osgParticle::ModularEmitter> emitter = new osgParticle::ModularEmitter;
         emitter->setParticleSystem(mRainParticleSystem);
 
-        osg::ref_ptr<osgParticle::BoxPlacer> placer = new osgParticle::BoxPlacer;
+        osg::ref_ptr<NifOsg::BoxPlacer> placer = new NifOsg::BoxPlacer;
         placer->setXRange(-rainRange.x() / 2, rainRange.x() / 2);
         placer->setYRange(-rainRange.y() / 2, rainRange.y() / 2);
         placer->setZRange(-rainRange.z() / 2, rainRange.z() / 2);
@@ -441,7 +432,7 @@ namespace MWRender
         // (near 1-2). Since the rain is a regular geometry, it produces water ripples, also in theory it can be removed
         // if collides with something.
         osg::ref_ptr<RainCounter> counter = new RainCounter;
-        counter->setNumberOfParticlesPerSecondToCreate(mRainMaxRaindrops / mRainEntranceSpeed * 20);
+        counter->setNumberOfParticlesPerSecondToCreate(static_cast<float>(mRainMaxRaindrops) / mRainEntranceSpeed * 20);
         emitter->setCounter(counter);
         mCounter = counter;
 
@@ -597,7 +588,8 @@ namespace MWRender
             mPlacer->setYRange(-rainRange.y() / 2, rainRange.y() / 2);
             mPlacer->setZRange(-rainRange.z() / 2, rainRange.z() / 2);
 
-            mCounter->setNumberOfParticlesPerSecondToCreate(mRainMaxRaindrops / mRainEntranceSpeed * 20);
+            mCounter->setNumberOfParticlesPerSecondToCreate(
+                static_cast<float>(mRainMaxRaindrops) / mRainEntranceSpeed * 20);
             mOcclusionRange = rainRange;
         }
     }
@@ -691,10 +683,9 @@ namespace MWRender
 
                 const osg::Vec3 defaultWrapRange = osg::Vec3(1024, 1024, 800);
 
-                for (unsigned int i = 0; i < findPSVisitor.mFoundNodes.size(); ++i)
+                for (auto& foundNode : findPSVisitor.mFoundNodes)
                 {
-                    osgParticle::ParticleSystem* ps
-                        = static_cast<osgParticle::ParticleSystem*>(findPSVisitor.mFoundNodes[i]);
+                    auto* ps = static_cast<osgParticle::ParticleSystem*>(foundNode);
 
                     osg::ref_ptr<osgParticle::ModularProgram> program = new osgParticle::ModularProgram;
                     if (mParticleOcclusion)
@@ -703,7 +694,7 @@ namespace MWRender
                     program->setParticleSystem(ps);
                     mParticleNode->addChild(program);
 
-                    for (int particleIndex = 0; particleIndex < ps->numParticles(); ++particleIndex)
+                    for (std::int32_t particleIndex = 0; particleIndex < ps->numParticles(); ++particleIndex)
                     {
                         ps->getParticle(particleIndex)
                             ->setAlphaRange(osgParticle::rangef(mPrecipitationAlpha, mPrecipitationAlpha));
@@ -755,7 +746,7 @@ namespace MWRender
             cloudTex->setWrap(osg::Texture::WRAP_S, osg::Texture::REPEAT);
             cloudTex->setWrap(osg::Texture::WRAP_T, osg::Texture::REPEAT);
 
-            mCloudUpdater->setTexture(std::move(cloudTex));
+            mCloudUpdater->setTexture(cloudTex);
         }
 
         if (mStormDirection != weather.mStormDirection)
@@ -775,7 +766,7 @@ namespace MWRender
                 cloudTex->setWrap(osg::Texture::WRAP_S, osg::Texture::REPEAT);
                 cloudTex->setWrap(osg::Texture::WRAP_T, osg::Texture::REPEAT);
 
-                mNextCloudUpdater->setTexture(std::move(cloudTex));
+                mNextCloudUpdater->setTexture(cloudTex);
                 mNextStormDirection = weather.mStormDirection;
             }
         }

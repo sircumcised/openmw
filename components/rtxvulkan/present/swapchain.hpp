@@ -1,7 +1,8 @@
 #pragma once
 
-#include <array>
 #include <cstdint>
+#include <span>
+#include <string_view>
 #include <vector>
 
 #include <volk.h>
@@ -9,8 +10,22 @@
 #include <components/rtx/renderer/verticalsync.hpp>
 #include <components/rtxvulkan/device/owned.hpp>
 
+#include "presentids.hpp"
+
 namespace Rtx
 {
+    /// The format a swapchain is made in, of what the surface offers: a plain unsigned-normalised
+    /// one in the sRGB colour space, or the first where none is. Throws `Unsupported` where the
+    /// surface offers none.
+    VkSurfaceFormatKHR chooseSurfaceFormat(std::span<const VkSurfaceFormatKHR> formats);
+
+    /// The present mode `mode` asks for, of `modes`: `Off` is mailbox and not immediate, because
+    /// what a player turning vsync off reaches for is latency and not a torn frame, and immediate
+    /// stands behind it for a surface with no mailbox; `Adaptive` is FIFO that tears when a frame
+    /// misses its refresh, as the rasterizer's does through SDL; `On` is FIFO, which every surface
+    /// has, and FIFO ends every list.
+    VkPresentModeKHR presentModeFor(std::span<const VkPresentModeKHR> modes, VerticalSync mode);
+
     class Device;
     class PresentFence;
     class Surface;
@@ -83,10 +98,9 @@ namespace Rtx
 
         /// Waits until the present two before the next frame's is on the screen, where the device
         /// offers the wait and the images meet the refresh: DXVK's maximum frame latency of two,
-        /// asked before the frame's input. **Under FIFO nothing else bounds the presents queued**,
-        /// the swapchain's images and the frames in flight together, and each one queued is a frame
-        /// of the player's input the screen shows late. A present the screen never shows — a window
-        /// the compositor hid — is waited a tenth of a second once, and not again.
+        /// asked before the frame's input. Under FIFO nothing else bounds the presents queued, and
+        /// each is a frame of the player's input shown late. A present the screen never shows (a
+        /// window the compositor hid) is waited a tenth of a second once, and not again.
         void awaitLatency();
 
         /// Rebuilds at a new size, and answers false where the surface is lost and nothing stands.
@@ -121,10 +135,10 @@ namespace Rtx
 
     private:
         /// False where the surface is lost.
-        [[nodiscard]] bool create(VkExtent2D extent);
+        [[nodiscard]] bool create(VkExtent2D extent, std::string_view why);
 
-        /// The format and the present mode, from what the surface offers.
-        void choose();
+        /// The format and the present mode, from what the surface offers; false where it is lost.
+        [[nodiscard]] bool choose();
 
         const Device& mDevice;
         const Surface& mSurface;
@@ -142,10 +156,7 @@ namespace Rtx
         VkExtent2D mExtent{};
         std::vector<VkImage> mImages;
 
-        /// The last id a present passed, the ids of the last two the queue took, the latest first, and
-        /// the last `awaitLatency` waited for: a handle's own, so all start again with it.
-        std::uint64_t mPassed = 0;
-        std::array<std::uint64_t, 2> mQueued{};
-        std::uint64_t mAwaited = 0;
+        /// The handle's own, so they start again with it.
+        PresentIds mIds;
     };
 }

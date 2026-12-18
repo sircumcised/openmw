@@ -1,120 +1,48 @@
 #include "application.hpp"
 
-#include <string>
-
-#include <QFile>
-#include <QOperatingSystemVersion>
-#include <QStyle>
-#include <QStyleHints>
+#include <cstdint>
 
 #include <components/debug/debuglog.hpp>
+#include <components/graphite/look.hpp>
 #include <components/misc/scalableicon.hpp>
 
 namespace Platform
 {
-    static void qtMessageHandler(QtMsgType type, const QMessageLogContext& context, const QString& msg)
+    namespace
     {
-        Debug::Level level;
-        switch (type)
+        void qtMessageHandler(QtMsgType type, const QMessageLogContext& context, const QString& msg)
         {
-            case QtDebugMsg:
-                level = Debug::Debug;
-                break;
-            case QtInfoMsg:
-                level = Debug::Info;
-                break;
-            case QtWarningMsg:
-                level = Debug::Warning;
-                break;
-            case QtCriticalMsg:
-                level = Debug::Error;
-                break;
-            case QtFatalMsg:
-                level = Debug::Error;
-                break;
-            default:
-                level = Debug::Debug;
-                break;
-        }
+            const Debug::Level level = [&] {
+                switch (type)
+                {
+                    case QtDebugMsg:
+                        return Debug::Debug;
+                    case QtInfoMsg:
+                        return Debug::Info;
+                    case QtWarningMsg:
+                        return Debug::Warning;
+                    case QtCriticalMsg:
+                    case QtFatalMsg:
+                        return Debug::Error;
+                    default:
+                        return Debug::Debug;
+                }
+            }();
 
-        Log(level) << qUtf8Printable(qFormatLogMessage(type, context, msg));
+            Log(level) << qUtf8Printable(qFormatLogMessage(type, context, msg));
+        }
     }
 
-    Application::Application(int& argc, char* argv[])
+    Application::Application(std::int32_t& argc, char* argv[], const Look look)
         : QApplication(argc, argv)
     {
         qInstallMessageHandler(qtMessageHandler);
-#ifdef Q_OS_MACOS
-        // This is to work around https://qt-project.atlassian.net/browse/QTBUG-150017
-        setStyle("fusion");
-#endif
-#if defined(WIN32) && QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-        init();
-    }
-
-    static QString getStyleSheetPath()
-    {
-        QString qssPath(":/dark/dark_win10.qss");
-        if (QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11)
-            qssPath = ":/dark/dark_win11.qss";
-
-        return qssPath;
-    }
-
-    void Application::init()
-    {
-        connect(this, &Application::darkModeChanged, this, &Application::updateStyle);
-
-        const auto* hints = QGuiApplication::styleHints();
-        const auto currentStyle = QApplication::style()->objectName();
-        mInitialStyle = currentStyle.toStdString();
-        mCurrentStyle = currentStyle.toStdString();
-        if (hints->colorScheme() == Qt::ColorScheme::Dark)
+        if (look == Look::Graphite)
         {
-            mDarkMode = true;
-            if (currentStyle == "windowsvista")
-            {
-                mCurrentStyle = "windows";
-                setStyle("windows");
-
-                QFile file(getStyleSheetPath());
-                if (!file.open(QIODevice::ReadOnly))
-                {
-                    qDebug() << "Failed to open style sheet file:" << getStyleSheetPath();
-                    return;
-                }
-
-                setStyleSheet(file.readAll());
-            }
-        }
-    }
-
-    void Application::updateStyle(bool isDark)
-    {
-        if (mInitialStyle != "windowsvista")
+            Graphite::apply();
             return;
-
-        if (isDark)
-        {
-            mCurrentStyle = "windows";
-            setStyle("windows");
-
-            QFile file(getStyleSheetPath());
-            if (!file.open(QIODevice::ReadOnly))
-            {
-                qDebug() << "Failed to open style sheet file:" << getStyleSheetPath();
-                return;
-            }
-
-            setStyleSheet(file.readAll());
         }
-        else
-        {
-            mCurrentStyle = mInitialStyle;
-            setStyleSheet("");
-            setStyle(mInitialStyle.c_str());
-        }
-#endif
+        followSystemLook();
     }
 
     bool Application::notify(QObject* receiver, QEvent* event)
@@ -123,21 +51,12 @@ namespace Platform
         {
             if (event->type() == QEvent::ThemeChange || event->type() == QEvent::PaletteChange)
             {
-#if defined(WIN32) && QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-                const auto* hints = QGuiApplication::styleHints();
-                const auto currentStyle = QApplication::style()->objectName();
-                bool isDark = hints->colorScheme() == Qt::ColorScheme::Dark;
-                if (isDark != mDarkMode)
+                if (darkModeTurned())
                 {
-                    mDarkMode = isDark;
-
-                    bool result = QApplication::notify(receiver, event);
-
-                    emit darkModeChanged(isDark);
-
+                    const bool result = QApplication::notify(receiver, event);
+                    emit darkModeChanged(mDarkMode);
                     return result;
                 }
-#endif
                 Misc::ScalableIcon::updateAllIcons();
             }
 

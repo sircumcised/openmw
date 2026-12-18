@@ -1,14 +1,12 @@
-#ifndef OPENMW_APPS_OPENMW_MWLUA_TYPES_MODELPROPERTY_H
-#define OPENMW_APPS_OPENMW_MWLUA_TYPES_MODELPROPERTY_H
-
-#include <components/esm/path.hpp>
-#include <components/misc/resourcehelpers.hpp>
-#include <components/vfs/pathutil.hpp>
+#pragma once
 
 #include <sol/property.hpp>
 #include <sol/usertype.hpp>
 
-#include "../contentbindings.hpp"
+#include <apps/openmw/mwlua/contentbindings.hpp>
+#include <components/esm/path.hpp>
+#include <components/misc/resourcehelpers.hpp>
+#include <components/vfs/pathutil.hpp>
 
 namespace MWLua
 {
@@ -38,5 +36,3 @@ namespace MWLua
             });
     }
 }
-
-#endif

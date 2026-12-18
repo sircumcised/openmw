@@ -1,5 +1,6 @@
-#ifndef CSM_DOC_SAVING_H
-#define CSM_DOC_SAVING_H
+#pragma once
+
+#include <filesystem>
 
 #include <QObject>
 
@@ -7,8 +8,6 @@
 
 #include "operation.hpp"
 #include "savingstate.hpp"
-
-#include <filesystem>
 
 namespace CSMDoc
 {
@@ -25,5 +24,3 @@ namespace CSMDoc
         Saving(Document& document, const std::filesystem::path& projectPath, ToUTF8::FromType encoding);
     };
 }
-
-#endif

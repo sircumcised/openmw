@@ -1,8 +1,6 @@
-#ifndef GAME_MWBASE_WORLD_H
-#define GAME_MWBASE_WORLD_H
+#pragma once
 
-#include "rotationflags.hpp"
-
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -12,17 +10,17 @@
 #include <string_view>
 #include <vector>
 
+#include <apps/openmw/mwmechanics/movingtarget.hpp>
+#include <apps/openmw/mwrender/rendermode.hpp>
+#include <apps/openmw/mwworld/doorstate.hpp>
+#include <apps/openmw/mwworld/globalvariablename.hpp>
+#include <apps/openmw/mwworld/ptr.hpp>
+#include <apps/openmw/mwworld/spellcaststate.hpp>
 #include <components/misc/rng.hpp>
+#include <components/misc/worldposition.hpp>
 #include <components/vfs/pathutil.hpp>
 
-#include "../mwworld/doorstate.hpp"
-#include "../mwworld/globalvariablename.hpp"
-#include "../mwworld/ptr.hpp"
-#include "../mwworld/spellcaststate.hpp"
-
-#include "../mwmechanics/movingtarget.hpp"
-
-#include "../mwrender/rendermode.hpp"
+#include "rotationflags.hpp"
 
 namespace osg
 {
@@ -48,8 +46,6 @@ namespace ESM
     class ESMWriter;
     struct Position;
     struct Cell;
-    struct Class;
-    struct Container;
     struct Creature;
     struct Potion;
     struct Spell;
@@ -62,7 +58,6 @@ namespace ESM
     struct EffectList;
     struct CreatureLevList;
     struct ItemLevList;
-    struct TimeStamp;
     class RefId;
     struct ExteriorCellLocation;
     enum class GameFormat;
@@ -121,17 +116,17 @@ namespace MWBase
     /// \brief Interface for the World (implemented in MWWorld)
     class World
     {
-        World(const World&);
         ///< not implemented
 
-        World& operator=(const World&);
         ///< not implemented
 
     public:
+        World(const World&) = delete;
+        World& operator=(const World&) = delete;
         struct DoorMarker
         {
             std::string name;
-            float x, y; // world position
+            float x{}, y{}; // world position
             ESM::RefId dest;
         };
 
@@ -139,7 +134,7 @@ namespace MWBase
 
         virtual ~World() = default;
 
-        virtual void setRandomSeed(uint32_t seed) = 0;
+        virtual void setRandomSeed(std::uint32_t seed) = 0;
         ///< \param seed The seed used when starting a new game.
 
         virtual void startNewGame(bool bypass) = 0;
@@ -147,12 +142,12 @@ namespace MWBase
 
         virtual void clear() = 0;
 
-        virtual size_t countSavedGameRecords() const = 0;
-        virtual size_t countSavedGameCells() const = 0;
+        virtual std::size_t countSavedGameRecords() const = 0;
+        virtual std::size_t countSavedGameCells() const = 0;
 
         virtual void write(ESM::ESMWriter& writer, Loading::Listener& listener) const = 0;
 
-        virtual void readRecord(ESM::ESMReader& reader, uint32_t type) = 0;
+        virtual void readRecord(ESM::ESMReader& reader, std::uint32_t type) = 0;
 
         virtual void useDeathCamera() = 0;
 
@@ -177,18 +172,18 @@ namespace MWBase
 
         virtual bool isCellQuasiExterior() const = 0;
 
-        virtual const std::set<MWWorld::CellStore*, std::less<>>& getActiveCells() const = 0;
+        virtual const std::vector<MWWorld::CellStore*>& getActiveCells() const = 0;
 
         virtual void getDoorMarkers(MWWorld::CellStore& cell, std::vector<DoorMarker>& out) = 0;
         ///< get a list of teleport door markers for a given cell, to be displayed on the local map
 
-        virtual void setGlobalInt(MWWorld::GlobalVariableName name, int value) = 0;
+        virtual void setGlobalInt(MWWorld::GlobalVariableName name, std::int32_t value) = 0;
         ///< Set value independently from real type.
 
         virtual void setGlobalFloat(MWWorld::GlobalVariableName name, float value) = 0;
         ///< Set value independently from real type.
 
-        virtual int getGlobalInt(MWWorld::GlobalVariableName name) const = 0;
+        virtual std::int32_t getGlobalInt(MWWorld::GlobalVariableName name) const = 0;
         ///< Get value independently from real type.
 
         virtual float getGlobalFloat(MWWorld::GlobalVariableName name) const = 0;
@@ -239,11 +234,11 @@ namespace MWBase
 
         virtual MWWorld::WeatherStore& getAllWeather() const = 0;
 
-        virtual int getCurrentWeatherScriptId() const = 0;
+        virtual std::int32_t getCurrentWeatherScriptId() const = 0;
 
         virtual const MWWorld::Weather* getCurrentWeather() const = 0;
 
-        virtual int getNextWeatherScriptId() const = 0;
+        virtual std::int32_t getNextWeatherScriptId() const = 0;
 
         virtual const MWWorld::Weather* getNextWeather() const = 0;
 
@@ -256,28 +251,26 @@ namespace MWBase
 
         virtual void setWeatherRainLook(float streak, float haze, float mx, float my) = 0;
 
-        virtual unsigned int getNightDayMode() const = 0;
+        virtual std::uint32_t getNightDayMode() const = 0;
 
-        virtual int getMasserPhase() const = 0;
+        virtual std::int32_t getMasserPhase() const = 0;
 
-        virtual int getSecundaPhase() const = 0;
+        virtual std::int32_t getSecundaPhase() const = 0;
 
         virtual std::vector<MWWorld::Moon> getCurrentMoons() const = 0;
 
         virtual void setMoonColour(bool red) = 0;
 
-        virtual void modRegion(ESM::RefId regionid, const std::map<ESM::RefId, uint8_t>& chances) = 0;
-        virtual const std::map<ESM::RefId, uint8_t>& getRegionWeatherChances(ESM::RefId regionid) const = 0;
+        virtual void modRegion(ESM::RefId regionid, const std::map<ESM::RefId, std::uint8_t>& chances) = 0;
+        virtual const std::map<ESM::RefId, std::uint8_t>& getRegionWeatherChances(ESM::RefId regionid) const = 0;
 
-        virtual void changeToInteriorCell(
-            std::string_view cellName, const ESM::Position& position, bool adjustPlayerPos, bool changeEvent = true)
-            = 0;
+        virtual void changeToInteriorCell(std::string_view cellName, const ESM::Position& position,
+            bool adjustPlayerPos, bool changeEvent = true) = 0;
         ///< Move to interior cell.
         ///< @param changeEvent If false, do not trigger cell change flag or detect worldspace changes
 
         virtual void changeToCell(
-            const ESM::RefId& cellId, const ESM::Position& position, bool adjustPlayerPos, bool changeEvent = true)
-            = 0;
+            const ESM::RefId& cellId, const ESM::Position& position, bool adjustPlayerPos, bool changeEvent = true) = 0;
         ///< @param changeEvent If false, do not trigger cell change flag or detect worldspace changes
 
         virtual MWWorld::Ptr getFocusObject() = 0;
@@ -301,24 +294,21 @@ namespace MWBase
         virtual void deleteObject(const MWWorld::Ptr& ptr) = 0;
         virtual void undeleteObject(const MWWorld::Ptr& ptr) = 0;
 
-        virtual MWWorld::Ptr moveObject(
-            const MWWorld::Ptr& ptr, const osg::Vec3f& position, bool movePhysics = true, bool moveToActive = false)
-            = 0;
+        virtual MWWorld::Ptr moveObject(const MWWorld::Ptr& ptr, const Misc::WorldPosition& position,
+            bool movePhysics = true, bool moveToActive = false) = 0;
         ///< @return an updated Ptr in case the Ptr's cell changes
 
         virtual MWWorld::Ptr moveObject(const MWWorld::Ptr& ptr, MWWorld::CellStore* newCell,
-            const osg::Vec3f& position, bool movePhysics = true, bool keepActive = false)
-            = 0;
+            const Misc::WorldPosition& position, bool movePhysics = true, bool keepActive = false) = 0;
         ///< @return an updated Ptr
 
-        virtual MWWorld::Ptr moveObjectBy(const MWWorld::Ptr& ptr, const osg::Vec3f& vec, bool moveToActive) = 0;
+        virtual MWWorld::Ptr moveObjectBy(const MWWorld::Ptr& ptr, const osg::Vec3d& vec, bool moveToActive) = 0;
         ///< @return an updated Ptr
 
         virtual void scaleObject(const MWWorld::Ptr& ptr, float scale, bool force = false) = 0;
 
         virtual void rotateObject(
-            const MWWorld::Ptr& ptr, const osg::Vec3f& rot, RotationFlags flags = RotationFlag_inverseOrder)
-            = 0;
+            const MWWorld::Ptr& ptr, const osg::Vec3f& rot, RotationFlags flags = RotationFlag_inverseOrder) = 0;
 
         /// NerevarMoon: true when Jolt simulates dynamic bodies ([Physics] jolt)
         virtual bool physicsAvailable() const = 0;
@@ -353,13 +343,11 @@ namespace MWBase
         virtual void setLowerBodyLocked(const MWWorld::Ptr& actor, bool locked) = 0;
 
         virtual MWWorld::Ptr placeObject(
-            const MWWorld::ConstPtr& ptr, MWWorld::CellStore* cell, const ESM::Position& pos)
-            = 0;
+            const MWWorld::ConstPtr& ptr, MWWorld::CellStore* cell, const ESM::Position& pos) = 0;
         ///< Place an object. Makes a copy of the Ptr.
 
         virtual MWWorld::Ptr safePlaceObject(const MWWorld::ConstPtr& ptr, const MWWorld::ConstPtr& referenceObject,
-            MWWorld::CellStore* referenceCell, int direction, float distance)
-            = 0;
+            MWWorld::CellStore* referenceCell, std::int32_t direction, float distance) = 0;
         ///< Place an object in a safe place next to \a referenceObject. \a direction and \a distance specify the wanted
         ///< placement
         /// relative to \a referenceObject (but the object may be placed somewhere else if the wanted location is
@@ -390,8 +378,7 @@ namespace MWBase
         ///< \return Resulting mode
 
         virtual MWWorld::Ptr placeObject(
-            const MWWorld::Ptr& object, float cursorX, float cursorY, int amount, bool copy = true)
-            = 0;
+            const MWWorld::Ptr& object, float cursorX, float cursorY, std::int32_t amount, bool copy = true) = 0;
         ///< copy and place an object into the gameworld at the specified cursor position
         /// @param object
         /// @param cursor X (relative 0-1)
@@ -399,8 +386,7 @@ namespace MWBase
         /// @param number of objects to place
 
         virtual MWWorld::Ptr dropObjectOnGround(
-            const MWWorld::Ptr& actor, const MWWorld::Ptr& object, int amount, bool copy = true)
-            = 0;
+            const MWWorld::Ptr& actor, const MWWorld::Ptr& object, std::int32_t amount, bool copy = true) = 0;
         ///< copy and place an object into the gameworld at the given actor's position
         /// @param actor giving the dropped object position
         /// @param object
@@ -473,8 +459,7 @@ namespace MWBase
         ///< get Line of Sight (morrowind stupid implementation)
 
         virtual float getDistToNearestRayHit(
-            const osg::Vec3f& from, const osg::Vec3f& dir, float maxDist, bool includeWater = false)
-            = 0;
+            const osg::Vec3f& from, const osg::Vec3f& dir, float maxDist, bool includeWater = false) = 0;
 
         virtual void enableActorCollision(const MWWorld::Ptr& actor, bool enable) = 0;
 
@@ -487,7 +472,7 @@ namespace MWBase
         };
 
         /// check if the player is allowed to rest
-        virtual int canRest() const = 0;
+        virtual std::int32_t canRest() const = 0;
 
         /// \todo Probably shouldn't be here
         virtual MWRender::Animation* getAnimation(const MWWorld::Ptr& ptr) = 0;
@@ -496,7 +481,7 @@ namespace MWBase
 
         /// \todo this does not belong here
         /// Take a screenshot of w*h, not including the GUI, encoded as JPEG. Empty on failure.
-        virtual std::vector<char> screenshot(int w, int h) = 0;
+        virtual std::vector<char> screenshot(std::int32_t w, std::int32_t h) = 0;
 
         /// Find default position inside exterior cell specified by name
         /// \return empty RefId if exterior with given name not exists, the cell's RefId otherwise
@@ -536,11 +521,9 @@ namespace MWBase
 
         virtual void launchMagicBolt(const ESM::RefId& spellId, const MWWorld::Ptr& caster,
             const osg::Vec3f& fallbackDirection, ESM::RefNum item,
-            const std::optional<MWMechanics::MovingTarget>& movingTarget)
-            = 0;
+            const std::optional<MWMechanics::MovingTarget>& movingTarget) = 0;
         virtual void launchProjectile(MWWorld::Ptr& actor, MWWorld::Ptr& projectile, const osg::Vec3f& worldPos,
-            const osg::Quat& orient, MWWorld::Ptr& bow, float speed, float attackStrength, float attackWindUp)
-            = 0;
+            const osg::Quat& orient, MWWorld::Ptr& bow, float speed, float attackStrength, float attackWindUp) = 0;
         virtual void updateProjectilesCasters() = 0;
 
         virtual void applyLoopingParticles(const MWWorld::Ptr& ptr) const = 0;
@@ -590,8 +573,7 @@ namespace MWBase
 
         virtual void spawnEffect(VFS::Path::NormalizedView model, const std::string& textureOverride,
             const osg::Vec3f& worldPos, float scale = 1.f, bool isMagicVFX = true, bool useAmbientLight = true,
-            std::string_view effectId = {}, bool loop = false)
-            = 0;
+            std::string_view effectId = {}, bool loop = false) = 0;
 
         virtual void removeEffect(std::string_view effectId) = 0;
 
@@ -609,8 +591,7 @@ namespace MWBase
         /// Return a vector aiming the actor's weapon towards a target.
         /// @note The length of the vector is the distance between actor and target.
         virtual osg::Vec3f aimToTarget(
-            const MWWorld::ConstPtr& actor, const MWWorld::ConstPtr& target, bool isRangedCombat)
-            = 0;
+            const MWWorld::ConstPtr& actor, const MWWorld::ConstPtr& target, bool isRangedCombat) = 0;
 
         virtual void addContainerScripts(const MWWorld::Ptr& reference, MWWorld::CellStore* cell) = 0;
         virtual void removeContainerScripts(const MWWorld::Ptr& reference) = 0;
@@ -656,7 +637,7 @@ namespace MWBase
 
         virtual bool isAreaOccupiedByOtherActor(const MWWorld::ConstPtr& actor, const osg::Vec3f& position) const = 0;
 
-        virtual void reportStats(unsigned int frameNumber, Misc::FrameStats& stats) const = 0;
+        virtual void reportStats(std::uint32_t frameNumber, Misc::FrameStats& stats) const = 0;
 
         virtual std::vector<MWWorld::Ptr> getAll(const ESM::RefId& id) = 0;
 
@@ -671,5 +652,3 @@ namespace MWBase
         virtual void setActorActive(const MWWorld::Ptr& ptr, bool value) = 0;
     };
 }
-
-#endif

@@ -1,9 +1,9 @@
-#ifndef OPENMW_MECHANICS_STEERING_H
-#define OPENMW_MECHANICS_STEERING_H
-
-#include <osg/Math>
+#pragma once
 
 #include <algorithm>
+#include <cstdint>
+
+#include <osg/Math>
 
 namespace MWWorld
 {
@@ -17,7 +17,7 @@ namespace MWMechanics
     inline float getAngularVelocity(const float actorSpeed)
     {
         constexpr float degreesPerFrame = 15.f;
-        constexpr int framesPerSecond = 60;
+        constexpr std::int32_t framesPerSecond = 60;
         const float baseAngularVelocity = osg::DegreesToRadians(degreesPerFrame * framesPerSecond);
         const float baseSpeed = 200;
         return baseAngularVelocity * std::max(actorSpeed / baseSpeed, 1.0f);
@@ -25,11 +25,10 @@ namespace MWMechanics
 
     /// configure rotation settings for an actor to reach this target angle (eventually)
     /// @return have we reached the target angle?
-    bool zTurn(const MWWorld::Ptr& actor, float targetAngleRadians, float epsilonRadians = osg::DegreesToRadians(0.5));
+    bool zTurn(const MWWorld::Ptr& actor, float targetAngleRadians,
+        float epsilonRadians = static_cast<float>(osg::DegreesToRadians(0.5)));
 
-    bool smoothTurn(const MWWorld::Ptr& actor, float targetAngleRadians, int axis,
-        float epsilonRadians = osg::DegreesToRadians(0.5));
+    bool smoothTurn(const MWWorld::Ptr& actor, float targetAngleRadians, std::int32_t axis,
+        float epsilonRadians = static_cast<float>(osg::DegreesToRadians(0.5)));
 
 }
-
-#endif

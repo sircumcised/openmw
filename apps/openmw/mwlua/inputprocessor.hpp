@@ -1,11 +1,11 @@
-#ifndef MWLUA_INPUTPROCESSOR_H
-#define MWLUA_INPUTPROCESSOR_H
+#pragma once
+
+#include <cstdint>
 
 #include <SDL3/SDL_events.h>
 
+#include <apps/openmw/mwbase/luamanager.hpp>
 #include <components/sdlutil/events.hpp>
-
-#include "../mwbase/luamanager.hpp"
 
 namespace MWLua
 {
@@ -13,7 +13,7 @@ namespace MWLua
     class InputProcessor
     {
     public:
-        InputProcessor(Container* scriptsContainer)
+        explicit InputProcessor(Container* scriptsContainer)
             : mScriptsContainer(scriptsContainer)
         {
             mScriptsContainer->registerEngineHandlers({ &mKeyPressHandlers, &mKeyReleaseHandlers,
@@ -34,14 +34,15 @@ namespace MWLua
                         mKeyReleaseHandlers, std::get<SDL_KeyboardEvent>(event.mValue));
                     break;
                 case InputEvent::ControllerPressed:
-                    mScriptsContainer->callEngineHandlers(mControllerButtonPressHandlers, std::get<int>(event.mValue));
+                    mScriptsContainer->callEngineHandlers(
+                        mControllerButtonPressHandlers, std::get<std::int32_t>(event.mValue));
                     break;
                 case InputEvent::ControllerReleased:
                     mScriptsContainer->callEngineHandlers(
-                        mControllerButtonReleaseHandlers, std::get<int>(event.mValue));
+                        mControllerButtonReleaseHandlers, std::get<std::int32_t>(event.mValue));
                     break;
                 case InputEvent::Action:
-                    mScriptsContainer->callEngineHandlers(mActionHandlers, std::get<int>(event.mValue));
+                    mScriptsContainer->callEngineHandlers(mActionHandlers, std::get<std::int32_t>(event.mValue));
                     break;
                 case InputEvent::TouchPressed:
                     mScriptsContainer->callEngineHandlers(
@@ -55,10 +56,10 @@ namespace MWLua
                     mScriptsContainer->callEngineHandlers(mTouchpadMoved, std::get<SDLUtil::TouchEvent>(event.mValue));
                     break;
                 case InputEvent::MouseButtonPressed:
-                    mScriptsContainer->callEngineHandlers(mMouseButtonPress, std::get<int>(event.mValue));
+                    mScriptsContainer->callEngineHandlers(mMouseButtonPress, std::get<std::int32_t>(event.mValue));
                     break;
                 case InputEvent::MouseButtonReleased:
-                    mScriptsContainer->callEngineHandlers(mMouseButtonRelease, std::get<int>(event.mValue));
+                    mScriptsContainer->callEngineHandlers(mMouseButtonRelease, std::get<std::int32_t>(event.mValue));
                     break;
                 case InputEvent::MouseWheel:
                     auto wheelEvent = std::get<MWBase::LuaManager::InputEvent::WheelChange>(event.mValue);
@@ -82,5 +83,3 @@ namespace MWLua
         typename Container::EngineHandlerList mMouseWheel{ "onMouseWheel" };
     };
 }
-
-#endif // MWLUA_INPUTPROCESSOR_H

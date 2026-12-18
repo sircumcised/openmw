@@ -1,7 +1,14 @@
+#include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <iostream>
+#include <stdexcept>
+#include <string_view>
 
-#include <boost/program_options.hpp>
+#include <boost/program_options/parsers.hpp>
+#include <boost/program_options/positional_options.hpp>
+#include <boost/program_options/value_semantic.hpp>
+#include <boost/program_options/variables_map.hpp>
 
 #include <components/files/configurationmanager.hpp>
 
@@ -9,7 +16,7 @@
 
 namespace bpo = boost::program_options;
 
-int main(int argc, char** argv)
+int main(std::int32_t argc, char** argv)
 {
     try
     {
@@ -32,7 +39,7 @@ Allowed options)");
             = bpo::command_line_parser(argc, argv).options(desc).positional(positionalDesc).run();
         bpo::store(parsed, variables);
 
-        if (variables.count("help") || !variables.count("mwsave") || !variables.count("output"))
+        if (variables.contains("help") || !variables.contains("mwsave") || !variables.contains("output"))
         {
             std::cout << desc;
             return 0;
@@ -50,7 +57,7 @@ Allowed options)");
 
         ESSImport::Importer importer(essFile, outputFile, encoding);
 
-        if (variables.count("compare"))
+        if (variables.contains("compare"))
             importer.compare();
         else
         {

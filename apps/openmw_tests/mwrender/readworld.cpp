@@ -1,4 +1,5 @@
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 
 #include <gtest/gtest.h>
@@ -15,6 +16,7 @@
 #include <apps/openmw/mwrender/sky.hpp>
 #include <apps/openmw/mwrender/skystate.hpp>
 #include <apps/openmw/mwworld/weather.hpp>
+#include <apps/openmw_tests/settingscope.hpp>
 #include <components/esm3/loadcell.hpp>
 #include <components/fallback/fallback.hpp>
 #include <components/misc/constants.hpp>
@@ -22,6 +24,7 @@
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/niffilemanager.hpp>
 #include <components/resource/scenemanager.hpp>
+#include <components/resource/sptfilemanager.hpp>
 #include <components/rtx/image/colour.hpp>
 #include <components/rtx/shaders/look.h>
 #include <components/rtx/world/fogbuilder.hpp>
@@ -69,6 +72,7 @@ namespace MWRender
             sky.mWeatherRan = where != Location::Interior;
             world.mGameHour = 12.0f;
             sky.mWeather.mFogDepth = 0.69f;
+            sky.mWeather.mDLFogFactor = 1.0f;
             sky.mWeather.mBaseWindSpeed = 0.3f;
             sky.mWeather.mGlareView = 1.0f;
             world.mAir = { .mColour = osg::Vec4f(0.62f, 0.77f, 1.0f, 1.0f) };
@@ -89,10 +93,12 @@ namespace MWRender
         struct Falling
         {
             VFS::Manager mVfs;
-            Resource::ImageManager mImages{ &mVfs, 0 };
-            Resource::NifFileManager mNifs{ &mVfs, nullptr };
+            Resource::CacheBudget mBudget{ Resource::CacheBudget::sUnbounded };
+            Resource::ImageManager mImages{ &mVfs, mBudget };
+            Resource::NifFileManager mNifs{ &mVfs, mBudget, nullptr };
             Resource::BgsmFileManager mMaterials{ &mVfs, 0 };
-            Resource::SceneManager mScenes{ &mVfs, &mImages, &mNifs, &mMaterials, 0 };
+            Resource::SptFileManager mTrees{ &mVfs, 0 };
+            Resource::SceneManager mScenes{ &mVfs, &mImages, &mNifs, &mMaterials, &mTrees, mBudget };
             osg::ref_ptr<osg::Group> mRoot = new osg::Group;
             osg::ref_ptr<osg::Camera> mCamera = new osg::Camera;
             Precipitation mPrecipitation{ mRoot, mCamera, &mScenes };
@@ -100,7 +106,7 @@ namespace MWRender
             Falling()
             {
                 // The box's shaders are the rasterizer's, and an empty archive holds none of them.
-                mScenes.setShadersEnabled(false);
+                mScenes.setModelPrograms(Resource::ModelPrograms::Omitted);
             }
         };
 
@@ -114,17 +120,11 @@ namespace MWRender
             return reader.read(standing.mSky, standing.mWorld, falling.mPrecipitation, 0.0f, sReach);
         }
 
-        /// A quasi-exterior stands under the exterior's sun and in the exterior's air.
-        ///
-        /// **Because that is the cell the game hands it.** `World::updateWeather` runs the weather
-        /// system for `isCellExterior() || isCellQuasiExterior()`, so what reaches a reading of
-        /// Mournhold or of a Vivec canton is a weather's own `Land_Fog_Depth`, fog colour and sun —
-        /// and the Construction Set greys the whole `AMBI` record out for such a cell, so there is
-        /// nothing of a room's to read instead.
-        ///
-        /// **Read as a room's air it lost the sky.** `roomFog` builds an even medium with no layer
-        /// for a ray to climb out of, so a ray to the sun crossed every unit of it: Mournhold at
-        /// noon came back as flat fog colour with no sun anywhere in it.
+        /// A quasi-exterior stands under the exterior's sun and in the exterior's air: `World::updateWeather`
+        /// runs the weather system for it, so a reading of Mournhold or a Vivec canton gets a weather's own
+        /// `Land_Fog_Depth`, fog colour and sun, and the Construction Set greys its `AMBI` out. Read as a
+        /// room's air it lost the sky: `roomFog` builds an even medium with no layer for a ray to climb out
+        /// of, so Mournhold at noon came back as flat fog colour with no sun.
         TEST(RtxReadWorldTest, aQuasiExteriorTakesTheWeathersSunAndAir)
         {
             const Rtx::WorldReading open = readFrom(standingIn(Location::Exterior));
@@ -150,17 +150,34 @@ namespace MWRender
             EXPECT_EQ(air.mLift, open.mDaylight.mFog.mLift) << "and standing as high";
             EXPECT_EQ(air.mWind, open.mDaylight.mFog.mWind);
 
-            // **The one element that parts them**, because it is about this renderer and not about
-            // the weather: the ring where the ground stops is what it hides, and every wall of a
-            // quasi-exterior is built.
+            // **The record's distant fog reaches the air, its offset as the percentage the weather hands on**: an
+            // ash storm's 0.2 and 50 over a depth of 1.1 is the air `exteriorFog` makes of 0.2 and a half, and
+            // denser than the same depth read at clear weather's one and nought.
+            Standing storm = standingIn(Location::Exterior);
+            storm.mSky.mWeather.mFogDepth = 1.1f;
+            const float deep = readFrom(storm).mDaylight.mFog.mExtinction;
+            storm.mSky.mWeather.mDLFogFactor = 0.2f;
+            storm.mSky.mWeather.mDLFogOffset = 50.0f;
+            const Rtx::Fog ash = readFrom(storm).mDaylight.mFog;
+            EXPECT_EQ(ash.mExtinction,
+                Rtx::exteriorFog(Rtx::WeatherAir{ .mColour = ash.mColour,
+                                     .mDepth = 1.1f,
+                                     .mDistantFactor = 0.2f,
+                                     .mDistantOffset = 0.5f,
+                                     .mWind = 0.3f },
+                    sReach)
+                    .mExtinction);
+            EXPECT_GT(ash.mExtinction, deep);
+
+            // The one element that parts them, being about this renderer and not the weather: the ring where
+            // the ground stops is what it hides, and every wall of a quasi-exterior is built.
             EXPECT_EQ(open.mDaylight.mFog.mEdge, sReach);
             EXPECT_EQ(air.mEdge, 0.0f);
         }
 
-        /// **Night-Eye leaves the ambient the world stated**, to the bit: it lifts the picture in the
-        /// tone pass and not the light the trace gathers. The ambient a weather states is `k / 255`,
-        /// and `16 / 255` lifted by 0.7 and the lift taken off again came back an ulp under it, which
-        /// decodes off the curve and not off the byte's table.
+        /// Night-Eye leaves the ambient the world stated, to the bit: it lifts the picture in the tone pass and
+        /// not the light the trace gathers. `16 / 255` lifted by 0.7 and the lift taken off again came back an
+        /// ulp under it, which decodes off the curve and not off the byte's table.
         TEST(RtxReadWorldTest, nightEyeLeavesTheAmbientTheWorldStated)
         {
             const osg::Vec4f before(16.0f / 255.0f, 16.0f / 255.0f, 16.0f / 255.0f, 1.0f);
@@ -225,9 +242,8 @@ namespace MWRender
             EXPECT_FLOAT_EQ(stepped.mClouds.mScroll, step);
             EXPECT_DOUBLE_EQ(stepped.mSkySeconds, static_cast<double>(step));
 
-            // **And the water reads the simulation's own seconds, never the sky's**: the sky's
-            // clock stands where it stood on a frame with no sky, which is every interior, and the
-            // water in one still moves.
+            // The water reads the simulation's own seconds, never the sky's, which stands still on a frame
+            // with no sky, as in every interior, where the water still moves.
             const Rtx::WorldReading indoors
                 = reader.read(standing.mSky, standing.mWorld, falling.mPrecipitation, 12.5, sReach);
             EXPECT_EQ(indoors.mSeconds, 12.5);
@@ -253,10 +269,8 @@ namespace MWRender
                 << "past the world there is no world to see";
         }
 
-        /// A room is lit by its own record, and the record is the only thing that decides it.
-        ///
-        /// **The alternative the two above are not.** A cell that is a room carries an `AMBI`, has
-        /// no sun at any hour, and holds the still even air `sInteriorFogReach` is measured over.
+        /// A room is lit by its own record, and the record is the only thing that decides it: a room carries
+        /// an `AMBI`, has no sun at any hour, and holds the still even air `sInteriorFogReach` is measured over.
         TEST(RtxReadWorldTest, aRoomIsLitByItsOwnRecordAndHasNoSun)
         {
             Standing cellar = standingIn(Location::Interior);
@@ -302,10 +316,9 @@ namespace MWRender
             EXPECT_EQ(hidden.mSunGlare.mFade, 0.0f) << "a glare on a hidden sun";
         }
 
-        /// **The water scatters back the colour the content settles its murk at**:
-        /// `Water_UnderwaterColor` at `Water_UnderwaterColorWeight`, read off the fallbacks, which the
-        /// seed states as Morrowind's own `012,030,037` at 0.85 — and not the air's share the
-        /// rasterizer's underwater fog mixes in beside it, which a grey storm's air does not move.
+        /// The water scatters back the colour the content settles its murk at: `Water_UnderwaterColor` at
+        /// `Water_UnderwaterColorWeight`, read off the fallbacks (Morrowind's own `012,030,037` at 0.85), and
+        /// not the air's share the rasterizer's underwater fog mixes in, which a grey storm's air does not move.
         TEST(RtxReadWorldTest, theWaterScattersTheColourTheContentSettlesItsMurkAt)
         {
             Standing standing = standingIn(Location::Exterior);
@@ -313,12 +326,12 @@ namespace MWRender
 
             const osg::Vec3f scatter = readFrom(standing).mWaterScatter;
             const osg::Vec3f shipped = Rtx::Shaders::WATER_SCATTER_SHIPPED;
-            for (int channel = 0; channel < 3; ++channel)
+            for (std::int32_t channel = 0; channel < 3; ++channel)
                 EXPECT_FLOAT_EQ(scatter[channel], shipped[channel]) << channel;
         }
 
-        /// **And the extinction keeps the pairing `look.h` states**: the shipped colour peaks in
-        /// blue, where the water takes least away, so the two describe one water.
+        /// The extinction keeps the pairing `look.h` states: the shipped colour peaks in blue, where the water
+        /// takes least away, so the two describe one water.
         TEST(RtxReadWorldTest, theShippedWaterColourPeaksWhereTheExtinctionIsLeast)
         {
             const osg::Vec3f scatter = Rtx::Shaders::WATER_SCATTER_SHIPPED;
@@ -330,13 +343,11 @@ namespace MWRender
             EXPECT_FLOAT_EQ(scatter.z(), 37.0f / 255.0f * 0.85f) << "Morrowind's own blue at its weight";
         }
 
-        /// **The glare fades with the disc through sunrise and sunset**, as `SkyManager::setWeather`
-        /// hands the sun `Glare_View` times the disc's alpha: at 06:15 of the shipped day the disc
-        /// stands at a quarter, and so does the glare against a whole disc's.
-        ///
-        /// **And the fader is the content's, as `SunGlareCallback` reads it**: the seed's colour
-        /// `222,095,039` doubled and clamped, 2 * 222 / 255 past one, 190 / 255 and 78 / 255; its most
-        /// of 0.5; and thirty degrees in radians.
+        /// The glare fades with the disc through sunrise and sunset, as `SkyManager::setWeather` hands the sun
+        /// `Glare_View` times the disc's alpha: at 06:15 of the shipped day the disc stands at a quarter, and
+        /// so does the glare against a whole disc's. The fader is the content's, as `SunGlareCallback` reads
+        /// it: the seed's colour `222,095,039` doubled and clamped, its most of 0.5, and thirty degrees in
+        /// radians.
         TEST(RtxReadWorldTest, theGlareFadesWithTheDisc)
         {
             const Rtx::WorldReading whole = readFrom(standingIn(Location::Exterior));
@@ -375,10 +386,10 @@ namespace MWRender
             EXPECT_EQ(plain.mMoons[static_cast<std::size_t>(Rtx::Moon::Secunda)].mPaint, white);
         }
 
-        /// **The cloud blend is cleaned where it enters.** `Weather::transitionDelta` divides by
-        /// `Clouds_Maximum_Percent`, which the shipped fallbacks leave at nought for ash and blight,
-        /// so a crossing into either hands over an infinity or a NaN: nothing recorded is a deck
-        /// crossed at once. A share is clamped to one, and a real one passes through.
+        /// The cloud blend is cleaned where it enters: `Weather::cloudBlendFactor` divides by
+        /// `Clouds_Maximum_Percent`, whose nought for ash and blight `esmfallbacks.lua` no longer passes on, but
+        /// an infinity or a NaN handed over is still a deck crossed at once. A share is clamped to one, and a
+        /// real one passes through.
         TEST(RtxReadWorldTest, aCloudBlendNothingRecordedIsACrossingDone)
         {
             const auto blendOf = [](float factor) {
@@ -420,10 +431,9 @@ namespace MWRender
 
             // `weather particle occlusion` decides for both renderers, and defaults to off: the
             // ray tracer had sheltered the rain the rasterizer lets fall under every awning.
-            const bool setting = Settings::shaders().mWeatherParticleOcclusion;
             for (const bool shelters : { false, true })
             {
-                Settings::shaders().mWeatherParticleOcclusion.set(shelters);
+                const TestingOpenMW::SettingScope occluded(Settings::shaders().mWeatherParticleOcclusion, shelters);
                 Falling falling;
 
                 // (200 + 700) / 2 = 450, and a cell over it.
@@ -438,7 +448,6 @@ namespace MWRender
                     0.0f)
                     << "nothing falling, setting " << shelters;
             }
-            Settings::shaders().mWeatherParticleOcclusion.set(setting);
         }
     }
 }

@@ -2,43 +2,68 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 #include <components/rtx/shaders/colour.h>
 
 namespace Rtx
 {
-    namespace
+    DisplayCurve::DisplayCurve()
     {
-        /// The two hundred and fifty-six answers there are, worked out on the first ask so that no
-        /// order between translation units can put a reader before it.
-        const std::array<float, 256>& ofByte()
+        for (std::size_t at = 0; at < mLinear.size(); ++at)
+            mLinear[at] = Shaders::decodeSrgb(static_cast<float>(at) / 255.0f);
+
+        // **Bisected on the float's bits**, which order the non-negative floats as their values
+        // do, so each start is the exact least float whose byte is at least it: the encode is
+        // monotone, held to nought below and to 255 from one on.
+        const auto byteOf = [](std::uint32_t bits) {
+            return std::to_integer<std::uint32_t>(unitByte(toEncoded(std::bit_cast<float>(bits))));
+        };
+        mLeast[0] = -std::numeric_limits<float>::infinity();
+        mLeast[256] = std::numeric_limits<float>::infinity();
+        for (std::uint32_t byte = 1; byte < 256; ++byte)
         {
-            static const std::array<float, 256> sMade = [] {
-                std::array<float, 256> made{};
-                for (std::size_t at = 0; at < made.size(); ++at)
-                    made[at] = Shaders::decodeSrgb(static_cast<float>(at) / 255.0f);
+            std::uint32_t low = 0;
+            auto high = std::bit_cast<std::uint32_t>(1.0f);
+            while (low < high)
+            {
+                const std::uint32_t middle = low + (high - low) / 2;
+                if (byteOf(middle) >= byte)
+                    high = middle;
+                else
+                    low = middle + 1;
+            }
+            mLeast[byte] = std::bit_cast<float>(low);
+        }
 
-                return made;
-            }();
+        std::uint32_t byte = 0;
+        for (std::size_t bucket = 0; bucket < sBuckets; ++bucket)
+        {
+            const float start = static_cast<float>(bucket) / sBuckets;
+            while (byte < 255 && start >= mLeast[byte + 1])
+                ++byte;
+            mBucket[bucket] = static_cast<std::uint8_t>(byte);
 
-            return sMade;
+            // What `encodedByte`'s one step rests on: the byte after the next starts past this bucket.
+            assert(byte == 255 || mLeast[byte + 2] >= static_cast<float>(bucket + 1) / sBuckets);
         }
     }
 
     float toLinear(float encoded)
     {
-        // The table where the value arrived as a stored byte, because nearly everything the
-        // content states is `k / 255` and `std::pow` is a libm call no compiler inlines. Exact
-        // rather than a guess, because the comparison is the same `k / 255.0f` the table was
-        // built from, and anything else takes the curve. The bounds are asked first so that a NaN
-        // never reaches the conversion to an integer.
+        // The table where the value arrived as a stored byte: `std::pow` is a libm call no compiler inlines. Exact,
+        // because the comparison is the same `k / 255.0f` the table was built from. The bounds are asked first so that
+        // a NaN never reaches the conversion to an integer.
         if (encoded > 0.0f && encoded <= 1.0f)
         {
-            const auto byte = static_cast<std::uint8_t>(encoded * 255.0f + 0.5f);
+            const auto byte = static_cast<std::uint8_t>(std::lround(encoded * 255.0f));
             if (static_cast<float>(byte) / 255.0f == encoded)
-                return ofByte()[byte];
+                return DisplayCurve::get().toLinear(byte);
         }
 
         return Shaders::decodeSrgb(encoded);
@@ -47,11 +72,6 @@ namespace Rtx
     float toEncoded(float linear)
     {
         return std::clamp(Shaders::encodeSrgb(linear), 0.0f, 1.0f);
-    }
-
-    float toLinear(std::uint8_t encoded)
-    {
-        return ofByte()[encoded];
     }
 
     osg::Vec3f toLinear(const osg::Vec3f& encoded)

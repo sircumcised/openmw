@@ -1,11 +1,11 @@
-#ifndef OPENMW_COMPONENTS_SERIALIZATION_OSGYAML_H
-#define OPENMW_COMPONENTS_SERIALIZATION_OSGYAML_H
+#pragma once
 
-#include <yaml-cpp/yaml.h>
+#include <cstdint>
 
 #include <osg/Vec2f>
 #include <osg/Vec3f>
 #include <osg/Vec4f>
+#include <yaml-cpp/yaml.h>
 
 namespace Serialization
 {
@@ -13,8 +13,8 @@ namespace Serialization
     YAML::Node encodeOSGVec(const OSGVec& rhs)
     {
         YAML::Node node;
-        for (int i = 0; i < OSGVec::num_components; ++i)
-            node.push_back(rhs[i]);
+        for (std::int32_t i = 0; i < OSGVec::num_components; ++i)
+            node.push_back(rhs.ptr()[i]);
 
         return node;
     }
@@ -25,8 +25,8 @@ namespace Serialization
         if (!node.IsSequence() || node.size() != OSGVec::num_components)
             return false;
 
-        for (int i = 0; i < OSGVec::num_components; ++i)
-            rhs[i] = node[i].as<typename OSGVec::value_type>();
+        for (std::int32_t i = 0; i < OSGVec::num_components; ++i)
+            rhs.ptr()[i] = node[i].as<typename OSGVec::value_type>();
 
         return true;
     }
@@ -60,5 +60,3 @@ namespace YAML
     };
 
 }
-
-#endif

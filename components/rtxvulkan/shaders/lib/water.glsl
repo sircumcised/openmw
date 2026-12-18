@@ -28,10 +28,10 @@ const float WATER_MAX_PATH = 2000.0;
 
 /// How long a column of water with no bottom to it is taken to be, in world units.
 ///
-/// **Not a distance to anything.** It is a distance past which nothing behind the water survives: blue
-/// outlasts every other channel and this is thirteen of its e-foldings, so whatever stands behind the
-/// column arrives at about a part in a million however bright it is. The column's own scattering has
-/// settled long before that, so this is the sea's own asymptote and raising the number moves no pixel.
+/// **Not a distance to anything**, but one past which nothing behind the water survives: blue outlasts every
+/// other channel and this is thirteen of its e-foldings, so whatever stands behind the column arrives at
+/// about a part in a million. The column's own scattering has settled long before, so this is the sea's
+/// asymptote and raising it moves no pixel.
 const float WATER_UNBOUNDED_PATH = 40000.0;
 
 /// Where the image a water path shows appears to stand along the eye's own ray: what the surface's motion
@@ -80,16 +80,16 @@ uint waterFieldOf(uvec2 pixel)
 
 /// What one field of a water pixel sees through the surface the eye met: **one path of the two**, the
 /// reflection or the refraction, whose surface replaces the water's as the pixel's, as Quake II RTX's
-/// `reflect_refract` replaces it (`docs/rtx/architecture.md`, "Every water pixel splits").
+/// `reflect_refract` replaces it (`docs/architecture.md`, "Every water pixel splits").
 ///
 /// **The shore's ground stands in the bed's path.** Over the last half metre of depth the surface fades out
-/// (`WATER_SHORE_FADE`) and the ground the dry pixel beside it is shows through: the bed's path is then
-/// bent by the water's share alone, and carries the dry share whole and the wet share through the leg, so a
-/// waterline is the ground the dry pixel shows, faded into the water's.
+/// (`WATER_SHORE_FADE`) and the ground the dry pixel beside it shows through: the bed's path is bent by the
+/// water's share alone, carrying the dry share whole and the wet share through the leg.
 ///
 /// **A walk** (`visibility.comp`, `media.comp`): the plane, the waves and the Fresnel term worked out of
-/// the walk's surface when it starts, with the shore's ray; the path's ray, which resolves what it found
-/// into the walk's surface; and the leg it crossed, whose column under the water is its closed forms, or
+/// where the water stands when it starts, with the shore's ray; the path's ray, of whose answer the walk
+/// reads only whether and how far it met something, the stage resolving it after the walk; and the leg it
+/// crossed, whose column under the water is its closed forms, or
 /// for the media stage a walk of its own (`ColumnRun`), as the step's purpose says (`stepWater`).
 struct WaterRun
 {
@@ -109,8 +109,6 @@ struct WaterRun
     float mRounding;
     float mFootprint;
     float mBefore;
-    bool mFromBelow;
-    vec3 mPlane;
     vec3 mNormal;
     float mLobe;
     float mFresnel;
@@ -130,9 +128,7 @@ struct WaterRun
     bool mMirror;
     bool mSplit;
     WorldRay mPath;
-    bool mUnderwater;
     float mPathLobe;
-    RayAsk mPathAsk;
 
     /// What the path found and how far, the weight the light at its end arrives by — twice the
     /// path's share where the pixel splits, times what the leg let through — what the leg scattered
@@ -150,6 +146,23 @@ struct WaterRun
     vec3 mShafts;
 };
 
+/// Whether the walk's ray met the water from under it. **A question about the plane, not about a wave**: at a
+/// glancing angle a facet can tilt far enough to face away from the ray, and reading that as "the camera is
+/// underwater" sends the reflection into the seabed and turns the far water white. Water's sides have absolute
+/// names (a horizontal plane), so a ray travelling upward into it came from underneath, whatever the quad's
+/// winding says. **Asked of the incident ray and not kept**, as `waterLegUnder` is of the path: a flag the walk
+/// held was a register through each of its traversals.
+bool waterFromBelow(WaterRun run)
+{
+    return run.mIncident.z > 0.0;
+}
+
+/// Whether the path's leg crosses the water: the reflection from under it, or the refraction from over it.
+bool waterLegUnder(WaterRun run)
+{
+    return run.mMirror == waterFromBelow(run);
+}
+
 const uint WATER_START = 1u;
 const uint WATER_SHORE = 2u;
 const uint WATER_PATH = 3u;
@@ -166,8 +179,6 @@ WaterRun waterRunOf(vec3 incident, Cone cone, uint field)
     run.mRounding = 0.0;
     run.mFootprint = 0.0;
     run.mBefore = 0.0;
-    run.mFromBelow = false;
-    run.mPlane = vec3(0.0, 0.0, 1.0);
     run.mNormal = vec3(0.0, 0.0, 1.0);
     run.mLobe = 0.0;
     run.mFresnel = 0.0;
@@ -177,9 +188,7 @@ WaterRun waterRunOf(vec3 incident, Cone cone, uint field)
     run.mMirror = true;
     run.mSplit = false;
     run.mPath = WorldRay(vec3(0.0), vec3(0.0, 0.0, 1.0));
-    run.mUnderwater = false;
     run.mPathLobe = 0.0;
-    run.mPathAsk = noRay();
     run.mFound = false;
     run.mDistance = 0.0;
     run.mWeight = vec3(0.0);
@@ -208,28 +217,33 @@ WaterShares waterSharesOf(WaterRun run)
                        : WaterShares(split * (1.0 - run.mShore), split * (1.0 - fresnel) * run.mShore);
 }
 
-/// @param surface the walk's surface: the water's own when the walk starts, and what the path found
-///        once its ray is answered.
+/// The ray the path follows from the water, asked once the shore is known: drawn, because a reflection is a
+/// picture of the world and shows the faces the world shows, from where it left and no further — the origin
+/// already stands off the plane (`leaveSurface`). Made again from the run by the stage that resolves what it
+/// found after the walk, so the walk carries no ask of its own.
+RayAsk waterPathAsk(WaterRun run)
+{
+    return traceAsk(
+        run.mPath, 0.0, Cone(run.mFootprint, run.mCone.mSpread + run.mPathLobe), solidMask(frame.mRayMask), true);
+}
+
+/// @param at where the water the walk starts from stands (`placedHitOf`), and what the path met once its
+///        ray is answered (`reachOf`): a walk reads no more of a surface than that.
 /// @param purpose `WATER_SHADES` or `WATER_MARCHES`, a constant of the kernel's call, so a kernel
 ///        that marches no leg holds no column's walk.
 void stepWater(
-    inout WaterRun run, inout ColumnRun column, Surface surface, RayAnswer answered, inout RayAsk ask, uint purpose)
+    inout WaterRun run, inout ColumnRun column, PlacedHit at, RayAnswer answered, inout RayAsk ask, uint purpose)
 {
     const vec3 incident = run.mIncident;
 
     if (run.mStep == WATER_START)
     {
-        // **Which side of the water a ray is on is a question about the plane, not about a wave.** At a
-        // glancing angle a facet can tilt far enough to face away from the ray, and reading that as "the
-        // camera is underwater" sends the reflection down into the seabed and turns the far water white.
-        // Water is the one surface whose sides have absolute names: it is a horizontal plane, so a ray
-        // travelling upward into it came from underneath, whatever the quad's winding says.
-        const bool fromBelow = incident.z > 0.0;
+        const bool fromBelow = waterFromBelow(run);
         const vec3 plane = fromBelow ? vec3(0.0, 0.0, -1.0) : vec3(0.0, 0.0, 1.0);
 
         // Keyed off world position rather than anything interpolated, so one cell's surface continues
         // into the next without a seam at the boundary.
-        const WaterSurface sea = waterSurfaceAt(surface.mPosition.xy, surface.mFootprint);
+        const WaterSurface sea = waterSurfaceAt(at.mPosition.xy, at.mFootprint);
 
         // **The lost slopes as a roughness, the one a painted map states.** The cone they widen a
         // reflection by is the lobe's own, as a solid's is, and never wider than a diffuse bounce's.
@@ -241,11 +255,11 @@ void stepWater(
         // it, and tilting it back toward the plane is what keeps a glancing reflection finite.
         normal = facingRay(normal, plane, incident);
 
-        // **Schlick at the angle in the air, which from below is the refracted one.** The curve is written
-        // for light arriving from the rarer medium; taken at the incident angle under the surface it gives
-        // 0.024 at the critical angle and then all of it past it — Snell's window drawn with a hard rim. At
-        // the angle the light leaves by it climbs to one as that angle reaches the horizon, which is where
-        // the critical angle puts it, and past it the cosine is nought.
+        // **Schlick at the angle in the air, which from below is the refracted one.** The curve is written for
+        // light arriving from the rarer medium; at the incident angle under the surface it gives 0.024 at the
+        // critical angle and then all of it past it, Snell's window with a hard rim. At the angle the light
+        // leaves by it climbs to one as that angle reaches the horizon, where the critical angle puts it, and
+        // past it the cosine is nought.
         const float incidence = clamp(dot(-incident, normal), 0.0, 1.0);
         const float cosine
             = fromBelow ? sqrt(max(1.0 - WATER_IOR * WATER_IOR * (1.0 - incidence * incidence), 0.0)) : incidence;
@@ -256,28 +270,25 @@ void stepWater(
         countNotFinite(normal);
         run.mResponse = SurfaceResponse(packSurfaceNormal(normal), vec3(0.0), vec3(0.0), vec3(1.0));
 
-        run.mFromBelow = fromBelow;
-        run.mPlane = plane;
         run.mNormal = normal;
         run.mLobe = lobe;
-        run.mPosition = surface.mPosition;
-        run.mRounding = surface.mRounding;
-        run.mFootprint = surface.mFootprint;
+        run.mPosition = at.mPosition;
+        run.mRounding = at.mRounding;
+        run.mFootprint = at.mFootprint;
 
         // How far the eye's own ray had come, which a leg leaving into the air carries on from and
         // what the image stands past: the hit's own distance, and not one taken back off six-figure
         // coordinates.
-        run.mBefore = surface.mDistance;
+        run.mBefore = at.mDistance;
 
-        // **How much water is under *this pixel*, which is the whole of what a shore is.** Straight down
-        // rather than along anything, and worth a ray of its own: the path cast below leaves at an angle,
-        // so what it measures is how far *it* travelled — which at a shore is a question about the slope
-        // beyond rather than about the depth here. `WATER_SHORE_FADE` says what that drew.
+        // **How much water is under *this pixel*, which is the whole of what a shore is.** Straight down and
+        // worth a ray of its own: the path cast below leaves at an angle, so it measures how far *it* travelled,
+        // which at a shore is a question about the slope beyond and not about the depth here
+        // (`WATER_SHORE_FADE` says what that drew).
         //
-        // **And the ray is no longer than the band it answers for.** The fade saturates at
-        // `WATER_SHORE_FADE`, so a bed further down and a bed nowhere at all are the same answer — which
-        // makes that length the ray's own limit, and stops every pixel of open water crossing the sea to be
-        // told it is deep.
+        // **The ray is no longer than the band it answers for.** The fade saturates at `WATER_SHORE_FADE`, so a
+        // bed further down and a bed nowhere at all are the same answer, which makes that length the ray's own
+        // limit and stops every pixel of open water crossing the sea to be told it is deep.
         //
         // **Measured from the surface**, though the ray leaves from under it: the depth is what the ray
         // travelled and what its start stands under the surface, straight down.
@@ -285,16 +296,16 @@ void stepWater(
         if (!fromBelow)
         {
             const vec3 down = vec3(0.0, 0.0, -1.0);
-            const vec3 below = leaveSurface(surface.mPosition, plane * surface.mRounding, down);
-            run.mClearing = surface.mPosition.z - below.z;
+            const vec3 below = leaveSurface(at.mPosition, plane * at.mRounding, down);
+            run.mClearing = at.mPosition.z - below.z;
             ask = solidWithinAsk(WorldRay(below, down), 0.0, WATER_SHORE_FADE - run.mClearing,
-                Cone(surface.mFootprint, run.mCone.mSpread));
+                Cone(at.mFootprint, run.mCone.mSpread));
         }
         run.mStep = WATER_SHORE;
         return;
     }
 
-    const bool fromBelow = run.mFromBelow;
+    const bool fromBelow = waterFromBelow(run);
     if (run.mStep == WATER_SHORE)
     {
         if (!fromBelow)
@@ -308,24 +319,19 @@ void stepWater(
         run.mSplit = !whole;
         run.mMirror = whole || run.mField == WATER_MIRROR;
 
-        // **The reflection stays on the eye's side of the plane, and the refraction crosses it.** Each
-        // leaves off the *plane*, not the facet: what a ray has to clear is the quad, and only the plane's
-        // normal is guaranteed to take it off that.
+        // **The reflection stays on the eye's side of the plane, and the refraction crosses it.** Each leaves
+        // off the *plane*, not the facet: what a ray has to clear is the quad, and only the plane's normal is
+        // guaranteed to take it off that.
         //
-        // **Water that is not there cannot bend light.** The refraction is blended back toward the incident
-        // by the same term that fades the surface, or the last pixel of water still shows a piece of ground
-        // displaced by a fifth of a radian from the dry pixel beside it — a hard line however faint the
-        // surface over it has been made.
+        // **Water that is not there cannot bend light.** The refraction is blended back toward the incident by
+        // the same term that fades the surface, or the last pixel of water would show ground displaced by a
+        // fifth of a radian from the dry pixel beside it, a hard line however faint the surface over it.
         const vec3 along = run.mMirror ? reflect(incident, run.mNormal) : normalize(mix(incident, bent, run.mShore));
-        run.mPath = WorldRay(leaveSurface(run.mPosition, run.mPlane * run.mRounding, along), along);
-        run.mUnderwater = run.mMirror == fromBelow;
+        const vec3 plane = fromBelow ? vec3(0.0, 0.0, -1.0) : vec3(0.0, 0.0, 1.0);
+        run.mPath = WorldRay(leaveSurface(run.mPosition, plane * run.mRounding, along), along);
         run.mPathLobe = run.mMirror ? run.mLobe : refractedConeWidth(run.mLobe, WATER_IOR, fromBelow);
 
-        // Drawn, because a reflection is a picture of the world and shows the faces the world shows. From
-        // where it left and no further: the origin already stands off the plane (`leaveSurface`).
-        run.mPathAsk = traceAsk(run.mPath, 0.0, Cone(run.mFootprint, run.mCone.mSpread + run.mPathLobe),
-            solidMask(frame.mRayMask), true);
-        ask = run.mPathAsk;
+        ask = waterPathAsk(run);
         run.mStep = WATER_PATH;
         return;
     }
@@ -333,14 +339,13 @@ void stepWater(
     const WaterShares shares = waterSharesOf(run);
     if (run.mStep == WATER_PATH)
     {
-        // **Which way the ray went is the whole of what a miss means, and the plane is what makes that
-        // answerable.** Water has absolute sides, so below the surface there is water — whether or not the
-        // bed under it is one this renderer was handed. Read as sky instead, a missed refraction came back
-        // through 2000 units at half of blue and drew the edge of the loaded terrain across the sea, which
-        // is a line the water never had.
+        // **Which way the ray went is the whole of what a miss means, and the plane makes that answerable.**
+        // Water has absolute sides, so below the surface there is water whether or not the bed under it was
+        // handed to this renderer. Read as sky instead, a missed refraction came back through 2000 units at
+        // half of blue and drew the edge of the loaded terrain across the sea, a line the water never had.
         const vec3 direction = run.mPath.mAlong;
-        run.mFound = surface.mHit;
-        run.mDistance = surface.mHit ? surface.mDistance : (direction.z < 0.0 ? WATER_UNBOUNDED_PATH : WATER_MAX_PATH);
+        run.mFound = at.mHit;
+        run.mDistance = at.mHit ? at.mDistance : (direction.z < 0.0 ? WATER_UNBOUNDED_PATH : WATER_MAX_PATH);
         run.mImage = imageOf(run.mFound, run.mDistance, run.mPath, run.mBefore,
             run.mMirror ? 1.0 : (fromBelow ? WATER_IOR : 1.0 / WATER_IOR));
 
@@ -353,16 +358,16 @@ void stepWater(
 
         // **Water whole along a leg on the water's side, and not split at the plane as the eye's own ray
         // is** (`waterAlong`).
-        if (run.mUnderwater && purpose == WATER_MARCHES)
+        if (waterLegUnder(run) && purpose == WATER_MARCHES)
         {
             column = columnRunOf(run.mPath.mFrom, direction, run.mDistance, run.mFootprint);
             run.mStep = WATER_LEG;
             return;
         }
-        if (run.mUnderwater)
+        if (waterLegUnder(run))
         {
             const ColumnStart start = columnStartOf(run.mPath.mFrom, direction, run.mDistance);
-            const WaterColumn under = closedColumnOf(start);
+            const WaterColumn under = columnOf(start, vec3(1.0));
             run.mMarches = start.mMarches;
             run.mWeight = vec3(shares.mWhole) + shares.mThrough * under.mTransmittance;
             run.mScattered = shares.mThrough * under.mScattered;
@@ -371,19 +376,20 @@ void stepWater(
         }
 
         // How far a ray that left the water into the air crossed it: to what it found, or as far as
-        // the eye's own ray carries air where it found nothing — `FOG_REACH`, which a sky ray is
-        // charged over.
-        const vec4 air = fogAlongLeg(run.mPath.mFrom, direction, run.mFound ? run.mDistance : FOG_REACH, run.mBefore);
+        // the eye's own ray carries air where it found nothing — `fogFarthest`, which a sky ray is
+        // charged to.
+        const vec4 air
+            = fogAlongLeg(run.mPath.mFrom, direction, run.mFound ? run.mDistance : fogFarthest(), run.mBefore);
         run.mWeight = vec3(shares.mWhole) + shares.mThrough * vec3(air.w);
         run.mScattered = shares.mThrough * air.xyz;
         run.mStep = RUN_IDLE;
         return;
     }
 
-    const WaterColumn under = column.mColumn;
+    const WaterColumn under = columnOf(column);
     run.mWeight = vec3(shares.mWhole) + shares.mThrough * under.mTransmittance;
     run.mScattered = shares.mThrough * under.mScattered;
-    run.mShafts = shares.mThrough * column.mShafts;
+    run.mShafts = shares.mThrough * shaftsOf(column);
     run.mStep = RUN_IDLE;
 }
 

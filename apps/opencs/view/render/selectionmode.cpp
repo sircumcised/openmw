@@ -1,9 +1,9 @@
 #include "selectionmode.hpp"
 
+#include <cstdint>
+
 #include <QAction>
 #include <QMenu>
-
-#include <memory>
 
 #include <apps/opencs/view/widget/scenetoolmode.hpp>
 
@@ -17,7 +17,7 @@ namespace CSVWidget
 namespace CSVRender
 {
     SelectionMode::SelectionMode(
-        CSVWidget::SceneToolbar* parent, WorldspaceWidget& worldspaceWidget, unsigned int interactionMask)
+        CSVWidget::SceneToolbar* parent, WorldspaceWidget& worldspaceWidget, std::uint32_t interactionMask)
         : SceneToolMode(parent, "Selection mode")
         , mWorldspaceWidget(worldspaceWidget)
         , mInteractionMask(interactionMask)
@@ -77,16 +77,16 @@ namespace CSVRender
 
     void SelectionMode::selectAll()
     {
-        getWorldspaceWidget().selectAll(mInteractionMask);
+        getWorldspaceWidget().selectAll(static_cast<std::int32_t>(mInteractionMask));
     }
 
     void SelectionMode::clearSelection()
     {
-        getWorldspaceWidget().clearSelection(mInteractionMask);
+        getWorldspaceWidget().clearSelection(static_cast<std::int32_t>(mInteractionMask));
     }
 
     void SelectionMode::invertSelection()
     {
-        getWorldspaceWidget().invertSelection(mInteractionMask);
+        getWorldspaceWidget().invertSelection(static_cast<std::int32_t>(mInteractionMask));
     }
 }

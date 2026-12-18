@@ -1,5 +1,6 @@
-#ifndef OPENMW_MWRENDER_GROUNDCOVER_H
-#define OPENMW_MWRENDER_GROUNDCOVER_H
+#pragma once
+
+#include <cstdint>
 
 #include <components/esm3/loadcell.hpp>
 #include <components/resource/scenemanager.hpp>
@@ -25,21 +26,21 @@ namespace MWRender
     public:
         Groundcover(Resource::SceneManager* sceneManager, float density, float viewDistance,
             const MWWorld::GroundcoverStore& store);
-        ~Groundcover();
+        ~Groundcover() override;
 
-        osg::ref_ptr<osg::Node> getChunk(float size, const osg::Vec2f& center, unsigned char lod, unsigned int lodFlags,
+        osg::ref_ptr<osg::Node> getChunk(float size, const osg::Vec2f& center, std::uint8_t lod, std::uint32_t lodFlags,
             bool activeGrid, const osg::Vec3f& viewPoint, bool compile) override;
 
-        unsigned int getNodeMask() override;
+        std::uint32_t getNodeMask() override;
 
-        void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
+        void reportStats(std::uint32_t frameNumber, osg::Stats* stats) const override;
 
         struct GroundcoverEntry
         {
             ESM::Position mPos;
             float mScale;
 
-            GroundcoverEntry(const ESM::CellRef& ref)
+            explicit GroundcoverEntry(const ESM::CellRef& ref)
                 : mPos(ref.mPos)
                 , mScale(ref.mScale)
             {
@@ -59,5 +60,3 @@ namespace MWRender
         void collectInstances(InstanceMap& instances, float size, const osg::Vec2f& center);
     };
 }
-
-#endif

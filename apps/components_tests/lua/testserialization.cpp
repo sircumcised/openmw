@@ -1,19 +1,19 @@
-#include <gmock/gmock.h>
+#include <cstddef>
+#include <cstdint>
+
 #include <gtest/gtest.h>
 
-#include <osg/Matrixf>
-#include <osg/Quat>
-#include <osg/Vec2f>
-#include <osg/Vec3f>
-#include <osg/Vec4f>
+#include <glm/ext/matrix_float4x4.hpp>
+#include <glm/ext/quaternion_float.hpp>
+#include <glm/ext/vector_float2.hpp>
+#include <glm/ext/vector_float3.hpp>
+#include <glm/ext/vector_float4.hpp>
 
 #include <components/lua/luastate.hpp>
 #include <components/lua/serialization.hpp>
 #include <components/lua/utilpackage.hpp>
-
 #include <components/misc/color.hpp>
 #include <components/misc/endianness.hpp>
-
 #include <components/testing/expecterror.hpp>
 
 namespace
@@ -27,7 +27,8 @@ namespace
         sol::object value = LuaUtil::deserialize(lua, "");
         EXPECT_EQ(value, sol::nil);
         EXPECT_EQ(value.lua_state(), lua.lua_state());
-        EXPECT_ERROR(LuaUtil::cast<sol::table>(value), "Value \"nil\" can not be casted to sol::table");
+        Testing::expectError(
+            [&] { return LuaUtil::cast<sol::table>(value); }, "Value \"nil\" can not be casted to sol::table");
     }
 
     TEST(LuaSerializationTest, Number)
@@ -94,30 +95,30 @@ namespace
     TEST(LuaSerializationTest, Vector)
     {
         sol::state lua;
-        osg::Vec2f vec2(1, 2);
-        osg::Vec3f vec3(1, 2, 3);
-        osg::Vec4f vec4(1, 2, 3, 4);
+        glm::vec2 vec2(1, 2);
+        glm::vec3 vec3(1, 2, 3);
+        glm::vec4 vec4(1, 2, 3, 4);
 
         {
             std::string serialized = LuaUtil::serialize(sol::make_object(lua, vec2));
             EXPECT_EQ(serialized.size(), 18); // version, type, 2x double
             sol::object value = LuaUtil::deserialize(lua, serialized);
-            ASSERT_TRUE(value.is<osg::Vec2f>());
-            EXPECT_EQ(value.as<osg::Vec2f>(), vec2);
+            ASSERT_TRUE(value.is<glm::vec2>());
+            EXPECT_EQ(value.as<glm::vec2>(), vec2);
         }
         {
             std::string serialized = LuaUtil::serialize(sol::make_object(lua, vec3));
             EXPECT_EQ(serialized.size(), 26); // version, type, 3x double
             sol::object value = LuaUtil::deserialize(lua, serialized);
-            ASSERT_TRUE(value.is<osg::Vec3f>());
-            EXPECT_EQ(value.as<osg::Vec3f>(), vec3);
+            ASSERT_TRUE(value.is<glm::vec3>());
+            EXPECT_EQ(value.as<glm::vec3>(), vec3);
         }
         {
             std::string serialized = LuaUtil::serialize(sol::make_object(lua, vec4));
             EXPECT_EQ(serialized.size(), 34); // version, type, 4x double
             sol::object value = LuaUtil::deserialize(lua, serialized);
-            ASSERT_TRUE(value.is<osg::Vec4f>());
-            EXPECT_EQ(value.as<osg::Vec4f>(), vec4);
+            ASSERT_TRUE(value.is<glm::vec4>());
+            EXPECT_EQ(value.as<glm::vec4>(), vec4);
         }
     }
 
@@ -138,14 +139,25 @@ namespace
     TEST(LuaSerializationTest, Transform)
     {
         sol::state lua;
-        osg::Matrixf matrix(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
+        // glm::mat4 initializer lists columns (not rows) in the ctor; keep the wire test
+        // simple with a distinct-value matrix so any byte reordering would be caught.
+        glm::mat4 matrix(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
         LuaUtil::TransformM transM = LuaUtil::asTransform(matrix);
-        osg::Quat quat(1, 2, 3, 4);
+        glm::quat quat(4, 1, 2, 3); // glm::quat(w, x, y, z)
         LuaUtil::TransformQ transQ = LuaUtil::asTransform(quat);
 
         {
             std::string serialized = LuaUtil::serialize(sol::make_object(lua, transM));
             EXPECT_EQ(serialized.size(), 130); // version, type, 16x double
+            // Pin wire bytes: payload is 16 doubles in the same column-major order
+            // pre-glm osg::Matrixf wrote them. Any layout drift breaks round-trip
+            // with saves written by earlier versions.
+            for (std::size_t i = 0; i < 16; ++i)
+            {
+                double value = 0.0;
+                std::memcpy(&value, serialized.data() + 2 + i * sizeof(double), sizeof(double));
+                EXPECT_EQ(value, static_cast<double>(i + 1)) << "matrix payload byte " << i;
+            }
             sol::object value = LuaUtil::deserialize(lua, serialized);
             ASSERT_TRUE(value.is<LuaUtil::TransformM>());
             EXPECT_EQ(value.as<LuaUtil::TransformM>().mM, transM.mM);
@@ -153,6 +165,14 @@ namespace
         {
             std::string serialized = LuaUtil::serialize(sol::make_object(lua, transQ));
             EXPECT_EQ(serialized.size(), 34); // version, type, 4x double
+            // Pin wire bytes: payload is x, y, z, w as doubles.
+            const double expected[4] = { 1.0, 2.0, 3.0, 4.0 };
+            for (std::size_t i = 0; i < 4; ++i)
+            {
+                double value = 0.0;
+                std::memcpy(&value, serialized.data() + 2 + i * sizeof(double), sizeof(double));
+                EXPECT_EQ(value, expected[i]) << "quat payload byte " << i;
+            }
             sol::object value = LuaUtil::deserialize(lua, serialized);
             ASSERT_TRUE(value.is<LuaUtil::TransformQ>());
             EXPECT_EQ(value.as<LuaUtil::TransformQ>().mQ, transQ.mQ);
@@ -170,31 +190,31 @@ namespace
         table["nested"]["bb"] = "something";
         table["nested"][5] = -0.5;
         table["nested_empty"] = sol::table(lua, sol::create);
-        table[1] = osg::Vec2f(1, 2);
-        table[2] = osg::Vec2f(2, 1);
+        table[1] = glm::vec2(1, 2);
+        table[2] = glm::vec2(2, 1);
 
         std::string serialized = LuaUtil::serialize(table);
         EXPECT_EQ(serialized.size(), 139);
         sol::table resTable = LuaUtil::deserialize(lua, serialized);
         sol::table resReadonlyTable = LuaUtil::deserialize(lua, serialized, nullptr, true);
 
-        for (auto t : { resTable, resReadonlyTable })
+        for (const auto& t : { resTable, resReadonlyTable })
         {
-            EXPECT_EQ(t.get<int>("aa"), 1);
+            EXPECT_EQ(t.get<std::int32_t>("aa"), 1);
             EXPECT_EQ(t.get<bool>("ab"), true);
-            EXPECT_EQ(t.get<sol::table>("nested").get<int>("aa"), 2);
+            EXPECT_EQ(t.get<sol::table>("nested").get<std::int32_t>("aa"), 2);
             EXPECT_EQ(t.get<sol::table>("nested").get<std::string>("bb"), "something");
             EXPECT_DOUBLE_EQ(t.get<sol::table>("nested").get<double>(5), -0.5);
-            EXPECT_EQ(t.get<osg::Vec2f>(1), osg::Vec2f(1, 2));
-            EXPECT_EQ(t.get<osg::Vec2f>(2), osg::Vec2f(2, 1));
+            EXPECT_EQ(t.get<glm::vec2>(1), glm::vec2(1, 2));
+            EXPECT_EQ(t.get<glm::vec2>(2), glm::vec2(2, 1));
         }
 
         lua["t"] = resTable;
         lua["ro_t"] = resReadonlyTable;
         EXPECT_NO_THROW(lua.safe_script("t.x = 5"));
         EXPECT_NO_THROW(lua.safe_script("t.nested.x = 5"));
-        EXPECT_ERROR(lua.safe_script("ro_t.x = 5"), "userdata value");
-        EXPECT_ERROR(lua.safe_script("ro_t.nested.x = 5"), "userdata value");
+        Testing::expectError([&] { return lua.safe_script("ro_t.x = 5"); }, "userdata value");
+        Testing::expectError([&] { return lua.safe_script("ro_t.nested.x = 5"); }, "userdata value");
     }
 
     struct TestStruct1
@@ -203,7 +223,7 @@ namespace
     };
     struct TestStruct2
     {
-        int a, b;
+        std::int32_t a, b;
     };
 
     class TestSerializer final : public LuaUtil::UserdataSerializer
@@ -236,7 +256,7 @@ namespace
                 if (sizeof(TestStruct1) != binaryData.size())
                     throw std::runtime_error(
                         "Incorrect binaryData.size() for TestStruct1: " + std::to_string(binaryData.size()));
-                TestStruct1 t;
+                TestStruct1 t{};
                 std::memcpy(&t, binaryData.data(), sizeof(t));
                 t.a = Misc::fromLittleEndian(t.a);
                 t.b = Misc::fromLittleEndian(t.b);
@@ -248,7 +268,7 @@ namespace
                 if (sizeof(TestStruct2) != binaryData.size())
                     throw std::runtime_error(
                         "Incorrect binaryData.size() for TestStruct2: " + std::to_string(binaryData.size()));
-                TestStruct2 t;
+                TestStruct2 t{};
                 std::memcpy(&t, binaryData.data(), sizeof(t));
                 t.a = Misc::fromLittleEndian(t.a);
                 t.b = Misc::fromLittleEndian(t.b);
@@ -267,9 +287,9 @@ namespace
         table["y"] = TestStruct2{ 4, 3 };
         TestSerializer serializer;
 
-        EXPECT_ERROR(LuaUtil::serialize(table), "Value is not serializable.");
+        Testing::expectError([&] { return LuaUtil::serialize(table); }, "Value is not serializable.");
         std::string serialized = LuaUtil::serialize(table, &serializer);
-        EXPECT_ERROR(LuaUtil::deserialize(lua, serialized), "Unknown type in serialized data:");
+        Testing::expectError([&] { return LuaUtil::deserialize(lua, serialized); }, "Unknown type in serialized data:");
         sol::table res = LuaUtil::deserialize(lua, serialized, &serializer);
 
         TestStruct1 rx = res.get<TestStruct1>("x");

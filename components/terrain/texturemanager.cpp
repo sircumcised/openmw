@@ -1,5 +1,7 @@
 #include "texturemanager.hpp"
 
+#include <cstdint>
+
 #include <osg/Texture2D>
 
 #include <components/resource/imagemanager.hpp>
@@ -15,19 +17,22 @@ namespace Terrain
     {
     }
 
-    struct UpdateTextureFilteringFunctor
+    namespace
     {
-        UpdateTextureFilteringFunctor(Resource::SceneManager* sceneMgr)
-            : mSceneManager(sceneMgr)
+        struct UpdateTextureFilteringFunctor
         {
-        }
-        Resource::SceneManager* mSceneManager;
+            explicit UpdateTextureFilteringFunctor(Resource::SceneManager* sceneMgr)
+                : mSceneManager(sceneMgr)
+            {
+            }
+            Resource::SceneManager* mSceneManager;
 
-        void operator()(std::string, osg::Object* obj)
-        {
-            mSceneManager->applyFilterSettings(static_cast<osg::Texture2D*>(obj));
-        }
-    };
+            void operator()(const std::string&, osg::Object* obj)
+            {
+                mSceneManager->applyFilterSettings(static_cast<osg::Texture2D*>(obj));
+            }
+        };
+    }
 
     void TextureManager::updateTextureFiltering()
     {
@@ -52,7 +57,7 @@ namespace Terrain
         return texture;
     }
 
-    void TextureManager::reportStats(unsigned int frameNumber, osg::Stats* stats) const
+    void TextureManager::reportStats(std::uint32_t frameNumber, osg::Stats* stats) const
     {
         Resource::reportStats("Terrain Texture", frameNumber, mCache->getStats(), *stats);
     }

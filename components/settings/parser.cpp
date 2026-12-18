@@ -1,15 +1,17 @@
 #include "parser.hpp"
 
+#include <cstddef>
+#include <filesystem>
+#include <format>
+#include <fstream>
 #include <sstream>
+
+#include <Base64.h>
 
 #include <components/debug/debuglog.hpp>
 #include <components/files/conversion.hpp>
 #include <components/misc/strings/algorithm.hpp>
-
-#include <filesystem>
-#include <fstream>
-
-#include <Base64.h>
+#include <components/platform/wholefile.hpp>
 
 void Settings::SettingsFileParser::loadSettingsFile(
     const std::filesystem::path& file, CategorySettingValueMap& settings, bool base64Encoded, bool overrideExisting)
@@ -41,7 +43,7 @@ void Settings::SettingsFileParser::loadSettingsFile(
         std::string line;
         std::getline(stream.get(), line);
 
-        size_t i = 0;
+        std::size_t i = 0;
         if (!skipWhiteSpace(i, line))
             continue;
 
@@ -50,7 +52,7 @@ void Settings::SettingsFileParser::loadSettingsFile(
 
         if (line[i] == '[')
         {
-            size_t end = line.find(']', i);
+            std::size_t end = line.find(']', i);
             if (end == std::string::npos)
                 fail("unterminated category");
 
@@ -65,21 +67,21 @@ void Settings::SettingsFileParser::loadSettingsFile(
         if (currentCategory.empty())
             fail("empty category name");
 
-        size_t settingEnd = line.find('=', i);
+        std::size_t settingEnd = line.find('=', i);
         if (settingEnd == std::string::npos)
             fail("unterminated setting name");
 
         std::string setting = line.substr(i, (settingEnd - i));
         Misc::StringUtils::trim(setting);
 
-        size_t valueBegin = settingEnd + 1;
+        std::size_t valueBegin = settingEnd + 1;
         std::string value = line.substr(valueBegin);
         Misc::StringUtils::trim(value);
 
         if (overrideExisting)
             settings[std::make_pair(currentCategory, setting)] = std::move(value);
         else if (settings.insert(std::make_pair(std::make_pair(currentCategory, setting), value)).second == false)
-            fail(std::string("duplicate setting: [" + currentCategory + "] " + setting));
+            fail(std::format("duplicate setting: [{}] {}", currentCategory, setting));
     }
 }
 
@@ -90,9 +92,9 @@ void Settings::SettingsFileParser::saveSettingsFile(
 
     // No options have been written to the file yet.
     CategorySettingStatusMap written;
-    for (auto it = settings.begin(); it != settings.end(); ++it)
+    for (const auto& setting : settings)
     {
-        written[it->first] = false;
+        written[setting.first] = false;
     }
 
     // Have we substantively changed the settings file?
@@ -125,7 +127,7 @@ void Settings::SettingsFileParser::saveSettingsFile(
         std::getline(istream, line);
 
         // The current character position in the line.
-        size_t i = 0;
+        std::size_t i = 0;
 
         // An empty line was queued.
         if (emptyLineQueued)
@@ -160,7 +162,7 @@ void Settings::SettingsFileParser::saveSettingsFile(
         // Category heading.
         if (line[i] == '[')
         {
-            size_t end = line.find(']', i);
+            std::size_t end = line.find(']', i);
             // This should never happen unless the player edited the file while playing.
             if (end == std::string::npos)
             {
@@ -172,14 +174,14 @@ void Settings::SettingsFileParser::saveSettingsFile(
             if (!currentCategory.empty())
             {
                 // Ensure that all options in the current category have been written.
-                for (CategorySettingStatusMap::iterator mit = written.begin(); mit != written.end(); ++mit)
+                for (auto& entry : written)
                 {
-                    if (mit->second == false && mit->first.first == currentCategory)
+                    if (entry.second == false && entry.first.first == currentCategory)
                     {
-                        Log(Debug::Verbose) << "Added new setting: [" << currentCategory << "] " << mit->first.second
-                                            << " = " << settings.at(mit->first);
-                        ostream << mit->first.second << " = " << settings.at(mit->first) << std::endl;
-                        mit->second = true;
+                        Log(Debug::Verbose) << "Added new setting: [" << currentCategory << "] " << entry.first.second
+                                            << " = " << settings.at(entry.first);
+                        ostream << entry.first.second << " = " << settings.at(entry.first) << std::endl;
+                        entry.second = true;
                         changed = true;
                     }
                 }
@@ -216,7 +218,7 @@ void Settings::SettingsFileParser::saveSettingsFile(
         }
 
         // Which setting was at this location in the input file?
-        size_t settingEnd = line.find('=', i);
+        std::size_t settingEnd = line.find('=', i);
         // This should never happen unless the player edited the file while playing.
         if (settingEnd == std::string::npos)
         {
@@ -228,14 +230,14 @@ void Settings::SettingsFileParser::saveSettingsFile(
         Misc::StringUtils::trim(setting);
 
         // Get the existing value so we can see if we've changed it.
-        size_t valueBegin = settingEnd + 1;
+        std::size_t valueBegin = settingEnd + 1;
         std::string value = line.substr(valueBegin);
         Misc::StringUtils::trim(value);
 
         // Construct the setting map key to determine whether the setting has already been
         // written to the file.
         CategorySetting key = std::make_pair(currentCategory, setting);
-        CategorySettingStatusMap::iterator finder = written.find(key);
+        auto finder = written.find(key);
 
         // Ideally, we'd absorb setting file changes at runtime by subscribing to filesystem
         // notifications, but alas, we do not do that yet.
@@ -269,14 +271,14 @@ void Settings::SettingsFileParser::saveSettingsFile(
 
     // Ensure that all options in the current category have been written.  We must complete
     // the current category at the end of the file before moving on to any new categories.
-    for (CategorySettingStatusMap::iterator mit = written.begin(); mit != written.end(); ++mit)
+    for (auto& entry : written)
     {
-        if (mit->second == false && mit->first.first == currentCategory)
+        if (entry.second == false && entry.first.first == currentCategory)
         {
-            Log(Debug::Verbose) << "Added new setting: [" << mit->first.first << "] " << mit->first.second << " = "
-                                << settings.at(mit->first);
-            ostream << mit->first.second << " = " << settings.at(mit->first) << std::endl;
-            mit->second = true;
+            Log(Debug::Verbose) << "Added new setting: [" << entry.first.first << "] " << entry.first.second << " = "
+                                << settings.at(entry.first);
+            ostream << entry.first.second << " = " << settings.at(entry.first) << std::endl;
+            entry.second = true;
             changed = true;
         }
     }
@@ -309,23 +311,23 @@ void Settings::SettingsFileParser::saveSettingsFile(
     // It's possible that there are entirely new categories, or that the input file had
     // disappeared completely, so we need ensure that all settings are written to the file
     // regardless of those issues.
-    for (CategorySettingStatusMap::iterator mit = written.begin(); mit != written.end(); ++mit)
+    for (auto& entry : written)
     {
         // If the setting hasn't been written yet.
-        if (mit->second == false)
+        if (entry.second == false)
         {
             // If the catgory has changed, write a new category header.
-            if (mit->first.first != currentCategory)
+            if (entry.first.first != currentCategory)
             {
-                currentCategory = mit->first.first;
-                Log(Debug::Verbose) << "Created new setting section: " << mit->first.first;
+                currentCategory = entry.first.first;
+                Log(Debug::Verbose) << "Created new setting section: " << entry.first.first;
                 ostream << std::endl;
                 ostream << "[" << currentCategory << "]" << std::endl;
             }
-            Log(Debug::Verbose) << "Added new setting: [" << mit->first.first << "] " << mit->first.second << " = "
-                                << settings.at(mit->first);
+            Log(Debug::Verbose) << "Added new setting: [" << entry.first.first << "] " << entry.first.second << " = "
+                                << settings.at(entry.first);
             // Then write the setting.  No need to mark it as written because we're done.
-            ostream << mit->first.second << " = " << settings.at(mit->first) << std::endl;
+            ostream << entry.first.second << " = " << settings.at(entry.first) << std::endl;
             changed = true;
         }
     }
@@ -334,14 +336,19 @@ void Settings::SettingsFileParser::saveSettingsFile(
     if (changed)
     {
         Log(Debug::Info) << "Updating settings file: " << file;
-        std::ofstream ofstream;
-        ofstream.open(file);
-        ofstream << ostream.rdbuf();
-        ofstream.close();
+        // Written whole and synced, so a crash or a full disk leaves the old file and never a part.
+        const Result<void, Platform::IoError> saved
+            = Platform::writeWhole(file, ostream.view(), Platform::Durability::Synced);
+        if (!saved.isOk() && saved.error().mFailure == Platform::IoFailure::NotDurable)
+            Log(Debug::Warning) << "Wrote settings file " << file
+                                << ", which the system could not confirm on the disk: "
+                                << saved.error().mCode.message();
+        else if (!saved.isOk())
+            Log(Debug::Error) << "Failed to write settings file " << file << ": " << saved.error().mCode.message();
     }
 }
 
-bool Settings::SettingsFileParser::skipWhiteSpace(size_t& i, std::string& str)
+bool Settings::SettingsFileParser::skipWhiteSpace(std::size_t& i, std::string& str)
 {
     while (i < str.size() && std::isspace(str[i], std::locale::classic()))
     {

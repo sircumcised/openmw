@@ -5,26 +5,41 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import cast
 
 from omw.build import Build
 from omw.perf import Measured, _record_offcpu, measured_window, profile
-from omw.system import WINDOWS, Refusal
+from omw.record import Record
+from omw.system import WINDOWS, Refusal, on_path
+from omw.tests.fixtures import Asked, AskedBuild
 
 
 class MeasuredWindowTest(unittest.TestCase):
     def test_the_window_is_every_places_frames_and_seconds_summed(self):
-        record = {"suite": "default", "places": [
+        record = Record({"suite": "default"}, (
             {"view": "a", "frames": 120, "wallSeconds": 2.0},
             {"view": "b", "frames": 30, "wallSeconds": 0.75},
-        ]}
+        ), None)
         self.assertEqual(measured_window(record), Measured(150, 2.75))
-        self.assertEqual(measured_window({"places": []}), Measured(0, 0.0))
+        self.assertEqual(measured_window(Record({}, (), None)), Measured(0, 0.0))
 
     @unittest.skipIf(WINDOWS, "profile is Linux's")
     def test_a_line_that_names_its_own_record_is_refused(self):
         with self.assertRaises(Refusal) as refused:
             profile(Build("release"), ["--json=mine.json"])
         self.assertIn("--json", str(refused.exception))
+
+
+@unittest.skipIf(on_path("perf") is None, "profile is perf's")
+class ProfileOutTest(unittest.TestCase):
+    def test_a_folder_named_from_the_drivers_directory_reaches_the_harness_whole(self):
+        with tempfile.TemporaryDirectory() as started, contextlib.chdir(started):
+            here = Path(started).resolve()
+            with self.assertRaises(Asked) as asked:
+                profile(cast(Build, AskedBuild(here / "build")), ["--out=mine"])
+            self.assertIn(f"--json={here / 'mine' / 'bench.jsonl'}", asked.exception.args)
+            self.assertIn(f"--perf-control={here / 'mine' / 'control.fifo'}", asked.exception.args)
+            self.assertEqual([path.name for path in (here / "mine").iterdir()], [], "the fifo, taken away again")
 
 
 @unittest.skipIf(WINDOWS, "profile is Linux's")

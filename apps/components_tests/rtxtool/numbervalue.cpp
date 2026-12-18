@@ -50,14 +50,14 @@ namespace RtxTool
             for (const std::string_view spelled : { "1.5x", "1e", "0x10", " 1", "1 ", "inf", "nan", "" })
                 EXPECT_EQ(wholeNumber<double>(spelled), std::nullopt) << spelled;
 
-            EXPECT_EQ(wholeNumber<int>("42"), 42);
-            EXPECT_EQ(wholeNumber<int>("42px"), std::nullopt);
-            EXPECT_EQ(wholeNumber<unsigned int>("-1"), std::nullopt);
+            EXPECT_EQ(wholeNumber<std::int32_t>("42"), 42);
+            EXPECT_EQ(wholeNumber<std::int32_t>("42px"), std::nullopt);
+            EXPECT_EQ(wholeNumber<std::uint32_t>("-1"), std::nullopt);
         }
 
-        /// **One rule for a number the line gives**: the whole text, a finite number, inside the
-        /// range the option states — and the help prints that range where Boost prints `arg`.
-        /// Boost's own reader took `nan` and `inf`, and `--delight=5` passed a range the help stated.
+        /// **One rule for a number the line gives**: the whole text, a finite number, inside the range the
+        /// option states, and the help prints that range where Boost prints `arg` (Boost's own reader
+        /// takes `nan` and `inf`).
         TEST(RtxNumberValueTest, aNumberIsTheWholeTextFiniteAndInsideItsRange)
         {
             float read = -1.0f;

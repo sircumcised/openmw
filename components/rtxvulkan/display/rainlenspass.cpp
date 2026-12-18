@@ -9,7 +9,7 @@
 #include <components/rtxvulkan/pipeline/dispatch.hpp>
 #include <components/rtxvulkan/shaders/shared/rainlens.h>
 
-#include "tonepass.hpp"
+#include <components/rtxvulkan/present/presenttarget.hpp>
 
 namespace Rtx
 {
@@ -26,14 +26,15 @@ namespace Rtx
         {
             return ImageDescription{ .mWidth = width,
                 .mHeight = height,
-                .mFormat = TonePass::sTargetFormat,
+                .mFormat = PresentTarget::sShownFormat,
                 .mUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT };
         }
     }
 
     RainLensPass::RainLensPass(const Device& device)
         : mDevice(device)
-        , mPipeline(device, sBindings, {}, "rainlens.comp.spv", "rain lens")
+        , mLayout(computeLayout<Shaders::RainLensConstants>(device, sBindings))
+        , mPipeline(device, { .mLayout = mLayout, .mModule = "rainlens.comp.spv", .mName = "rain lens" })
         , mSampler(makeTargetSampler(device, "rain lens"))
     {
     }

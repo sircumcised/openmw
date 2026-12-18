@@ -1,6 +1,8 @@
 #include "texturereport.hpp"
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <ostream>
 #include <set>
 #include <string>
@@ -14,17 +16,15 @@
 #include <osg/StateSet>
 #include <osg/Texture>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwworld/ptr.hpp>
 #include <components/esm3/loadarmo.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/util.hpp>
 #include <components/vfs/manager.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/ptr.hpp"
 
 #include "npcanimation.hpp"
 
@@ -43,7 +43,7 @@ namespace MWRender
             std::vector<std::pair<std::string, std::string>> mTextures;
             std::set<const osg::Node*> mSkippedNodes;
 
-            TextureFetchVisitor(osg::NodeVisitor::TraversalMode mode = TRAVERSE_ALL_CHILDREN)
+            explicit TextureFetchVisitor(osg::NodeVisitor::TraversalMode mode = TRAVERSE_ALL_CHILDREN)
                 : osg::NodeVisitor(mode)
             {
             }
@@ -57,7 +57,7 @@ namespace MWRender
                 if (stateset)
                 {
                     const osg::StateSet::TextureAttributeList& texAttributes = stateset->getTextureAttributeList();
-                    for (unsigned i = 0; i < static_cast<unsigned>(texAttributes.size()); i++)
+                    for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(texAttributes.size()); i++)
                     {
                         const osg::StateAttribute* attr
                             = stateset->getTextureAttribute(i, osg::StateAttribute::TEXTURE);
@@ -110,7 +110,7 @@ namespace MWRender
             = dynamic_cast<const MWRender::NpcAnimation*>(MWBase::Environment::get().getWorld()->getAnimation(ptr));
         if (npcAnimation)
         {
-            for (int type = 0; type < ESM::PRT_Count; ++type)
+            for (std::int32_t type = 0; type < ESM::PRT_Count; ++type)
                 if (const auto* part = npcAnimation->getPart(static_cast<ESM::PartReferenceType>(type)))
                     visitor.mSkippedNodes.insert(part->getNode().get());
         }
@@ -140,12 +140,12 @@ namespace MWRender
         {
             msg << "[None]" << std::endl;
         }
-        for (int type = 0; npcAnimation && type < ESM::PRT_Count; ++type)
+        for (std::int32_t type = 0; npcAnimation && type < ESM::PRT_Count; ++type)
         {
             const auto* part = npcAnimation->getPart(static_cast<ESM::PartReferenceType>(type));
             if (!part)
                 continue;
-            msg << sPartNames[type] << " part: " << part->getModel().value() << std::endl;
+            msg << sPartNames[static_cast<std::size_t>(type)] << " part: " << part->getModel().value() << std::endl;
             const std::string partArchive = vfs->getArchive(part->getModel());
             if (!partArchive.empty())
                 msg << "(" << partArchive << ")" << std::endl;

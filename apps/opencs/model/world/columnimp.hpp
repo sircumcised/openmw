@@ -1,15 +1,18 @@
-#ifndef CSM_WOLRD_COLUMNIMP_H
-#define CSM_WOLRD_COLUMNIMP_H
+#pragma once
 
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 
+#include <QString>
+#include <QVariant>
+#include <QVector>
 #include <osg/Math>
 
-#include <apps/opencs/model/world/cell.hpp>
 #include <components/esm/attr.hpp>
 #include <components/esm/defs.hpp>
 #include <components/esm3/loadbody.hpp>
@@ -22,17 +25,13 @@
 #include <components/esm3/selectiongroup.hpp>
 #include <components/esm3/variant.hpp>
 
-#include <optional>
-
-#include <QString>
-#include <QVariant>
-#include <QVector>
-
+#include "cell.hpp"
 #include "columnbase.hpp"
 #include "columns.hpp"
 #include "info.hpp"
 #include "land.hpp"
 #include "record.hpp"
+#include "variantconversion.hpp"
 
 namespace CSMWorld
 {
@@ -64,9 +63,9 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct StringIdColumn : public Column<ESXRecordT>
     {
-        StringIdColumn(bool hidden = false)
+        explicit StringIdColumn(bool hidden = false)
             : Column<ESXRecordT>(Columns::ColumnId_Id, ColumnBase::Display_Id,
-                hidden ? 0 : ColumnBase::Flag_Table | ColumnBase::Flag_Dialogue)
+                  hidden ? 0 : ColumnBase::Flag_Table | ColumnBase::Flag_Dialogue)
         {
         }
 
@@ -96,9 +95,9 @@ namespace CSMWorld
         QVariant get(const Record<ESXRecordT>& record) const override
         {
             if (record.mState == Record<ESXRecordT>::State_Erased)
-                return static_cast<int>(Record<ESXRecordT>::State_Deleted);
+                return static_cast<std::int32_t>(Record<ESXRecordT>::State_Deleted);
 
-            return static_cast<int>(record.mState);
+            return static_cast<std::int32_t>(record.mState);
         }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
@@ -114,9 +113,9 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct FixedRecordTypeColumn : public Column<ESXRecordT>
     {
-        int mType;
+        std::int32_t mType;
 
-        FixedRecordTypeColumn(int type)
+        explicit FixedRecordTypeColumn(std::int32_t type)
             : Column<ESXRecordT>(Columns::ColumnId_RecordType, ColumnBase::Display_Integer, 0)
             , mType(type)
         {
@@ -131,15 +130,15 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct VarTypeColumn : public Column<ESXRecordT>
     {
-        VarTypeColumn(ColumnBase::Display display)
+        explicit VarTypeColumn(ColumnBase::Display display)
             : Column<ESXRecordT>(Columns::ColumnId_ValueType, display,
-                ColumnBase::Flag_Table | ColumnBase::Flag_Dialogue | ColumnBase::Flag_Dialogue_Refresh)
+                  ColumnBase::Flag_Table | ColumnBase::Flag_Dialogue | ColumnBase::Flag_Dialogue_Refresh)
         {
         }
 
         QVariant get(const Record<ESXRecordT>& record) const override
         {
-            return static_cast<int>(record.get().mValue.getType());
+            return static_cast<std::int32_t>(record.get().mValue.getType());
         }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
@@ -158,7 +157,7 @@ namespace CSMWorld
     {
         VarValueColumn()
             : Column<ESXRecordT>(Columns::ColumnId_Value, ColumnBase::Display_Var,
-                ColumnBase::Flag_Table | ColumnBase::Flag_Dialogue | ColumnBase::Flag_Dialogue_Refresh)
+                  ColumnBase::Flag_Table | ColumnBase::Flag_Dialogue | ColumnBase::Flag_Dialogue_Refresh)
         {
         }
 
@@ -193,7 +192,7 @@ namespace CSMWorld
             {
                 case ESM::VT_String:
 
-                    record2.mValue.setString(data.toString().toUtf8().constData());
+                    record2.mValue.setString(getString(data));
                     break;
 
                 case ESM::VT_Int:
@@ -235,7 +234,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mDescription = data.toString().toUtf8().constData();
+            record2.mDescription = getString(data);
 
             record.setModified(record2);
         }
@@ -268,21 +267,24 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct UseValueColumn : public Column<ESXRecordT>
     {
-        int mIndex;
+        std::int32_t mIndex;
 
-        UseValueColumn(int index)
+        explicit UseValueColumn(std::int32_t index)
             : Column<ESXRecordT>(Columns::ColumnId_UseValue1 + index, ColumnBase::Display_Float)
             , mIndex(index)
         {
         }
 
-        QVariant get(const Record<ESXRecordT>& record) const override { return record.get().mData.mUseValue[mIndex]; }
+        QVariant get(const Record<ESXRecordT>& record) const override
+        {
+            return record.get().mData.mUseValue[static_cast<std::size_t>(mIndex)];
+        }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
         {
             ESXRecordT record2 = record.get();
 
-            record2.mData.mUseValue[mIndex] = data.toFloat();
+            record2.mData.mUseValue[static_cast<std::size_t>(mIndex)] = data.toFloat();
 
             record.setModified(record2);
         }
@@ -318,7 +320,7 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct NameColumn : public Column<ESXRecordT>
     {
-        NameColumn(ColumnBase::Display display = ColumnBase::Display_String)
+        explicit NameColumn(ColumnBase::Display display = ColumnBase::Display_String)
             : Column<ESXRecordT>(Columns::ColumnId_Name, display)
         {
         }
@@ -332,7 +334,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mName = data.toString().toUtf8().constData();
+            record2.mName = getString(data);
 
             record.setModified(record2);
         }
@@ -343,7 +345,7 @@ namespace CSMWorld
     template <>
     struct NameColumn<CSMWorld::Cell> : public Column<CSMWorld::Cell>
     {
-        NameColumn(ColumnBase::Display display = ColumnBase::Display_String)
+        explicit NameColumn(ColumnBase::Display display = ColumnBase::Display_String)
             : Column<CSMWorld::Cell>(Columns::ColumnId_Name, display)
         {
         }
@@ -357,7 +359,7 @@ namespace CSMWorld
         {
             CSMWorld::Cell record2 = record.get();
 
-            record2.mName = data.toString().toUtf8().constData();
+            record2.mName = getString(data);
 
             record.setModified(record2);
         }
@@ -368,9 +370,9 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct AttributesColumn : public Column<ESXRecordT>
     {
-        int mIndex;
+        std::int32_t mIndex;
 
-        AttributesColumn(int index)
+        explicit AttributesColumn(std::int32_t index)
             : Column<ESXRecordT>(Columns::ColumnId_Attribute1 + index, ColumnBase::Display_Attribute)
             , mIndex(index)
         {
@@ -378,14 +380,14 @@ namespace CSMWorld
 
         QVariant get(const Record<ESXRecordT>& record) const override
         {
-            return ESM::Attribute::refIdToIndex(record.get().mData.mAttribute[mIndex]);
+            return ESM::Attribute::refIdToIndex(record.get().mData.mAttribute[static_cast<std::size_t>(mIndex)]);
         }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
         {
             ESXRecordT record2 = record.get();
 
-            record2.mData.mAttribute[mIndex] = ESM::Attribute::indexToRefId(data.toInt());
+            record2.mData.mAttribute[static_cast<std::size_t>(mIndex)] = ESM::Attribute::indexToRefId(data.toInt());
 
             record.setModified(record2);
         }
@@ -396,14 +398,14 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct SkillsColumn : public Column<ESXRecordT>
     {
-        int mIndex;
+        std::int32_t mIndex;
         bool mMajor;
 
-        SkillsColumn(int index, bool typePrefix = false, bool major = false)
+        explicit SkillsColumn(std::int32_t index, bool typePrefix = false, bool major = false)
             : Column<ESXRecordT>((typePrefix ? (major ? Columns::ColumnId_MajorSkill1 : Columns::ColumnId_MinorSkill1)
                                              : Columns::ColumnId_Skill1)
-                    + index,
-                ColumnBase::Display_Skill)
+                      + index,
+                  ColumnBase::Display_Skill)
             , mIndex(index)
             , mMajor(major)
         {
@@ -411,7 +413,8 @@ namespace CSMWorld
 
         QVariant get(const Record<ESXRecordT>& record) const override
         {
-            return QString::fromStdString(record.get().mData.getSkill(mIndex, mMajor).getRefIdString());
+            return QString::fromStdString(
+                record.get().mData.getSkill(static_cast<std::size_t>(mIndex), mMajor).getRefIdString());
         }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
@@ -420,7 +423,8 @@ namespace CSMWorld
             {
                 ESXRecordT record2 = record.get();
 
-                record2.mData.getSkill(mIndex, mMajor) = ESM::Skill::indexToRefId(static_cast<int>(*index));
+                record2.mData.getSkill(static_cast<std::size_t>(mIndex), mMajor)
+                    = ESM::Skill::indexToRefId(static_cast<std::int32_t>(*index));
 
                 record.setModified(record2);
             }
@@ -481,11 +485,11 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct FlagColumn : public Column<ESXRecordT>
     {
-        int mMask;
+        std::int32_t mMask;
         bool mInverted;
 
-        FlagColumn(int columnId, int mask, int flags = ColumnBase::Flag_Table | ColumnBase::Flag_Dialogue,
-            bool inverted = false)
+        FlagColumn(std::int32_t columnId, std::int32_t mask,
+            std::int32_t flags = ColumnBase::Flag_Table | ColumnBase::Flag_Dialogue, bool inverted = false)
             : Column<ESXRecordT>(columnId, ColumnBase::Display_Boolean, flags)
             , mMask(mask)
             , mInverted(inverted)
@@ -506,12 +510,12 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            int flags = record2.mData.mFlags & ~mMask;
+            std::int32_t flags = record2.mData.mFlags & ~mMask;
 
             if ((data.toInt() != 0) != mInverted)
                 flags |= mMask;
 
-            record2.mData.mFlags = flags;
+            record2.mData.mFlags = static_cast<decltype(record2.mData.mFlags)>(flags);
 
             record.setModified(record2);
         }
@@ -522,10 +526,10 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct FlagColumn2 : public Column<ESXRecordT>
     {
-        int mMask;
+        std::int32_t mMask;
         bool mInverted;
 
-        FlagColumn2(int columnId, int mask, bool inverted = false)
+        FlagColumn2(std::int32_t columnId, std::int32_t mask, bool inverted = false)
             : Column<ESXRecordT>(columnId, ColumnBase::Display_Boolean)
             , mMask(mask)
             , mInverted(inverted)
@@ -534,7 +538,7 @@ namespace CSMWorld
 
         QVariant get(const Record<ESXRecordT>& record) const override
         {
-            bool flag = (record.get().mFlags & mMask) != 0;
+            bool flag = (static_cast<std::int32_t>(record.get().mFlags) & mMask) != 0;
 
             if (mInverted)
                 flag = !flag;
@@ -546,12 +550,12 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            int flags = record2.mFlags & ~mMask;
+            std::int32_t flags = static_cast<std::int32_t>(record2.mFlags) & ~mMask;
 
             if ((data.toInt() != 0) != mInverted)
                 flags |= mMask;
 
-            record2.mFlags = flags;
+            record2.mFlags = static_cast<decltype(record2.mFlags)>(flags);
 
             record.setModified(record2);
         }
@@ -568,7 +572,7 @@ namespace CSMWorld
         WeightHeightColumn(bool male, bool weight)
             : Column<ESXRecordT>(male ? (weight ? Columns::ColumnId_MaleWeight : Columns::ColumnId_MaleHeight)
                                       : (weight ? Columns::ColumnId_FemaleWeight : Columns::ColumnId_FemaleHeight),
-                ColumnBase::Display_Float)
+                  ColumnBase::Display_Float)
             , mMale(male)
             , mWeight(weight)
         {
@@ -625,18 +629,18 @@ namespace CSMWorld
 
         Type mType;
 
-        SoundParamColumn(Type type)
+        explicit SoundParamColumn(Type type)
             : Column<ESXRecordT>(type == Type_Volume
-                    ? Columns::ColumnId_Volume
-                    : (type == Type_MinRange ? Columns::ColumnId_MinRange : Columns::ColumnId_MaxRange),
-                ColumnBase::Display_Integer)
+                      ? Columns::ColumnId_Volume
+                      : (type == Type_MinRange ? Columns::ColumnId_MinRange : Columns::ColumnId_MaxRange),
+                  ColumnBase::Display_Integer)
             , mType(type)
         {
         }
 
         QVariant get(const Record<ESXRecordT>& record) const override
         {
-            int value = 0;
+            std::int32_t value = 0;
 
             switch (mType)
             {
@@ -656,7 +660,7 @@ namespace CSMWorld
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
         {
-            int value = data.toInt();
+            std::int32_t value = data.toInt();
 
             if (value < 0)
                 value = 0;
@@ -668,13 +672,13 @@ namespace CSMWorld
             switch (mType)
             {
                 case Type_Volume:
-                    record2.mData.mVolume = static_cast<unsigned char>(value);
+                    record2.mData.mVolume = static_cast<std::uint8_t>(value);
                     break;
                 case Type_MinRange:
-                    record2.mData.mMinRange = static_cast<unsigned char>(value);
+                    record2.mData.mMinRange = static_cast<std::uint8_t>(value);
                     break;
                 case Type_MaxRange:
-                    record2.mData.mMaxRange = static_cast<unsigned char>(value);
+                    record2.mData.mMaxRange = static_cast<std::uint8_t>(value);
                     break;
             }
 
@@ -701,7 +705,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mSound = data.toString().toUtf8().constData();
+            record2.mSound = getString(data);
 
             record.setModified(record2);
         }
@@ -746,7 +750,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mSleepList = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mSleepList = getRefId(data);
 
             record.setModified(record2);
         }
@@ -771,7 +775,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mTexture = data.toString().toUtf8().constData();
+            record2.mTexture = getString(data);
 
             record.setModified(record2);
         }
@@ -831,10 +835,10 @@ namespace CSMWorld
             Type_Info // dialogue context (not implemented yet)
         };
 
-        ScriptColumn(Type type)
+        explicit ScriptColumn(Type type)
             : Column<ESXRecordT>(Columns::ColumnId_ScriptText,
-                type == Type_File ? ColumnBase::Display_ScriptFile : ColumnBase::Display_ScriptLines,
-                type == Type_File ? 0 : ColumnBase::Flag_Dialogue)
+                  type == Type_File ? ColumnBase::Display_ScriptFile : ColumnBase::Display_ScriptLines,
+                  type == Type_File ? 0 : ColumnBase::Flag_Dialogue)
         {
         }
 
@@ -847,7 +851,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mScriptText = data.toString().toUtf8().constData();
+            record2.mScriptText = getString(data);
 
             record.setModified(record2);
         }
@@ -872,7 +876,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mRegion = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mRegion = getRefId(data);
 
             record.setModified(record2);
         }
@@ -886,7 +890,7 @@ namespace CSMWorld
         bool mBlocked;
 
         /// \param blocked Do not allow user-modification
-        CellColumn(bool blocked = false)
+        explicit CellColumn(bool blocked = false)
             : Column<ESXRecordT>(Columns::ColumnId_Cell, ColumnBase::Display_Cell)
             , mBlocked(blocked)
         {
@@ -901,7 +905,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mCell = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mCell = getRefId(data);
 
             record.setModified(record2);
         }
@@ -928,7 +932,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mOriginalCell = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mOriginalCell = getRefId(data);
 
             record.setModified(record2);
         }
@@ -955,7 +959,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mRefID = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mRefID = getRefId(data);
 
             record.setModified(record2);
         }
@@ -1000,7 +1004,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mOwner = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mOwner = getRefId(data);
 
             record.setModified(record2);
         }
@@ -1025,7 +1029,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mSoul = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mSoul = getRefId(data);
 
             record.setModified(record2);
         }
@@ -1050,7 +1054,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mFaction = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mFaction = getRefId(data);
 
             record.setModified(record2);
         }
@@ -1141,7 +1145,7 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct TeleportColumn : public Column<ESXRecordT>
     {
-        TeleportColumn(int flags)
+        explicit TeleportColumn(std::int32_t flags)
             : Column<ESXRecordT>(Columns::ColumnId_Teleport, ColumnBase::Display_Boolean, flags)
         {
         }
@@ -1179,7 +1183,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mDestCell = data.toString().toUtf8().constData();
+            record2.mDestCell = getString(data);
 
             record.setModified(record2);
         }
@@ -1192,7 +1196,7 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct IsLockedColumn : public Column<ESXRecordT>
     {
-        IsLockedColumn(int flags)
+        explicit IsLockedColumn(std::int32_t flags)
             : Column<ESXRecordT>(Columns::ColumnId_IsLocked, ColumnBase::Display_Boolean, flags)
         {
         }
@@ -1253,7 +1257,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mKey = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mKey = getRefId(data);
 
             record.setModified(record2);
         }
@@ -1278,7 +1282,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mTrap = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mTrap = getRefId(data);
 
             record.setModified(record2);
         }
@@ -1303,7 +1307,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mFilter = data.toString().toUtf8().constData();
+            record2.mFilter = getString(data);
 
             record.setModified(record2);
         }
@@ -1314,13 +1318,13 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct PosColumn : public Column<ESXRecordT>
     {
-        ESM::Position ESXRecordT::*mPosition;
-        int mIndex;
+        ESM::Position ESXRecordT::* mPosition;
+        std::int32_t mIndex;
         bool mIsDoor;
 
-        PosColumn(ESM::Position ESXRecordT::*position, int index, bool door)
+        PosColumn(ESM::Position ESXRecordT::* position, std::int32_t index, bool door)
             : Column<ESXRecordT>((door ? Columns::ColumnId_DoorPositionXPos : Columns::ColumnId_PositionXPos) + index,
-                ColumnBase::Display_Float)
+                  ColumnBase::Display_Float)
             , mPosition(position)
             , mIndex(index)
             , mIsDoor(door)
@@ -1352,13 +1356,13 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct RotColumn : public Column<ESXRecordT>
     {
-        ESM::Position ESXRecordT::*mPosition;
-        int mIndex;
+        ESM::Position ESXRecordT::* mPosition;
+        std::int32_t mIndex;
         bool mIsDoor;
 
-        RotColumn(ESM::Position ESXRecordT::*position, int index, bool door)
+        RotColumn(ESM::Position ESXRecordT::* position, std::int32_t index, bool door)
             : Column<ESXRecordT>((door ? Columns::ColumnId_DoorPositionXRot : Columns::ColumnId_PositionXRot) + index,
-                ColumnBase::Display_Double)
+                  ColumnBase::Display_Double)
             , mPosition(position)
             , mIndex(index)
             , mIsDoor(door)
@@ -1390,13 +1394,16 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct DialogueTypeColumn : public Column<ESXRecordT>
     {
-        DialogueTypeColumn(bool hidden = false)
+        explicit DialogueTypeColumn(bool hidden = false)
             : Column<ESXRecordT>(Columns::ColumnId_DialogueType, ColumnBase::Display_DialogueType,
-                hidden ? 0 : ColumnBase::Flag_Table | ColumnBase::Flag_Dialogue)
+                  hidden ? 0 : ColumnBase::Flag_Table | ColumnBase::Flag_Dialogue)
         {
         }
 
-        QVariant get(const Record<ESXRecordT>& record) const override { return static_cast<int>(record.get().mType); }
+        QVariant get(const Record<ESXRecordT>& record) const override
+        {
+            return static_cast<std::int32_t>(record.get().mType);
+        }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
         {
@@ -1422,7 +1429,7 @@ namespace CSMWorld
 
         QVariant get(const Record<ESXRecordT>& record) const override
         {
-            return static_cast<int>(record.get().mQuestStatus);
+            return static_cast<std::int32_t>(record.get().mQuestStatus);
         }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
@@ -1454,7 +1461,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mResponse = data.toString().toUtf8().constData();
+            record2.mResponse = getString(data);
 
             record.setModified(record2);
         }
@@ -1485,9 +1492,9 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct TopicColumn : public Column<ESXRecordT>
     {
-        TopicColumn(bool journal)
+        explicit TopicColumn(bool journal)
             : Column<ESXRecordT>(journal ? Columns::ColumnId_Journal : Columns::ColumnId_Topic,
-                journal ? ColumnBase::Display_Journal : ColumnBase::Display_Topic)
+                  journal ? ColumnBase::Display_Journal : ColumnBase::Display_Topic)
         {
         }
 
@@ -1500,7 +1507,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mTopicId = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mTopicId = getRefId(data);
 
             record.setModified(record2);
         }
@@ -1527,7 +1534,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mActor = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mActor = getRefId(data);
 
             record.setModified(record2);
         }
@@ -1552,7 +1559,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mRace = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mRace = getRefId(data);
 
             record.setModified(record2);
         }
@@ -1577,7 +1584,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mClass = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mClass = getRefId(data);
 
             record.setModified(record2);
         }
@@ -1602,7 +1609,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mPcFaction = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mPcFaction = getRefId(data);
 
             record.setModified(record2);
         }
@@ -1627,7 +1634,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mResponse = data.toString().toUtf8().constData();
+            record2.mResponse = getString(data);
 
             record.setModified(record2);
         }
@@ -1665,13 +1672,13 @@ namespace CSMWorld
 
         QVariant get(const Record<ESXRecordT>& record) const override
         {
-            return static_cast<int>(record.get().mData.mRank);
+            return static_cast<std::int32_t>(record.get().mData.mRank);
         }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
         {
             ESXRecordT record2 = record.get();
-            record2.mData.mRank = static_cast<signed char>(data.toInt());
+            record2.mData.mRank = static_cast<std::int8_t>(data.toInt());
             record.setModified(record2);
         }
 
@@ -1688,13 +1695,13 @@ namespace CSMWorld
 
         QVariant get(const Record<ESXRecordT>& record) const override
         {
-            return static_cast<int>(record.get().mData.mPCrank);
+            return static_cast<std::int32_t>(record.get().mData.mPCrank);
         }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
         {
             ESXRecordT record2 = record.get();
-            record2.mData.mPCrank = static_cast<signed char>(data.toInt());
+            record2.mData.mPCrank = static_cast<std::int8_t>(data.toInt());
             record.setModified(record2);
         }
 
@@ -1711,14 +1718,14 @@ namespace CSMWorld
 
         QVariant get(const Record<ESXRecordT>& record) const override
         {
-            return static_cast<int>(record.get().mData.mGender);
+            return static_cast<std::int32_t>(record.get().mData.mGender);
         }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
         {
             ESXRecordT record2 = record.get();
 
-            record2.mData.mGender = data.toInt();
+            record2.mData.mGender = static_cast<decltype(record2.mData.mGender)>(data.toInt());
 
             record.setModified(record2);
         }
@@ -1769,7 +1776,7 @@ namespace CSMWorld
 
         QVariant get(const Record<ESXRecordT>& record) const override
         {
-            return static_cast<int>(record.get().mData.mType);
+            return static_cast<std::int32_t>(record.get().mData.mType);
         }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
@@ -1843,7 +1850,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mModel = data.toString().toUtf8().constData();
+            record2.mModel = getString(data);
 
             record.setModified(record2);
         }
@@ -1865,7 +1872,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mData.mVampire = data.toInt();
+            record2.mData.mVampire = static_cast<decltype(record2.mData.mVampire)>(data.toInt());
 
             record.setModified(record2);
         }
@@ -1883,14 +1890,14 @@ namespace CSMWorld
 
         QVariant get(const Record<ESXRecordT>& record) const override
         {
-            return static_cast<int>(record.get().mData.mPart);
+            return static_cast<std::int32_t>(record.get().mData.mPart);
         }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
         {
             ESXRecordT record2 = record.get();
 
-            record2.mData.mPart = data.toInt();
+            record2.mData.mPart = static_cast<decltype(record2.mData.mPart)>(data.toInt());
 
             record.setModified(record2);
         }
@@ -1901,21 +1908,21 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct MeshTypeColumn : public Column<ESXRecordT>
     {
-        MeshTypeColumn(int flags = ColumnBase::Flag_Table | ColumnBase::Flag_Dialogue)
+        explicit MeshTypeColumn(std::int32_t flags = ColumnBase::Flag_Table | ColumnBase::Flag_Dialogue)
             : Column<ESXRecordT>(Columns::ColumnId_MeshType, ColumnBase::Display_MeshType, flags)
         {
         }
 
         QVariant get(const Record<ESXRecordT>& record) const override
         {
-            return static_cast<int>(record.get().mData.mType);
+            return static_cast<std::int32_t>(record.get().mData.mType);
         }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
         {
             ESXRecordT record2 = record.get();
 
-            record2.mData.mType = data.toInt();
+            record2.mData.mType = static_cast<decltype(record2.mData.mType)>(data.toInt());
 
             record.setModified(record2);
         }
@@ -1940,7 +1947,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mGlobalVariable = data.toString().toUtf8().constData();
+            record2.mGlobalVariable = getString(data);
 
             record.setModified(record2);
         }
@@ -1958,7 +1965,7 @@ namespace CSMWorld
 
         QVariant get(const Record<ESXRecordT>& record) const override
         {
-            return static_cast<int>(record.get().mRefNumCounter);
+            return static_cast<std::int32_t>(record.get().mRefNumCounter);
         }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
@@ -1985,14 +1992,14 @@ namespace CSMWorld
 
         QVariant get(const Record<ESXRecordT>& record) const override
         {
-            return static_cast<int>(record.get().mRefNum.mIndex);
+            return static_cast<std::int32_t>(record.get().mRefNum.mIndex);
         }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
         {
             ESXRecordT record2 = record.get();
 
-            record2.mRefNum.mIndex = data.toInt();
+            record2.mRefNum.mIndex = static_cast<decltype(record2.mRefNum.mIndex)>(data.toInt());
 
             record.setModified(record2);
         }
@@ -2019,7 +2026,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mSound = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mSound = getRefId(data);
 
             record.setModified(record2);
         }
@@ -2044,7 +2051,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mCreature = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            record2.mCreature = getRefId(data);
 
             record.setModified(record2);
         }
@@ -2060,7 +2067,10 @@ namespace CSMWorld
         {
         }
 
-        QVariant get(const Record<ESXRecordT>& record) const override { return static_cast<int>(record.get().mType); }
+        QVariant get(const Record<ESXRecordT>& record) const override
+        {
+            return static_cast<std::int32_t>(record.get().mType);
+        }
 
         void set(Record<ESXRecordT>& record, const QVariant& data) override
         {
@@ -2142,9 +2152,9 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct EffectTextureColumn : public Column<ESXRecordT>
     {
-        EffectTextureColumn(Columns::ColumnId columnId)
+        explicit EffectTextureColumn(Columns::ColumnId columnId)
             : Column<ESXRecordT>(columnId,
-                columnId == Columns::ColumnId_Particle ? ColumnBase::Display_Texture : ColumnBase::Display_Icon)
+                  columnId == Columns::ColumnId_Particle ? ColumnBase::Display_Texture : ColumnBase::Display_Icon)
         {
             assert(this->mColumnId == Columns::ColumnId_Icon || this->mColumnId == Columns::ColumnId_Particle);
         }
@@ -2172,9 +2182,9 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct EffectObjectColumn : public Column<ESXRecordT>
     {
-        EffectObjectColumn(Columns::ColumnId columnId)
+        explicit EffectObjectColumn(Columns::ColumnId columnId)
             : Column<ESXRecordT>(columnId,
-                columnId == Columns::ColumnId_BoltObject ? ColumnBase::Display_Weapon : ColumnBase::Display_Static)
+                  columnId == Columns::ColumnId_BoltObject ? ColumnBase::Display_Weapon : ColumnBase::Display_Static)
         {
             assert(this->mColumnId == Columns::ColumnId_CastingObject || this->mColumnId == Columns::ColumnId_HitObject
                 || this->mColumnId == Columns::ColumnId_AreaObject || this->mColumnId == Columns::ColumnId_BoltObject);
@@ -2231,7 +2241,7 @@ namespace CSMWorld
             if (!id)
                 throw std::logic_error("Unsupported column ID");
 
-            *id = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            *id = getRefId(data);
 
             record.setModified(record2);
         }
@@ -2242,7 +2252,7 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct EffectSoundColumn : public Column<ESXRecordT>
     {
-        EffectSoundColumn(Columns::ColumnId columnId)
+        explicit EffectSoundColumn(Columns::ColumnId columnId)
             : Column<ESXRecordT>(columnId, ColumnBase::Display_Sound)
         {
             assert(this->mColumnId == Columns::ColumnId_CastingSound || this->mColumnId == Columns::ColumnId_HitSound
@@ -2300,7 +2310,7 @@ namespace CSMWorld
             if (!id)
                 throw std::logic_error("Unsupported column ID");
 
-            *id = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+            *id = getRefId(data);
 
             record.setModified(record2);
         }
@@ -2338,7 +2348,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mAuthor = data.toString().toUtf8().constData();
+            record2.mAuthor = getString(data);
 
             record.setModified(record2);
         }
@@ -2363,7 +2373,7 @@ namespace CSMWorld
         {
             ESXRecordT record2 = record.get();
 
-            record2.mDescription = data.toString().toUtf8().constData();
+            record2.mDescription = getString(data);
 
             record.setModified(record2);
         }
@@ -2389,7 +2399,7 @@ namespace CSMWorld
 
     struct LandNormalsColumn : public Column<Land>
     {
-        using DataType = QVector<signed char>;
+        using DataType = QVector<std::int8_t>;
 
         LandNormalsColumn();
 
@@ -2411,7 +2421,7 @@ namespace CSMWorld
 
     struct LandColoursColumn : public Column<Land>
     {
-        using DataType = QVector<unsigned char>;
+        using DataType = QVector<std::uint8_t>;
 
         LandColoursColumn();
 
@@ -2422,7 +2432,7 @@ namespace CSMWorld
 
     struct LandTexturesColumn : public Column<Land>
     {
-        using DataType = QVector<uint16_t>;
+        using DataType = QVector<std::uint16_t>;
 
         LandTexturesColumn();
 
@@ -2435,7 +2445,7 @@ namespace CSMWorld
     {
         const MeshTypeColumn<ESM::BodyPart>* mMeshType;
 
-        BodyPartRaceColumn(const MeshTypeColumn<ESM::BodyPart>* meshType);
+        explicit BodyPartRaceColumn(const MeshTypeColumn<ESM::BodyPart>* meshType);
 
         QVariant get(const Record<ESM::BodyPart>& record) const override;
         void set(Record<ESM::BodyPart>& record, const QVariant& data) override;
@@ -2459,5 +2469,3 @@ Q_DECLARE_METATYPE(CSMWorld::LandNormalsColumn::DataType)
 Q_DECLARE_METATYPE(CSMWorld::LandHeightsColumn::DataType)
 Q_DECLARE_METATYPE(CSMWorld::LandColoursColumn::DataType)
 Q_DECLARE_METATYPE(CSMWorld::LandTexturesColumn::DataType)
-
-#endif

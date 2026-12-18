@@ -1,8 +1,7 @@
 #include "scenesubview.hpp"
 
-#include <algorithm>
 #include <cassert>
-#include <map>
+#include <cstdint>
 #include <sstream>
 
 #include <QHBoxLayout>
@@ -10,23 +9,18 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <apps/opencs/model/doc/document.hpp>
 #include <apps/opencs/model/world/cellcoordinates.hpp>
+#include <apps/opencs/model/world/cellselection.hpp>
 #include <apps/opencs/view/doc/subview.hpp>
+#include <apps/opencs/view/filter/filterbox.hpp>
+#include <apps/opencs/view/render/pagedworldspacewidget.hpp>
+#include <apps/opencs/view/render/unpagedworldspacewidget.hpp>
 #include <apps/opencs/view/render/worldspacewidget.hpp>
-
-#include "../../model/doc/document.hpp"
-
-#include "../../model/world/cellselection.hpp"
-
-#include "../filter/filterbox.hpp"
-
-#include "../render/pagedworldspacewidget.hpp"
-#include "../render/unpagedworldspacewidget.hpp"
-
-#include "../widget/scenetoolbar.hpp"
-#include "../widget/scenetoolmode.hpp"
-#include "../widget/scenetoolrun.hpp"
-#include "../widget/scenetooltoggle2.hpp"
+#include <apps/opencs/view/widget/scenetoolbar.hpp>
+#include <apps/opencs/view/widget/scenetoolmode.hpp>
+#include <apps/opencs/view/widget/scenetoolrun.hpp>
+#include <apps/opencs/view/widget/scenetooltoggle2.hpp>
 
 #include "creator.hpp"
 #include "tablebottombox.hpp"
@@ -38,20 +32,19 @@ CSVWorld::SceneSubView::SceneSubView(const CSMWorld::UniversalId& id, CSMDoc::Do
     , mDocument(document)
     , mToolbar(nullptr)
 {
-    QVBoxLayout* layout = new QVBoxLayout;
+    auto* layout = new QVBoxLayout;
 
     layout->addWidget(mBottom = new TableBottomBox(NullCreatorFactory(), document, id, this), 0);
 
     mLayout->setContentsMargins(QMargins(0, 0, 0, 0));
 
     CSVRender::WorldspaceWidget* worldspaceWidget = nullptr;
-    WidgetType whatWidget;
+    const bool paged = Misc::StringUtils::ciEqual(id.getId(), ESM::Cell::sDefaultWorldspaceId.getValue());
+    const WidgetType whatWidget = paged ? widget_Paged : widget_Unpaged;
 
-    if (Misc::StringUtils::ciEqual(id.getId(), ESM::Cell::sDefaultWorldspaceId.getValue()))
+    if (paged)
     {
-        whatWidget = widget_Paged;
-
-        CSVRender::PagedWorldspaceWidget* newWidget = new CSVRender::PagedWorldspaceWidget(this, document);
+        auto* newWidget = new CSVRender::PagedWorldspaceWidget(this, document);
 
         worldspaceWidget = newWidget;
 
@@ -59,10 +52,7 @@ CSVWorld::SceneSubView::SceneSubView(const CSMWorld::UniversalId& id, CSMDoc::Do
     }
     else
     {
-        whatWidget = widget_Unpaged;
-
-        CSVRender::UnpagedWorldspaceWidget* newWidget
-            = new CSVRender::UnpagedWorldspaceWidget(id.getId(), document, this);
+        auto* newWidget = new CSVRender::UnpagedWorldspaceWidget(id.getId(), document, this);
 
         worldspaceWidget = newWidget;
 
@@ -73,11 +63,11 @@ CSVWorld::SceneSubView::SceneSubView(const CSMWorld::UniversalId& id, CSMDoc::Do
 
     layout->insertLayout(0, mLayout, 1);
 
-    CSVFilter::FilterBox* filterBox = new CSVFilter::FilterBox(document.getData(), this);
+    auto* filterBox = new CSVFilter::FilterBox(document.getData(), this);
 
     layout->insertWidget(0, filterBox);
 
-    QWidget* widget = new QWidget;
+    auto* widget = new QWidget;
 
     widget->setLayout(layout);
 
@@ -110,7 +100,7 @@ void CSVWorld::SceneSubView::makeConnections(CSVRender::PagedWorldspaceWidget* w
 
 CSVWidget::SceneToolbar* CSVWorld::SceneSubView::makeToolbar(CSVRender::WorldspaceWidget* widget, WidgetType type)
 {
-    CSVWidget::SceneToolbar* toolbar = new CSVWidget::SceneToolbar(48 + 6, this);
+    auto* toolbar = new CSVWidget::SceneToolbar(48 + 6, this);
 
     CSVWidget::SceneToolMode* navigationTool = widget->makeNavigationSelector(toolbar);
     toolbar->addTool(navigationTool);
@@ -170,7 +160,7 @@ void CSVWorld::SceneSubView::cellSelectionChanged(const CSMWorld::CellSelection&
 {
     setUniversalId(
         CSMWorld::UniversalId(CSMWorld::UniversalId::Type_Scene, ESM::Cell::sDefaultWorldspaceId.getValue()));
-    int size = selection.getSize();
+    std::int32_t size = selection.getSize();
 
     std::ostringstream stream;
     stream << "Scene: " << getUniversalId().getId();

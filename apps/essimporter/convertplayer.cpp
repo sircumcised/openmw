@@ -1,10 +1,11 @@
 #include "convertplayer.hpp"
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 
 #include <components/esm3/loadcell.hpp>
 #include <components/misc/constants.hpp>
-#include <components/misc/strings/lower.hpp>
 
 namespace ESSImport
 {
@@ -13,7 +14,7 @@ namespace ESSImport
         bool& firstPersonCam, bool& teleportingEnabled, bool& levitationEnabled, ESM::ControlsState& controls)
     {
         out.mObject.mPosition.rot[0]
-            = -atan2(pcdt.mPNAM.mVerticalRotation.mData[2][1], pcdt.mPNAM.mVerticalRotation.mData[2][2]);
+            = -std::atan2(pcdt.mPNAM.mVerticalRotation.mData[2][1], pcdt.mPNAM.mVerticalRotation.mData[2][2]);
 
         out.mBirthsign = ESM::RefId::stringRefId(pcdt.mBirthsign);
         out.mObject.mNpcStats.mBounty = pcdt.mBounty;
@@ -25,13 +26,13 @@ namespace ESSImport
             faction.mReputation = essFaction.mReputation;
             out.mObject.mNpcStats.mFactions[ESM::RefId::stringRefId(essFaction.mFactionName.toString())] = faction;
         }
-        for (size_t i = 0; i < out.mObject.mNpcStats.mSpecIncreases.size(); ++i)
+        for (std::size_t i = 0; i < out.mObject.mNpcStats.mSpecIncreases.size(); ++i)
             out.mObject.mNpcStats.mSpecIncreases[i] = pcdt.mPNAM.mSpecIncreases[i];
-        for (int i = 0; i < ESM::Attribute::Length; ++i)
+        for (std::int32_t i = 0; i < ESM::Attribute::Length; ++i)
             out.mObject.mNpcStats.mSkillIncrease[ESM::Attribute::indexToRefId(i)] = pcdt.mPNAM.mSkillIncreases[i];
-        for (int i = 0; i < ESM::Skill::Length; ++i)
+        for (std::int32_t i = 0; i < ESM::Skill::Length; ++i)
             out.mObject.mNpcStats.mSkills[ESM::Skill::indexToRefId(i)].mProgress = pcdt.mPNAM.mSkillProgress[i];
-        out.mObject.mNpcStats.mLevelProgress = pcdt.mPNAM.mLevelProgress;
+        out.mObject.mNpcStats.mLevelProgress = static_cast<std::int32_t>(pcdt.mPNAM.mLevelProgress);
 
         if (pcdt.mPNAM.mPlayerFlags & PCDT::PlayerFlags_WeaponDrawn)
             out.mObject.mCreatureStats.mDrawState = 1;
@@ -75,8 +76,10 @@ namespace ESSImport
 
         if (pcdt.mHasENAM)
         {
-            out.mLastKnownExteriorPosition[0] = (pcdt.mENAM.mCellX + 0.5f) * Constants::CellSizeInUnits;
-            out.mLastKnownExteriorPosition[1] = (pcdt.mENAM.mCellY + 0.5f) * Constants::CellSizeInUnits;
+            out.mLastKnownExteriorPosition[0]
+                = (static_cast<float>(pcdt.mENAM.mCellX) + 0.5f) * Constants::CellSizeInUnits;
+            out.mLastKnownExteriorPosition[1]
+                = (static_cast<float>(pcdt.mENAM.mCellY) + 0.5f) * Constants::CellSizeInUnits;
             out.mLastKnownExteriorPosition[2] = 0.0f;
         }
     }

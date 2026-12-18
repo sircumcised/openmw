@@ -2,16 +2,26 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <format>
 #include <sstream>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
 #include <components/debug/debuglog.hpp>
 #include <components/esm/defs.hpp>
 #include <components/esm3/esmreader.hpp>
+#include <components/files/conversion.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/misc/utf8stream.hpp>
+
+namespace
+{
+    constexpr std::string_view saveExtension = ".omwsave";
+}
 
 bool MWState::operator<(const Slot& left, const Slot& right)
 {
@@ -72,22 +82,20 @@ void MWState::Character::addSlot(const ESM::SavedGame& profile)
     while (!description.eof())
     {
         auto c = description.consume();
-        if (c <= 0x7F && std::isalnum(c)) // Ignore multibyte characters and non alphanumeric characters
+        if (c <= 0x7F
+            && std::isalnum(
+                static_cast<std::int32_t>(c))) // Ignore multibyte characters and non alphanumeric characters
             stream << static_cast<char>(c);
         else
             stream << '_';
     }
 
-    const std::string ext = ".omwsave";
-    slot.mPath = mPath / (stream.str() + ext);
+    slot.mPath = mPath / std::format("{}{}", stream.str(), saveExtension);
 
     // Append an index if necessary to ensure a unique file
-    int i = 0;
+    std::int32_t i = 0;
     while (std::filesystem::exists(slot.mPath))
-    {
-        const std::string test = stream.str() + " - " + std::to_string(++i);
-        slot.mPath = mPath / (test + ext);
-    }
+        slot.mPath = mPath / std::format("{} - {}{}", stream.str(), ++i, saveExtension);
 
     slot.mProfile = profile;
     slot.mTimeStamp = std::filesystem::file_time_type::clock::now();
@@ -95,8 +103,8 @@ void MWState::Character::addSlot(const ESM::SavedGame& profile)
     mSlots.push_back(std::move(slot));
 }
 
-MWState::Character::Character(const std::filesystem::path& saves, const std::string& game)
-    : mPath(saves)
+MWState::Character::Character(std::filesystem::path saves, const std::string& game)
+    : mPath(std::move(saves))
 {
     if (!std::filesystem::is_directory(mPath))
     {
@@ -106,6 +114,10 @@ MWState::Character::Character(const std::filesystem::path& saves, const std::str
     {
         for (const auto& iter : std::filesystem::directory_iterator(mPath))
         {
+            // Skip files that aren't saves, e.g. a temporary file left by an interrupted save.
+            if (!Misc::StringUtils::ciEndsWith(Files::pathToUnicodeString(iter.path().filename()), saveExtension))
+                continue;
+
             try
             {
                 addSlot(iter, game);

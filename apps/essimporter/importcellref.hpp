@@ -1,5 +1,4 @@
-#ifndef OPENMW_ESSIMPORT_CELLREF_H
-#define OPENMW_ESSIMPORT_CELLREF_H
+#pragma once
 
 #include <string>
 
@@ -21,17 +20,17 @@ namespace ESSImport
 
         std::string mScript;
 
-        bool mEnabled;
+        bool mEnabled{};
 
-        bool mDeleted;
+        bool mDeleted{};
 
         ActorData mActorData;
 
         void load(ESM::ESMReader& esm);
 
+        // Hides the base's member on purpose: it is called through the derived type.
+        // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
         ~CellRef() = default;
     };
 
 }
-
-#endif

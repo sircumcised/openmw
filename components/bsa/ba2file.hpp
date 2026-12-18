@@ -1,13 +1,12 @@
-#ifndef OPENMW_COMPONENTS_BSA_BA2FILE_HPP
-#define OPENMW_COMPONENTS_BSA_BA2FILE_HPP
+#pragma once
 
 #include <cstdint>
 #include <string_view>
 
 namespace Bsa
 {
-    uint32_t generateHash(std::string_view name);
-    uint32_t generateExtensionHash(std::string_view extension);
+    std::uint32_t generateHash(std::string_view name);
+    std::uint32_t generateExtensionHash(std::string_view extension);
 
     enum class BA2Version : std::uint32_t
     {
@@ -18,5 +17,3 @@ namespace Bsa
         Fallout4NextGen_v8 = 8,
     };
 }
-
-#endif

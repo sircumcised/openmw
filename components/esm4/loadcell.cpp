@@ -26,8 +26,8 @@
 */
 #include "loadcell.hpp"
 
-#include <cfloat> // FLT_MAX for gcc
-#include <limits>
+#include <cfloat> // IWYU pragma: keep: FLT_MAX, for GCC
+#include <cstdint>
 #include <stdexcept>
 
 #include "grouptype.hpp"
@@ -35,9 +35,6 @@
 // #include "writer.hpp"
 
 #include <components/esm/refid.hpp>
-
-float ESM4::Cell::sInvalidWaterLevel = -200000.f;
-
 // TODO: Try loading only EDID and XCLC (along with mFormId, mFlags and mParent)
 //
 // But, for external cells we may be scanning the whole record since we don't know if there is
@@ -52,7 +49,6 @@ void ESM4::Cell::load(ESM4::Reader& reader)
     mFlags = reader.hdr().record.flags;
     mGameFormat = reader.gameFormat();
     mParent = reader.currWorld();
-    mWaterHeight = sInvalidWaterLevel;
     reader.clearCellGrid(); // clear until XCLC FIXME: somehow do this automatically?
 
     // Sometimes cell 0,0 does not have an XCLC sub record (e.g. ToddLand 000009BF)
@@ -81,11 +77,6 @@ void ESM4::Cell::load(ESM4::Reader& reader)
             {
                 if (!reader.getZString(mEditorId))
                     throw std::runtime_error("CELL EDID data read error");
-#if 0
-                std::string padding;
-                padding.insert(0, reader.stackSize()*2, ' ');
-                std::cout << padding << "CELL Editor ID: " << mEditorId << std::endl;
-#endif
                 break;
             }
             case ESM::fourCC("XCLC"):
@@ -101,7 +92,7 @@ void ESM4::Cell::load(ESM4::Reader& reader)
                 //        0x2 - Force Hide Land Quad 2
                 //        0x4 - Force Hide Land Quad 3
                 //        0x8 - Force Hide Land Quad 4
-                uint32_t flags;
+                std::uint32_t flags = 0;
                 reader.get(mX);
                 reader.get(mY);
                 if (subHdr.dataSize == 12)
@@ -109,7 +100,7 @@ void ESM4::Cell::load(ESM4::Reader& reader)
 
                 // Remember cell grid for later (loading LAND, NAVM which should be CELL temporary children)
                 // Note that grids only apply for external cells.  For interior cells use the cell's formid.
-                reader.setCurrCellGrid(Grid{ static_cast<int16_t>(mX), static_cast<int16_t>(mY) });
+                reader.setCurrCellGrid(Grid{ static_cast<std::int16_t>(mX), static_cast<std::int16_t>(mY) });
 
                 break;
             }
@@ -128,19 +119,16 @@ void ESM4::Cell::load(ESM4::Reader& reader)
                     reader.get(value);
                     mCellFlags = value;
                 }
+                if (mGameFormat > ESM::GameFormat::TES4 && (mCellFlags & CELL_Interior))
+                    mCellFlags &= static_cast<std::uint16_t>(~CELL_HasWater); // later games only use placed water
                 break;
             }
             case ESM::fourCC("XCLR"): // for exterior cells
             {
                 mRegions.resize(subHdr.dataSize / sizeof(ESM::FormId32));
-                for (std::vector<ESM::FormId>::iterator it = mRegions.begin(); it != mRegions.end(); ++it)
+                for (auto& eachRegion : mRegions)
                 {
-                    reader.getFormId(*it);
-#if 0
-                    std::string padding;
-                    padding.insert(0, reader.stackSize()*2, ' ');
-                    std::cout << padding  << "region: " << std::hex << *it << std::endl;
-#endif
+                    reader.getFormId(eachRegion);
                 }
                 break;
             }
@@ -154,7 +142,7 @@ void ESM4::Cell::load(ESM4::Reader& reader)
                     case 12:
                     {
                         reader.getFormId(mOwner);
-                        std::uint32_t dummy;
+                        std::uint32_t dummy = 0;
                         reader.get(dummy); // Unknown
                         reader.get(dummy); // No crime flag, FO4
                         break;
@@ -240,11 +228,6 @@ void ESM4::Cell::load(ESM4::Reader& reader)
             default:
                 throw std::runtime_error("ESM4::CELL::load - Unknown subrecord " + ESM::printName(subHdr.typeId));
         }
-    }
-    // Skyrim seems to have broken water level records. But the subrecord exists so it shouldn't be skipped.
-    if (mGameFormat == ESM::GameFormat::TES5)
-    {
-        mWaterHeight = sInvalidWaterLevel;
     }
     mReaderContext = reader.getContext();
 }

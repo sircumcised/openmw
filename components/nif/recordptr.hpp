@@ -1,6 +1,7 @@
-#ifndef OPENMW_COMPONENTS_NIF_RECORDPTR_HPP
-#define OPENMW_COMPONENTS_NIF_RECORDPTR_HPP
+#pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <format>
 #include <stdexcept>
 #include <typeinfo>
@@ -17,6 +18,8 @@ namespace Nif
         pointer.
     */
     template <class X>
+    // The state is the debug build's check of which member is set, not a tag every build reads.
+    // NOLINTNEXTLINE(bugprone-tagged-union-member-count)
     class RecordPtrT
     {
 #ifndef NDEBUG
@@ -31,7 +34,7 @@ namespace Nif
 
         union
         {
-            intptr_t mIndex;
+            std::intptr_t mIndex;
             X* mPtr;
         };
 
@@ -46,6 +49,8 @@ namespace Nif
         {
         }
 
+        // A record pointer converts from the pointer it holds.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         RecordPtrT(X* ptr)
             :
 #ifndef NDEBUG
@@ -66,7 +71,7 @@ namespace Nif
             assert(mIndex == -2);
 
             // Store the index for later
-            const int32_t index = nif->get<int32_t>();
+            const auto index = nif->get<std::int32_t>();
             if (index < -1)
                 throw std::runtime_error(std::format("Invalid index: {}", index));
 
@@ -84,7 +89,7 @@ namespace Nif
                 mPtr = nullptr;
             else
             {
-                Record* const r = nif.getRecord(mIndex);
+                Record* const r = nif.getRecord(static_cast<std::size_t>(mIndex));
                 if (r == nullptr)
                     throw std::runtime_error(std::format("Record at {} is nullptr", mIndex));
 
@@ -119,26 +124,14 @@ namespace Nif
             return mPtr;
         }
 
-        const X& get() const
-        {
-            return *getPtr();
-        }
+        const X& get() const { return *getPtr(); }
 
-        X& get()
-        {
-            return *getPtr();
-        }
+        X& get() { return *getPtr(); }
 
         /// Syntactic sugar
-        const X* operator->() const
-        {
-            return getPtr();
-        }
+        const X* operator->() const { return getPtr(); }
 
-        X* operator->()
-        {
-            return getPtr();
-        }
+        X* operator->() { return getPtr(); }
 
         /// Pointers are allowed to be empty
         bool empty() const
@@ -160,7 +153,7 @@ namespace Nif
     template <class T>
     void readRecordList(NIFStream* nif, RecordListT<T>& list)
     {
-        nif->readVectorOfRecords<uint32_t>(list);
+        nif->readVectorOfRecords<std::uint32_t>(list);
     }
 
     template <class T>
@@ -299,4 +292,3 @@ namespace Nif
     using bhkRagdollTemplateDataList = RecordListT<bhkRagdollTemplateData>;
 
 } // Namespace
-#endif

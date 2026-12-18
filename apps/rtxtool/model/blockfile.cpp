@@ -2,20 +2,23 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <format>
-#include <fstream>
-#include <ios>
+#include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
 #include <apps/rtxtool/instruments/wholenumber.hpp>
 #include <components/files/conversion.hpp>
-#include <components/rtx/world/skylight.hpp>
+#include <components/misc/worldposition.hpp>
+#include <components/platform/wholefile.hpp>
 #include <components/rtx/world/weather.hpp>
 
-#include "benchrun.hpp"
+#include "place.hpp"
 
 namespace RtxTool
 {
@@ -41,28 +44,25 @@ namespace RtxTool
         }
     }
 
-    std::optional<float> parseFloat(std::string_view text)
-    {
-        return wholeNumber<float>(text);
-    }
-
-    std::optional<osg::Vec3f> parseVec3(std::string_view text)
+    std::optional<Misc::WorldPosition> parsePosition(std::string_view text)
     {
         std::array<std::string_view, 3> pieces;
         if (!splitExactly(text, pieces))
             return std::nullopt;
 
-        osg::Vec3f result;
+        std::array<double, 3> along{};
         for (std::size_t axis = 0; axis < pieces.size(); ++axis)
         {
-            const std::optional<float> value = parseFloat(pieces[axis]);
-            if (!value.has_value())
+            // **No further than a float reaches**: the game stands a body there in floats, and a number past
+            // their last is no place to it.
+            const std::optional<double> value = wholeNumber<double>(pieces[axis]);
+            if (!value.has_value() || std::abs(*value) > double{ std::numeric_limits<float>::max() })
                 return std::nullopt;
 
-            result[static_cast<int>(axis)] = *value;
+            along[axis] = *value;
         }
 
-        return result;
+        return Misc::WorldPosition(along[0], along[1], along[2]);
     }
 
     std::optional<Rtx::AirClock> parseAir(std::string_view text)
@@ -72,7 +72,7 @@ namespace RtxTool
             return std::nullopt;
 
         const std::optional<double> seconds = wholeNumber<double>(pieces[0]);
-        const std::optional<float> scroll = parseFloat(pieces[1]);
+        const std::optional<float> scroll = wholeNumber<float>(pieces[1]);
         const std::optional<double> x = wholeNumber<double>(pieces[2]);
         const std::optional<double> y = wholeNumber<double>(pieces[3]);
         if (!seconds.has_value() || !scroll.has_value() || !x.has_value() || !y.has_value())
@@ -141,9 +141,8 @@ namespace RtxTool
             if (mBlocks.empty())
                 refuse(number, "a field comes before the first [section]");
 
-            // **One value a field, in every schema**: else a second `pos` would win and a second
-            // `speed` lose, each by the reader that happened to read it, and a typo would be a quiet
-            // choice.
+            // One value a field, in every schema: else a second `pos` would win and a second `speed` lose, by
+            // whichever reader read it, and a typo would be a quiet choice.
             Block& block = mBlocks.back();
             const std::string_view name = trimmed(text.substr(0, equals));
             const auto set = std::find_if(block.mFields.begin(), block.mFields.end(),
@@ -159,9 +158,12 @@ namespace RtxTool
 
     BlockFile BlockFile::load(const std::filesystem::path& path)
     {
-        std::ifstream in(path);
-        if (!in)
-            throw std::runtime_error("cannot read " + Files::pathToUnicodeString(path));
+        std::string text;
+        if (const Result<void, Platform::IoError> read = Platform::readWhole(path, text, Platform::sUnbounded);
+            !read.isOk())
+            throw std::runtime_error(
+                "cannot read " + Files::pathToUnicodeString(path) + ": " + read.error().mCode.message());
+        std::istringstream in(std::move(text));
 
         return BlockFile(in, Files::pathToUnicodeString(path));
     }
@@ -189,7 +191,7 @@ namespace RtxTool
 
     float BlockFile::number(const BlockField& field) const
     {
-        const std::optional<float> value = parseFloat(field.mValue);
+        const std::optional<float> value = wholeNumber<float>(field.mValue);
         if (!value.has_value())
             refuseValue(field, "is not a number");
 
@@ -214,29 +216,28 @@ namespace RtxTool
         return value;
     }
 
-    Misc::Result<void, std::string_view> checkHour(const float hour)
+    Result<void, std::string_view> checkHour(const float hour)
     {
         if (!(hour >= 0.0f) || !(hour < 24.0f))
-            return Misc::Err{ "is not from 0 up to but not including 24" };
+            return Err{ "is not from 0 up to but not including 24" };
 
         return {};
     }
 
-    Misc::Result<void, std::string_view> checkDay(const int day)
+    Result<void, std::string_view> checkDay(const std::int32_t day)
     {
         if (day < 0)
-            return Misc::Err{ "is before the first day" };
+            return Err{ "is before the first day" };
 
         return {};
     }
 
-    Misc::Result<void, std::string_view> checkWeather(const std::string_view weather)
+    Result<void, std::string_view> checkWeather(const std::string_view weather)
     {
-        // **Checked where it is read rather than at the frame**, for the reason a mistyped view id
-        // is: a place that quietly stood under another sky reports a number against a frame nobody
-        // asked for.
+        // Checked where it is read rather than at the frame, as a mistyped view id is: a place that quietly stood
+        // under another sky reports a number against a frame nobody asked for.
         if (!Rtx::weatherNamed(weather).has_value())
-            return Misc::Err{ "is none of the weathers the content files name" };
+            return Err{ "is none of the weathers the content files name" };
 
         return {};
     }
@@ -257,7 +258,7 @@ namespace RtxTool
     float BlockFile::hour(const BlockField& field) const
     {
         const float value = number(field);
-        if (const Misc::Result<void, std::string_view> checked = checkHour(value); !checked.isOk())
+        if (const Result<void, std::string_view> checked = checkHour(value); !checked.isOk())
             refuseValue(field, checked.error());
 
         return value;
@@ -272,9 +273,9 @@ namespace RtxTool
         return *named;
     }
 
-    osg::Vec3f BlockFile::point(const BlockField& field) const
+    Misc::WorldPosition BlockFile::point(const BlockField& field) const
     {
-        const std::optional<osg::Vec3f> value = parseVec3(field.mValue);
+        const std::optional<Misc::WorldPosition> value = parsePosition(field.mValue);
         if (!value.has_value())
             refuseValue(field, "is not three numbers separated by commas");
 
@@ -300,12 +301,12 @@ namespace RtxTool
         return field.mValue == "true";
     }
 
-    int BlockFile::day(const BlockField& field) const
+    std::int32_t BlockFile::day(const BlockField& field) const
     {
-        const std::optional<int> value = wholeNumber<int>(field.mValue);
+        const std::optional<std::int32_t> value = wholeNumber<std::int32_t>(field.mValue);
         if (!value.has_value())
             refuseValue(field, "is not a whole number of days");
-        if (const Misc::Result<void, std::string_view> checked = checkDay(*value); !checked.isOk())
+        if (const Result<void, std::string_view> checked = checkDay(*value); !checked.isOk())
             refuseValue(field, checked.error());
 
         return *value;
@@ -319,26 +320,26 @@ namespace RtxTool
         return field.mValue;
     }
 
-    bool BlockFile::readPlace(const BlockField& field, Stop& stop) const
+    bool BlockFile::readPlace(const BlockField& field, Place& place) const
     {
         if (field.mName == "cell")
-            stop.mStand.mCell = CellAddress(field.mValue);
+            place.mStand.mCell = CellAddress(field.mValue);
         else if (field.mName == "pos")
-            stop.mStand.mEye = point(field);
+            place.mStand.mEye = point(field);
         else if (field.mName == "look")
-            stop.mStand.mLook = point(field);
+            place.mStand.mLook = point(field);
         else if (field.mName == "note")
-            stop.mNote = field.mValue;
+            place.mNote = field.mValue;
         else if (field.mName == "hour")
-            stop.mSky.mHour = hour(field);
+            place.mSky.mHour = hour(field);
         else if (field.mName == "weather")
-            stop.mSky.mWeather = weather(field);
+            place.mSky.mWeather = weather(field);
         else if (field.mName == "air")
-            stop.mSky.mAir = air(field);
+            place.mSky.mAir = air(field);
         else if (field.mName == "lamps")
-            stop.mStand.mLamps = boolean(field);
+            place.mStand.mLamps = boolean(field);
         else if (field.mName == "arms")
-            stop.mStand.mArms = weaponId(field);
+            place.mStand.mArms = weaponId(field);
         else
             return false;
 

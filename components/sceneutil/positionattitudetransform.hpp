@@ -1,5 +1,4 @@
-#ifndef OPENMW_COMPONENTS_POSITIONATTITUDE_TRANSFORM_H
-#define OPENMW_COMPONENTS_POSITIONATTITUDE_TRANSFORM_H
+#pragma once
 
 #include <osg/Transform>
 
@@ -7,7 +6,8 @@ namespace SceneUtil
 {
 
     /// @brief A customized version of osg::PositionAttitudeTransform optimized for speed.
-    /// Uses single precision values. Also removed _pivotPoint which we don't need.
+    /// Uses single precision values for its scale, and doubles for its position, which is a place in the world.
+    /// Also removed _pivotPoint which we don't need.
     class PositionAttitudeTransform : public osg::Transform
     {
     public:
@@ -21,15 +21,16 @@ namespace SceneUtil
             , _scale(pat._scale)
         {
         }
+        PositionAttitudeTransform& operator=(const PositionAttitudeTransform&) = delete;
 
         META_Node(SceneUtil, PositionAttitudeTransform)
 
-        inline void setPosition(const osg::Vec3f& pos)
+        inline void setPosition(const osg::Vec3d& pos)
         {
             _position = pos;
             dirtyBound();
         }
-        inline const osg::Vec3f& getPosition() const { return _position; }
+        inline const osg::Vec3d& getPosition() const { return _position; }
 
         inline void setAttitude(const osg::Quat& quat)
         {
@@ -49,13 +50,11 @@ namespace SceneUtil
         bool computeWorldToLocalMatrix(osg::Matrix& matrix, osg::NodeVisitor* nv) const override;
 
     protected:
-        virtual ~PositionAttitudeTransform() {}
+        ~PositionAttitudeTransform() override {}
 
-        osg::Vec3f _position;
+        osg::Vec3d _position;
         osg::Quat _attitude;
         osg::Vec3f _scale;
     };
 
 }
-
-#endif

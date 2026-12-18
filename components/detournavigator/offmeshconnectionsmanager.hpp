@@ -1,17 +1,16 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_OFFMESHCONNECTIONSMANAGER_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_OFFMESHCONNECTIONSMANAGER_H
-
-#include "objectid.hpp"
-#include "offmeshconnection.hpp"
-#include "settings.hpp"
-#include "tileposition.hpp"
-
-#include <components/misc/guarded.hpp>
+#pragma once
 
 #include <map>
 #include <set>
 #include <unordered_set>
 #include <vector>
+
+#include <components/misc/guarded.hpp>
+
+#include "objectid.hpp"
+#include "offmeshconnection.hpp"
+#include "settings.hpp"
+#include "tileposition.hpp"
 
 namespace DetourNavigator
 {
@@ -37,5 +36,3 @@ namespace DetourNavigator
         Misc::ScopeGuarded<Values> mValues;
     };
 }
-
-#endif

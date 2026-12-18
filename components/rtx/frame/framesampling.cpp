@@ -4,7 +4,6 @@
 #include <cstdint>
 
 #include <osg/Vec2f>
-#include <osg/Vec3f>
 
 #include <components/rtx/scene/mesh.hpp>
 #include <components/rtx/shaders/camera.h>
@@ -13,6 +12,7 @@
 
 #include "camera.hpp"
 #include "frameoptions.hpp"
+#include "renderprofile.hpp"
 
 namespace Rtx
 {
@@ -29,7 +29,7 @@ namespace Rtx
 
     Shaders::VisibilityConstants sampleFrame(const Shaders::VisibilityConstants& stated, const FrameOptions& options,
         const RenderProfile& profile, const Reconstruction& reconstruction, const InstanceCounts& counts,
-        const Shaders::VisibilityConstants* previous)
+        const FrameBefore* const previous)
     {
         assert(!(reconstruction.mJitter && options.mJitter.has_value())
             && "a frame asked for a fixed offset where the reconstruction walks its own sequence");
@@ -44,28 +44,28 @@ namespace Rtx
         sampled.mEyes.mWorld.mJitter
             = reconstruction.mJitter ? haltonJitter(phase) : options.mJitter.value_or(osg::Vec2f());
 
-        // The six consequences of the reconstruction the trace reads for itself: where its draws
-        // come from, how far the shown pixel narrows every texture level, whether the eye may draw a
-        // soft edge's texels by their alpha, under which share a source is never drawn for the
-        // shadow bit, how many lamps a composing point draws, and how many bounce rays the eye's surface traces. A
-        // picture's `Reconstruction{}` says the tile, nought, no and the three defaults.
-        sampled.mNoise = reconstruction.mSampling.mNoise == NoiseSource::WhiteHash ? Shaders::NOISE_WHITE_HASH
-                                                                                   : Shaders::NOISE_BLUE_TILE;
+        // The six consequences of the reconstruction the trace reads for itself: where its draws come from,
+        // how far the shown pixel narrows every texture level, whether the eye may draw a soft edge's texels
+        // by their alpha, under which share a source is never drawn for the shadow bit, how many lamps a
+        // composing point draws, and how many bounce rays the eye's surface traces.
+        sampled.mNoise
+            = reconstruction.mNoise == NoiseSource::WhiteHash ? Shaders::NOISE_WHITE_HASH : Shaders::NOISE_BLUE_TILE;
         sampled.mLevelBias = reconstruction.mLevelBias;
-        sampled.mSoftEdgeDither = reconstruction.mAveraged ? 1u : 0u;
+        sampled.mSoftEdgeDither = reconstruction.mSoftEdgeDither ? 1u : 0u;
+        sampled.mPaneTracks = reconstruction.mFilter != LightFilter::Upscaler ? 1u : 0u;
         sampled.mShadowFloor = reconstruction.mSampling.mShadowFloor;
         sampled.mLampCandidates = reconstruction.mSampling.mLampCandidates;
         assert(reconstruction.mSampling.mBounceRays >= 1
             && reconstruction.mSampling.mBounceRays <= Shaders::MAX_BOUNCE_RAYS
             && "a count of bounce rays its asker should have held from one to `MAX_BOUNCE_RAYS`");
         sampled.mBounceRays = reconstruction.mSampling.mIndirect ? reconstruction.mSampling.mBounceRays : 0u;
+        sampled.mBounceShare = sampled.mBounceRays > 0 ? 1.0f / static_cast<float>(sampled.mBounceRays) : 0.0f;
 
         // The sampler takes the setting as it is: the settings clamp it to sixteen, and a device
         // with anisotropic filtering, which the backends require, takes at least sixteen.
         assert(profile.mAnisotropy >= 1 && "an anisotropy of nought, which no sampler takes");
         sampled.mAnisotropy = static_cast<float>(profile.mAnisotropy);
 
-        sampled.mDelight = options.mDelight.value_or(profile.mDelight);
         sampled.mShow = static_cast<std::uint32_t>(options.mShow.value_or(profile.mShow));
         sampled.mLitEnvironmentMaps = options.mLitEnvironmentMaps.value_or(profile.mLitEnvironmentMaps) ? 1u : 0u;
 
@@ -79,15 +79,13 @@ namespace Rtx
         // The scene's answer and the camera's both: a map draws no arms.
         sampled.mArmsInFrame = counts.mFirstPerson > 0 && (stated.mRayMask & Shaders::MASK_FIRST_PERSON) != 0 ? 1 : 0;
 
-        // The one subtraction of two world points, and it happens here. Two camera positions a
-        // step apart subtract exactly in a float; the same difference taken on the device, between
-        // coordinates six figures long, would be rounding. Nothing moved where no frame came before.
+        // Nothing moved where no frame came before.
         sampled.mPreviousJitter = sampled.mEyes.mWorld.mJitter;
         if (previous != nullptr)
         {
-            sampled.mCameraMotion = stated.mOrigin - previous->mOrigin;
-            sampled.mPrevious = previous->mEyes.mWorld.mBasis;
-            sampled.mPreviousJitter = previous->mEyes.mWorld.mJitter;
+            sampled.mCameraMotion = previous->mEyeMotion;
+            sampled.mPrevious = previous->mBlock.mEyes.mWorld.mBasis;
+            sampled.mPreviousJitter = previous->mBlock.mEyes.mWorld.mJitter;
         }
 
         return sampled;

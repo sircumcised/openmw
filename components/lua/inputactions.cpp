@@ -1,7 +1,7 @@
 #include "inputactions.hpp"
 
+#include <cstddef>
 #include <queue>
-#include <set>
 
 #include <components/debug/debuglog.hpp>
 
@@ -31,7 +31,7 @@ namespace LuaUtil
 
         MultiTree::Node MultiTree::insert()
         {
-            size_t nextId = size();
+            std::size_t nextId = size();
             mChildren.push_back({});
             mParents.push_back({});
             return nextId;
@@ -94,7 +94,7 @@ namespace LuaUtil
 
         namespace
         {
-            bool validateActionValue(sol::object value, Type type)
+            bool validateActionValue(const sol::object& value, Type type)
             {
                 switch (type)
                 {
@@ -114,7 +114,7 @@ namespace LuaUtil
 
         void Registry::insert(const Info& info)
         {
-            if (mIds.find(info.mKey) != mIds.end())
+            if (mIds.contains(info.mKey))
                 throw std::domain_error("Action key \"" + info.mKey + "\" is already in use");
             if (info.mKey.empty())
                 throw std::domain_error("Action key can't be an empty string");
@@ -188,7 +188,7 @@ namespace LuaUtil
                 message += key;
                 message += "\" with type \"";
                 message += typeName(info.mType);
-                message += "\"";
+                message += '\"';
                 throw std::logic_error(message);
             }
             return mValues[id];
@@ -281,7 +281,7 @@ namespace LuaUtil
 
         void Registry::insert(const Info& info)
         {
-            if (mIds.find(info.mKey) != mIds.end())
+            if (mIds.contains(info.mKey))
                 throw std::domain_error("Trigger key \"" + info.mKey + "\" is already in use");
             if (info.mKey.empty())
                 throw std::domain_error("Trigger key can't be an empty string");

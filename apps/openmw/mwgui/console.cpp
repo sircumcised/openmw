@@ -1,14 +1,24 @@
 #include "console.hpp"
 
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <regex>
+
 #include <MyGUI_Button.h>
 #include <MyGUI_EditBox.h>
 #include <MyGUI_InputManager.h>
 #include <MyGUI_LayerManager.h>
 
-#include <filesystem>
-#include <fstream>
-#include <regex>
-
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
+#include <apps/openmw/mwbase/scriptmanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwscript/extensions.hpp>
+#include <apps/openmw/mwscript/interpretercontext.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/compiler/exception.hpp>
 #include <components/compiler/extensions0.hpp>
 #include <components/compiler/lineparser.hpp>
@@ -19,18 +29,7 @@
 #include <components/misc/utf8stream.hpp>
 #include <components/settings/values.hpp>
 
-#include "apps/openmw/mwgui/textcolours.hpp"
-
-#include "../mwscript/extensions.hpp"
-#include "../mwscript/interpretercontext.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/luamanager.hpp"
-#include "../mwbase/scriptmanager.hpp"
-#include "../mwbase/windowmanager.hpp"
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
+#include "textcolours.hpp"
 
 namespace
 {
@@ -42,15 +41,18 @@ namespace
 
 namespace MWGui
 {
-    class ConsoleInterpreterContext : public MWScript::InterpreterContext
+    namespace
     {
-        Console& mConsole;
+        class ConsoleInterpreterContext : public MWScript::InterpreterContext
+        {
+            Console& mConsole;
 
-    public:
-        ConsoleInterpreterContext(Console& console, MWWorld::Ptr reference);
+        public:
+            ConsoleInterpreterContext(Console& console, MWWorld::Ptr reference);
 
-        void report(const std::string& message) override;
-    };
+            void report(const std::string& message) override;
+        };
+    }
 
     ConsoleInterpreterContext::ConsoleInterpreterContext(Console& console, MWWorld::Ptr reference)
         : MWScript::InterpreterContext(reference.isEmpty() ? nullptr : &reference.getRefData().getLocals(), reference)
@@ -153,7 +155,7 @@ namespace MWGui
         }
     }
 
-    Console::Console(int w, int h, bool consoleOnlyScripts, Files::ConfigurationManager& cfgMgr)
+    Console::Console(std::int32_t w, std::int32_t h, bool consoleOnlyScripts, Files::ConfigurationManager& cfgMgr)
         : WindowBase("openmw_console.layout")
         , mCaseSensitiveSearch(false)
         , mRegExSearch(false)
@@ -230,7 +232,7 @@ namespace MWGui
         else
             print(mConsoleMode + " " + command + "\n");
 
-        if (!mConsoleMode.empty() || (command.size() >= 3 && std::string_view(command).substr(0, 3) == "lua"))
+        if (!mConsoleMode.empty() || (command.size() >= 3 && std::string_view(command).starts_with("lua")))
         {
             MWBase::Environment::get().getLuaManager()->handleConsoleCommand(mConsoleMode, command, mPtr);
             return;
@@ -292,12 +294,12 @@ namespace MWGui
                 auto caption = mCommandLine->getOnlyText();
                 if (caption.empty())
                     return;
-                size_t max = mCommandLine->getTextCursor();
+                std::size_t max = mCommandLine->getTextCursor();
                 while (max > 0 && (isWhitespace(caption[max - 1]) || caption[max - 1] == '>'))
                     max--;
                 while (max > 0 && !isWhitespace(caption[max - 1]) && caption[max - 1] != '>')
                     max--;
-                size_t length = mCommandLine->getTextCursor() - max;
+                std::size_t length = mCommandLine->getTextCursor() - max;
                 if (length > 0)
                 {
                     caption.erase(max, length);
@@ -327,7 +329,7 @@ namespace MWGui
             // List candidates if repeatedly pressing tab
             if (oldCaption == newCaption && !matches.empty())
             {
-                int i = 0;
+                std::int32_t i = 0;
                 printOK({});
                 for (std::string& match : matches)
                 {
@@ -477,8 +479,8 @@ namespace MWGui
                                                      : Utf8Stream::lowerCaseUtf8(mHistory->getOnlyText().asUTF8()) };
 
         // Setup default search range
-        size_t firstIndex{ 0 };
-        size_t lastIndex{ historyText.length() };
+        std::size_t firstIndex{ 0 };
+        std::size_t lastIndex{ historyText.length() };
 
         // If this isn't the first search, adjust the range based on the previous occurrence.
         if (mCurrentOccurrenceIndex != std::string::npos)
@@ -522,7 +524,7 @@ namespace MWGui
     }
 
     void Console::findInHistoryText(const std::string& historyText, const SearchDirection direction,
-        const size_t firstIndex, const size_t lastIndex)
+        const std::size_t firstIndex, const std::size_t lastIndex)
     {
         if (lastIndex <= firstIndex)
         {
@@ -542,11 +544,12 @@ namespace MWGui
     }
 
     void Console::findWithRegex(const std::string& historyText, const SearchDirection direction,
-        const size_t firstIndex, const size_t lastIndex)
+        const std::size_t firstIndex, const std::size_t lastIndex)
     {
         // Search text for regex match in given interval
         const std::regex pattern{ mCurrentSearchTerm };
-        std::sregex_iterator match{ (historyText.cbegin() + firstIndex), (historyText.cbegin() + lastIndex), pattern };
+        std::sregex_iterator match{ (historyText.cbegin() + static_cast<std::ptrdiff_t>(firstIndex)),
+            (historyText.cbegin() + static_cast<std::ptrdiff_t>(lastIndex)), pattern };
         const std::sregex_iterator end{};
 
         // If reverse search get last result in interval
@@ -564,8 +567,8 @@ namespace MWGui
         // If regex match is found in text, set new current occurrence values
         if (match != end)
         {
-            mCurrentOccurrenceIndex = match->position() + firstIndex;
-            mCurrentOccurrenceLength = match->length();
+            mCurrentOccurrenceIndex = static_cast<std::size_t>(match->position()) + firstIndex;
+            mCurrentOccurrenceLength = static_cast<std::size_t>(match->length());
         }
         else
         {
@@ -575,10 +578,10 @@ namespace MWGui
     }
 
     void Console::findWithStringSearch(const std::string& historyText, const SearchDirection direction,
-        const size_t firstIndex, const size_t lastIndex)
+        const std::size_t firstIndex, const std::size_t lastIndex)
     {
         // Search in given text interval for search term
-        const size_t substringLength = lastIndex - firstIndex;
+        const std::size_t substringLength = lastIndex - firstIndex;
         const std::string_view historyTextView((historyText.c_str() + firstIndex), substringLength);
         if (direction == SearchDirection::Forward)
         {
@@ -600,7 +603,7 @@ namespace MWGui
             mCurrentOccurrenceLength = 0;
         }
     }
-    void Console::markOccurrence(const size_t textPosition, const size_t length)
+    void Console::markOccurrence(const std::size_t textPosition, const std::size_t length)
     {
         if (textPosition == 0 && length == 0)
         {
@@ -610,12 +613,12 @@ namespace MWGui
         }
 
         const auto historyText = mHistory->getOnlyText();
-        const size_t upperLimit = std::min(historyText.length(), textPosition);
+        const std::size_t upperLimit = std::min(historyText.length(), textPosition);
 
         // Since MyGUI::EditBox.setVScrollPosition() works on pixels instead of text positions
         // we need to calculate the actual pixel position by counting lines.
-        size_t lineNumber = 0;
-        for (size_t i = 0; i < upperLimit; i++)
+        std::size_t lineNumber = 0;
+        for (std::size_t i = 0; i < upperLimit; i++)
         {
             if (historyText[i] == '\n')
             {
@@ -630,7 +633,7 @@ namespace MWGui
         }
 
         mHistory->setTextSelection(textPosition, textPosition + length);
-        mHistory->setVScrollPosition(mHistory->getFontHeight() * lineNumber);
+        mHistory->setVScrollPosition(static_cast<std::size_t>(mHistory->getFontHeight()) * lineNumber);
     }
 
     std::string Console::complete(std::string input, std::vector<std::string>& matches)
@@ -642,7 +645,7 @@ namespace MWGui
         /* Does the input string contain things that don't have to be completed? If yes erase them. */
 
         /* Erase a possible call to an explicit reference. */
-        size_t explicitPos = tmp.find("->");
+        std::size_t explicitPos = tmp.find("->");
         if (explicitPos != std::string::npos)
         {
             tmp.erase(0, explicitPos + 2);
@@ -651,7 +654,7 @@ namespace MWGui
         /* Are there quotation marks? */
         if (tmp.find('"') != std::string::npos)
         {
-            int numquotes = 0;
+            std::int32_t numquotes = 0;
             for (std::string::iterator it = tmp.begin(); it < tmp.end(); ++it)
             {
                 if (*it == '"')
@@ -666,8 +669,8 @@ namespace MWGui
             }
             else
             {
-                size_t pos;
-                if ((((pos = tmp.rfind(' ')) != std::string::npos)) && (pos > tmp.rfind('"')))
+                const std::size_t pos = tmp.rfind(' ');
+                if (pos != std::string::npos && pos > tmp.rfind('"'))
                 {
                     tmp.erase(0, tmp.rfind(' ') + 1);
                 }
@@ -681,8 +684,8 @@ namespace MWGui
         /* No quotation marks. Are there spaces?*/
         else
         {
-            size_t rpos;
-            if ((rpos = tmp.rfind(' ')) != std::string::npos)
+            std::size_t rpos = tmp.rfind(' ');
+            if (rpos != std::string::npos)
             {
                 if (rpos == 0)
                 {
@@ -696,7 +699,7 @@ namespace MWGui
         }
 
         /* Erase the input from the output string so we can easily append the completed form later. */
-        output.erase(output.end() - tmp.length(), output.end());
+        output.erase(output.end() - static_cast<std::ptrdiff_t>(tmp.length()), output.end());
 
         /* Is there still something in the input string? If not just display all commands and return the unchanged
          * input. */
@@ -759,9 +762,10 @@ namespace MWGui
         }
 
         /* Check if all matching strings match further than input. If yes complete to this match. */
-        size_t i = tmp.length();
+        std::size_t i = tmp.length();
 
-        for (auto iter = matches.front().begin() + tmp.length(); iter < matches.front().end(); ++iter, ++i)
+        for (auto iter = matches.front().begin() + static_cast<std::ptrdiff_t>(tmp.length());
+            iter < matches.front().end(); ++iter, ++i)
         {
             for (std::string& match : matches)
             {
@@ -830,7 +834,7 @@ namespace MWGui
     void Console::initConsoleHistory()
     {
         const auto filePath = mCfgMgr.getUserConfigPath() / "console_history.txt";
-        const size_t retrievalLimit = Settings::general().mConsoleHistoryBufferSize;
+        const std::size_t retrievalLimit = Settings::general().mConsoleHistoryBufferSize;
 
         // Read the previous session's commands from the file
         if (retrievalLimit > 0)

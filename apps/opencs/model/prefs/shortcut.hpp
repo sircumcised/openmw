@@ -1,6 +1,6 @@
-#ifndef CSM_PREFS_SHORTCUT_H
-#define CSM_PREFS_SHORTCUT_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 
 #include <QKeySequence>
@@ -36,7 +36,7 @@ namespace CSMPrefs
         Shortcut(const std::string& name, const std::string& modName, QWidget* parent);
         Shortcut(const std::string& name, const std::string& modName, SecondaryMode secMode, QWidget* parent);
 
-        ~Shortcut();
+        ~Shortcut() override;
 
         bool isEnabled() const;
 
@@ -46,12 +46,12 @@ namespace CSMPrefs
         SecondaryMode getSecondaryMode() const;
 
         const QKeySequence& getSequence() const;
-        int getModifier() const;
+        std::int32_t getModifier() const;
 
         /// The position in the sequence
-        int getPosition() const;
+        std::int32_t getPosition() const;
         /// The position in the sequence
-        int getLastPosition() const;
+        std::int32_t getLastPosition() const;
 
         ActivationStatus getActivationStatus() const;
         bool getModifierStatus() const;
@@ -59,10 +59,10 @@ namespace CSMPrefs
         void enable(bool state);
 
         void setSequence(const QKeySequence& sequence);
-        void setModifier(int modifier);
+        void setModifier(std::int32_t modifier);
 
         /// The position in the sequence
-        void setPosition(int pos);
+        void setPosition(std::int32_t pos);
 
         void setActivationStatus(ActivationStatus status);
         void setModifierStatus(bool status);
@@ -86,10 +86,10 @@ namespace CSMPrefs
         std::string mModName;
         SecondaryMode mSecondaryMode;
         QKeySequence mSequence;
-        int mModifier;
+        std::int32_t mModifier;
 
-        int mCurrentPos;
-        int mLastPos;
+        std::int32_t mCurrentPos;
+        std::int32_t mLastPos;
 
         ActivationStatus mActivationStatus;
         bool mModifierStatus;
@@ -116,5 +116,3 @@ namespace CSMPrefs
         void secondary();
     };
 }
-
-#endif

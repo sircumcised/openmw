@@ -1,6 +1,6 @@
 #include "cell.hpp"
 
-#include <algorithm>
+#include <cstdint>
 #include <set>
 #include <utility>
 
@@ -10,14 +10,24 @@
 #include <osg/NodeVisitor>
 #include <osg/Referenced>
 
-#include <components/esm/defs.hpp>
+#include <apps/opencs/model/doc/document.hpp>
+#include <apps/opencs/model/world/cell.hpp>
+#include <apps/opencs/model/world/cellcoordinates.hpp>
+#include <apps/opencs/model/world/columns.hpp>
+#include <apps/opencs/model/world/commands.hpp>
+#include <apps/opencs/model/world/data.hpp>
+#include <apps/opencs/model/world/idcollection.hpp>
+#include <apps/opencs/model/world/idtable.hpp>
+#include <apps/opencs/model/world/land.hpp>
+#include <apps/opencs/model/world/record.hpp>
+#include <apps/opencs/model/world/ref.hpp>
+#include <apps/opencs/model/world/refcollection.hpp>
+#include <apps/opencs/model/world/universalid.hpp>
+#include <apps/opencs/model/world/variantconversion.hpp>
 #include <components/esm3/loadcell.hpp>
 #include <components/esm3/loadland.hpp>
 #include <components/misc/strings/lower.hpp>
 #include <components/terrain/terraingrid.hpp>
-
-#include "../../model/doc/document.hpp"
-#include "../../model/world/idtable.hpp"
 
 #include "cellarrow.hpp"
 #include "cellborder.hpp"
@@ -27,37 +37,28 @@
 #include "mask.hpp"
 #include "objectmarker.hpp"
 #include "pathgrid.hpp"
+#include "tagbase.hpp"
 #include "terrainstorage.hpp"
 #include "worldspacewidget.hpp"
 
-#include <apps/opencs/model/world/cell.hpp>
-#include <apps/opencs/model/world/cellcoordinates.hpp>
-#include <apps/opencs/model/world/columns.hpp>
-#include <apps/opencs/model/world/commands.hpp>
-#include <apps/opencs/model/world/data.hpp>
-#include <apps/opencs/model/world/idcollection.hpp>
-#include <apps/opencs/model/world/land.hpp>
-#include <apps/opencs/model/world/record.hpp>
-#include <apps/opencs/model/world/ref.hpp>
-#include <apps/opencs/model/world/refcollection.hpp>
-#include <apps/opencs/model/world/universalid.hpp>
-#include <apps/opencs/view/render/tagbase.hpp>
-
 namespace CSVRender
 {
-    class CellNodeContainer : public osg::Referenced
+    namespace
     {
-    public:
-        CellNodeContainer(Cell* cell)
-            : mCell(cell)
+        class CellNodeContainer : public osg::Referenced
         {
-        }
+        public:
+            explicit CellNodeContainer(Cell* cell)
+                : mCell(cell)
+            {
+            }
 
-        Cell* getCell() { return mCell; }
+            Cell* getCell() { return mCell; }
 
-    private:
-        Cell* mCell;
-    };
+        private:
+            Cell* mCell;
+        };
+    }
 
     class CellNodeCallback : public osg::NodeCallback
     {
@@ -65,7 +66,7 @@ namespace CSVRender
         void operator()(osg::Node* node, osg::NodeVisitor* nv) override
         {
             traverse(node, nv);
-            CellNodeContainer* container = static_cast<CellNodeContainer*>(node->getUserData());
+            auto* container = static_cast<CellNodeContainer*>(node->getUserData());
             container->getCell()->updateLand();
         }
     };
@@ -73,7 +74,7 @@ namespace CSVRender
 
 bool CSVRender::Cell::removeObject(const std::string& id)
 {
-    std::map<std::string, Object*>::iterator iter = mObjects.find(Misc::StringUtils::lowerCase(id));
+    auto iter = mObjects.find(Misc::StringUtils::lowerCase(id));
 
     if (iter == mObjects.end())
         return false;
@@ -90,13 +91,13 @@ std::map<std::string, CSVRender::Object*>::iterator CSVRender::Cell::removeObjec
     return iter;
 }
 
-bool CSVRender::Cell::addObjects(int start, int end)
+bool CSVRender::Cell::addObjects(std::int32_t start, std::int32_t end)
 {
     bool modified = false;
 
     const CSMWorld::RefCollection& collection = mData.getReferences();
 
-    for (int i = start; i <= end; ++i)
+    for (std::int32_t i = start; i <= end; ++i)
     {
         const auto& cellId = ESM::RefId::stringRefId(collection.getRecord(i).get().mCell.toString());
 
@@ -193,20 +194,18 @@ CSVRender::Cell::Cell(CSMDoc::Document& document, ObjectMarker* selectionMarker,
 
     if (!mDeleted)
     {
-        CSMWorld::IdTable& references
-            = dynamic_cast<CSMWorld::IdTable&>(*mData.getTableModel(CSMWorld::UniversalId::Type_References));
+        auto& references = mData.getTableModel<CSMWorld::IdTable>(CSMWorld::UniversalId::Type_References);
 
-        int rows = references.rowCount();
+        std::int32_t rows = references.rowCount();
 
         addObjects(0, rows - 1);
 
         if (mUpdateLand)
         {
-            int landIndex = document.getData().getLand().searchId(mId);
+            std::int32_t landIndex = document.getData().getLand().searchId(mId);
             if (landIndex == -1)
             {
-                CSMWorld::IdTable& landTable
-                    = dynamic_cast<CSMWorld::IdTable&>(*mData.getTableModel(CSMWorld::UniversalId::Type_Land));
+                auto& landTable = mData.getTableModel<CSMWorld::IdTable>(CSMWorld::UniversalId::Type_Land);
                 document.getUndoStack().push(new CSMWorld::CreateCommand(landTable, mId.getRefIdString()));
             }
             updateLand();
@@ -219,8 +218,8 @@ CSVRender::Cell::Cell(CSMDoc::Document& document, ObjectMarker* selectionMarker,
 
 CSVRender::Cell::~Cell()
 {
-    for (std::map<std::string, Object*>::iterator iter(mObjects.begin()); iter != mObjects.end(); ++iter)
-        delete iter->second;
+    for (auto& [_, cell] : mObjects)
+        delete cell;
 
     mCellNode->getParent(0)->removeChild(mCellNode);
 }
@@ -234,22 +233,22 @@ bool CSVRender::Cell::referenceableDataChanged(const QModelIndex& topLeft, const
 {
     bool modified = false;
 
-    for (std::map<std::string, Object*>::iterator iter(mObjects.begin()); iter != mObjects.end(); ++iter)
-        if (iter->second->referenceableDataChanged(topLeft, bottomRight))
+    for (auto& object : mObjects)
+        if (object.second->referenceableDataChanged(topLeft, bottomRight))
             modified = true;
 
     return modified;
 }
 
-bool CSVRender::Cell::referenceableAboutToBeRemoved(const QModelIndex& parent, int start, int end)
+bool CSVRender::Cell::referenceableAboutToBeRemoved(const QModelIndex& parent, std::int32_t start, std::int32_t end)
 {
     if (parent.isValid())
         return false;
 
     bool modified = false;
 
-    for (std::map<std::string, Object*>::iterator iter(mObjects.begin()); iter != mObjects.end(); ++iter)
-        if (iter->second->referenceableAboutToBeRemoved(parent, start, end))
+    for (auto& object : mObjects)
+        if (object.second->referenceableAboutToBeRemoved(parent, start, end))
             modified = true;
 
     return modified;
@@ -260,27 +259,24 @@ bool CSVRender::Cell::referenceDataChanged(const QModelIndex& topLeft, const QMo
     if (mDeleted)
         return false;
 
-    CSMWorld::IdTable& references
-        = dynamic_cast<CSMWorld::IdTable&>(*mData.getTableModel(CSMWorld::UniversalId::Type_References));
+    auto& references = mData.getTableModel<CSMWorld::IdTable>(CSMWorld::UniversalId::Type_References);
 
-    int idColumn = references.findColumnIndex(CSMWorld::Columns::ColumnId_Id);
-    int cellColumn = references.findColumnIndex(CSMWorld::Columns::ColumnId_Cell);
-    int stateColumn = references.findColumnIndex(CSMWorld::Columns::ColumnId_Modification);
+    std::int32_t idColumn = references.findColumnIndex(CSMWorld::Columns::ColumnId_Id);
+    std::int32_t cellColumn = references.findColumnIndex(CSMWorld::Columns::ColumnId_Cell);
+    std::int32_t stateColumn = references.findColumnIndex(CSMWorld::Columns::ColumnId_Modification);
 
     // list IDs in cell
     std::map<std::string, bool> ids; // id, deleted state
 
-    for (int i = topLeft.row(); i <= bottomRight.row(); ++i)
+    for (std::int32_t i = topLeft.row(); i <= bottomRight.row(); ++i)
     {
-        auto cell
-            = ESM::RefId::stringRefId(references.data(references.index(i, cellColumn)).toString().toUtf8().constData());
+        auto cell = CSMWorld::getRefId(references.getData(i, cellColumn));
 
         if (cell == mId)
         {
-            std::string id = Misc::StringUtils::lowerCase(
-                references.data(references.index(i, idColumn)).toString().toUtf8().constData());
+            std::string id = Misc::StringUtils::lowerCase(CSMWorld::getString(references.getData(i, idColumn)));
 
-            int state = references.data(references.index(i, stateColumn)).toInt();
+            std::int32_t state = references.getData(i, stateColumn).toInt();
 
             ids.insert(std::make_pair(id, state == CSMWorld::RecordBase::State_Deleted));
         }
@@ -289,13 +285,13 @@ bool CSVRender::Cell::referenceDataChanged(const QModelIndex& topLeft, const QMo
     // perform update and remove where needed
     bool modified = false;
 
-    std::map<std::string, Object*>::iterator iter = mObjects.begin();
+    auto iter = mObjects.begin();
     while (iter != mObjects.end())
     {
         if (iter->second->referenceDataChanged(topLeft, bottomRight))
             modified = true;
 
-        std::map<std::string, bool>::iterator iter2 = ids.find(iter->first);
+        auto iter2 = ids.find(iter->first);
 
         if (iter2 != ids.end())
         {
@@ -314,11 +310,11 @@ bool CSVRender::Cell::referenceDataChanged(const QModelIndex& topLeft, const QMo
     }
 
     // add new objects
-    for (std::map<std::string, bool>::iterator mapIter(ids.begin()); mapIter != ids.end(); ++mapIter)
+    for (auto& [id, deleted] : ids)
     {
-        if (!mapIter->second)
+        if (!deleted)
         {
-            mObjects.insert(std::make_pair(mapIter->first, new Object(mData, mCellNode, mapIter->first, false)));
+            mObjects.insert(std::make_pair(id, new Object(mData, mCellNode, id, false)));
 
             modified = true;
         }
@@ -327,7 +323,7 @@ bool CSVRender::Cell::referenceDataChanged(const QModelIndex& topLeft, const QMo
     return modified;
 }
 
-bool CSVRender::Cell::referenceAboutToBeRemoved(const QModelIndex& parent, int start, int end)
+bool CSVRender::Cell::referenceAboutToBeRemoved(const QModelIndex& parent, std::int32_t start, std::int32_t end)
 {
     if (parent.isValid())
         return false;
@@ -335,21 +331,20 @@ bool CSVRender::Cell::referenceAboutToBeRemoved(const QModelIndex& parent, int s
     if (mDeleted)
         return false;
 
-    CSMWorld::IdTable& references
-        = dynamic_cast<CSMWorld::IdTable&>(*mData.getTableModel(CSMWorld::UniversalId::Type_References));
+    auto& references = mData.getTableModel<CSMWorld::IdTable>(CSMWorld::UniversalId::Type_References);
 
-    int idColumn = references.findColumnIndex(CSMWorld::Columns::ColumnId_Id);
+    std::int32_t idColumn = references.findColumnIndex(CSMWorld::Columns::ColumnId_Id);
 
     bool modified = false;
 
-    for (int row = start; row <= end; ++row)
-        if (removeObject(references.data(references.index(row, idColumn)).toString().toUtf8().constData()))
+    for (std::int32_t row = start; row <= end; ++row)
+        if (removeObject(CSMWorld::getString(references.getData(row, idColumn))))
             modified = true;
 
     return modified;
 }
 
-bool CSVRender::Cell::referenceAdded(const QModelIndex& parent, int start, int end)
+bool CSVRender::Cell::referenceAdded(const QModelIndex& parent, std::int32_t start, std::int32_t end)
 {
     if (parent.isValid())
         return false;
@@ -360,18 +355,19 @@ bool CSVRender::Cell::referenceAdded(const QModelIndex& parent, int start, int e
     return addObjects(start, end);
 }
 
-void CSVRender::Cell::setAlteredHeight(int inCellX, int inCellY, float height)
+void CSVRender::Cell::setAlteredHeight(std::int32_t inCellX, std::int32_t inCellY, float height)
 {
     mTerrainStorage->setAlteredHeight(inCellX, inCellY, height);
     mUpdateLand = true;
 }
 
-float CSVRender::Cell::getSumOfAlteredAndTrueHeight(int cellX, int cellY, int inCellX, int inCellY)
+float CSVRender::Cell::getSumOfAlteredAndTrueHeight(
+    std::int32_t cellX, std::int32_t cellY, std::int32_t inCellX, std::int32_t inCellY)
 {
     return mTerrainStorage->getSumOfAlteredAndTrueHeight(cellX, cellY, inCellX, inCellY);
 }
 
-float* CSVRender::Cell::getAlteredHeight(int inCellX, int inCellY)
+float* CSVRender::Cell::getAlteredHeight(std::int32_t inCellX, std::int32_t inCellY)
 {
     return mTerrainStorage->getAlteredHeight(inCellX, inCellY);
 }
@@ -399,13 +395,13 @@ void CSVRender::Cell::landDataChanged(const QModelIndex& topLeft, const QModelIn
     mUpdateLand = true;
 }
 
-void CSVRender::Cell::landAboutToBeRemoved(const QModelIndex& parent, int start, int end)
+void CSVRender::Cell::landAboutToBeRemoved(const QModelIndex& parent, std::int32_t start, std::int32_t end)
 {
     mLandDeleted = true;
     unloadLand();
 }
 
-void CSVRender::Cell::landAdded(const QModelIndex& parent, int start, int end)
+void CSVRender::Cell::landAdded(const QModelIndex& parent, std::int32_t start, std::int32_t end)
 {
     mUpdateLand = true;
     mLandDeleted = false;
@@ -416,21 +412,21 @@ void CSVRender::Cell::landTextureChanged(const QModelIndex& topLeft, const QMode
     mUpdateLand = true;
 }
 
-void CSVRender::Cell::landTextureAboutToBeRemoved(const QModelIndex& parent, int start, int end)
+void CSVRender::Cell::landTextureAboutToBeRemoved(const QModelIndex& parent, std::int32_t start, std::int32_t end)
 {
     mUpdateLand = true;
 }
 
-void CSVRender::Cell::landTextureAdded(const QModelIndex& parent, int start, int end)
+void CSVRender::Cell::landTextureAdded(const QModelIndex& parent, std::int32_t start, std::int32_t end)
 {
     mUpdateLand = true;
 }
 
 void CSVRender::Cell::reloadAssets()
 {
-    for (std::map<std::string, Object*>::const_iterator iter(mObjects.begin()); iter != mObjects.end(); ++iter)
+    for (const auto& [_, object] : mObjects)
     {
-        iter->second->reloadAssets();
+        object->reloadAssets();
     }
 
     if (mTerrain)
@@ -443,11 +439,11 @@ void CSVRender::Cell::reloadAssets()
         mCellWater->reloadAssets();
 }
 
-void CSVRender::Cell::setSelection(int elementMask, Selection mode)
+void CSVRender::Cell::setSelection(std::int32_t elementMask, Selection mode)
 {
-    if (elementMask & Mask_Reference)
+    if (static_cast<std::uint32_t>(elementMask) & Mask_Reference)
     {
-        for (std::map<std::string, Object*>::const_iterator iter(mObjects.begin()); iter != mObjects.end(); ++iter)
+        for (const auto& [_, object] : mObjects)
         {
             bool selected = false;
 
@@ -460,17 +456,17 @@ void CSVRender::Cell::setSelection(int elementMask, Selection mode)
                     selected = true;
                     break;
                 case Selection_Invert:
-                    selected = !iter->second->getSelected();
+                    selected = !object->getSelected();
                     break;
             }
 
-            iter->second->setSelected(selected);
+            object->setSelected(selected);
             if (selected)
-                mSelectionMarker->addToSelectionHistory(iter->second->getReferenceId(), false);
+                mSelectionMarker->addToSelectionHistory(object->getReferenceId(), false);
         }
         mSelectionMarker->updateSelectionMarker();
     }
-    if (mPathgrid && elementMask & Mask_Pathgrid)
+    if (mPathgrid && static_cast<std::uint32_t>(elementMask) & Mask_Pathgrid)
     {
         // Only one pathgrid may be selected, so some operations will only have an effect
         // if the pathgrid is already focused
@@ -493,22 +489,22 @@ void CSVRender::Cell::setSelection(int elementMask, Selection mode)
     }
 }
 
-void CSVRender::Cell::selectAllWithSameParentId(int elementMask)
+void CSVRender::Cell::selectAllWithSameParentId(std::int32_t elementMask)
 {
     std::set<std::string> ids;
 
-    for (std::map<std::string, Object*>::const_iterator iter(mObjects.begin()); iter != mObjects.end(); ++iter)
+    for (const auto& [_, object] : mObjects)
     {
-        if (iter->second->getSelected())
-            ids.insert(iter->second->getReferenceableId());
+        if (object->getSelected())
+            ids.insert(object->getReferenceableId());
     }
 
-    for (std::map<std::string, Object*>::const_iterator iter(mObjects.begin()); iter != mObjects.end(); ++iter)
+    for (const auto& [_, object] : mObjects)
     {
-        if (!iter->second->getSelected() && ids.find(iter->second->getReferenceableId()) != ids.end())
+        if (!object->getSelected() && ids.contains(object->getReferenceableId()))
         {
-            iter->second->setSelected(true);
-            mSelectionMarker->addToSelectionHistory(iter->second->getReferenceId(), false);
+            object->setSelected(true);
+            mSelectionMarker->addToSelectionHistory(object->getReferenceId(), false);
         }
     }
     mSelectionMarker->updateSelectionMarker();
@@ -560,7 +556,7 @@ void CSVRender::Cell::selectWithinDistance(const osg::Vec3d& point, float distan
         if (dragMode == DragMode_Select_Only)
             object.second->setSelected(false);
 
-        float distanceFromObject = (point - object.second->getPosition().asVec3()).length();
+        float distanceFromObject = static_cast<float>((point - object.second->getPosition().asVec3()).length());
         if (distanceFromObject < distance)
             handleSelectDrag(object.second, dragMode);
     }
@@ -568,11 +564,11 @@ void CSVRender::Cell::selectWithinDistance(const osg::Vec3d& point, float distan
     mSelectionMarker->updateSelectionMarker();
 }
 
-void CSVRender::Cell::setCellArrows(int mask)
+void CSVRender::Cell::setCellArrows(std::int32_t mask)
 {
-    for (int i = 0; i < 4; ++i)
+    for (std::int32_t i = 0; i < 4; ++i)
     {
-        CellArrow::Direction direction = static_cast<CellArrow::Direction>(1 << i);
+        auto direction = static_cast<CellArrow::Direction>(1 << i);
 
         bool enable = mask & direction;
 
@@ -591,7 +587,7 @@ void CSVRender::Cell::setCellMarker()
     bool cellExists = false;
     bool isInteriorCell = false;
 
-    int cellIndex = mData.getCells().searchId(mId);
+    std::int32_t cellIndex = mData.getCells().searchId(mId);
     if (cellIndex > -1)
     {
         const CSMWorld::Record<CSMWorld::Cell>& cellRecord = mData.getCells().getRecord(cellIndex);
@@ -615,7 +611,7 @@ bool CSVRender::Cell::isDeleted() const
     return mDeleted;
 }
 
-osg::ref_ptr<CSVRender::TagBase> CSVRender::Cell::getSnapTarget(unsigned int elementMask) const
+osg::ref_ptr<CSVRender::TagBase> CSVRender::Cell::getSnapTarget(std::uint32_t elementMask) const
 {
     osg::ref_ptr<TagBase> result;
 
@@ -653,14 +649,14 @@ void CSVRender::Cell::unhideAll()
     }
 }
 
-std::vector<osg::ref_ptr<CSVRender::TagBase>> CSVRender::Cell::getSelection(unsigned int elementMask) const
+std::vector<osg::ref_ptr<CSVRender::TagBase>> CSVRender::Cell::getSelection(std::uint32_t elementMask) const
 {
     std::vector<osg::ref_ptr<TagBase>> result;
 
     if (elementMask & Mask_Reference)
-        for (std::map<std::string, Object*>::const_iterator iter(mObjects.begin()); iter != mObjects.end(); ++iter)
-            if (iter->second->getSelected())
-                result.push_back(iter->second->getTag());
+        for (const auto& [_, object] : mObjects)
+            if (object->getSelected())
+                result.push_back(object->getTag());
     if (mPathgrid && elementMask & Mask_Pathgrid)
         if (mPathgrid->isSelected())
             result.emplace_back(mPathgrid->getTag());
@@ -668,19 +664,19 @@ std::vector<osg::ref_ptr<CSVRender::TagBase>> CSVRender::Cell::getSelection(unsi
     return result;
 }
 
-std::vector<osg::ref_ptr<CSVRender::TagBase>> CSVRender::Cell::getEdited(unsigned int elementMask) const
+std::vector<osg::ref_ptr<CSVRender::TagBase>> CSVRender::Cell::getEdited(std::uint32_t elementMask) const
 {
     std::vector<osg::ref_ptr<TagBase>> result;
 
     if (elementMask & Mask_Reference)
-        for (std::map<std::string, Object*>::const_iterator iter(mObjects.begin()); iter != mObjects.end(); ++iter)
-            if (iter->second->isEdited())
-                result.push_back(iter->second->getTag());
+        for (const auto& [_, object] : mObjects)
+            if (object->isEdited())
+                result.push_back(object->getTag());
 
     return result;
 }
 
-void CSVRender::Cell::setSubMode(int subMode, unsigned int elementMask)
+void CSVRender::Cell::setSubMode(std::int32_t subMode, std::uint32_t elementMask)
 {
     mSubMode = subMode;
     mSubModeElementMask = elementMask;
@@ -689,11 +685,11 @@ void CSVRender::Cell::setSubMode(int subMode, unsigned int elementMask)
         mSelectionMarker->setSubMode(subMode);
 }
 
-void CSVRender::Cell::reset(unsigned int elementMask)
+void CSVRender::Cell::reset(std::uint32_t elementMask)
 {
     if (elementMask & Mask_Reference)
-        for (std::map<std::string, Object*>::const_iterator iter(mObjects.begin()); iter != mObjects.end(); ++iter)
-            iter->second->reset();
+        for (const auto& [_, object] : mObjects)
+            object->reset();
     if (mPathgrid && elementMask & Mask_Pathgrid)
         mPathgrid->resetIndicators();
 }

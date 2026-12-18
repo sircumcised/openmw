@@ -1,9 +1,8 @@
-#ifndef CSV_DOC_SUBVIEWFACTORY_H
-#define CSV_DOC_SUBVIEWFACTORY_H
+#pragma once
 
 #include <map>
 
-#include "../../model/world/universalid.hpp"
+#include <apps/opencs/model/world/universalid.hpp>
 
 namespace CSMDoc
 {
@@ -43,5 +42,3 @@ namespace CSVDoc
         ///< The ownership of the returned sub view is not transferred.
     };
 }
-
-#endif

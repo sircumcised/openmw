@@ -1,17 +1,17 @@
 #include "itemdata.hpp"
 
+#include <cstdint>
+#include <utility>
+
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwmechanics/spellutil.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loadench.hpp>
 
 #include "context.hpp"
-#include "luamanagerimp.hpp"
 #include "objectvariant.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwmechanics/spellutil.hpp"
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
 
 namespace MWLua
 {
@@ -21,7 +21,7 @@ namespace MWLua
 
         constexpr std::array properties = { "condition", "enchantmentCharge", "soul" };
 
-        void valueErr(std::string_view prop, std::string type)
+        void valueErr(std::string_view prop, const std::string& type)
         {
             throw std::logic_error("'" + std::string(prop) + "'" + " received invalid value type (" + type + ")");
         }
@@ -31,8 +31,8 @@ namespace MWLua
             ObjectVariant mObject;
 
         public:
-            ItemData(const ObjectVariant& object)
-                : mObject(object)
+            explicit ItemData(ObjectVariant object)
+                : mObject(std::move(object))
             {
             }
 
@@ -69,7 +69,8 @@ namespace MWLua
                         return sol::make_object(context.mLua->unsafeState(), ptr.getClass().getRemainingUsageTime(ptr));
                     else if (ptr.getClass().hasItemHealth(ptr))
                         return sol::make_object(context.mLua->unsafeState(),
-                            ptr.getClass().getItemHealth(ptr) + ptr.getCellRef().getChargeIntRemainder());
+                            static_cast<float>(ptr.getClass().getItemHealth(ptr))
+                                + ptr.getCellRef().getChargeIntRemainder());
                 }
                 else if (prop == "enchantmentCharge")
                 {
@@ -113,7 +114,7 @@ namespace MWLua
                         {
                             // if the value set is less than 0, chargeInt and chargeIntRemainder is set to 0
                             ptr.getCellRef().setChargeIntRemainder(std::max(0.f, std::modf(cond, &cond)));
-                            ptr.getCellRef().setCharge(std::max(0, static_cast<int>(cond)));
+                            ptr.getCellRef().setCharge(std::max(0, static_cast<std::int32_t>(cond)));
                         }
                     }
                     else

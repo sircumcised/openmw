@@ -1,5 +1,4 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_COLLISIONSHAPETYPE_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_COLLISIONSHAPETYPE_H
+#pragma once
 
 #include <cstdint>
 
@@ -12,7 +11,5 @@ namespace DetourNavigator
         Cylinder = 2,
     };
 
-    CollisionShapeType toCollisionShapeType(int value);
+    CollisionShapeType toCollisionShapeType(std::int32_t value);
 }
-
-#endif

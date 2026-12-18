@@ -1,12 +1,13 @@
-#ifndef DEBUG_LOG_H
-#define DEBUG_LOG_H
+#pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <iostream>
+#include <mutex>
 
 namespace Debug
 {
-    enum Level : unsigned
+    enum Level : std::uint32_t
     {
         Error = 1,
         Warning = 2,
@@ -15,6 +16,9 @@ namespace Debug
         Debug = 5,
         All = 6,
     };
+
+    /// The lock a `Log` line holds while it is written, for what a logging thread reads under it.
+    [[nodiscard]] std::unique_lock<std::mutex> lockLog();
 }
 
 class Log
@@ -25,6 +29,8 @@ public:
 
     explicit Log(Debug::Level level);
     ~Log();
+    Log(const Log&) = delete;
+    Log& operator=(const Log&) = delete;
 
     template <typename T>
     Log& operator<<(const T& rhs)
@@ -46,5 +52,3 @@ public:
 private:
     const bool mShouldLog;
 };
-
-#endif

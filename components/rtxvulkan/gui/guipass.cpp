@@ -11,10 +11,10 @@
 #include <components/rtx/renderer/guirenderer.hpp>
 #include <components/rtxvulkan/device/memory/buffer.hpp>
 #include <components/rtxvulkan/device/memory/image.hpp>
-#include <components/rtxvulkan/display/tonepass.hpp>
 #include <components/rtxvulkan/pipeline/dispatch.hpp>
 #include <components/rtxvulkan/pipeline/pipeline.hpp>
 #include <components/rtxvulkan/pipeline/shadercode.hpp>
+#include <components/rtxvulkan/present/presenttarget.hpp>
 #include <components/rtxvulkan/shaders/shared/gui.h>
 
 namespace Rtx
@@ -44,7 +44,7 @@ namespace Rtx
             VkVertexInputAttributeDescription{
                 Shaders::GUI_ATTRIBUTE_COLOUR, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(GuiVertex, mColour) },
             VkVertexInputAttributeDescription{
-                Shaders::GUI_ATTRIBUTE_TEXCOORD, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(GuiVertex, mU) },
+                Shaders::GUI_ATTRIBUTE_TEXCOORD, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(GuiVertex, mU) }
         };
 
         /// `gui.frag`'s table, which says the texture's `AlphaForm`.
@@ -58,27 +58,24 @@ namespace Rtx
         constexpr std::array<std::uint32_t, Shaders::GUI_SPEC_COUNT> sStraight = specializationFor(false);
         constexpr std::array<std::uint32_t, Shaders::GUI_SPEC_COUNT> sPremultiplied = specializationFor(true);
 
-        GraphicsPipelineOptions describePipeline(VkFormat targetFormat, Blend blend, AlphaForm source)
+        /// The pipeline that draws into the shown frame by `blend`, of a texture whose alpha stands as `source`.
+        GraphicsPipelineSpec describePipeline(const PipelineLayout& layout, Blend blend, AlphaForm source)
         {
             const bool premultiplied = source == AlphaForm::Premultiplied;
-
-            GraphicsPipelineOptions options;
-            options.mBindings = sBindings;
-            options.mVertexBindings = sVertexBindings;
-            options.mVertexAttributes = sVertexAttributes;
-            options.mColourFormat = targetFormat;
-            options.mBlend = blend;
-            options.mSource = source;
-            options.mSpecialization = premultiplied ? sPremultiplied : sStraight;
-            options.mVertexModule = sModules[0];
-            options.mFragmentModule = sModules[1];
-            if (blend == Blend::None)
-                options.mName = "gui picture";
-            else if (blend == Blend::Additive)
-                options.mName = premultiplied ? "gui additive premultiplied" : "gui additive";
-            else
-                options.mName = premultiplied ? "gui premultiplied" : "gui";
-            return options;
+            return GraphicsPipelineSpec{
+                .mLayout = layout,
+                .mVertexBindings = sVertexBindings,
+                .mVertexAttributes = sVertexAttributes,
+                .mColourFormat = PresentTarget::sShownFormat,
+                .mBlend = blend,
+                .mSource = source,
+                .mSpecialization = premultiplied ? sPremultiplied : sStraight,
+                .mVertexModule = sModules[0],
+                .mFragmentModule = sModules[1],
+                .mName = blend == Blend::None  ? "gui picture"
+                    : blend == Blend::Additive ? (premultiplied ? "gui additive premultiplied" : "gui additive")
+                                               : (premultiplied ? "gui premultiplied" : "gui"),
+            };
         }
     }
 
@@ -88,13 +85,12 @@ namespace Rtx
     }
 
     GuiPass::GuiPass(const Device& device, ShaderCode&& code)
-        : mReplace(device, describePipeline(TonePass::sTargetFormat, Blend::None, AlphaForm::Straight), code)
-        , mOver(device, describePipeline(TonePass::sTargetFormat, Blend::Over, AlphaForm::Straight), code)
-        , mAdditive(device, describePipeline(TonePass::sTargetFormat, Blend::Additive, AlphaForm::Straight), code)
-        , mOverPremultiplied(
-              device, describePipeline(TonePass::sTargetFormat, Blend::Over, AlphaForm::Premultiplied), code)
-        , mAdditivePremultiplied(
-              device, describePipeline(TonePass::sTargetFormat, Blend::Additive, AlphaForm::Premultiplied), code)
+        : mLayout(graphicsLayout<NoConstants>(device, sBindings))
+        , mReplace(device, code, describePipeline(mLayout, Blend::None, AlphaForm::Straight))
+        , mOver(device, code, describePipeline(mLayout, Blend::Over, AlphaForm::Straight))
+        , mAdditive(device, code, describePipeline(mLayout, Blend::Additive, AlphaForm::Straight))
+        , mOverPremultiplied(device, code, describePipeline(mLayout, Blend::Over, AlphaForm::Premultiplied))
+        , mAdditivePremultiplied(device, code, describePipeline(mLayout, Blend::Additive, AlphaForm::Premultiplied))
         , mSampler(makeTargetSampler(device, "gui"))
     {
     }
@@ -113,7 +109,8 @@ namespace Rtx
     void GuiPass::record(
         VkCommandBuffer commands, const Image& target, const Buffer& vertices, std::span<const GuiDraw> draws) const
     {
-        assert(!draws.empty() && draws.front().mBlend == Blend::None && "an interface drawn over no picture");
+        assert(!draws.empty() && "an interface drawn over no picture");
+        assert(draws.front().mBlend == Blend::None && "an interface drawn over no picture");
 
         // MyGUI computes its vertices for a clip space with +Y up, which is OpenGL's.
         beginDrawingOver(commands, target, ClipUp::Up, Underneath::Replaced);
@@ -136,7 +133,7 @@ namespace Rtx
                 bound = &pipeline;
             }
 
-            // Against the layout of the pipeline that is bound: the four are identical, but a push
+            // Against the layout of the pipeline that is bound: the five are identical, but a push
             // is only defined against the one in force.
             DescriptorWrites texture(pipeline);
             texture.image(

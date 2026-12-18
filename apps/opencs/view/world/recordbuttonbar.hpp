@@ -1,9 +1,10 @@
-#ifndef CSV_WORLD_RECORDBUTTONBAR_H
-#define CSV_WORLD_RECORDBUTTONBAR_H
+#pragma once
+
+#include <cstdint>
 
 #include <QWidget>
 
-#include "../../model/world/universalid.hpp"
+#include <apps/opencs/model/world/universalid.hpp>
 
 class QToolButton;
 class QModelIndex;
@@ -55,7 +56,7 @@ namespace CSVWorld
         void updatePrevNextButtons();
 
     public:
-        RecordButtonBar(const CSMWorld::UniversalId& id, CSMWorld::IdTable& table, TableBottomBox* bottomBox = nullptr,
+        RecordButtonBar(CSMWorld::UniversalId id, CSMWorld::IdTable& table, TableBottomBox* bottomBox = nullptr,
             CSMWorld::CommandDispatcher* commandDispatcher = nullptr, QWidget* parent = nullptr);
 
         void setEditLock(bool locked);
@@ -74,7 +75,7 @@ namespace CSVWorld
 
         void prevId();
 
-        void rowNumberChanged(const QModelIndex& parent, int start, int end);
+        void rowNumberChanged(const QModelIndex& parent, std::int32_t start, std::int32_t end);
 
     signals:
 
@@ -82,8 +83,6 @@ namespace CSVWorld
 
         void viewRecord();
 
-        void switchToRow(int row);
+        void switchToRow(std::int32_t row);
     };
 }
-
-#endif

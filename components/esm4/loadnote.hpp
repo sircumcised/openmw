@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_NOTE_H
-#define ESM4_NOTE_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -42,14 +41,14 @@ namespace ESM4
     struct Note
     {
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
         std::string mFullName;
         ESM::Path mModel;
         std::string mIcon;
 
-        float mBoundRadius;
+        float mBoundRadius{};
 
         ESM::FormId mPickUpSound;
         ESM::FormId mDropSound;
@@ -61,5 +60,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_NOTE4;
     };
 }
-
-#endif // ESM4_NOTE_H

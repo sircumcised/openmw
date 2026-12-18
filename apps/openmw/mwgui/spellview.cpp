@@ -1,17 +1,20 @@
 #include "spellview.hpp"
 
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+
 #include <MyGUI_FactoryManager.h>
 #include <MyGUI_Gui.h>
 #include <MyGUI_ImageBox.h>
 #include <MyGUI_ScrollView.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/inputmanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
 #include <components/settings/values.hpp>
 #include <components/widgets/box.hpp>
 #include <components/widgets/sharedstatebutton.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/inputmanager.hpp"
-#include "../mwbase/windowmanager.hpp"
 
 #include "tooltips.hpp"
 #include "windowbase.hpp"
@@ -79,9 +82,9 @@ namespace MWGui
 
         mModel->update();
 
-        int curType = -1;
+        std::int32_t curType = -1;
 
-        const int spellHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
+        const std::int32_t spellHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
 
         mLines.clear();
         mButtons.clear();
@@ -90,7 +93,7 @@ namespace MWGui
         while (mScrollView->getChildCount())
             MyGUI::Gui::getInstance().destroyWidget(mScrollView->getChildAt(0));
 
-        for (SpellModel::ModelIndex i = 0; i < int(mModel->getItemCount()); ++i)
+        for (SpellModel::ModelIndex i = 0; std::cmp_less(i, mModel->getItemCount()); ++i)
         {
             const Spell& spell = mModel->getItem(i);
             if (curType != spell.mType)
@@ -109,7 +112,7 @@ namespace MWGui
                 skin = spell.mActive ? "SpellTextEquippedController" : "SpellTextUnequippedController";
             const std::string captionSuffix = MWGui::ToolTips::getCountString(spell.mCount);
 
-            Gui::SharedStateButton* t = mScrollView->createWidget<Gui::SharedStateButton>(
+            auto* t = mScrollView->createWidget<Gui::SharedStateButton>(
                 skin, MyGUI::IntCoord(0, 0, 0, spellHeight), MyGUI::Align::Left | MyGUI::Align::Top);
             t->setNeedKeyFocus(true);
             t->setCaption(spell.mName + captionSuffix);
@@ -119,7 +122,7 @@ namespace MWGui
 
             if (!spell.mCostColumn.empty() && mShowCostColumn)
             {
-                Gui::SharedStateButton* costChance = mScrollView->createWidget<Gui::SharedStateButton>(
+                auto* costChance = mScrollView->createWidget<Gui::SharedStateButton>(
                     skin, MyGUI::IntCoord(0, 0, 0, spellHeight), MyGUI::Align::Left | MyGUI::Align::Top);
                 costChance->setCaption(spell.mCostColumn);
                 costChance->setTextAlign(MyGUI::Align::Right);
@@ -157,11 +160,11 @@ namespace MWGui
             SpellModel::ModelIndex spellIndex(line.mSpellIndex);
             if (spellIndex != NoSpellIndex)
             {
-                Gui::SharedStateButton* nameButton = reinterpret_cast<Gui::SharedStateButton*>(line.mLeftWidget);
+                auto* nameButton = reinterpret_cast<Gui::SharedStateButton*>(line.mLeftWidget);
 
                 // match model against line
                 // if don't match, then major change has happened, so do a full update
-                if (mModel->getItemCount() <= static_cast<size_t>(spellIndex))
+                if (mModel->getItemCount() <= static_cast<std::size_t>(spellIndex))
                 {
                     fullUpdateRequired = true;
                     break;
@@ -178,7 +181,7 @@ namespace MWGui
                 else
                 {
                     maxSpellIndexFound = spellIndex;
-                    Gui::SharedStateButton* costButton = reinterpret_cast<Gui::SharedStateButton*>(line.mRightWidget);
+                    auto* costButton = reinterpret_cast<Gui::SharedStateButton*>(line.mRightWidget);
                     if ((costButton != nullptr) && (costButton->getCaption() != spell.mCostColumn))
                     {
                         costButton->setCaption(spell.mCostColumn);
@@ -197,24 +200,24 @@ namespace MWGui
 
     void SpellView::layoutWidgets()
     {
-        int height = 0;
+        std::int32_t height = 0;
         for (LineInfo& line : mLines)
         {
             height += line.mLeftWidget->getHeight();
         }
 
         bool scrollVisible = height > mScrollView->getHeight();
-        int width = mScrollView->getWidth() - (scrollVisible ? 18 : 0);
+        std::int32_t width = mScrollView->getWidth() - (scrollVisible ? 18 : 0);
 
         height = 0;
         for (LineInfo& line : mLines)
         {
-            int lineHeight = line.mLeftWidget->getHeight();
+            std::int32_t lineHeight = line.mLeftWidget->getHeight();
             line.mLeftWidget->setCoord(4, height, width - 8, lineHeight);
             if (line.mRightWidget)
             {
                 line.mRightWidget->setCoord(4, height, width - 8, lineHeight);
-                MyGUI::TextBox* second = line.mRightWidget->castType<MyGUI::TextBox>(false);
+                auto* second = line.mRightWidget->castType<MyGUI::TextBox>(false);
                 if (second)
                     line.mLeftWidget->setSize(width - 8 - second->getTextSize().width, lineHeight);
             }
@@ -239,7 +242,7 @@ namespace MWGui
     {
         if (mScrollView->getChildCount() > 0)
         {
-            MyGUI::ImageBox* separator = mScrollView->createWidget<MyGUI::ImageBox>(
+            auto* separator = mScrollView->createWidget<MyGUI::ImageBox>(
                 "MW_HLine", MyGUI::IntCoord(0, 0, mScrollView->getWidth(), 18), MyGUI::Align::Left | MyGUI::Align::Top);
             separator->setNeedMouseFocus(false);
             mLines.emplace_back(separator, static_cast<MyGUI::Widget*>(nullptr), NoSpellIndex);
@@ -312,13 +315,14 @@ namespace MWGui
         eventSpellClicked(getSpellModelIndex(sender));
     }
 
-    void SpellView::onMouseWheelMoved(MyGUI::Widget* /*sender*/, int rel)
+    void SpellView::onMouseWheelMoved(MyGUI::Widget* /*sender*/, std::int32_t rel)
     {
-        if (mScrollView->getViewOffset().top + rel * 0.3f > 0)
+        if (static_cast<float>(mScrollView->getViewOffset().top) + static_cast<float>(rel) * 0.3f > 0)
             mScrollView->setViewOffset(MyGUI::IntPoint(0, 0));
         else
-            mScrollView->setViewOffset(
-                MyGUI::IntPoint(0, static_cast<int>(mScrollView->getViewOffset().top + rel * 0.3f)));
+            mScrollView->setViewOffset(MyGUI::IntPoint(0,
+                static_cast<std::int32_t>(
+                    static_cast<float>(mScrollView->getViewOffset().top) + static_cast<float>(rel) * 0.3f)));
     }
 
     void SpellView::resetScrollbars()
@@ -333,14 +337,14 @@ namespace MWGui
             update();
     }
 
-    void SpellView::onControllerButton(const unsigned char button)
+    void SpellView::onControllerButton(const std::uint8_t button)
     {
         if (mButtons.empty())
             return;
 
-        size_t prevFocus = mControllerFocus;
+        std::size_t prevFocus = mControllerFocus;
         MWBase::WindowManager* winMgr = MWBase::Environment::get().getWindowManager();
-        int delta = 0;
+        std::int32_t delta = 0;
         switch (button)
         {
             case SDL_GAMEPAD_BUTTON_SOUTH:
@@ -374,8 +378,8 @@ namespace MWGui
             case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
             {
                 // Jump to first item in previous group
-                size_t prevGroupIndex = 0;
-                for (size_t groupIndex : mGroupIndices)
+                std::size_t prevGroupIndex = 0;
+                for (std::size_t groupIndex : mGroupIndices)
                 {
                     if (groupIndex >= mControllerFocus)
                         break;
@@ -388,8 +392,8 @@ namespace MWGui
             case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
             {
                 // Jump to first item in next group
-                size_t newFocus = mControllerFocus;
-                for (size_t groupIndex : mGroupIndices)
+                std::size_t newFocus = mControllerFocus;
+                for (std::size_t groupIndex : mGroupIndices)
                 {
                     if (groupIndex > mControllerFocus)
                     {
@@ -415,7 +419,7 @@ namespace MWGui
             updateControllerFocus(mButtons.size(), mControllerFocus);
     }
 
-    void SpellView::updateControllerFocus(size_t prevFocus, size_t newFocus)
+    void SpellView::updateControllerFocus(std::size_t prevFocus, std::size_t newFocus)
     {
         if (mButtons.empty())
             return;
@@ -435,12 +439,12 @@ namespace MWGui
                 focused->onMouseSetFocus(nullptr);
 
                 // Scroll the list to keep the active item in view
-                int line = mButtons[newFocus].second;
+                std::int32_t line = mButtons[newFocus].second;
                 if (line <= 5)
                     mScrollView->setViewOffset(MyGUI::IntPoint(0, 0));
                 else
                 {
-                    const int lineHeight = focused->getHeight();
+                    const std::int32_t lineHeight = focused->getHeight();
                     mScrollView->setViewOffset(MyGUI::IntPoint(0, -lineHeight * (line - 5)));
                 }
 

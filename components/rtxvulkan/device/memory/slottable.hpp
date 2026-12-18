@@ -17,65 +17,68 @@
 #include <components/rtxvulkan/device/device.hpp>
 #include <components/rtxvulkan/device/timeline.hpp>
 
+#include "batch.hpp"
 #include "blockedbuffer.hpp"
 #include "buffer.hpp"
 #include "frameslots.hpp"
 #include "growablebuffer.hpp"
+#include "uploads.hpp"
 
 namespace Rtx
 {
     /// One host-side table and one device copy of it per frame in flight. A copy is behind because
-    /// something wrote a row, and for no other reason: `write` marks the row owed by every copy and
-    /// `sync` pays one copy's debt, in one place, where a debt derived from the scene's change
-    /// lists replayed at every table failed silently as a frame of wrong geometry. The host rows
-    /// are the truth, so a row is computed once however many copies take it.
-    template <class Row>
+    /// something wrote a row, and for no other reason: `write` marks the row owed by every copy and `sync`
+    /// pays one copy's debt, in one place, where a debt derived from the scene's change lists replayed at
+    /// every table failed silently as a frame of wrong geometry. The host rows are the truth, so a row is
+    /// computed once however many copies take it.
+    ///
+    /// @tparam I the scene table's row it is written at (`RowIndex`).
+    template <class Row, class I>
     class SlotTable
     {
     public:
         /// @param slots how many frames may be in flight, and so how many copies there are.
         /// @param usage what the device does with the copies.
         /// @param name a literal, which every copy keeps (`GrowableBuffer`).
-        void open(const Device& device, std::uint32_t slots, VkBufferUsageFlags usage, const char* name)
+        SlotTable(const Device& device, std::uint32_t slots, VkBufferUsageFlags usage, const char* name)
+            : mCopies(slots, [&](FrameSlot) { return GrowableBuffer(device, BufferKind::HostWritten, usage, name); })
+            , mOwed(slots)
         {
-            mCopies.open(slots);
-            mOwed.open(slots);
-            for (GrowableBuffer& copy : mCopies.live())
-                copy = GrowableBuffer(device, BufferKind::HostWritten, usage, name);
         }
 
         std::size_t size() const { return mRows.size(); }
 
-        std::span<const Row> getRows() const { return mRows; }
+        RowSpan<const Row, I> getRows() const { return RowSpan<const Row, I>(std::span<const Row>(mRows)); }
 
         /// The row at `at`, to be written. Owed by every copy from here on, including the one
         /// about to be synced: a caller that writes a row and syncs is a caller whose copy has it.
-        Row& write(Index at)
+        Row& write(const I at)
         {
-            assert(at < mRows.size() && "a row past the end of the table; grow it first");
+            assert(at.at() < mRows.size() && "a row past the end of the table; grow it first");
 
-            for (RowDebt& owed : mOwed.live())
-                owed.owe(std::span<const Index>(&at, 1));
+            for (RowDebt<I>& owed : mOwed.live())
+                owed.owe(std::span<const I>(&at, 1));
 
             ++mWrites;
-            return mRows[at];
+            return mRows[at.at()];
         }
 
         /// `row` at `at` where its bytes differ from the row there, and nothing where they do not: a
         /// row rewritten as it was owes no copy anything and leaves `getWrites` where it was.
-        void writeChanged(Index at, const Row& row)
+        void writeChanged(const I at, const Row& row)
         {
             static_assert(std::is_trivially_copyable_v<Row>);
-            assert(at < mRows.size() && "a row past the end of the table; grow it first");
+            assert(at.at() < mRows.size() && "a row past the end of the table; grow it first");
 
-            if (std::memcmp(&mRows[at], &row, sizeof(Row)) != 0)
+            // A row is written again only where its bytes, which the upload copies, moved.
+            // NOLINTNEXTLINE(bugprone-suspicious-memory-comparison)
+            if (std::memcmp(&mRows[at.at()], &row, sizeof(Row)) != 0)
                 write(at) = row;
         }
 
-        /// How many times the rows were written or grown: a count that moves whenever the host rows
-        /// do, for an owner that keeps what it built from them and asks whether that is still them.
-        /// A copy remade empty owes everything and moves nothing here, since the rows it is owed are
-        /// the ones they were.
+        /// How many times the rows were written or grown: a count that moves whenever the host rows do, for
+        /// an owner that keeps what it built from them and asks whether that is still them. A copy remade
+        /// empty owes everything and moves nothing here.
         std::uint64_t getWrites() const { return mWrites; }
 
         /// Makes the table `rows` long, value-initialising what is appended. What is appended is
@@ -93,9 +96,9 @@ namespace Rtx
             mAppended.clear();
             mAppended.reserve(rows - had);
             for (std::size_t at = had; at < rows; ++at)
-                mAppended.push_back(static_cast<Index>(at));
+                mAppended.push_back(I(static_cast<std::uint32_t>(at)));
 
-            for (RowDebt& owed : mOwed.live())
+            for (RowDebt<I>& owed : mOwed.live())
                 owed.owe(mAppended);
             ++mWrites;
         }
@@ -107,7 +110,7 @@ namespace Rtx
         {
             mRows.reserve(rows);
             for (std::uint32_t slot = 0; slot < mCopies.count(); ++slot)
-                if (mCopies.at(FrameSlot{ slot }).growTo(std::max(rows * sizeof(Row), sizeof(Row))))
+                if (mCopies.at(FrameSlot{ slot }).ensure(std::max(rows * sizeof(Row), sizeof(Row))))
                     mOwed.at(FrameSlot{ slot }).oweEverything();
         }
 
@@ -115,32 +118,38 @@ namespace Rtx
         /// because a copy can carry a debt from frames ago while the scene stands still.
         bool owes(FrameSlot slot) const { return mOwed.at(slot).owesAnything(); }
 
-        /// Writes what `slot`'s copy owes and clears the debt. A buffer a growth displaced buries
-        /// itself, because a frame in flight may still be reading it.
-        void sync(FrameSlot slot)
+        /// Writes what `slot`'s copy owes through `uploads` and clears the debt: the rows in order,
+        /// adjacent ones as one run. A buffer a growth displaced buries itself, because a frame in
+        /// flight may still be reading it.
+        void sync(FrameSlot slot, Uploads& uploads)
         {
             GrowableBuffer& copy = mCopies.at(slot);
-            RowDebt& owed = mOwed.at(slot);
+            RowDebt<I>& owed = mOwed.at(slot);
             const VkDeviceSize needed = mRows.size() * sizeof(Row);
 
-            // The copy about to be written is the one the frame before last read, and
-            // `finishReads` waited that out before this placement began; the write asserts that
-            // it did.
+            // `finishReads` waited out the frame before last, which read the copy about to be written,
+            // before this placement began; a mapped write asserts that it did.
 
-            // A copy made again is empty whatever the debt says. A byte where the table is empty,
-            // because a descriptor with nothing bound is undefined rather than blank.
-            if (copy.outgrow(std::max(needed, VkDeviceSize{ 1 })))
+            // A copy made again is empty whatever the debt says. A byte where the table is empty, because a
+            // descriptor with nothing bound is undefined rather than blank.
+            if (copy.ensure(std::max(needed, VkDeviceSize{ 1 })))
                 owed.oweEverything();
 
+            mRuns.clear();
             if (owed.owesEverything())
-                copy.get().write(std::span<const Row>(mRows));
+                appendRun(mRuns, CopyRun{ .mFrom = 0, .mTo = 0, .mSize = needed });
             else
-                for (const Index at : owed.getRows())
-                {
-                    assert(at < mRows.size() && "a debt naming a row the table no longer has");
-                    copy.get().writeAt(at * sizeof(Row), std::span<const Row>(&mRows[at], 1));
-                }
+            {
+                mOrder.clear();
+                for (const I row : owed.getRows())
+                    mOrder.push_back(row.at());
+                std::sort(mOrder.begin(), mOrder.end());
+                assert(
+                    (mOrder.empty() || mOrder.back() < mRows.size()) && "a debt naming a row the table no longer has");
+                appendRowRuns(mOrder, sizeof(Row), mRuns);
+            }
 
+            uploads.writeRuns(copy.get(), std::as_bytes(std::span<const Row>(mRows)), mRuns);
             owed.settle();
         }
 
@@ -166,42 +175,47 @@ namespace Rtx
         /// What one copy's buffer occupies, which says whether it keeps growing.
         VkDeviceSize getCopyBytes(FrameSlot slot) const { return mCopies.at(slot).get().getSize(); }
 
+        /// One copy's buffer, for a test that copies what it holds back out.
+        const Buffer& getCopy(FrameSlot slot) const { return mCopies.at(slot).get(); }
+
         /// What `slot` would write if it were synced now, which says whether the bookkeeping is
         /// right rather than whether the picture is.
-        std::span<const Index> getOwed(FrameSlot slot) const { return mOwed.at(slot).getRows(); }
+        std::span<const I> getOwed(FrameSlot slot) const { return mOwed.at(slot).getRows(); }
 
         bool owesEverything(FrameSlot slot) const { return mOwed.at(slot).owesEverything(); }
 
     private:
         std::vector<Row> mRows;
         PerSlot<GrowableBuffer> mCopies;
-        PerSlot<RowDebt> mOwed;
+        PerSlot<RowDebt<I>> mOwed;
 
         /// Cleared and refilled by `grow`, never freed: the rows one growth appended.
-        std::vector<Index> mAppended;
+        std::vector<I> mAppended;
+
+        /// Cleared and refilled by `sync`, never freed: a debt's rows in order, and the runs they make.
+        std::vector<std::uint32_t> mOrder;
+        std::vector<CopyRun> mRuns;
 
         std::uint64_t mWrites = 0;
     };
 
-    /// One `BlockedBuffer` per frame in flight, and what each copy has yet to be told —
+    /// One run of blocks per frame in flight, and what each copy has yet to be told —
     /// `SlotTable`'s sibling for a table whose truth is the scene's, so the caller says how to read
     /// a run and this says which are owed.
+    ///
+    /// @tparam I the scene table's row each run is owed by (`RowIndex`).
+    /// @tparam Blocks a copy: a `BlockedBuffer`, with the table of its blocks a shader resolves an id through, or a
+    ///         `BlockRun` where its owner joins the copies' blocks into a table of its own (`JoinedBlocks`).
+    template <class I, class Blocks = BlockedBuffer>
     class SlotBlocks
     {
     public:
-        SlotBlocks(std::uint32_t blockSize, std::uint32_t stride)
-            : mCopies([=](FrameSlot) {
-                return BlockedBuffer{ blockSize, stride };
-            })
+        /// @param slots how many copies a scene keeps; the rest as a copy's own (`BlockRun`).
+        SlotBlocks(const Device& device, std::uint32_t slots, std::uint32_t blockSize, std::uint32_t stride,
+            VkBufferUsageFlags usage, std::string_view name)
+            : mCopies(slots, [&](FrameSlot) { return Blocks(device, blockSize, stride, usage, name); })
+            , mOwed(slots)
         {
-        }
-
-        void open(const Device& device, std::uint32_t slots, VkBufferUsageFlags usage, std::string_view name)
-        {
-            mCopies.open(slots);
-            mOwed.open(slots);
-            for (BlockedBuffer& copy : mCopies.live())
-                copy.open(device, usage, name);
         }
 
         /// How many copies a scene keeps, and so how many frames may trace it at once.
@@ -211,21 +225,21 @@ namespace Rtx
         /// block table is for, so this owes nothing on its own.
         void reserve(Batch& batch, std::uint32_t elements)
         {
-            for (BlockedBuffer& copy : mCopies.live())
+            for (Blocks& copy : mCopies.live())
                 copy.reserve(batch, elements);
         }
 
         /// Says that `at`'s run has changed, so every copy owes it — once, however often it is
         /// named before that copy is filled.
-        void write(Index at)
+        void write(I at)
         {
-            for (SlotSet& owed : mOwed.live())
+            for (SlotSet<I>& owed : mOwed.live())
                 owed.addMakingRoom(at);
         }
 
-        void write(std::span<const Index> runs)
+        void write(std::span<const I> runs)
         {
-            for (const Index at : runs)
+            for (const I at : runs)
                 write(at);
         }
 
@@ -235,13 +249,13 @@ namespace Rtx
 
         /// Writes the runs `slot`'s copy owes and clears the debt.
         ///
-        /// @param fill `void(Index at, BlockedBuffer& into)`, which copies that one run in. Called
+        /// @param fill `void(I at, Blocks& into)`, which copies that one run in. Called
         ///        once per owed run and never for a run this copy already has.
         template <class Fill>
         void sync(FrameSlot slot, Fill&& fill)
         {
-            SlotSet& owed = mOwed.at(slot);
-            for (const Index at : owed.getSlots())
+            SlotSet<I>& owed = mOwed.at(slot);
+            for (const I at : owed.getSlots())
                 fill(at, mCopies.at(slot));
 
             owed.clear();
@@ -250,26 +264,26 @@ namespace Rtx
         /// One copy, written or read behind the account's back, because an arrival fills every
         /// copy whole and then says so with `settle`. Per-frame writes go through `write` and
         /// `sync`.
-        BlockedBuffer& at(FrameSlot slot) { return mCopies.at(slot); }
-        const BlockedBuffer& at(FrameSlot slot) const { return mCopies.at(slot); }
+        Blocks& at(FrameSlot slot) { return mCopies.at(slot); }
+        const Blocks& at(FrameSlot slot) const { return mCopies.at(slot); }
 
         VkDeviceSize getBytes() const
         {
             VkDeviceSize total = 0;
-            for (const BlockedBuffer& copy : mCopies.live())
+            for (const Blocks& copy : mCopies.live())
                 total += copy.getBytes();
 
             return total;
         }
 
         // Read by the tests and by nothing else.
-        std::span<const Index> getOwed(FrameSlot slot) const { return mOwed.at(slot).getSlots(); }
+        std::span<const I> getOwed(FrameSlot slot) const { return mOwed.at(slot).getSlots(); }
 
     private:
-        PerSlot<BlockedBuffer> mCopies;
+        PerSlot<Blocks> mCopies;
 
         /// A set and not a `RowDebt`, because a block table's data is the scene's and there is no
         /// "everything" here to owe. Cleared and refilled, never freed.
-        PerSlot<SlotSet> mOwed;
+        PerSlot<SlotSet<I>> mOwed;
     };
 }

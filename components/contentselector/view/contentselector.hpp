@@ -1,6 +1,6 @@
-#ifndef CONTENTSELECTOR_HPP
-#define CONTENTSELECTOR_HPP
+#pragma once
 
+#include <cstdint>
 #include <memory>
 
 #include <QComboBox>
@@ -23,11 +23,11 @@ namespace ContentSelectorView
     {
         Q_OBJECT
 
-        QMenu* mContextMenu;
+        QMenu* mContextMenu{};
 
     protected:
-        ContentSelectorModel::ContentModel* mContentModel;
-        QSortFilterProxyModel* mAddonProxyModel;
+        ContentSelectorModel::ContentModel* mContentModel{};
+        QSortFilterProxyModel* mAddonProxyModel{};
 
     public:
         explicit ContentSelector(QWidget* parent = nullptr, bool showOMWScripts = false);
@@ -69,18 +69,18 @@ namespace ContentSelectorView
         void buildGameFileView();
         void buildAddonView();
         void buildContextMenu();
-        void setGameFileSelected(int index, bool selected);
+        void setGameFileSelected(std::int32_t index, bool selected);
         void setCheckStateForMultiSelectedItems(Qt::CheckState checkState);
 
     signals:
-        void signalCurrentGamefileIndexChanged(int);
+        void signalCurrentGamefileIndexChanged(std::int32_t);
 
         void signalAddonDataChanged(const QModelIndex& topleft, const QModelIndex& bottomright);
         void signalSelectedFilesChanged(QStringList selectedFiles);
 
     private slots:
 
-        void slotCurrentGameFileIndexChanged(int index);
+        void slotCurrentGameFileIndexChanged(std::int32_t index);
         void slotAddonTableItemActivated(const QModelIndex& index);
         void slotShowContextMenu(const QPoint& pos);
         void slotCheckMultiSelectedItems();
@@ -90,5 +90,3 @@ namespace ContentSelectorView
         void slotRowsMoved();
     };
 }
-
-#endif // CONTENTSELECTOR_HPP

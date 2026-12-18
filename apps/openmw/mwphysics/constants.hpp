@@ -1,5 +1,6 @@
-#ifndef OPENMW_MWPHYSICS_CONSTANTS_H
-#define OPENMW_MWPHYSICS_CONSTANTS_H
+#pragma once
+
+#include <cstdint>
 
 namespace MWPhysics
 {
@@ -14,7 +15,7 @@ namespace MWPhysics
     static constexpr float sGroundOffset = 1.0f;
 
     // Arbitrary number. To prevent infinite loops. They shouldn't happen but it's good to be prepared.
-    static constexpr int sMaxIterations = 8;
+    static constexpr std::int32_t sMaxIterations = 8;
     // Allows for more precise movement solving without getting stuck or snagging too easily.
     static constexpr float sCollisionMargin = 0.2f;
     // Allow for a small amount of penetration to prevent numerical precision issues from causing the "unstuck"ing code
@@ -22,5 +23,3 @@ namespace MWPhysics
     // glitchy snagging issues
     static constexpr float sAllowedPenetration = 0.0f;
 }
-
-#endif

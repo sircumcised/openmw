@@ -1,12 +1,13 @@
-#ifndef CSM_WOLRD_IDTABLEBASE_H
-#define CSM_WOLRD_IDTABLEBASE_H
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <utility>
 
 #include <QAbstractItemModel>
 #include <QModelIndex>
 
-#include <string>
-#include <utility>
-
+#include "columnbase.hpp"
 #include "columns.hpp"
 
 namespace CSMWorld
@@ -41,32 +42,37 @@ namespace CSMWorld
         };
 
     private:
-        unsigned int mFeatures;
+        std::uint32_t mFeatures;
 
     public:
-        IdTableBase(unsigned int features);
+        explicit IdTableBase(std::uint32_t features);
 
-        virtual QModelIndex getModelIndex(const std::string& id, int column) const = 0;
+        virtual QModelIndex getModelIndex(const std::string& id, std::int32_t column) const = 0;
 
         /// Return index of column with the given \a id. If no such column exists, -1 is
         /// returned.
-        virtual int searchColumnIndex(Columns::ColumnId id) const = 0;
+        virtual std::int32_t searchColumnIndex(Columns::ColumnId id) const = 0;
 
         /// Return index of column with the given \a id. If no such column exists, an
         /// exception is thrown.
-        virtual int findColumnIndex(Columns::ColumnId id) const = 0;
+        virtual std::int32_t findColumnIndex(Columns::ColumnId id) const = 0;
 
         /// Return the UniversalId and the hint for viewing \a row. If viewing is not
         /// supported by this table, return (UniversalId::Type_None, "").
-        virtual std::pair<UniversalId, std::string> view(int row) const = 0;
+        virtual std::pair<UniversalId, std::string> view(std::int32_t row) const = 0;
 
         /// Is \a id flagged as deleted?
         virtual bool isDeleted(const std::string& id) const = 0;
 
-        virtual int getColumnId(int column) const = 0;
+        virtual std::int32_t getColumnId(std::int32_t column) const = 0;
 
-        unsigned int getFeatures() const;
+        QVariant getData(std::int32_t row, std::int32_t column, std::int32_t role = Qt::DisplayRole) const;
+
+        /// Return the UniversalId for a source-model row.
+        UniversalId getUniversalId(std::int32_t row) const;
+
+        ColumnBase::Display getColumnDisplay(std::int32_t column) const;
+
+        std::uint32_t getFeatures() const;
     };
 }
-
-#endif

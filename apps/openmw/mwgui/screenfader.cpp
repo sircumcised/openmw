@@ -1,5 +1,9 @@
 #include "screenfader.hpp"
 
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+
 #include <MyGUI_Gui.h>
 #include <MyGUI_ImageBox.h>
 
@@ -61,14 +65,12 @@ namespace MWGui
         if (mStartAlpha > mTargetAlpha)
         {
             currentAlpha -= dt / mTargetTime * (mStartAlpha - mTargetAlpha);
-            if (currentAlpha < mTargetAlpha)
-                currentAlpha = mTargetAlpha;
+            currentAlpha = std::max(currentAlpha, mTargetAlpha);
         }
         else
         {
             currentAlpha += dt / mTargetTime * (mTargetAlpha - mStartAlpha);
-            if (currentAlpha > mTargetAlpha)
-                currentAlpha = mTargetAlpha;
+            currentAlpha = std::min(currentAlpha, mTargetAlpha);
         }
 
         mFader->notifyAlphaChanged(currentAlpha);
@@ -91,15 +93,16 @@ namespace MWGui
     {
         MyGUI::Gui::getInstance().eventFrameStart += MyGUI::newDelegate(this, &ScreenFader::onFrameStart);
 
-        MyGUI::ImageBox* imageBox = mMainWidget->castType<MyGUI::ImageBox>(false);
+        auto* imageBox = mMainWidget->castType<MyGUI::ImageBox>(false);
         if (imageBox)
         {
             imageBox->setImageTexture(texturePath);
             const MyGUI::IntSize imageSize = imageBox->getImageSize();
-            imageBox->setImageCoord(MyGUI::IntCoord(static_cast<int>(texCoordOverride.left * imageSize.width),
-                static_cast<int>(texCoordOverride.top * imageSize.height),
-                static_cast<int>(texCoordOverride.width * imageSize.width),
-                static_cast<int>(texCoordOverride.height * imageSize.height)));
+            imageBox->setImageCoord(
+                MyGUI::IntCoord(static_cast<std::int32_t>(texCoordOverride.left * static_cast<float>(imageSize.width)),
+                    static_cast<std::int32_t>(texCoordOverride.top * static_cast<float>(imageSize.height)),
+                    static_cast<std::int32_t>(texCoordOverride.width * static_cast<float>(imageSize.width)),
+                    static_cast<std::int32_t>(texCoordOverride.height * static_cast<float>(imageSize.height))));
         }
     }
 
@@ -141,9 +144,9 @@ namespace MWGui
         queue(time, 0.f, delay);
     }
 
-    void ScreenFader::fadeTo(const int percent, const float time, float delay)
+    void ScreenFader::fadeTo(const std::int32_t percent, const float time, float delay)
     {
-        queue(time, percent / 100.f, delay);
+        queue(time, static_cast<float>(percent) / 100.f, delay);
     }
 
     void ScreenFader::clear()
@@ -175,7 +178,7 @@ namespace MWGui
             return;
         }
 
-        mQueue.push_back(FadeOp::Ptr(new FadeOp(this, time, targetAlpha, delay)));
+        mQueue.push_back(std::make_shared<FadeOp>(this, time, targetAlpha, delay));
     }
 
     bool ScreenFader::isEmpty()

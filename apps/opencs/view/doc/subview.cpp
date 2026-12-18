@@ -1,5 +1,7 @@
 #include "subview.hpp"
 
+#include <utility>
+
 #include <QEvent>
 #include <QKeyEvent>
 
@@ -9,7 +11,7 @@ bool CSVDoc::SubView::event(QEvent* event)
 {
     if (event->type() == QEvent::ShortcutOverride)
     {
-        QKeyEvent* keyEvent = static_cast<QKeyEvent*>(event);
+        auto* keyEvent = static_cast<QKeyEvent*>(event);
 
         if (keyEvent->key() == Qt::Key_W && keyEvent->modifiers() == (Qt::ShiftModifier | Qt::ControlModifier))
             emit closeRequest();
@@ -19,8 +21,8 @@ bool CSVDoc::SubView::event(QEvent* event)
     return QDockWidget::event(event);
 }
 
-CSVDoc::SubView::SubView(const CSMWorld::UniversalId& id)
-    : mUniversalId(id)
+CSVDoc::SubView::SubView(CSMWorld::UniversalId id)
+    : mUniversalId(std::move(id))
 {
     /// \todo  add a button to the title bar that clones this sub view
 

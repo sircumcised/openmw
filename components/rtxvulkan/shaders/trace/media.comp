@@ -6,18 +6,11 @@
 // The sun's shafts through the water on each pixel's path, a stage of its own after the trace
 // (`visibility.comp`): the columns the trace composed in their closed forms, marched where it found the
 // shafts change them (`STAGE_MEDIA`), and what the march changed added to the direct channel — the eye's
-// own column under the water, which stands in front of everything, and a water path's leg, by what the
-// medium in front of the water lets through.
+// own column under the water, and a water path's leg, by what the medium in front of the water lets through.
 //
-// **Over the tiles the trace listed alone** (`StageTiles`), a workgroup a tile by an indirect dispatch:
-// AMD's classify, compact and dispatch indirectly (FidelityFX's reflections), so a frame with no shaft in
-// it runs no wave of this stage.
-//
-// **Before the layers' stage**, which lays the layers over the direct channel with the medium in front of
-// each (`panes.comp`), so the light behind them is whole when it does.
-//
-// **The trace's rays again, and not its columns stored**: the eye's ray from where the trace cast it, and
-// for water the water's own walk up to the path's leg, which this stage marches.
+// Over the tiles the trace listed alone (`StageTiles`), a workgroup a tile by an indirect dispatch, so a frame
+// with no shaft in it runs no wave of this stage. Before the layers' stage (`panes.comp`), so the light
+// behind them is whole. The trace's rays again, not its columns stored.
 
 #include "shared/traceconstants.h"
 #include "camera.h"
@@ -51,13 +44,12 @@ void main()
     if (!record.mMedia)
         return;
 
-    // **A phase a loop**, each keeping only its own walk's records live across its traversals
-    // (`docs/rtx/architecture.md`, "A stage's phases are loops of their own"): the eye's ray; the column
-    // under the water in front of it, where the eye stands under the water; the medium in front of that
-    // point (`tracePixel`); a water path's walk up to its leg; and the leg's march, with no record of the
-    // walk's but the share its leg is weighed by.
+    // A phase a loop, each keeping only its own walk's records live across its traversals
+    // (`docs/architecture.md`, "A stage's phases are loops of their own"): the eye's ray; the column under
+    // the water in front of it; the medium in front of that point (`tracePixel`); a water path's walk up to its
+    // leg; and the leg's march, with no record of the walk's but the share its leg is weighed by.
     SkyPassageRun skyPassage = skyPassageRunOf(
-        frame.mSun, vec3(0.0), vec3(0.0), BentPath(0.0, vec3(0.0), 0.0, vec2(0.0)), vec2(0.0), false);
+        SKY_SOURCE_SUN, vec3(0.0), vec3(0.0), BentPath(0.0, vec3(0.0), 0.0, vec2(0.0)), vec2(0.0), false);
     ColumnRun column = columnRunOf(vec3(0.0), vec3(0.0, 0.0, -1.0), 0.0, 0.0);
     skyPassage.mStep = RUN_IDLE;
     column.mStep = RUN_IDLE;
@@ -70,7 +62,6 @@ void main()
     // met, or the whole column where a ray that went down met nothing (`tracePixel`).
     const RayAsk eyeRay = eyeAsk(eye.mFrom, eye.mAlong, record.mTmin, record.mArms, pixel);
     const SceneAnswer eyeMet = queryScene(eyeRay.mQuery);
-    const Surface met = resolveAsked(eyeMet, eyeRay.mQuery);
     const bool hit = eyeMet.mCommitted != 0u;
     const bool metWater = hit && eyeMet.mKind == KIND_WATER && HAS_SEA;
     const float air = hit ? eyeMet.mDistance : frame.mFar;
@@ -99,6 +90,12 @@ void main()
             stepColumn(column, skyPassage, pixel);
     }
 
+    // **What the shafts made of the eye's column, for the layers' stage** (`storeStageShafts`): stored at
+    // every layered pixel this stage runs on, so the layers' stage reads one wherever the record says this
+    // stage ran, and one where the eye stands dry or the walk ran out of turns short of the march's end.
+    if (record.mLayered)
+        storeStageShafts(storedAt(ivec2(pixel), width, swap), column.mStep == RUN_IDLE ? column.mRatio : vec3(1.0));
+
     // **The medium in front of the point**, a turn of its own, and a water path's walk started.
     bool done = false;
     vec3 shafts = vec3(0.0);
@@ -108,31 +105,28 @@ void main()
     if (column.mStep == RUN_IDLE && turns < WALK_TURNS)
     {
         ++turns;
-        through = under ? mediumOverColumn(eye, underPath, reach, air, column.mColumn).mThrough
+        through = under ? mediumOverColumn(eye, underPath, reach, air, columnOf(column)).mThrough
                         : vec3(fogAlong(pixel, eye, air).w);
-        shafts = under ? column.mShafts : vec3(0.0);
+        shafts = under ? shaftsOf(column) : vec3(0.0);
         done = !metWater;
         if (metWater)
         {
             water = waterRunOf(eye.mAlong, cone, waterFieldOf(pixel));
-            stepWater(water, column, met, RayAnswer(false, unansweredScene()), ask, WATER_MARCHES);
+            const PlacedHit at = placedHitOf(eyeMet, eyeRay.mQuery);
+            stepWater(water, column, at, RayAnswer(false, unansweredScene()), ask, WATER_MARCHES);
         }
     }
 
-    // **The water's walk up to its leg**, which starts the leg's column.
-    Surface surface = met;
+    // **The water's walk up to its leg**, which starts the leg's column, and which resolves no surface: it
+    // reads only whether and how far its rays went (`PlacedHit`).
     [[dont_unroll]] while (water.mStep != RUN_IDLE && column.mStep == RUN_IDLE && turns < WALK_TURNS)
     {
         ++turns;
         RayAnswer answered = RayAnswer(false, unansweredScene());
         if (ask.mTraced)
-        {
             answered = RayAnswer(true, queryScene(ask.mQuery));
-            if (ask.mResolved)
-                surface = resolveAsked(answered.mMet, ask.mQuery);
-        }
         ask = noRay();
-        stepWater(water, column, surface, answered, ask, WATER_MARCHES);
+        stepWater(water, column, reachOf(answered.mMet), answered, ask, WATER_MARCHES);
     }
 
     // **The leg's march**, weighed by the share the walk gives its leg (`stepWater`'s last step),
@@ -153,7 +147,7 @@ void main()
 
     // **A leg's change by what the medium in front of the water lets through**, as the trace takes
     // the water's light down by it: the walk's last step and the phase's, a turn each.
-    const vec3 legShafts = leg ? legShare * column.mShafts : vec3(0.0);
+    const vec3 legShafts = leg ? legShare * shaftsOf(column) : vec3(0.0);
     const uint left = leg ? 2u : 1u;
     if (metWater && column.mStep == RUN_IDLE && (water.mStep == RUN_IDLE || leg) && turns + left <= WALK_TURNS)
     {

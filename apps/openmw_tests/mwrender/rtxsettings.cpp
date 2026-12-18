@@ -5,9 +5,10 @@
 
 #include <apps/openmw/mwrender/rtx/rtxsettings.hpp>
 #include <components/rtx/common/error.hpp>
+#include <components/rtx/frame/reconstruction.hpp>
+#include <components/rtx/frame/renderprofile.hpp>
 #include <components/rtx/frame/upscale.hpp>
-#include <components/rtx/mirror/cells/cellgrid.hpp>
-#include <components/rtx/scene/specularlayout.hpp>
+#include <components/rtx/mirror/cells/read/cellgrid.hpp>
 #include <components/rtx/shaders/gbuffer.h>
 
 namespace MWRender
@@ -19,7 +20,8 @@ namespace MWRender
         RtxSettingValues valid()
         {
             return RtxSettingValues{
-                .mUpscale = Rtx::Upscale::Balanced,
+                .mUpscale = Rtx::Upscale::Performance,
+                .mUpscaler = Rtx::UpscalerChoice::Dlss,
                 .mIndirectLighting = false,
                 .mBounceRays = 3,
                 .mDistantLandCells = 6.0f,
@@ -30,7 +32,6 @@ namespace MWRender
                 .mGroundcoverDistance = 3072.0f,
                 .mGroundcoverDensity = 0.5f,
                 .mGroundcoverPointLighting = false,
-                .mSpecularMapLayout = Rtx::SpecularLayout::MetalRoughness,
                 .mAnisotropy = 8,
                 .mGamma = 1.5f,
                 .mLitEnvironmentMaps = true,
@@ -42,7 +43,8 @@ namespace MWRender
         TEST(RtxSettingsTest, eachValueReachesItsSettingAndTheCellsTheReach)
         {
             const RtxSettings derived = RtxSettings::derive(valid());
-            EXPECT_EQ(derived.mUpscale, Rtx::Upscale::Balanced);
+            EXPECT_EQ(derived.mUpscale, Rtx::Upscale::Performance);
+            EXPECT_EQ(derived.mUpscaler, Rtx::UpscalerChoice::Dlss);
             EXPECT_FALSE(derived.mIndirectLighting);
             EXPECT_EQ(derived.mBounceRays, 3u);
             // Cells and the viewing distance, which a worldspace's grid turns into units: six of
@@ -54,10 +56,24 @@ namespace MWRender
             EXPECT_EQ(derived.mMirror.mGroundcoverReach, 3072.0f);
             EXPECT_EQ(derived.mMirror.mGroundcoverDensity, 0.5f);
             EXPECT_FALSE(derived.mMirror.mGroundcoverLampLit);
-            EXPECT_EQ(derived.mMirror.mSpecularLayout, Rtx::SpecularLayout::MetalRoughness);
             EXPECT_EQ(derived.mAnisotropy, 8u);
             EXPECT_EQ(derived.mGamma, 1.5f);
             EXPECT_TRUE(derived.mLitEnvironmentMaps);
+
+            // **And the profile both hosts trace under**, each field the setting's and nothing
+            // else of the profile touched: the denoiser and the radiance width stay as stated.
+            Rtx::RenderProfile profile{ .mRadianceWidth = Rtx::RadianceWidth::Shown };
+            profile.mReconstruction.mDenoise = false;
+            derived.applyTo(profile);
+            EXPECT_EQ(profile.mUpscale, Rtx::Upscale::Performance);
+            EXPECT_EQ(profile.mUpscaler, Rtx::UpscalerChoice::Dlss);
+            EXPECT_FALSE(profile.mReconstruction.mSampling.mIndirect);
+            EXPECT_EQ(profile.mReconstruction.mSampling.mBounceRays, 3u);
+            EXPECT_EQ(profile.mAnisotropy, 8u);
+            EXPECT_EQ(profile.mGamma, 1.5f);
+            EXPECT_TRUE(profile.mLitEnvironmentMaps);
+            EXPECT_FALSE(profile.mReconstruction.mDenoise);
+            EXPECT_EQ(profile.mRadianceWidth, Rtx::RadianceWidth::Shown);
 
             RtxSettingValues handedBack = valid();
             handedBack.mDistantLandCells = 0.0f;
@@ -72,6 +88,17 @@ namespace MWRender
             RtxSettingValues unfiltered = valid();
             unfiltered.mAnisotropy = 0;
             EXPECT_EQ(RtxSettings::derive(unfiltered).mAnisotropy, 1u) << "nought filters as one does";
+
+            // **No upscaler traces at no mode**, and the mode waits for one: the derivation keeps it, and
+            // the profile both hosts trace under holds `Off`.
+            RtxSettingValues none = valid();
+            none.mUpscaler = Rtx::UpscalerChoice::Off;
+            const RtxSettings unupscaled = RtxSettings::derive(none);
+            EXPECT_EQ(unupscaled.mUpscale, Rtx::Upscale::Performance);
+            Rtx::RenderProfile traced;
+            unupscaled.applyTo(traced);
+            EXPECT_EQ(traced.mUpscaler, Rtx::UpscalerChoice::Off);
+            EXPECT_EQ(traced.mUpscale, Rtx::Upscale::Off);
         }
 
         /// A gamma that is not a finite number over nought is refused: nought and less raise the
@@ -98,15 +125,15 @@ namespace MWRender
         /// registry clamps to the range; a harness's line holds anything.
         TEST(RtxSettingsTest, aCountOfBounceRaysOutsideItsRangeIsRefused)
         {
-            constexpr int most = static_cast<int>(Rtx::Shaders::MAX_BOUNCE_RAYS);
-            for (const int rays : { 0, -1, most + 1 })
+            constexpr auto most = static_cast<std::int32_t>(Rtx::Shaders::MAX_BOUNCE_RAYS);
+            for (const std::int32_t rays : { 0, -1, most + 1 })
             {
                 RtxSettingValues values = valid();
                 values.mBounceRays = rays;
                 EXPECT_THROW(RtxSettings::derive(values), Rtx::InputError) << rays;
             }
 
-            for (const int rays : { 1, most })
+            for (const std::int32_t rays : { 1, most })
             {
                 RtxSettingValues values = valid();
                 values.mBounceRays = rays;

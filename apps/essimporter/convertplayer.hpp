@@ -1,10 +1,9 @@
-#ifndef OPENMW_ESSIMPORT_CONVERTPLAYER_H
-#define OPENMW_ESSIMPORT_CONVERTPLAYER_H
-
-#include "importplayer.hpp"
+#pragma once
 
 #include <components/esm3/controlsstate.hpp>
 #include <components/esm3/player.hpp>
+
+#include "importplayer.hpp"
 
 namespace ESSImport
 {
@@ -13,5 +12,3 @@ namespace ESSImport
         bool& firstPersonCam, bool& teleportingEnabled, bool& levitationEnabled, ESM::ControlsState& controls);
 
 }
-
-#endif

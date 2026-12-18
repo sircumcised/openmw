@@ -1,8 +1,8 @@
-#ifndef OPENMW_COMPONENTS_SCENEUTIL_WORKQUEUE_H
-#define OPENMW_COMPONENTS_SCENEUTIL_WORKQUEUE_H
+#pragma once
 
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -45,7 +45,7 @@ namespace SceneUtil
     class WorkQueue
     {
     public:
-        WorkQueue(std::size_t workerThreads);
+        explicit WorkQueue(std::size_t workerThreads);
         ~WorkQueue();
 
         void start(std::size_t workerThreads);
@@ -62,9 +62,9 @@ namespace SceneUtil
         /// @par Used internally by the WorkThread.
         std::shared_ptr<WorkItem> removeWorkItem();
 
-        size_t getNumItems() const;
+        std::size_t getNumItems() const;
 
-        size_t getNumActiveThreads() const;
+        std::size_t getNumActiveThreads() const;
 
     private:
         bool mIsReleased;
@@ -80,7 +80,7 @@ namespace SceneUtil
     class WorkThread
     {
     public:
-        WorkThread(WorkQueue& workQueue);
+        explicit WorkThread(WorkQueue& workQueue);
 
         ~WorkThread();
 
@@ -95,5 +95,3 @@ namespace SceneUtil
     };
 
 }
-
-#endif

@@ -23,18 +23,18 @@
   from Tes4Mod:Mod_File_Format and Tes5Mod:File_Formats but also refined by
   trial & error.  See http://en.uesp.net/wiki for details.
 
-  Also see https://tes5edit.github.io/fopdoc/ for FO3/FONV specific details.
+  Also see https://tes5edit.github.io/fopdoc/ for FO3/FNV specific details.
 
 */
-#ifndef ESM4_LGTM_H
-#define ESM4_LGTM_H
+#pragma once
 
 #include <cstdint>
 #include <string>
 
-#include "lighting.hpp"
 #include <components/esm/defs.hpp>
 #include <components/esm/formid.hpp>
+
+#include "lighting.hpp"
 
 namespace ESM4
 {
@@ -44,7 +44,7 @@ namespace ESM4
     struct LightingTemplate
     {
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
 
@@ -57,5 +57,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_LGTM4;
     };
 }
-
-#endif // ESM4_LGTM_H

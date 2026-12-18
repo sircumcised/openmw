@@ -1,6 +1,6 @@
-#ifndef OPENMW_LUAUI_FLEX
-#define OPENMW_LUAUI_FLEX
+#pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include "alignment.hpp"
@@ -23,13 +23,13 @@ namespace LuaUi
         const std::vector<std::string_view>& allUsedProperties() const override;
 
     private:
-        bool mHorizontal;
-        bool mAutoSized;
+        bool mHorizontal{};
+        bool mAutoSized{};
         MyGUI::IntSize mChildrenSize;
-        Alignment mAlign;
-        Alignment mArrange;
-        int mGap;
-        bool mWrap;
+        Alignment mAlign{};
+        Alignment mArrange{};
+        std::int32_t mGap{};
+        bool mWrap{};
 
         template <typename T>
         T& primary(MyGUI::types::TPoint<T>& point) const
@@ -68,5 +68,3 @@ namespace LuaUi
         }
     };
 }
-
-#endif // OPENMW_LUAUI_FLEX

@@ -59,12 +59,12 @@ namespace Rtx
 
             // Half set: `2 * 0.5 * 0.5` is a half of a quarter of the irradiance over pi.
             const osg::Vec3f half = blue * Rtx::Shaders::DAYLIGHT * (0.5f * 0.25f / Rtx::Shaders::PI);
-            for (int channel = 0; channel < 3; ++channel)
+            for (std::int32_t channel = 0; channel < 3; ++channel)
                 EXPECT_NEAR(at(0.5f).mAmbient[channel], (room + half)[channel], 1e-6f);
 
             // And it only ever adds, at every share between the two ends.
             for (const float share : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
-                for (int channel = 0; channel < 3; ++channel)
+                for (std::int32_t channel = 0; channel < 3; ++channel)
                     EXPECT_GE(at(share).mAmbient[channel], room[channel]) << "at share " << share;
 
             // The position stays whatever it was, because a moon's crescent points at where the sun
@@ -122,10 +122,9 @@ namespace Rtx
 
         /// The ten names, in the order a script id counts along.
         ///
-        /// **This order is the engine's and not ours.** `MWWorld::WeatherManager::addWeather` is
-        /// called ten times in `apps/openmw/mwworld/weather.cpp:672` and each call's position is the
-        /// `mScriptId` the game later hands the renderer, and `ESM::Weather`'s table spells them in
-        /// that order. A table of this renderer's own that drifted from it would put an ashstorm's
+        /// **This order is the engine's and not ours.** Each weather's position in
+        /// `ESM::Weather::indexToRefId`'s table is the `mScriptId` the game later hands the
+        /// renderer. A table of this renderer's own that drifted from it would put an ashstorm's
         /// sky over a rainstorm without anything failing to compile, so there is none.
         TEST(RtxSkylightTest, aWeatherNameIndexesTheOrderTheEngineRegistersThemIn)
         {
@@ -231,10 +230,10 @@ namespace Rtx
 
             // And it only ever rises, which is what keeps a body from brightening as it sets.
             float below = 0.0f;
-            for (int step = 0; step <= 64; ++step)
+            for (std::int32_t step = 0; step <= 64; ++step)
             {
-                const float carried = airTransmittance(float(step) / 64.0f).y();
-                EXPECT_GT(carried, below) << "at a height of " << float(step) / 64.0f;
+                const float carried = airTransmittance(static_cast<float>(step) / 64.0f).y();
+                EXPECT_GT(carried, below) << "at a height of " << static_cast<float>(step) / 64.0f;
                 below = carried;
             }
         }
@@ -357,8 +356,8 @@ namespace Rtx
             const Daylight room = makeRoomLight(chamber);
 
             // **Nothing anywhere gates a room's sun on a second field**, so a zero irradiance is the
-            // whole of it: no direct term, no shadow ray, no disc drawn, and the kernel's `HAS_SUN`
-            // folds away. `Sun::mIrradiance` carries that invariant.
+            // whole of it: no direct term, no shadow ray, no disc drawn, and the kernel's `sunUp`
+            // answers no. `Sun::mIrradiance` carries that invariant.
             EXPECT_EQ(room.mLight.mSun.mIrradiance, osg::Vec3f(0.0f, 0.0f, 0.0f));
             EXPECT_EQ(room.mLight.mSunAloft.mIrradiance, osg::Vec3f(0.0f, 0.0f, 0.0f)) << "and no deck over it";
 

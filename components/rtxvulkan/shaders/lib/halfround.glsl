@@ -5,16 +5,14 @@
 // store no blend reads back.
 //
 // **A value a half holds exactly is stored as itself whatever the store's rounding**, which Vulkan leaves
-// to the device and this card makes toward nought (`RtxHalfStoreTest`).
+// to the device (`RtxHalfStoreTest`).
 //
-// **A draw is a sample like any of the trace's**, so another draw moves a filtered picture where the
-// filters' decisions amplify a part in two thousand: another glossy rounding seed moved 13 of
-// `seyda-neen-ship-west`'s two million pixels by more than a level of 255, and none by more than 7, where
-// another seed of the bounce's lobe moved 664,734, and one by 166.
+// **A draw is a sample like any of the trace's**: another glossy rounding seed moved 13 of
+// `seyda-neen-ship-west`'s two million pixels by more than a level of 255.
 //
-// **In integers on the float's bits**, as `storePanes` rounds the pane albedo: the half drops the float's
-// low bits, so a number under them added and the bits cleared rounds up with exactly the share they hold,
-// and half of them added, with the lowest kept bit, rounds to the nearest.
+// **In integers on the float's bits**, as `storePanes` rounds the pane albedo: a number under the dropped
+// bits added and the bits cleared rounds up with exactly the share they hold; half of them added, with the
+// lowest kept bit, rounds to the nearest.
 
 #include "census.glsl"
 #include "hash.glsl"
@@ -83,6 +81,19 @@ float nearestHalf(float value)
     // Under 2^-24, nought or 2^-24, the tie at 2^-25 to nought, the even one.
     const float least = abs(held) > HALF_LEAST_HALF ? HALF_LEAST : 0.0;
     return abs(held) < HALF_LEAST ? (held < 0.0 ? -least : least) : rounded;
+}
+
+/// `value`, nought or more and no more than `HALF_LARGEST`, which the caller holds it to, as the least half at or
+/// above it: a step a ray must leave by, rounded out and never in.
+float halfAtLeast(float value)
+{
+    countNotFinite(value);
+    const uint bits = floatBitsToUint(value);
+    const uint dropped = (1u << droppedBits(bits)) - 1u;
+    const float rounded = uintBitsToFloat((bits + dropped) & ~dropped);
+
+    // Under 2^-24, up to it, and nought where it is nought.
+    return value < HALF_LEAST ? (value > 0.0 ? HALF_LEAST : 0.0) : rounded;
 }
 
 /// `value` as a half holds it, each channel rounded toward nought by clearing the thirteen bits a half

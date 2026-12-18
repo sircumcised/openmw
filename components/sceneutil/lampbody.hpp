@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <typeinfo>
 
 #include <osg/CopyOp>
@@ -8,19 +9,18 @@
 #include <osg/UserDataContainer>
 #include <osg/observer_ptr>
 
-#include <components/sceneutil/lightmanager.hpp>
+#include "lightmanager.hpp"
 
 namespace SceneUtil
 {
     /// What `addLight` leaves on the group it attaches a light inside: that every drawable under the
     /// group is the model of that light — a lantern's paper, a candle's flame mesh.
     ///
-    /// **Why a renderer that bounces light needs to know.** The light already delivers what the
-    /// model glows with, so a renderer that also gathered the model's glow by a bounce would light
-    /// the room twice. The rasterizer bounces nothing and never asks.
+    /// **Why a renderer that bounces light needs to know.** The light already delivers what the model
+    /// glows with, so also gathering the model's glow by a bounce would light the room twice.
     ///
-    /// Kept among the node's user objects and not in its user data slot, which `StableIdentity`
-    /// holds on the game's roots and the editor's tags hold on every node it hands `addLight`.
+    /// Kept among the node's user objects and not in its user data slot, which `StableIdentity` holds on
+    /// the game's roots and the editor's tags hold on every node it hands `addLight`.
     class LampBody final : public osg::Object
     {
     public:
@@ -36,6 +36,8 @@ namespace SceneUtil
             , mLight(copy.mLight)
         {
         }
+        ~LampBody() override = default;
+        LampBody& operator=(const LampBody&) = delete;
 
         META_Object(SceneUtil, LampBody)
 
@@ -43,7 +45,7 @@ namespace SceneUtil
         static void mark(osg::Node& group, LightSource& light)
         {
             osg::UserDataContainer& held = *group.getOrCreateUserDataContainer();
-            const unsigned int at = indexIn(held);
+            const std::uint32_t at = indexIn(held);
             if (at < held.getNumUserObjects())
                 held.setUserObject(at, new LampBody(light));
             else
@@ -57,7 +59,7 @@ namespace SceneUtil
             if (held == nullptr)
                 return nullptr;
 
-            const unsigned int at = indexIn(*held);
+            const std::uint32_t at = indexIn(*held);
             if (at == held->getNumUserObjects())
                 return nullptr;
             return static_cast<const LampBody*>(held->getUserObject(at));
@@ -70,10 +72,10 @@ namespace SceneUtil
     private:
         /// Where among `held`'s user objects the marker is, or their count where it is none of them.
         /// An exact type test, as `StableIdentity::find` makes for the same reason.
-        static unsigned int indexIn(const osg::UserDataContainer& held)
+        static std::uint32_t indexIn(const osg::UserDataContainer& held)
         {
-            const unsigned int count = held.getNumUserObjects();
-            for (unsigned int at = 0; at < count; ++at)
+            const std::uint32_t count = held.getNumUserObjects();
+            for (std::uint32_t at = 0; at < count; ++at)
             {
                 const osg::Object* object = held.getUserObject(at);
                 if (object != nullptr && typeid(*object) == typeid(LampBody))

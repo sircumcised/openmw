@@ -19,38 +19,61 @@
 
 #include "character.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
-#include <components/esm/records.hpp>
+#include <osg/Math>
+
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/soundmanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwgui/mode.hpp>
+#include <apps/openmw/mwrender/animation.hpp>
+#include <apps/openmw/mwrender/blendmask.hpp>
+#include <apps/openmw/mwrender/bonegroup.hpp>
+#include <apps/openmw/mwsound/type.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/containerstore.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/inventorystore.hpp>
+#include <apps/openmw/mwworld/movementdirection.hpp>
+#include <apps/openmw/mwworld/player.hpp>
+#include <apps/openmw/mwworld/spellcaststate.hpp>
+#include <apps/openmw/mwworld/store.hpp>
+#include <components/esm3/animationstate.hpp>
+#include <components/esm3/loadcrea.hpp>
+#include <components/esm3/loadench.hpp>
+#include <components/esm3/loadrace.hpp>
+#include <components/esm3/loadsoun.hpp>
+#include <components/esm3/loadstat.hpp>
 #include <components/misc/mathutil.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/misc/strings/conversion.hpp>
-
-#include <components/settings/values.hpp>
-
 #include <components/sceneutil/positionattitudetransform.hpp>
+#include <components/sceneutil/textkeymap.hpp>
+#include <components/settings/values.hpp>
+#include <components/vfs/pathutil.hpp>
 
-#include "../mwrender/animation.hpp"
 #include "../mwrender/camera.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/luamanager.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/soundmanager.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/inventorystore.hpp"
-#include "../mwworld/player.hpp"
-#include "../mwworld/spellcaststate.hpp"
 
 #include "actorutil.hpp"
 #include "aicombataction.hpp"
 #include "creaturestats.hpp"
+#include "drawstate.hpp"
 #include "movement.hpp"
 #include "npcstats.hpp"
 #include "security.hpp"
@@ -64,15 +87,18 @@ namespace
 
     std::string_view getBestAttack(const ESM::Weapon* weapon)
     {
-        int slash = weapon->mData.mSlash[0] + weapon->mData.mSlash[1];
-        int chop = weapon->mData.mChop[0] + weapon->mData.mChop[1];
-        int thrust = weapon->mData.mThrust[0] + weapon->mData.mThrust[1];
+        std::int32_t slash = weapon->mData.mSlash[0] + weapon->mData.mSlash[1];
+        std::int32_t chop = weapon->mData.mChop[0] + weapon->mData.mChop[1];
+        std::int32_t thrust = weapon->mData.mThrust[0] + weapon->mData.mThrust[1];
+        // Each branch states its own case, kept apart to be read and changed as its own.
+        // NOLINTBEGIN(bugprone-branch-clone)
         if (slash == chop && slash == thrust)
             return "slash";
         else if (thrust >= chop && thrust >= slash)
             return "thrust";
         else if (slash >= chop && slash >= thrust)
             return "slash";
+        // NOLINTEND(bugprone-branch-clone)
         else
             return "chop";
     }
@@ -289,7 +315,7 @@ namespace
 
         if (fallHeight >= fallDistanceMin)
         {
-            const float acrobaticsSkill = static_cast<float>(ptr.getClass().getSkill(ptr, ESM::Skill::Acrobatics));
+            const auto acrobaticsSkill = ptr.getClass().getSkill(ptr, ESM::Skill::Acrobatics);
             const float jumpSpellBonus = ptr.getClass()
                                              .getCreatureStats(ptr)
                                              .getMagicEffects()
@@ -318,15 +344,15 @@ namespace
 namespace MWMechanics
 {
 
-    std::string CharacterController::chooseRandomGroup(const std::string& prefix, int* num) const
+    std::string CharacterController::chooseRandomGroup(const std::string& prefix, std::int32_t* num) const
     {
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
 
-        int numAnims = 0;
+        std::int32_t numAnims = 0;
         while (mAnimation->hasAnimation(prefix + std::to_string(numAnims + 1)))
             ++numAnims;
 
-        int roll = Misc::Rng::rollDice(numAnims, prng) + 1; // [1, numAnims]
+        std::int32_t roll = Misc::Rng::rollDice(numAnims, prng) + 1; // [1, numAnims]
         if (num)
             *num = roll;
         return prefix + std::to_string(roll);
@@ -490,7 +516,7 @@ namespace MWMechanics
             return;
 
         playBlendedAnimation(mCurrentHit, priority, MWRender::BlendMask_All, true, 1, startKey, stopKey, 0.0f,
-            std::numeric_limits<uint32_t>::max());
+            std::numeric_limits<std::uint32_t>::max());
     }
 
     void CharacterController::refreshJumpAnims(JumpingState jump, bool force)
@@ -528,7 +554,7 @@ namespace MWMechanics
         mCurrentJump = jumpAnimName;
         if (mJumpState == JumpState_InAir)
             playBlendedAnimation(jumpAnimName, Priority_Jump, jumpmask, false, 1.0f,
-                startAtLoop ? "loop start" : "start", "stop", 0.f, std::numeric_limits<uint32_t>::max());
+                startAtLoop ? "loop start" : "start", "stop", 0.f, std::numeric_limits<std::uint32_t>::max());
         else if (mJumpState == JumpState_Landing)
             playBlendedAnimation(jumpAnimName, Priority_Jump, jumpmask, true, 1.0f, "loop stop", "stop", 0.0f, 0);
     }
@@ -562,7 +588,7 @@ namespace MWMechanics
             if (!mAnimation || !mAnimation->hasAnimation("containerclose"))
                 return;
 
-            float complete, startPoint = 0.f;
+            float complete = NAN, startPoint = 0.f;
             bool animPlaying = mAnimation->getInfo("containeropen", &complete);
             if (animPlaying)
                 startPoint = 1.f - complete;
@@ -759,7 +785,7 @@ namespace MWMechanics
         }
 
         playBlendedAnimation(mCurrentMovement, Priority_Movement, movemask, false, 1.f, "start", "stop", startpoint,
-            std::numeric_limits<uint32_t>::max(), true);
+            std::numeric_limits<std::uint32_t>::max(), true);
     }
 
     void CharacterController::refreshIdleAnims(CharacterState idle, bool force)
@@ -787,7 +813,7 @@ namespace MWMechanics
         }
 
         MWRender::Animation::AnimPriority priority = getIdlePriority(mIdleState);
-        size_t numLoops = std::numeric_limits<uint32_t>::max();
+        std::size_t numLoops = std::numeric_limits<std::uint32_t>::max();
 
         // Only play "idleswim" or "idlesneak" if they exist. Otherwise, fallback to
         // "idle"+weapon or "idle".
@@ -812,7 +838,7 @@ namespace MWMechanics
                 // play until the Loop Stop key 2 to 5 times, then play until the Stop key
                 // this replicates original engine behavior for the "Idle1h" 1st-person animation
                 auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-                numLoops = 1 + Misc::Rng::rollDice(4, prng);
+                numLoops = 1 + static_cast<std::size_t>(Misc::Rng::rollDice(4, prng));
             }
         }
 
@@ -831,7 +857,7 @@ namespace MWMechanics
         clearStateAnimation(mCurrentIdle);
         mCurrentIdle = std::move(idleGroup);
         playBlendedAnimation(mCurrentIdle, priority, MWRender::BlendMask_All, false, 1.0f, "start", "stop", startPoint,
-            static_cast<uint32_t>(numLoops), true);
+            static_cast<std::uint32_t>(numLoops), true);
     }
 
     void CharacterController::refreshCurrentAnims(
@@ -854,7 +880,7 @@ namespace MWMechanics
         mDeathState = death;
         mCurrentDeath = deathStateToAnimGroup(mDeathState);
         mPtr.getClass().getCreatureStats(mPtr).setDeathAnimation(
-            static_cast<signed char>(mDeathState - CharState_Death1));
+            static_cast<std::int8_t>(mDeathState - CharState_Death1));
 
         // For dead actors, refreshCurrentAnims is no longer called, so we need to disable the movement state manually.
         // Note that these animations wouldn't actually be visible (due to the Death animation's priority being higher).
@@ -871,7 +897,7 @@ namespace MWMechanics
 
     CharacterState CharacterController::chooseRandomDeathState() const
     {
-        int selected = 0;
+        std::int32_t selected = 0;
         chooseRandomGroup("death", &selected);
         return static_cast<CharacterState>(CharState_Death1 + (selected - 1));
     }
@@ -973,7 +999,7 @@ namespace MWMechanics
                 {
                     // Set the death state, but don't play it yet
                     // We will play it in the first frame, but only if no script set the skipAnim flag
-                    signed char deathanim = cStats.getDeathAnimation();
+                    std::int8_t deathanim = cStats.getDeathAnimation();
                     if (deathanim == -1)
                         mDeathState = chooseRandomDeathState();
                     else
@@ -1025,7 +1051,7 @@ namespace MWMechanics
 
         MWBase::Environment::get().getLuaManager()->animationTextKey(mPtr, key->second);
 
-        if (evt.substr(0, 7) == "sound: ")
+        if (evt.starts_with("sound: "))
         {
             MWBase::SoundManager* sndMgr = MWBase::Environment::get().getSoundManager();
             sndMgr->playSound3D(mPtr, ESM::RefId::stringRefId(evt.substr(7)), 1.0f, 1.0f);
@@ -1033,7 +1059,7 @@ namespace MWMechanics
         }
 
         auto& charClass = mPtr.getClass();
-        if (evt.substr(0, 10) == "soundgen: ")
+        if (evt.starts_with("soundgen: "))
         {
             std::string_view soundgen = evt.substr(10);
 
@@ -1076,7 +1102,7 @@ namespace MWMechanics
             return;
         }
 
-        if (evt.substr(0, groupname.size()) != groupname || evt.substr(groupname.size(), 2) != ": ")
+        if (!evt.starts_with(groupname) || evt.substr(groupname.size(), 2) != ": ")
         {
             // Not ours, skip it
             return;
@@ -1099,7 +1125,7 @@ namespace MWMechanics
         }
         else if (action == "chop hit" || action == "slash hit" || action == "thrust hit" || action == "hit")
         {
-            int attackType = -1;
+            std::int32_t attackType = -1;
             if (action == "hit")
             {
                 if (groupname == "attack1" || groupname == "swimattack1")
@@ -1126,7 +1152,7 @@ namespace MWMechanics
         }
         else if (isRandomAttackAnimation(groupname) && action == "start")
         {
-            std::multimap<float, std::string>::const_iterator hitKey = key;
+            auto hitKey = key;
 
             // Not all animations have a hit key defined. If there is none, the hit happens with the start key.
             bool hasHitKey = false;
@@ -1162,6 +1188,8 @@ namespace MWMechanics
                         mAttackHitPos, mAttackSuccess);
             }
         }
+        // Each branch states its own case, kept apart to be read and changed as its own.
+        // NOLINTBEGIN(bugprone-branch-clone)
         else if (action == "shoot attach")
             mAnimation->attachArrow();
         else if (action == "shoot release")
@@ -1175,6 +1203,7 @@ namespace MWMechanics
         }
         else if (action == "shoot follow attach")
             mAnimation->attachArrow();
+        // NOLINTEND(bugprone-branch-clone)
         // Make sure this key is actually for the RangeType we are casting. The flame atronach has
         // the same animation for all range types, so there are 3 "release" keys on the same time, one for each range
         // type.
@@ -1218,9 +1247,9 @@ namespace MWMechanics
             {
                 if (!animPlaying)
                 {
-                    int mask = MWRender::BlendMask_Torso | MWRender::BlendMask_RightArm;
+                    std::int32_t mask = MWRender::BlendMask_Torso | MWRender::BlendMask_RightArm;
                     playBlendedAnimation("idlestorm", Priority_Storm, mask, true, 1.0f, "start", "stop", 0.0f,
-                        std::numeric_limits<uint32_t>::max(), true);
+                        std::numeric_limits<std::uint32_t>::max(), true);
                 }
                 else
                 {
@@ -1322,10 +1351,6 @@ namespace MWMechanics
                 if (isWeaponOrToolType(mWeaponTypeId))
                     downSoundId = &newWeapon.getClass().getDownSoundId(newWeapon);
             }
-            // weapon->HtH switch: weapon is empty already, so we need to take sound from previous weapon
-            else if (!mWeapon.isEmpty() && weaponTypeId == ESM::WeaponType::HandToHand
-                && mWeaponTypeId != ESM::WeaponType::Spell)
-                downSoundId = &mWeapon.getClass().getDownSoundId(mWeapon);
 
             if (mWeapon != newWeapon)
             {
@@ -1354,7 +1379,7 @@ namespace MWMechanics
                     mAnimation->disable("shield");
 
                 playBlendedAnimation("torch", Priority_Torch, MWRender::BlendMask_LeftArm, false, 1.0f, "start", "stop",
-                    0.0f, std::numeric_limits<uint32_t>::max(), true);
+                    0.0f, std::numeric_limits<std::uint32_t>::max(), true);
             }
             else if (mAnimation->isPlaying("torch"))
             {
@@ -1402,7 +1427,7 @@ namespace MWMechanics
                 {
                     // Note: we do not disable the weapon unequipping animation automatically to avoid body desync
                     weapgroup = getWeaponAnimation(mWeaponTypeId);
-                    int unequipMask = MWRender::BlendMask_All;
+                    std::int32_t unequipMask = MWRender::BlendMask_All;
                     mUpperBodyState = UpperBodyState::Unequipping;
                     bool useShieldAnims = mAnimation->useShieldAnimations();
                     if (useShieldAnims && mWeaponTypeId != ESM::WeaponType::HandToHand
@@ -1434,7 +1459,7 @@ namespace MWMechanics
                 }
             }
 
-            float complete;
+            float complete = NAN;
             bool animPlaying = mAnimation->getInfo(mCurrentWeapon, &complete);
             if (!animPlaying || complete >= 1.0f)
             {
@@ -1463,7 +1488,7 @@ namespace MWMechanics
                         if (!weaponTypeId.empty())
                         {
                             mAnimation->showWeapons(false);
-                            int equipMask = MWRender::BlendMask_All;
+                            std::int32_t equipMask = MWRender::BlendMask_All;
                             mUpperBodyState = UpperBodyState::Equipping;
                             mResetIdleOnAttackEnd = true;
                             if (useShieldAnims && weaponTypeId != ESM::WeaponType::Spell)
@@ -1645,6 +1670,8 @@ namespace MWMechanics
                                     case 2:
                                         mAttackType = "target";
                                         break;
+                                    default:
+                                        break;
                                 }
 
                                 startKey = mAttackType + " start";
@@ -1712,7 +1739,7 @@ namespace MWMechanics
                         else if (aiInactive)
                         {
                             mAttackType = getDesiredAttackType();
-                            if (mAttackType == "")
+                            if (mAttackType.empty())
                                 mAttackType = getRandomAttackType();
                         }
 
@@ -1964,8 +1991,8 @@ namespace MWMechanics
         }
         else
         {
-            float complete;
-            uint32_t loopcount;
+            float complete = NAN;
+            std::uint32_t loopcount = 0;
             mAnimation->getInfo(mAnimQueue.front().mGroup, &complete, nullptr, &loopcount);
             mAnimQueue.front().mLoopCount = loopcount;
             mAnimQueue.front().mTime = complete;
@@ -2061,7 +2088,7 @@ namespace MWMechanics
 
             // Force Jump Logic
 
-            isMoving = (std::abs(movementSettings.mPosition[0]) > .5f || std::abs(movementSettings.mPosition[1]) > .5f);
+            isMoving = (std::abs(movementSettings.mPosition[0]) > .5 || std::abs(movementSettings.mPosition[1]) > .5);
             if (!inwater && !flying)
             {
                 // Force Jump
@@ -2087,7 +2114,9 @@ namespace MWMechanics
                 float speedDelta = movementSettings.mSpeedFactor - mSmoothedSpeed.length();
                 float deltaLen = delta.length();
 
-                float maxDelta;
+                float maxDelta = NAN;
+                // Each branch states its own case, kept apart to be read and changed as its own.
+                // NOLINTBEGIN(bugprone-branch-clone)
                 if (firstPersonMovement)
                     maxDelta = 1;
                 else if (std::abs(speedDelta) < deltaLen / 2)
@@ -2097,6 +2126,7 @@ namespace MWMechanics
                     // As soon as controls are released, mwinput switches player from running to walking.
                     // So stopping should be instant for player, otherwise it causes a small twitch.
                     maxDelta = 1;
+                // NOLINTEND(bugprone-branch-clone)
                 else // In all other cases speeding up and stopping are smooth.
                     maxDelta = duration * 3.f;
 
@@ -2599,7 +2629,7 @@ namespace MWMechanics
         ESM::AnimationState& state = mPtr.getRefData().getAnimationState();
 
         state.mScriptedAnims.clear();
-        for (AnimationQueue::const_iterator iter = mAnimQueue.begin(); iter != mAnimQueue.end(); ++iter)
+        for (auto iter = mAnimQueue.begin(); iter != mAnimQueue.end(); ++iter)
         {
             // TODO: Probably want to presist lua animations too
             if (!iter->mScripted)
@@ -2610,8 +2640,8 @@ namespace MWMechanics
 
             if (iter == mAnimQueue.begin() && mAnimation)
             {
-                float complete;
-                uint32_t loopcount;
+                float complete = NAN;
+                std::uint32_t loopcount = 0;
                 mAnimation->getInfo(anim.mGroup, &complete, nullptr, &loopcount);
                 anim.mTime = complete;
                 anim.mLoopCount = loopcount;
@@ -2637,8 +2667,8 @@ namespace MWMechanics
             {
                 AnimationQueueEntry entry;
                 entry.mGroup = animation.mGroup;
-                entry.mLoopCount = static_cast<uint32_t>(
-                    std::min<uint64_t>(animation.mLoopCount, std::numeric_limits<uint32_t>::max()));
+                entry.mLoopCount = static_cast<std::uint32_t>(
+                    std::min<std::uint64_t>(animation.mLoopCount, std::numeric_limits<std::uint32_t>::max()));
                 entry.mLooping = mAnimation->isLoopingAnimation(entry.mGroup);
                 entry.mScripted = true;
                 entry.mStartKey = "start";
@@ -2661,8 +2691,8 @@ namespace MWMechanics
     }
 
     void CharacterController::playBlendedAnimation(const std::string& groupname, const MWRender::AnimPriority& priority,
-        int blendMask, bool autodisable, float speedmult, std::string_view start, std::string_view stop,
-        float startpoint, uint32_t loops, bool loopfallback) const
+        std::int32_t blendMask, bool autodisable, float speedmult, std::string_view start, std::string_view stop,
+        float startpoint, std::uint32_t loops, bool loopfallback) const
     {
         if (mLuaAnimations)
             MWBase::Environment::get().getLuaManager()->playAnimation(mPtr, groupname, priority, blendMask, autodisable,
@@ -2672,7 +2702,8 @@ namespace MWMechanics
                 groupname, priority, blendMask, autodisable, speedmult, start, stop, startpoint, loops, loopfallback);
     }
 
-    bool CharacterController::playGroup(std::string_view groupname, int mode, uint32_t count, bool scripted)
+    bool CharacterController::playGroup(
+        std::string_view groupname, std::int32_t mode, std::uint32_t count, bool scripted)
     {
         if (!mAnimation || !mAnimation->hasAnimation(groupname))
             return false;
@@ -2743,7 +2774,7 @@ namespace MWMechanics
     }
 
     bool CharacterController::playGroupLua(std::string_view groupname, float speed, std::string_view startKey,
-        std::string_view stopKey, uint32_t loops, bool forceLoop)
+        std::string_view stopKey, std::uint32_t loops, bool forceLoop)
     {
         // Note: In mwscript, "idle" is a special case used to clear the anim queue.
         // In lua we offer an explicit clear method instead so this method does not treat "idle" special.
@@ -2953,7 +2984,8 @@ namespace MWMechanics
                     .getCreatureStats(mPtr)
                     .getMagicEffects()
                     .getOrDefault(ESM::MagicEffect::Invisibility)
-                    .getModifier()) // Ignore base magnitude (see bug #3555).
+                    .getModifier()
+                != 0.f) // Ignore base magnitude (see bug #3555).
             {
                 if (mPtr == getPlayer())
                     alpha = 0.25f;
@@ -2965,7 +2997,7 @@ namespace MWMechanics
                                   .getMagicEffects()
                                   .getOrDefault(ESM::MagicEffect::Chameleon)
                                   .getMagnitude();
-            if (chameleon)
+            if (static_cast<bool>(chameleon))
             {
                 alpha *= std::clamp(1.f - chameleon / 100.f, 0.25f, 0.75f);
             }
@@ -3105,7 +3137,7 @@ namespace MWMechanics
         return mPtr.getClass().getCreatureStats(mPtr).getAttackType();
     }
 
-    void CharacterController::setActive(int active) const
+    void CharacterController::setActive(std::int32_t active) const
     {
         if (mAnimation)
             mAnimation->setActive(active);
@@ -3201,8 +3233,8 @@ namespace MWMechanics
 
             zAngleRadians
                 = std::atan2(actorDirection.x(), actorDirection.y()) - std::atan2(direction.x(), direction.y());
-            zAngleRadians = static_cast<float>(Misc::normalizeAngle(zAngleRadians - mAnimation->getHeadYaw())
-                + static_cast<double>(mAnimation->getHeadYaw()));
+            zAngleRadians = static_cast<float>(
+                Misc::normalizeAngle(zAngleRadians - mAnimation->getHeadYaw()) + mAnimation->getHeadYaw());
             zAngleRadians *= (1 - direction.z() * direction.z());
             xAngleRadians = std::asin(direction.z());
         }

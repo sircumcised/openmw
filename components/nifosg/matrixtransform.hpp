@@ -1,9 +1,8 @@
-#ifndef OPENMW_COMPONENTS_NIFOSG_MATRIXTRANSFORM_H
-#define OPENMW_COMPONENTS_NIFOSG_MATRIXTRANSFORM_H
-
-#include <components/nif/niftypes.hpp>
+#pragma once
 
 #include <osg/MatrixTransform>
+
+#include <components/nif/niftypes.hpp>
 
 namespace NifOsg
 {
@@ -12,7 +11,7 @@ namespace NifOsg
     {
     public:
         MatrixTransform() = default;
-        MatrixTransform(const Nif::NiTransform& transform);
+        explicit MatrixTransform(const Nif::NiTransform& transform);
         MatrixTransform(const MatrixTransform& copy, const osg::CopyOp& copyop);
 
         META_Node(NifOsg, MatrixTransform)
@@ -35,5 +34,3 @@ namespace NifOsg
     };
 
 }
-
-#endif

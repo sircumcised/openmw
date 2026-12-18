@@ -1,22 +1,24 @@
 #include "debug.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <ostream>
+#include <system_error>
+
+#include <DetourNavMesh.h>
+#include <DetourStatus.h>
+#include <osg/io_utils>
+
+#include <components/debug/writeflags.hpp>
+
 #include "recastmesh.hpp"
 #include "settings.hpp"
 #include "settingsutils.hpp"
 #include "tilespositionsrange.hpp"
 #include "version.hpp"
-
-#include <components/debug/writeflags.hpp>
-
-#include <DetourNavMesh.h>
-#include <DetourStatus.h>
-
-#include <osg/io_utils>
-
-#include <array>
-#include <filesystem>
-#include <fstream>
-#include <ostream>
-#include <system_error>
 
 namespace DetourNavigator
 {
@@ -44,7 +46,7 @@ namespace DetourNavigator
             OPENMW_COMPONENTS_DETOURNAVIGATOR_DEBUG_STATUS_MESSAGE(FindStraightPathFailed)
         }
 #undef OPENMW_COMPONENTS_DETOURNAVIGATOR_DEBUG_STATUS_MESSAGE
-        return stream << "DetourNavigator::Error::" << static_cast<int>(value);
+        return stream << "DetourNavigator::Error::" << static_cast<std::int32_t>(value);
     }
 
     std::ostream& operator<<(std::ostream& s, const Water& v)
@@ -65,7 +67,7 @@ namespace DetourNavigator
     std::ostream& operator<<(std::ostream& s, const Heightfield& v)
     {
         s << "Heightfield {.mCellPosition=" << v.mCellPosition << ", .mCellSize=" << v.mCellSize
-          << ", .mLength=" << static_cast<int>(v.mLength) << ", .mMinHeight=" << v.mMinHeight
+          << ", .mLength=" << static_cast<std::int32_t>(v.mLength) << ", .mMinHeight=" << v.mMinHeight
           << ", .mMaxHeight=" << v.mMaxHeight << ", .mHeights={";
         for (float h : v.mHeights)
             s << h << ", ";
@@ -84,7 +86,8 @@ namespace DetourNavigator
             case CollisionShapeType::Cylinder:
                 return s << "CollisionShapeType::Cylinder";
         }
-        return s << "CollisionShapeType::" << static_cast<std::underlying_type_t<CollisionShapeType>>(v);
+        return s << "CollisionShapeType::"
+                 << static_cast<std::uint32_t>(static_cast<std::underlying_type_t<CollisionShapeType>>(v));
     }
 
     std::ostream& operator<<(std::ostream& s, const AgentBounds& v)
@@ -95,7 +98,7 @@ namespace DetourNavigator
 
     namespace
     {
-        using StatusString = Debug::FlagString<unsigned int>;
+        using StatusString = Debug::FlagString<std::uint32_t>;
 
         constexpr std::array dtStatuses{
             StatusString{ DT_FAILURE, "DT_FAILURE" },
@@ -174,7 +177,8 @@ namespace DetourNavigator
             case AreaType_ground:
                 return stream << "ground";
         }
-        return stream << "unknown area type (" << static_cast<std::underlying_type_t<AreaType>>(value) << ")";
+        return stream << "unknown area type ("
+                      << static_cast<std::uint32_t>(static_cast<std::underlying_type_t<AreaType>>(value)) << ")";
     }
 
     std::ostream& operator<<(std::ostream& stream, ChangeType value)
@@ -188,7 +192,7 @@ namespace DetourNavigator
             case ChangeType::update:
                 return stream << "ChangeType::update";
         }
-        return stream << "ChangeType::" << static_cast<int>(value);
+        return stream << "ChangeType::" << static_cast<std::int32_t>(value);
     }
 
     std::ostream& operator<<(std::ostream& stream, const Version& value)
@@ -235,7 +239,7 @@ namespace DetourNavigator
                  << toNavMeshCoordinates(settings, vertices[i + 1]) << '\n';
         }
         std::size_t count = 0;
-        for (int v : recastMesh.getMesh().getIndices())
+        for (std::int32_t v : recastMesh.getMesh().getIndices())
         {
             if (count % 3 == 0)
             {
@@ -251,21 +255,21 @@ namespace DetourNavigator
 
     void writeToFile(const dtNavMesh& navMesh, const std::string& pathPrefix, const std::string& revision)
     {
-        const int navMeshSetMagic = 'M' << 24 | 'S' << 16 | 'E' << 8 | 'T'; //'MSET';
-        const int navMeshSetVersion = 1;
+        const std::int32_t navMeshSetMagic = 'M' << 24 | 'S' << 16 | 'E' << 8 | 'T'; //'MSET';
+        const std::int32_t navMeshSetVersion = 1;
 
         struct NavMeshSetHeader
         {
-            int magic;
-            int version;
-            int numTiles;
+            std::int32_t magic;
+            std::int32_t version;
+            std::int32_t numTiles;
             dtNavMeshParams params;
         };
 
         struct NavMeshTileHeader
         {
             dtTileRef tileRef;
-            int dataSize;
+            std::int32_t dataSize;
         };
 
         const auto path = pathPrefix + "all_tiles_navmesh" + revision + ".bin";
@@ -274,11 +278,11 @@ namespace DetourNavigator
             throw std::system_error(errno, std::generic_category(), "Failed to open file to write navmesh: " + path);
         file.exceptions(std::ios::failbit | std::ios::badbit);
 
-        NavMeshSetHeader header;
+        NavMeshSetHeader header{};
         header.magic = navMeshSetMagic;
         header.version = navMeshSetVersion;
         header.numTiles = 0;
-        for (int i = 0; i < navMesh.getMaxTiles(); ++i)
+        for (std::int32_t i = 0; i < navMesh.getMaxTiles(); ++i)
         {
             const auto tile = navMesh.getTile(i);
             if (!tile || !tile->header || !tile->dataSize)
@@ -288,20 +292,20 @@ namespace DetourNavigator
         header.params = *navMesh.getParams();
 
         using const_char_ptr = const char*;
-        file.write(const_char_ptr(&header), sizeof(header));
+        file.write(reinterpret_cast<const_char_ptr>(&header), sizeof(header));
 
-        for (int i = 0; i < navMesh.getMaxTiles(); ++i)
+        for (std::int32_t i = 0; i < navMesh.getMaxTiles(); ++i)
         {
             const auto tile = navMesh.getTile(i);
             if (!tile || !tile->header || !tile->dataSize)
                 continue;
 
-            NavMeshTileHeader tileHeader;
+            NavMeshTileHeader tileHeader{};
             tileHeader.tileRef = navMesh.getTileRef(tile);
             tileHeader.dataSize = tile->dataSize;
 
-            file.write(const_char_ptr(&tileHeader), sizeof(tileHeader));
-            file.write(const_char_ptr(tile->data), tile->dataSize);
+            file.write(reinterpret_cast<const_char_ptr>(&tileHeader), sizeof(tileHeader));
+            file.write(reinterpret_cast<const_char_ptr>(tile->data), tile->dataSize);
         }
     }
 }

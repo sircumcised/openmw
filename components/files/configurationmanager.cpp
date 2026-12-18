@@ -1,15 +1,18 @@
 #include "configurationmanager.hpp"
 
+#include <cstdint>
 #include <fstream>
 #include <map>
-
-#include <components/debug/debuglog.hpp>
-#include <components/fallback/validate.hpp>
-#include <components/files/configfileparser.hpp>
-#include <components/misc/strings/conversion.hpp>
+#include <ranges>
 
 #include <boost/program_options/options_description.hpp>
 #include <boost/program_options/variables_map.hpp>
+
+#include <components/debug/debuglog.hpp>
+#include <components/fallback/validate.hpp>
+#include <components/misc/strings/conversion.hpp>
+
+#include "configfileparser.hpp"
 
 /**
  * \namespace Files
@@ -21,12 +24,6 @@ namespace Files
 
     namespace
     {
-#if defined(_WIN32) || defined(__WINDOWS__)
-        constexpr auto sApplicationName = "OpenMW";
-#else
-        constexpr auto sApplicationName = "openmw";
-#endif
-
         using GetPath = const std::filesystem::path& (Files::FixedPath<>::*)() const;
         constexpr std::array<std::pair<std::u8string_view, GetPath>, 4> sTokenMappings = {
             std::make_pair(u8"?local?", &FixedPath<>::getLocalPath),
@@ -37,7 +34,7 @@ namespace Files
     }
 
     ConfigurationManager::ConfigurationManager(bool silent)
-        : mFixedPath(sApplicationName)
+        : mFixedPath(std::string(applicationName()))
         , mSilent(silent)
     {
         // Initialize with fixed paths, will be overridden in `readConfiguration`.
@@ -47,16 +44,19 @@ namespace Files
 
     ConfigurationManager::~ConfigurationManager() = default;
 
-    static bool hasReplaceConfig(const bpo::variables_map& variables)
+    namespace
     {
-        if (variables["replace"].empty())
-            return false;
-        for (const std::string& var : variables["replace"].as<std::vector<std::string>>())
+        bool hasReplaceConfig(const bpo::variables_map& variables)
         {
-            if (var == "config")
-                return true;
+            if (variables["replace"].empty())
+                return false;
+            for (const std::string& var : variables["replace"].as<std::vector<std::string>>())
+            {
+                if (var == "config")
+                    return true;
+            }
+            return false;
         }
-        return false;
     }
 
     void ConfigurationManager::readConfiguration(
@@ -98,7 +98,7 @@ namespace Files
         {
             auto path = extraConfigDirs.top();
             extraConfigDirs.pop();
-            if (alreadyParsedPaths.count(path) > 0)
+            if (alreadyParsedPaths.contains(path))
             {
                 if (!quiet)
                     Log(Debug::Warning) << "Repeated config dir: " << path;
@@ -121,10 +121,10 @@ namespace Files
             }
         }
 
-        for (auto it = parsedConfigs.rbegin(); it != parsedConfigs.rend(); ++it)
+        for (auto& parsedConfig : std::views::reverse(parsedConfigs))
         {
             auto composingVariables = separateComposingVariables(variables, description);
-            for (auto& [k, v] : *it)
+            for (auto& [k, v] : parsedConfig)
             {
                 auto variable = variables.find(k);
                 if (variable == variables.end())
@@ -172,8 +172,8 @@ namespace Files
         if (configIt == variables.end())
             return;
         Files::PathContainer newDirs = asPathContainer(configIt->second.as<Files::MaybeQuotedPathContainer>());
-        for (auto it = newDirs.rbegin(); it != newDirs.rend(); ++it)
-            dirs.push(*it);
+        for (auto& newDir : std::views::reverse(newDirs))
+            dirs.push(newDir);
     }
 
     void ConfigurationManager::addCommonOptions(bpo::options_description& description)
@@ -245,7 +245,8 @@ namespace Files
                     continue;
                 }
 
-                if (replacedVariables.count(name) || firstPosition->second.defaulted() || firstPosition->second.empty())
+                if (replacedVariables.contains(name) || firstPosition->second.defaulted()
+                    || firstPosition->second.empty())
                 {
                     firstPosition->second = second[name];
                     continue;
@@ -419,6 +420,11 @@ namespace Files
         return mFixedPath.getCachePath();
     }
 
+    const std::filesystem::path& ConfigurationManager::getUserLocalDataPath() const
+    {
+        return mFixedPath.getUserLocalDataPath();
+    }
+
     std::vector<std::filesystem::path> ConfigurationManager::getInstallPaths() const
     {
         return mFixedPath.getInstallPaths();
@@ -429,8 +435,8 @@ namespace Files
         return mScreenshotPath;
     }
 
-    void parseArgs(
-        int argc, const char* const argv[], bpo::variables_map& variables, const bpo::options_description& description)
+    void parseArgs(std::int32_t argc, const char* const argv[], bpo::variables_map& variables,
+        const bpo::options_description& description)
     {
         bpo::store(bpo::command_line_parser(argc, argv).options(description).allow_unregistered().run(), variables);
     }
@@ -488,8 +494,3 @@ namespace Files
     }
 
 } /* namespace Files */
-
-template void boost::program_options::typed_value<std::string, char>::notify(const boost::any&) const;
-template void boost::program_options::typed_value<std::vector<std::string>, char>::notify(const boost::any&) const;
-template void boost::program_options::typed_value<Files::MaybeQuotedPathContainer, char>::notify(
-    const boost::any&) const;

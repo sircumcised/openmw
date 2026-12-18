@@ -1,17 +1,15 @@
 
 #include "doublesetting.hpp"
 
+#include <cstdint>
 #include <limits>
 
 #include <QDoubleSpinBox>
 #include <QLabel>
 #include <QMutexLocker>
 
-#include <components/settings/settings.hpp>
-
-#include <apps/opencs/model/prefs/setting.hpp>
-
 #include "category.hpp"
+#include "setting.hpp"
 #include "state.hpp"
 
 CSMPrefs::DoubleSetting::DoubleSetting(
@@ -24,7 +22,7 @@ CSMPrefs::DoubleSetting::DoubleSetting(
 {
 }
 
-CSMPrefs::DoubleSetting& CSMPrefs::DoubleSetting::setPrecision(int precision)
+CSMPrefs::DoubleSetting& CSMPrefs::DoubleSetting::setPrecision(std::int32_t precision)
 {
     mPrecision = precision;
     return *this;
@@ -57,7 +55,7 @@ CSMPrefs::DoubleSetting& CSMPrefs::DoubleSetting::setTooltip(const std::string& 
 
 CSMPrefs::SettingWidgets CSMPrefs::DoubleSetting::makeWidgets(QWidget* parent)
 {
-    QLabel* label = new QLabel(getLabel(), parent);
+    auto* label = new QLabel(getLabel(), parent);
 
     mWidget = new QDoubleSpinBox(parent);
     mWidget->setDecimals(mPrecision);

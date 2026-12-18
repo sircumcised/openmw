@@ -5,6 +5,7 @@
 #include <istream>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 #include <components/files/streamwithbuffer.hpp>
 #include <components/vfs/manager.hpp>
@@ -59,7 +60,7 @@ namespace MWSound
                 mInner->clear();
                 mInner->seekg(off, dir);
                 if (!*mInner)
-                    return std::streampos(std::streamoff(-1));
+                    return std::streampos(static_cast<std::streamoff>(-1));
                 mPos = mInner->tellg();
                 if (dir == std::ios_base::end)
                     mFileSize = std::max(mFileSize, mPos - off);
@@ -95,11 +96,11 @@ namespace MWSound
                 std::streamsize done = 0;
                 while (done < n && mPos < mBuffer->mFileSize)
                 {
-                    const std::streamoff headSize = static_cast<std::streamoff>(mBuffer->mHead.size());
+                    const auto headSize = static_cast<std::streamoff>(mBuffer->mHead.size());
                     if (mPos < headSize)
                     {
                         const std::streamsize take = std::min<std::streamsize>(n - done, headSize - mPos);
-                        std::memcpy(s + done, mBuffer->mHead.data() + mPos, take);
+                        std::memcpy(s + done, mBuffer->mHead.data() + mPos, static_cast<std::size_t>(take));
                         done += take;
                         mPos += take;
                         continue;
@@ -111,7 +112,7 @@ namespace MWSound
                             n - done, static_cast<std::streamoff>(mBuffer->mSuffix.size()) - inSuffix);
                         if (take <= 0)
                             break;
-                        std::memcpy(s + done, mBuffer->mSuffix.data() + inSuffix, take);
+                        std::memcpy(s + done, mBuffer->mSuffix.data() + inSuffix, static_cast<std::size_t>(take));
                         done += take;
                         mPos += take;
                         continue;
@@ -144,7 +145,7 @@ namespace MWSound
                 // Reject seeks past the end like the constrained streams the
                 // file is served from on a miss, so replays behave the same.
                 if (target < 0 || target > mBuffer->mFileSize)
-                    return std::streampos(std::streamoff(-1));
+                    return std::streampos(static_cast<std::streamoff>(-1));
                 mPos = target;
                 setg(nullptr, nullptr, nullptr);
                 return mPos;
@@ -181,7 +182,7 @@ namespace MWSound
 
     std::shared_ptr<const HeadBuffer> HeadCache::lookup(VFS::Path::NormalizedView name)
     {
-        const std::lock_guard lock(mMutex);
+        const std::scoped_lock lock(mMutex);
         const auto it = mEntries.find(name);
         if (it == mEntries.end())
             return nullptr;
@@ -207,7 +208,7 @@ namespace MWSound
             return;
         std::vector<char> head(static_cast<std::size_t>(std::min(prefixEnd, fileSize)));
         fresh->seekg(0);
-        fresh->read(head.data(), head.size());
+        fresh->read(head.data(), static_cast<std::streamsize>(head.size()));
         if (fresh->gcount() != static_cast<std::streamsize>(head.size()))
             return;
 
@@ -221,7 +222,7 @@ namespace MWSound
             suffix.resize(static_cast<std::size_t>(fileSize - suffixStart));
             fresh->clear();
             fresh->seekg(suffixStart);
-            fresh->read(suffix.data(), suffix.size());
+            fresh->read(suffix.data(), static_cast<std::streamsize>(suffix.size()));
             if (fresh->gcount() != static_cast<std::streamsize>(suffix.size()))
                 return;
         }
@@ -231,13 +232,13 @@ namespace MWSound
 
     bool HeadCache::contains(VFS::Path::NormalizedView name) const
     {
-        const std::lock_guard lock(mMutex);
+        const std::scoped_lock lock(mMutex);
         return mEntries.contains(name);
     }
 
     bool HeadCache::full() const
     {
-        const std::lock_guard lock(mMutex);
+        const std::scoped_lock lock(mMutex);
         return mMaxBytes - mBytes < static_cast<std::size_t>(sMaxWholeFileBytes);
     }
 
@@ -245,12 +246,12 @@ namespace MWSound
     {
         {
             // Permit head-only entries to upgrade.
-            const std::lock_guard lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             const auto it = mEntries.find(name);
             if (it != mEntries.end())
             {
                 const HeadBuffer& buffer = **it->second;
-                if (static_cast<std::streamoff>(buffer.mHead.size()) == buffer.mFileSize)
+                if (std::cmp_equal(buffer.mHead.size(), buffer.mFileSize))
                     return true;
                 if (buffer.mFileSize > sMaxWholeFileBytes)
                     return false;
@@ -263,7 +264,7 @@ namespace MWSound
             return false;
         std::vector<char> head(static_cast<std::size_t>(fileSize));
         stream->seekg(0);
-        stream->read(head.data(), head.size());
+        stream->read(head.data(), static_cast<std::streamsize>(head.size()));
         if (stream->gcount() != static_cast<std::streamsize>(head.size()))
             return false;
         insert(name, std::move(head), std::vector<char>(), fileSize, fileSize);
@@ -279,7 +280,7 @@ namespace MWSound
         // would empty the cache for no purpose.
         if (bytes > mMaxBytes)
             return;
-        const std::lock_guard lock(mMutex);
+        const std::scoped_lock lock(mMutex);
         const auto existing = mEntries.find(name);
         if (existing != mEntries.end())
         {
@@ -299,7 +300,7 @@ namespace MWSound
             mEntries.erase(evicted.mName);
             mLru.pop_back();
         }
-        const LruIt lruIt = mLru.insert(mLru.begin(),
+        const auto lruIt = mLru.insert(mLru.begin(),
             std::make_shared<const HeadBuffer>(
                 VFS::Path::Normalized(name), std::move(head), std::move(suffix), suffixStart, fileSize));
         mEntries.emplace((*lruIt)->mName, lruIt);

@@ -17,13 +17,11 @@ namespace osg
 
 namespace Rtx
 {
-    /// Every format OpenSceneGraph decodes a texture into: the ones this renderer uploads first,
-    /// then the ones it widens to one of those on the way in, then the ones it only counts, because
-    /// a file the uploader refuses is still a file the report has to name. A colour's formats are
-    /// sRGB, because the files hold display-encoded bytes and the hardware converts inside the
-    /// filter; data's are the same blocks read linearly (`TextureEncoding`). `readFormat` names one
-    /// by the image's pixel format and its data type together, because the pixel format alone says
-    /// which channels and not how many bytes they take. What each one is, is its row of
+    /// Every format OpenSceneGraph decodes a texture into: the ones this renderer uploads first, then the ones it
+    /// widens to one of those on the way in, then the ones it only counts, because a file the uploader refuses is still
+    /// a file the report has to name. A colour's formats are sRGB, because the files hold display-encoded bytes and the
+    /// hardware converts inside the filter; data's are the same blocks read linearly (`TextureEncoding`). `readFormat`
+    /// names one by the image's pixel format and its data type together. What each one is, is its row of
     /// `sFormatTraits`.
     enum class TextureFormat : std::uint8_t
     {
@@ -57,8 +55,8 @@ namespace Rtx
         Bc5Unorm,
         Bc4Unorm,
 
-        /// What a backend encodes a texture it makes into, display-encoded and as data: the ground's
-        /// composites. Never a file's, since no reader names one.
+        /// What a backend encodes a texture it makes into, display-encoded and as data, the ground's composites among
+        /// them, and what a DX10 file of BC7 arrives as, in whichever of the two its slot reads it as (`readFormat`).
         Bc7Srgb,
         Bc7Unorm,
 
@@ -72,13 +70,10 @@ namespace Rtx
         Argb4444,
         Xrgb4444,
 
-        /// Loose channels that are not four bytes a texel, as an old mod's 24-bit `.tga` or `.bmp`,
-        /// a grey or alpha-only `.dds` and a DX10 file of one, two, sixteen-bit or float channels hold
-        /// them: `describeImage` widens each to RGBA8 too, every channel the file lacks filled as GL
-        /// samples it — nought for a colour, one for alpha, and a luminance read in all three
-        /// colours (`LooseTexel`). A float or sixteen-bit channel is rounded to a byte and held to
-        /// nought and one: a colour slot is display-encoded and a data map a fraction, so a value
-        /// past either end has nothing to mean here.
+        /// Loose channels that are not four bytes a texel (a 24-bit `.tga` or `.bmp`, a grey or alpha-only `.dds`, a
+        /// DX10 file of one, two, sixteen-bit or float channels): `describeImage` widens each to RGBA8, every channel
+        /// the file lacks filled as GL samples it (`LooseTexel`). A float or sixteen-bit channel is rounded to a byte
+        /// and held to nought and one.
         Rgb8,
         Bgr8,
 
@@ -157,17 +152,6 @@ namespace Rtx
         std::uint8_t mBlue = 0;
     };
 
-    /// Which channels of a texel carry what its file holds: red alone, red and green, or every one.
-    /// A channel a file lacks reads as GL samples it — nought for a colour, one for alpha — and a
-    /// format that re-encodes the texels keeps it so only where it is told which those are
-    /// (`TextureData::encodedChainFormat`).
-    enum class HeldChannels : std::uint8_t
-    {
-        Red,
-        RedGreen,
-        All,
-    };
-
     /// What one channel of a loose texel is stored as.
     enum class ChannelType : std::uint8_t
     {
@@ -189,6 +173,23 @@ namespace Rtx
         std::array<std::int8_t, 4> mFrom{ sMissing, sMissing, sMissing, sMissing };
     };
 
+    /// How the host reads a colour out of a format's bytes (`walkBand`, `texelAt`).
+    enum class ColourRead : std::uint8_t
+    {
+        /// Not at all: BC4 and BC5, whose blocks hold one or two channels of data, and every format
+        /// `describeImage` widens or refuses before a reader sees it.
+        None,
+
+        /// A loose RGBA8 texel.
+        Texel,
+
+        /// A BC1, BC2 or BC3 block's colour half: four colours and the index each texel chose.
+        Palette,
+
+        /// A BC7 block decoded whole into its sixteen texels: it holds no palette a texel indexes.
+        Block,
+    };
+
     /// What a format is, one row a format, in the enum's order: the one statement of its name, its
     /// layout, its encoding and how it arrives. A format added to the enum without a row is a
     /// build failure (`sFormatTraitsInOrder`).
@@ -206,29 +207,24 @@ namespace Rtx
         /// Colours stated blue first, which every reader of its bytes has to know to read red as red.
         bool mBgr = false;
 
-        /// Whether the host reads a colour out of it: an RGBA8 texel or a BC1, BC2 or BC3 block. Not
-        /// BC4 or BC5, whose blocks hold one or two channels of data, and not BC7, which the host
-        /// encodes and never decodes: read as BC1, a block's last eight bytes are no colour.
-        bool mColour = false;
+        /// How the host reads a colour out of it, if at all.
+        ColourRead mColour = ColourRead::None;
 
         Widening mWidening = Widening::None;
         ChannelBits mPacked{};
         LooseTexel mLoose{};
-
-        HeldChannels mHeld = HeldChannels::All;
     };
 
     namespace FormatRows
     {
-        constexpr FormatTraits block(TextureFormat format, std::string_view name, std::uint32_t bytes, bool srgb,
-            bool colour, HeldChannels held = HeldChannels::All)
+        constexpr FormatTraits block(
+            TextureFormat format, std::string_view name, std::uint32_t bytes, bool srgb, ColourRead colour)
         {
             return FormatTraits{ .mFormat = format,
                 .mName = name,
                 .mLayout = TexelLayout{ .mSide = 4, .mBytes = bytes },
                 .mSrgb = srgb,
-                .mColour = colour,
-                .mHeld = held };
+                .mColour = colour };
         }
 
         constexpr FormatTraits rgba8(TextureFormat format, std::string_view name, bool srgb, bool bgr)
@@ -238,7 +234,7 @@ namespace Rtx
                 .mLayout = TexelLayout{ .mBytes = 4 },
                 .mSrgb = srgb,
                 .mBgr = bgr,
-                .mColour = true };
+                .mColour = ColourRead::Texel };
         }
 
         constexpr FormatTraits packed(TextureFormat format, std::string_view name, ChannelBits bits)
@@ -273,17 +269,11 @@ namespace Rtx
             for (const std::int8_t channel : from)
                 count = std::max<std::uint8_t>(count, static_cast<std::uint8_t>(channel + 1));
             count = static_cast<std::uint8_t>(count + spare);
-            const bool redOnly
-                = from[1] == LooseTexel::sMissing && from[2] == LooseTexel::sMissing && from[3] == LooseTexel::sMissing;
-            const bool redGreen = from[1] == 1 && from[2] == LooseTexel::sMissing && from[3] == LooseTexel::sMissing;
             return FormatTraits{ .mFormat = format,
                 .mName = name,
                 .mLayout = TexelLayout{ .mBytes = channelBytes(type) * count },
                 .mWidening = Widening::Loose,
-                .mLoose = LooseTexel{ .mType = type, .mCount = count, .mFrom = from },
-                .mHeld = redOnly ? HeldChannels::Red
-                    : redGreen   ? HeldChannels::RedGreen
-                                 : HeldChannels::All };
+                .mLoose = LooseTexel{ .mType = type, .mCount = count, .mFrom = from } };
         }
 
         constexpr std::int8_t sNo = LooseTexel::sMissing;
@@ -294,20 +284,20 @@ namespace Rtx
     }
 
     inline constexpr std::array<FormatTraits, sTextureFormatCount> sFormatTraits{ {
-        FormatRows::block(TextureFormat::Bc1RgbaSrgb, "BC1 (DXT1)", 8, true, true),
-        FormatRows::block(TextureFormat::Bc2Srgb, "BC2 (DXT3)", 16, true, true),
-        FormatRows::block(TextureFormat::Bc3Srgb, "BC3 (DXT5)", 16, true, true),
+        FormatRows::block(TextureFormat::Bc1RgbaSrgb, "BC1 (DXT1)", 8, true, ColourRead::Palette),
+        FormatRows::block(TextureFormat::Bc2Srgb, "BC2 (DXT3)", 16, true, ColourRead::Palette),
+        FormatRows::block(TextureFormat::Bc3Srgb, "BC3 (DXT5)", 16, true, ColourRead::Palette),
         FormatRows::rgba8(TextureFormat::Rgba8Unorm, "RGBA8 (linear)", false, false),
         FormatRows::rgba8(TextureFormat::Rgba8Srgb, "RGBA8", true, false),
         FormatRows::rgba8(TextureFormat::Bgra8Srgb, "BGRA8", true, true),
-        FormatRows::block(TextureFormat::Bc1RgbaUnorm, "BC1 (DXT1, linear)", 8, false, true),
-        FormatRows::block(TextureFormat::Bc2Unorm, "BC2 (DXT3, linear)", 16, false, true),
-        FormatRows::block(TextureFormat::Bc3Unorm, "BC3 (DXT5, linear)", 16, false, true),
+        FormatRows::block(TextureFormat::Bc1RgbaUnorm, "BC1 (DXT1, linear)", 8, false, ColourRead::Palette),
+        FormatRows::block(TextureFormat::Bc2Unorm, "BC2 (DXT3, linear)", 16, false, ColourRead::Palette),
+        FormatRows::block(TextureFormat::Bc3Unorm, "BC3 (DXT5, linear)", 16, false, ColourRead::Palette),
         FormatRows::rgba8(TextureFormat::Bgra8Unorm, "BGRA8 (linear)", false, true),
-        FormatRows::block(TextureFormat::Bc5Unorm, "BC5 (ATI2, linear)", 16, false, false, HeldChannels::RedGreen),
-        FormatRows::block(TextureFormat::Bc4Unorm, "BC4 (ATI1, linear)", 8, false, false, HeldChannels::Red),
-        FormatRows::block(TextureFormat::Bc7Srgb, "BC7", 16, true, false),
-        FormatRows::block(TextureFormat::Bc7Unorm, "BC7 (linear)", 16, false, false),
+        FormatRows::block(TextureFormat::Bc5Unorm, "BC5 (ATI2, linear)", 16, false, ColourRead::None),
+        FormatRows::block(TextureFormat::Bc4Unorm, "BC4 (ATI1, linear)", 8, false, ColourRead::None),
+        FormatRows::block(TextureFormat::Bc7Srgb, "BC7", 16, true, ColourRead::Block),
+        FormatRows::block(TextureFormat::Bc7Unorm, "BC7 (linear)", 16, false, ColourRead::Block),
         FormatRows::packed(TextureFormat::Rgb565, "R5G6B5", ChannelBits{ .mRed = 5, .mGreen = 6, .mBlue = 5 }),
         FormatRows::packed(
             TextureFormat::Argb1555, "A1R5G5B5", ChannelBits{ .mAlpha = 1, .mRed = 5, .mGreen = 5, .mBlue = 5 }),
@@ -392,6 +382,25 @@ namespace Rtx
     inline bool isBc1(TextureFormat format)
     {
         return format == TextureFormat::Bc1RgbaSrgb || format == TextureFormat::Bc1RgbaUnorm;
+    }
+
+    /// Whether a format is BC7, in either encoding.
+    inline bool isBc7(TextureFormat format)
+    {
+        return format == TextureFormat::Bc7Srgb || format == TextureFormat::Bc7Unorm;
+    }
+
+    /// `FormatTraits::mColour`.
+    inline ColourRead colourReadOf(TextureFormat format)
+    {
+        return traitsOf(format).mColour;
+    }
+
+    /// The format a texture the host makes whole in BC7 is encoded into as `encoding`: display-encoded
+    /// for a colour, painted or not, and linear for every map of data.
+    constexpr TextureFormat bc7FormatOf(TextureEncoding encoding)
+    {
+        return isColour(encoding) ? TextureFormat::Bc7Srgb : TextureFormat::Bc7Unorm;
     }
 
     /// Which format `image` arrived in, read as `encoding` — the one place a texture's `GLenum`

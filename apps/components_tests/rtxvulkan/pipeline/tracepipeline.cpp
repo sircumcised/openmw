@@ -1,7 +1,11 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -9,15 +13,19 @@
 
 #include <vulkan/vulkan_core.h>
 
-#include <apps/components_tests/rtx/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
+#include <components/rtxvulkan/device/instance.hpp>
 #include <components/rtxvulkan/device/memory/buffer.hpp>
+#include <components/rtxvulkan/device/physicaldevice.hpp>
+#include <components/rtxvulkan/device/pipelinecache.hpp>
 #include <components/rtxvulkan/pipeline/dispatch.hpp>
 #include <components/rtxvulkan/pipeline/pipeline.hpp>
 #include <components/rtxvulkan/pipeline/shadercode.hpp>
 #include <components/rtxvulkan/pipeline/tracepipeline.hpp>
 #include <components/rtxvulkan/shaders/shared/probe.h>
+#include <components/testing/util.hpp>
 
 namespace Rtx
 {
@@ -47,20 +55,19 @@ namespace Rtx
 
         /// A launch runs once at every index of the grid it was given.
         ///
-        /// **The shader binding table and `vkCmdTraceRaysKHR`, asked of the device directly.** The
-        /// trace rests on both and neither says anything when it is wrong: a table whose one handle
-        /// landed at the wrong offset, or a launch of the wrong grid, is a picture that is missing
-        /// or garbled rather than an error anything reports. Every slot is filled with a value that
-        /// cannot occur, so an invocation that never ran and one that ran twice are different
-        /// failures.
+        /// **The shader binding table and `vkCmdTraceRaysKHR`, asked of the device directly.** Neither says anything
+        /// when it is wrong: a handle at the wrong offset, or a launch of the wrong grid, is a missing or garbled
+        /// picture and no error. Every slot is filled with a value that cannot occur, so an invocation that never ran
+        /// and one that ran twice are different failures.
         TEST_F(RtxTracePipelineTest, aLaunchRunsOnceAtEveryIndex)
         {
             const Device& device = getDevice();
 
             constexpr std::array<std::string_view, 1> modules{ "traceprobe.rgen.spv" };
             const ShaderCode code(device, modules);
+            const PipelineLayout layout = traceLayout<NoConstants>(device, sBindings);
             const TracePipeline<NoConstants> pipeline(
-                device, sBindings, {}, code, "traceprobe.rgen.spv", "trace probe");
+                device, code, { .mLayout = layout, .mRaygen = "traceprobe.rgen.spv", .mName = "trace probe" });
             EXPECT_EQ(pipeline.getPushRange().size, 0u) << "a pipeline pushed nothing declared a range";
 
             constexpr std::uint32_t sCount = sWidth * sHeight;
@@ -102,6 +109,31 @@ namespace Rtx
                     EXPECT_EQ(at.mX, x) << "the invocation at " << x << ", " << y << " reported column " << at.mX;
                     EXPECT_EQ(at.mY, y) << "the invocation at " << x << ", " << y << " reported row " << at.mY;
                 }
+        }
+
+        /// **A launch's code is asked of its text forms alone**, and a form its driver will not give whole ends no
+        /// run (`Device::writeCode`): AMD's Windows driver answered `VK_INCOMPLETE` for a launch's binary forms
+        /// whatever room they were given, which ended a run asked for its pipelines' code. A device of its own,
+        /// writing its code to a folder; every file it writes stands under a form's heading.
+        TEST_F(RtxTracePipelineTest, aLaunchsCodeIsAskedOfItsTextFormsAlone)
+        {
+            const std::filesystem::path folder = TestingOpenMW::currentTestDirPath() / "code";
+            const Instance& instance = *mHarness.mInstance;
+            const Device device(instance, PhysicalDevice::select(instance.getHandle(), {}), Testing::getCensusShaders(),
+                PipelineCacheSpec{}, DeviceReport{ .mCodeFolder = folder });
+
+            constexpr std::array<std::string_view, 1> modules{ "traceprobe.rgen.spv" };
+            const ShaderCode code(device, modules);
+            const PipelineLayout layout = traceLayout<NoConstants>(device, sBindings);
+            EXPECT_NO_THROW((TracePipeline<NoConstants>(
+                device, code, { .mLayout = layout, .mRaygen = "traceprobe.rgen.spv", .mName = "trace probe" })));
+
+            for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(folder))
+            {
+                std::ifstream file(entry.path());
+                const std::string written(std::istreambuf_iterator<char>(file), {});
+                EXPECT_TRUE(written.starts_with("## ")) << entry.path() << " stands under no form's heading";
+            }
         }
     }
 }

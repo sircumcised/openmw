@@ -1,33 +1,35 @@
 #include "scriptsubview.hpp"
 
+#include <algorithm>
+#include <cstdint>
 #include <istream>
 #include <vector>
 
 #include <QSplitter>
 #include <QTimer>
 
+#include <apps/opencs/model/doc/document.hpp>
 #include <apps/opencs/model/prefs/category.hpp>
 #include <apps/opencs/model/prefs/setting.hpp>
+#include <apps/opencs/model/prefs/state.hpp>
 #include <apps/opencs/model/world/columns.hpp>
 #include <apps/opencs/model/world/commanddispatcher.hpp>
+#include <apps/opencs/model/world/commands.hpp>
+#include <apps/opencs/model/world/data.hpp>
+#include <apps/opencs/model/world/idtable.hpp>
 #include <apps/opencs/model/world/record.hpp>
+#include <apps/opencs/model/world/universalid.hpp>
+#include <apps/opencs/model/world/variantconversion.hpp>
 #include <apps/opencs/view/doc/subview.hpp>
-#include <apps/opencs/view/world/creator.hpp>
-#include <apps/opencs/view/world/scripthighlighter.hpp>
-
 #include <components/debug/debuglog.hpp>
 
-#include "../../model/doc/document.hpp"
-#include "../../model/prefs/state.hpp"
-#include "../../model/world/commands.hpp"
-#include "../../model/world/data.hpp"
-#include "../../model/world/idtable.hpp"
-#include "../../model/world/universalid.hpp"
-
+#include "creator.hpp"
 #include "genericcreator.hpp"
 #include "recordbuttonbar.hpp"
 #include "scriptedit.hpp"
 #include "scripterrortable.hpp"
+#include "scripthighlighter.hpp"
+#include "scripttext.hpp"
 #include "tablebottombox.hpp"
 
 void CSVWorld::ScriptSubView::addButtonBar()
@@ -73,7 +75,7 @@ void CSVWorld::ScriptSubView::updateDeletedState()
 
 void CSVWorld::ScriptSubView::adjustSplitter()
 {
-    QList<int> sizes;
+    QList<std::int32_t> sizes;
 
     if (mErrors->rowCount())
     {
@@ -116,15 +118,15 @@ CSVWorld::ScriptSubView::ScriptSubView(const CSMWorld::UniversalId& id, CSMDoc::
     mErrors = new ScriptErrorTable(document, this);
     mMain->addWidget(mErrors);
 
-    QList<int> sizes;
+    QList<std::int32_t> sizes;
     sizes << 1 << 0;
     mMain->setSizes(sizes);
 
-    QWidget* widget = new QWidget(this);
+    auto* widget = new QWidget(this);
     widget->setLayout(&mLayout);
     setWidget(widget);
 
-    mModel = &dynamic_cast<CSMWorld::IdTable&>(*document.getData().getTableModel(CSMWorld::UniversalId::Type_Scripts));
+    mModel = &document.getData().getTableModel<CSMWorld::IdTable>(CSMWorld::UniversalId::Type_Scripts);
 
     mColumn = mModel->findColumnIndex(CSMWorld::Columns::ColumnId_ScriptText);
     mIdColumn = mModel->findColumnIndex(CSMWorld::Columns::ColumnId_Id);
@@ -212,8 +214,8 @@ void CSVWorld::ScriptSubView::useHint(const std::string& hint)
     if (hint.empty())
         return;
 
-    int line = 0, column = 0;
-    char c;
+    std::int32_t line = 0, column = 0;
+    char c = 0;
     std::istringstream stream(hint.c_str() + 1);
     switch (hint[0])
     {
@@ -222,8 +224,8 @@ void CSVWorld::ScriptSubView::useHint(const std::string& hint)
         {
             QModelIndex index = mModel->getModelIndex(getUniversalId().getId(), mColumn);
             QString source = mModel->data(index).toString();
-            int stringSize = static_cast<int>(source.length());
-            int pos, dummy;
+            auto stringSize = static_cast<std::int32_t>(source.length());
+            std::int32_t pos = 0, dummy = 0;
             if (!(stream >> c >> dummy >> pos))
                 return;
 
@@ -234,8 +236,9 @@ void CSVWorld::ScriptSubView::useHint(const std::string& hint)
                 pos = stringSize;
             }
 
-            for (int i = 0; i <= pos; ++i)
+            for (std::int32_t i = 0; i <= pos; ++i)
             {
+                // We expect \n line endings, see the toEditorText() function
                 if (source[i] == '\n')
                 {
                     ++line;
@@ -248,6 +251,9 @@ void CSVWorld::ScriptSubView::useHint(const std::string& hint)
         case 'l':
             if (!(stream >> c >> line >> column))
                 return;
+            break;
+        default:
+            break;
     }
 
     QTextCursor cursor = mEditor->textCursor();
@@ -269,8 +275,16 @@ void CSVWorld::ScriptSubView::textChanged()
 
     QString source = mEditor->toPlainText();
 
-    mDocument.getUndoStack().push(
-        new CSMWorld::ModifyCommand(*mModel, mModel->getModelIndex(getUniversalId().getId(), mColumn), source));
+    QModelIndex index = mModel->getModelIndex(getUniversalId().getId(), mColumn);
+
+    // If the text itself did not change, it means that its formatting changed instead (a highlighting, in our case).
+    // So there is no real edit command, and nothing to recompile.
+    QString modelText = mModel->data(index).toString();
+    toEditorText(modelText);
+    if (modelText == source)
+        return;
+
+    mDocument.getUndoStack().push(new CSMWorld::ModifyCommand(*mModel, index, source));
 
     recompile();
 }
@@ -284,9 +298,9 @@ void CSVWorld::ScriptSubView::dataChanged(const QModelIndex& topLeft, const QMod
 
     bool updateRequired = false;
 
-    for (int i = topLeft.row(); i <= bottomRight.row(); ++i)
+    for (std::int32_t i = topLeft.row(); i <= bottomRight.row(); ++i)
     {
-        std::string id = mModel->data(mModel->index(i, mIdColumn)).toString().toUtf8().constData();
+        std::string id = CSMWorld::getString(mModel->getData(i, mIdColumn));
         if (mErrors->clearLocals(id))
             updateRequired = true;
     }
@@ -300,11 +314,39 @@ void CSVWorld::ScriptSubView::dataChanged(const QModelIndex& topLeft, const QMod
 
         if (mColumn >= topLeft.column() && mColumn <= bottomRight.column())
         {
-            QString source = mModel->data(index).toString();
+            QString modelText = mModel->data(index).toString();
+            toEditorText(modelText);
+            const QString editorText = mEditor->toPlainText();
 
-            QTextCursor cursor = mEditor->textCursor();
-            mEditor->setPlainText(source);
-            mEditor->setTextCursor(cursor);
+            // Check if model has a new text which does not exist in the script editor yet.
+            // If yes, replace the whole changed fragment.
+            if (modelText != editorText)
+            {
+                const qsizetype maxLength = std::min(modelText.size(), editorText.size());
+
+                // Calculate position of the first changed character
+                qsizetype prefix = 0;
+                while (prefix < maxLength && modelText[prefix] == editorText[prefix])
+                    ++prefix;
+
+                // Calculate positions of the first character after changed block in both texts
+                qsizetype modelEnd = modelText.size();
+                qsizetype editorEnd = editorText.size();
+                while (modelEnd > prefix && editorEnd > prefix && modelText[modelEnd - 1] == editorText[editorEnd - 1])
+                {
+                    --modelEnd;
+                    --editorEnd;
+                }
+
+                // Select a block in the script editor where we need to replace an old text
+                QTextCursor cursor = mEditor->textCursor();
+                cursor.setPosition(static_cast<std::int32_t>(prefix));
+                cursor.setPosition(static_cast<std::int32_t>(editorEnd), QTextCursor::KeepAnchor);
+
+                // Replace it by the new data from model and apply changes
+                cursor.insertText(modelText.mid(prefix, modelEnd - prefix));
+                mEditor->setTextCursor(cursor);
+            }
 
             updateRequired = true;
         }
@@ -314,13 +356,13 @@ void CSVWorld::ScriptSubView::dataChanged(const QModelIndex& topLeft, const QMod
         recompile();
 }
 
-void CSVWorld::ScriptSubView::rowsAboutToBeRemoved(const QModelIndex& parent, int start, int end)
+void CSVWorld::ScriptSubView::rowsAboutToBeRemoved(const QModelIndex& parent, std::int32_t start, std::int32_t end)
 {
     bool updateRequired = false;
 
-    for (int i = start; i <= end; ++i)
+    for (std::int32_t i = start; i <= end; ++i)
     {
-        std::string id = mModel->data(mModel->index(i, mIdColumn)).toString().toUtf8().constData();
+        std::string id = CSMWorld::getString(mModel->getData(i, mIdColumn));
         if (mErrors->clearLocals(id))
             updateRequired = true;
     }
@@ -334,14 +376,14 @@ void CSVWorld::ScriptSubView::rowsAboutToBeRemoved(const QModelIndex& parent, in
         emit closeRequest();
 }
 
-void CSVWorld::ScriptSubView::switchToRow(int row)
+void CSVWorld::ScriptSubView::switchToRow(std::int32_t row)
 {
-    int idColumn = mModel->findColumnIndex(CSMWorld::Columns::ColumnId_Id);
-    std::string id = mModel->data(mModel->index(row, idColumn)).toString().toUtf8().constData();
+    std::int32_t idColumn = mModel->findColumnIndex(CSMWorld::Columns::ColumnId_Id);
+    std::string id = CSMWorld::getString(mModel->getData(row, idColumn));
     setUniversalId(CSMWorld::UniversalId(CSMWorld::UniversalId::Type_Script, id));
 
     bool oldSignalsState = mEditor->blockSignals(true);
-    mEditor->setPlainText(mModel->data(mModel->index(row, mColumn)).toString());
+    mEditor->setPlainText(mModel->getData(row, mColumn).toString());
     mEditor->blockSignals(oldSignalsState);
 
     std::vector<std::string> selection(1, id);
@@ -355,7 +397,7 @@ void CSVWorld::ScriptSubView::switchToId(const std::string& id)
     switchToRow(mModel->getModelIndex(id, 0).row());
 }
 
-void CSVWorld::ScriptSubView::highlightError(int line, int column)
+void CSVWorld::ScriptSubView::highlightError(std::int32_t line, std::int32_t column)
 {
     QTextCursor cursor = mEditor->textCursor();
 

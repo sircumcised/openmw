@@ -17,9 +17,12 @@
 #include <volk.h>
 
 #include <components/crashcatcher/crash.hpp>
+#include <components/debug/debuglog.hpp>
 #include <components/rtx/common/error.hpp>
+#include <components/rtx/common/mebibytes.hpp>
 #include <components/rtx/frame/frameextents.hpp>
-#include <components/rtxvulkan/device/memory/memory.hpp>
+#include <components/rtx/shaders/scene.h>
+#include <components/rtxvulkan/shaders/shared/sets.h>
 
 #include "requirements.hpp"
 #include "result.hpp"
@@ -49,6 +52,43 @@ namespace Rtx
                 if (memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
                     total += memory.memoryHeaps[i].size;
             return total;
+        }
+
+        std::string_view kindOf(const VkPhysicalDeviceType type)
+        {
+            switch (type)
+            {
+                case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+                    return "discrete";
+                case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+                    return "integrated";
+                case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+                    return "virtual";
+                case VK_PHYSICAL_DEVICE_TYPE_CPU:
+                    return "software";
+                default:
+                    return "other";
+            }
+        }
+
+        /// A device's kind and its PCI vendor and device identifiers.
+        std::string identityOf(const VkPhysicalDeviceProperties& base)
+        {
+            return std::format("{}, {:04x}:{:04x}", kindOf(base.deviceType), base.vendorID, base.deviceID);
+        }
+
+        /// `identityOf` and its Vulkan version, then its driver and video memory where it was asked them:
+        /// a device below the renderer's version, or one that answered with an error, was asked its
+        /// plain properties alone.
+        std::string detailsOf(const VkPhysicalDeviceProperties& base, const VkPhysicalDeviceVulkan12Properties* driver,
+            const VkPhysicalDeviceMemoryProperties* memory)
+        {
+            std::string details = std::format("{}, Vulkan {}", identityOf(base), versionString(base.apiVersion));
+            if (driver != nullptr && driver->driverName[0] != '\0')
+                details += std::format(", {} {}", driver->driverName, driver->driverInfo);
+            if (memory != nullptr && memory->memoryHeapCount > 0)
+                details += std::format(", {:.1f} MiB video memory", mebibytes(sumDeviceLocalHeaps(*memory)));
+            return details;
         }
 
         bool has(std::span<const std::string> names, std::string_view name)
@@ -113,18 +153,6 @@ namespace Rtx
             return missing;
         }
 
-        /// The largest heap holding a memory type a `Buffer::hostWritten` could come out of — the
-        /// largest and not the sum, because a buffer goes in one heap.
-        VkDeviceSize hostWrittenBytes(const VkPhysicalDeviceMemoryProperties& memory)
-        {
-            VkDeviceSize most = 0;
-            for (std::uint32_t type = 0; type < memory.memoryTypeCount; ++type)
-                if ((memory.memoryTypes[type].propertyFlags & sHostWritten) == sHostWritten)
-                    most = std::max(most, memory.memoryHeaps[memory.memoryTypes[type].heapIndex].size);
-
-            return most;
-        }
-
         /// The queue family that can do everything this renderer submits, and presents to the window
         /// where there is one, where there is such a family. Graphics and compute and no more: a
         /// family that does either does transfers whether or not it says so, which Vulkan leaves it
@@ -145,16 +173,18 @@ namespace Rtx
         {
             std::unique_ptr<DeviceProperties> mProperties;
             PhysicalDevice::Profile mProfile;
+
+            /// Every extension the device lists, kept for the device that is made of it.
+            std::vector<std::string> mOffered;
         };
 
         Candidate examine(VkPhysicalDevice handle, const PhysicalDevice::PresentQuery& presentsTo)
         {
             Candidate found;
 
-            // **The version before anything else is asked**: the structures the questions below
-            // chain are Vulkan 1.2's and later, and their image flags 1.1's, which a device below
-            // the renderer's version does not define. It is rejected on its version alone, by the
-            // rule every candidate is (`profileOf`).
+            // **The version before anything else is asked**: the structures the questions below chain are
+            // Vulkan 1.2's and later, and their image flags 1.1's, which a device below the renderer's
+            // version does not define. It is rejected on its version alone, as every candidate is (`profileOf`).
             VkPhysicalDeviceProperties plain{};
             vkGetPhysicalDeviceProperties(handle, &plain);
             if (plain.apiVersion < sApiVersion)
@@ -169,7 +199,8 @@ namespace Rtx
             // **The extensions before any structure of theirs is asked**: a structure of an extension
             // the device does not list is no valid member of a query's chain, which a candidate
             // with no ray tracing — an integrated card, lavapipe — is asked as surely as one with.
-            const std::vector<std::string> extensions = getDeviceExtensions(handle);
+            found.mOffered = getDeviceExtensions(handle);
+            const std::vector<std::string>& extensions = found.mOffered;
 
             found.mProperties = std::make_unique<DeviceProperties>(extensions);
             vkGetPhysicalDeviceProperties2(handle, &found.mProperties->mProperties2);
@@ -202,7 +233,7 @@ namespace Rtx
                     images.emplace_back();
                 else
                 {
-                    checkVk(asked, "vkGetPhysicalDeviceImageFormatProperties");
+                    checkVkWithoutDevice(asked, "vkGetPhysicalDeviceImageFormatProperties");
                     images.emplace_back(properties);
                 }
             }
@@ -236,7 +267,7 @@ namespace Rtx
         std::span<const VkBool32> presents)
     {
         Profile profile;
-        profile.mHostWrittenBytes = hostWrittenBytes(properties.mMemory);
+        profile.mDriver = DriverProfile::of(properties.mProperties2.properties.vendorID, properties.mVulkan12.driverID);
 
         profile.mTextureSide = properties.mProperties2.properties.limits.maxImageDimension2D;
         for (const std::optional<VkImageFormatProperties>& taken : images)
@@ -298,13 +329,11 @@ namespace Rtx
             return profile;
         }
 
-        // **What the shaders lean on that no feature names.** The upscaler's luma pyramid swaps
-        // within quads (`ffx_spd.h`), and the trace's stages list their tiles and landings by ballot
-        // and count by sum (`bounce.comp`, `visibility.comp`), where Vulkan guarantees basic subgroup
-        // operations alone; and every push block is held to Vulkan 1.4's minimum, which a device
-        // reporting 1.4 and less breaks.
-        constexpr std::array<std::pair<VkSubgroupFeatureFlagBits, std::string_view>, 3> sOperations{ {
-            { VK_SUBGROUP_FEATURE_QUAD_BIT, "quad" },
+        // **What the shaders lean on that no feature names.** The trace's stages list their tiles and
+        // landings by ballot and count by sum (`bounce.comp`, `visibility.comp`), where Vulkan
+        // guarantees basic subgroup operations alone; and every push block is held to Vulkan 1.4's
+        // minimum, which a device reporting 1.4 and less breaks.
+        constexpr std::array<std::pair<VkSubgroupFeatureFlagBits, std::string_view>, 2> sOperations{ {
             { VK_SUBGROUP_FEATURE_BALLOT_BIT, "ballot" },
             { VK_SUBGROUP_FEATURE_ARITHMETIC_BIT, "arithmetic" },
         } };
@@ -327,7 +356,7 @@ namespace Rtx
             return profile;
         }
 
-        // Every module declares it (`pinFloatArithmetic`), and a device that does not honour it
+        // Every module declares it (`pinModule`), and a device that does not honour it
         // could fold every guard against a value that is not a number. For 32-bit floats, the one
         // width a shipped module has: a module with another asks for a property this does not
         // require, which validation names at the pipeline.
@@ -344,6 +373,47 @@ namespace Rtx
             return profile;
         }
 
+        const VkPhysicalDeviceLimits& limits = properties.mProperties2.properties.limits;
+        const std::uint32_t lanes = std::min(limits.maxComputeWorkGroupInvocations, limits.maxComputeWorkGroupSize[0]);
+        if (lanes < sWorkgroupLanesFloor)
+        {
+            profile.mObstacle = std::format("compute workgroups of {} lanes, under {}", lanes, sWorkgroupLanesFloor);
+            return profile;
+        }
+        if (limits.maxComputeSharedMemorySize < sSharedMemoryFloor)
+        {
+            profile.mObstacle = std::format("{} bytes of a compute workgroup's shared memory, under {}",
+                limits.maxComputeSharedMemorySize, sSharedMemoryFloor);
+            return profile;
+        }
+
+        // **The texture set's arrays, which a device is asked for and not assumed to hold**: its array
+        // of sampled images, two a slot, and its samplers, bound after use (`TextureArray`), in one set and
+        // in each stage that reads them. A device short of either failed to make the set's layout, a
+        // fault at start, where it is refused here by name.
+        const VkPhysicalDeviceVulkan12Properties& bound = properties.mVulkan12;
+        constexpr std::uint32_t arrayImages = Shaders::TEXTURE_SLOTS * Shaders::TEXTURE_IMAGES_A_SLOT;
+        constexpr std::uint32_t arraySamplers = Shaders::TEXTURE_SAMPLERS;
+        if (std::min(bound.maxDescriptorSetUpdateAfterBindSampledImages,
+                bound.maxPerStageDescriptorUpdateAfterBindSampledImages)
+            < arrayImages)
+        {
+            profile.mObstacle = std::format("{} sampled images bound after use, under {}",
+                std::min(bound.maxDescriptorSetUpdateAfterBindSampledImages,
+                    bound.maxPerStageDescriptorUpdateAfterBindSampledImages),
+                arrayImages);
+            return profile;
+        }
+        if (std::min(bound.maxDescriptorSetUpdateAfterBindSamplers, bound.maxPerStageDescriptorUpdateAfterBindSamplers)
+            < arraySamplers)
+        {
+            profile.mObstacle = std::format("{} samplers bound after use, under {}",
+                std::min(
+                    bound.maxDescriptorSetUpdateAfterBindSamplers, bound.maxPerStageDescriptorUpdateAfterBindSamplers),
+                arraySamplers);
+            return profile;
+        }
+
         // The frame is held to `sLargestFrameSide` where its size is decided, before a device is
         // asked, so every device chosen must make an image that large.
         const std::uint32_t side = properties.mProperties2.properties.limits.maxImageDimension2D;
@@ -354,20 +424,9 @@ namespace Rtx
         }
 
         if (!family.has_value())
-        {
             profile.mObstacle = presents.empty()
                 ? "no queue family with graphics and compute"
                 : "no queue family with graphics and compute that presents to the window";
-            return profile;
-        }
-
-        // Nothing here stages, so a device the host cannot write into cannot run this at all. How
-        // much room there is behind the type is answered rather than refused.
-        if (profile.mHostWrittenBytes == 0)
-        {
-            profile.mObstacle = "no memory type the host writes into and the device reads";
-            return profile;
-        }
 
         return profile;
     }
@@ -378,6 +437,51 @@ namespace Rtx
 
         return std::any_of(offered.begin(), offered.end(),
             [name](const char* const listed) { return std::strcmp(listed, name) == 0; });
+    }
+
+    std::optional<std::size_t> chooseDevice(const std::span<const SurveyedDevice> devices)
+    {
+        std::optional<std::size_t> chosen;
+        for (std::size_t at = 0; at < devices.size(); ++at)
+        {
+            const SurveyedDevice& device = devices[at];
+            if (!device.mObstacle.empty())
+                continue;
+            if (device.mDiscrete)
+                return at;
+            if (!chosen.has_value())
+                chosen = at;
+        }
+        return chosen;
+    }
+
+    std::string describeSurvey(const std::span<const SurveyedDevice> devices, const std::optional<std::size_t> chosen)
+    {
+        if (chosen.has_value())
+        {
+            assert(*chosen < devices.size() && "a choice past the devices");
+            assert(devices[*chosen].mObstacle.empty() && "a device chosen that something stops");
+        }
+
+        std::string out;
+        for (std::size_t at = 0; at < devices.size(); ++at)
+        {
+            const SurveyedDevice& device = devices[at];
+            const std::string verdict = [&]() -> std::string {
+                if (!device.mObstacle.empty())
+                    return "refused, " + device.mObstacle;
+                assert(chosen.has_value() && "a device nothing stops beside no choice");
+                if (*chosen == at)
+                    return "chosen";
+                return devices[*chosen].mDiscrete && !device.mDiscrete ? "passed over for a discrete device"
+                                                                       : "passed over for one listed before it";
+            }();
+            out += std::format("{}  {}: {}", at == 0 ? "" : "\n", device.mName, verdict);
+            // The chosen device's details are its description's, which a renderer made on it logs whole.
+            if (chosen != at)
+                out += std::format(" ({})", device.mDetails);
+        }
+        return out;
     }
 
     PhysicalDevice PhysicalDevice::select(VkInstance instance, const PresentQuery& presents)
@@ -396,58 +500,53 @@ namespace Rtx
         if (handles.empty())
             throw Unsupported("no Vulkan device is installed");
 
-        std::string rejections;
-        PhysicalDevice best;
-        bool bestIsDiscrete = false;
-
-        for (const VkPhysicalDevice handle : handles)
+        std::vector<Candidate> candidates(handles.size());
+        std::vector<SurveyedDevice> surveyed(handles.size());
+        for (std::size_t at = 0; at < handles.size(); ++at)
         {
             // **A device that answers a question with an error is rejected, and the rest asked**:
             // a broken second driver or a software rasterizer short of memory ended selection for
             // every card in the machine, and as a fault to report where it is a machine to skip.
-            Candidate found;
             try
             {
-                found = examine(handle, presents);
+                candidates[at] = examine(handles[at], presents);
             }
             catch (const DeviceError& failure)
             {
                 VkPhysicalDeviceProperties plain{};
-                vkGetPhysicalDeviceProperties(handle, &plain);
-                rejections += "\n  ";
-                rejections += plain.deviceName;
-                rejections += ": answered a question with an error, ";
-                rejections += failure.what();
-                continue;
-            }
-            if (!found.mProfile.mObstacle.empty())
-            {
-                rejections += "\n  ";
-                rejections += found.mProperties->mProperties2.properties.deviceName;
-                rejections += ": ";
-                rejections += found.mProfile.mObstacle;
+                vkGetPhysicalDeviceProperties(handles[at], &plain);
+                surveyed[at] = SurveyedDevice{ .mName = plain.deviceName,
+                    .mDetails = detailsOf(plain, nullptr, nullptr),
+                    .mObstacle = std::string("answered a question with an error, ") + failure.what(),
+                    .mDiscrete = plain.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU };
                 continue;
             }
 
-            const bool discrete
-                = found.mProperties->mProperties2.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
-            if (best.mHandle != VK_NULL_HANDLE && (bestIsDiscrete || !discrete))
-                continue;
-
-            best.mHandle = handle;
-            best.mProperties = std::move(found.mProperties);
-            best.mProfile = std::move(found.mProfile);
-            bestIsDiscrete = discrete;
+            const DeviceProperties& found = *candidates[at].mProperties;
+            const VkPhysicalDeviceProperties& base = found.mProperties2.properties;
+            surveyed[at] = SurveyedDevice{ .mName = base.deviceName,
+                .mDetails = detailsOf(base, &found.mVulkan12, &found.mMemory),
+                .mObstacle = candidates[at].mProfile.mObstacle,
+                .mDiscrete = base.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU };
         }
 
-        if (best.mHandle == VK_NULL_HANDLE)
-            throw Unsupported("no Vulkan device meets this renderer's requirements:" + rejections);
+        const std::optional<std::size_t> chosen = chooseDevice(surveyed);
+        const std::string survey = describeSurvey(surveyed, chosen);
+        if (!chosen.has_value())
+            throw Unsupported("no Vulkan device meets this renderer's requirements:\n" + survey);
+        Log(Debug::Info) << "Vulkan devices\n" << survey;
+
+        PhysicalDevice best;
+        best.mHandle = handles[*chosen];
+        best.mProperties = std::move(candidates[*chosen].mProperties);
+        best.mProfile = std::move(candidates[*chosen].mProfile);
+        best.mOffered = std::move(candidates[*chosen].mOffered);
 
         // Every report from here on names the card and the driver it ran on.
-        const DeviceProperties& chosen = *best.mProperties;
-        Crash::annotate("device", chosen.mProperties2.properties.deviceName);
-        Crash::annotate(
-            "driver", std::string(chosen.mVulkan12.driverName) + " " + std::string(chosen.mVulkan12.driverInfo));
+        const DeviceProperties& properties = *best.mProperties;
+        Crash::annotate("device", properties.mProperties2.properties.deviceName);
+        Crash::annotate("driver",
+            std::string(properties.mVulkan12.driverName) + " " + std::string(properties.mVulkan12.driverInfo));
 
         return best;
     }
@@ -474,16 +573,16 @@ namespace Rtx
         const VkPhysicalDeviceAccelerationStructurePropertiesKHR& as = mProperties->mAccelerationStructure;
 
         std::ostringstream out;
-        out << "device:            " << base.deviceName << '\n'
+        out << "device:            " << base.deviceName << " (" << identityOf(base);
+        if (const std::optional<VkPhysicalDevicePCIBusInfoPropertiesEXT>& bus = mProperties->mPciBus)
+            out << std::format(
+                ", PCI {:04x}:{:02x}:{:02x}.{:x}", bus->pciDomain, bus->pciBus, bus->pciDevice, bus->pciFunction);
+        out << ")\n"
             << "driver:            " << mProperties->mVulkan12.driverName << ' ' << mProperties->mVulkan12.driverInfo
             << '\n'
             << "Vulkan:            " << versionString(base.apiVersion) << '\n'
-            << "device-local heap: " << sumDeviceLocalHeaps(mProperties->mMemory) / (1024 * 1024)
+            << "device-local heap: " << std::format("{:.1f}", mebibytes(sumDeviceLocalHeaps(mProperties->mMemory)))
             << " MiB\n"
-            // The heap a table the frame rewrites has to fit in, which on a card without
-            // resizable BAR is a couple of hundred megabytes of the line above rather than all of
-            // it. Printed beside it because the two look alike and only one of them bounds a scene.
-            << "host-written:      " << mProfile.mHostWrittenBytes / (1024 * 1024) << " MiB\n"
             << "queue family:      " << mProfile.mQueueFamily << '\n'
             << "subgroup size:     " << mProperties->mVulkan11.subgroupSize << '\n';
 

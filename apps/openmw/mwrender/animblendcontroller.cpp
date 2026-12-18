@@ -1,13 +1,14 @@
 #include "animblendcontroller.hpp"
-#include "rotatecontroller.hpp"
 
-#include <components/debug/debuglog.hpp>
+#include <cassert>
+#include <cstdint>
+#include <string>
 
 #include <osgAnimation/Bone>
 
-#include <cassert>
-#include <string>
-#include <vector>
+#include <components/debug/debuglog.hpp>
+
+#include "rotatecontroller.hpp"
 
 namespace MWRender
 {
@@ -206,7 +207,7 @@ namespace MWRender
         else
             mTimeFactor = 1;
 
-        mInterpActive = mTimeFactor < 1.0f;
+        mInterpActive = mTimeFactor < 1.0;
 
         if (mInterpActive)
             mInterpFactor = mEasingFn(mTimeFactor);
@@ -225,7 +226,7 @@ namespace MWRender
         osg::Group* group = bone->asGroup();
         if (group)
         {
-            for (unsigned int i = 0; i < group->getNumChildren(); ++i)
+            for (std::uint32_t i = 0; i < group->getNumChildren(); ++i)
                 gatherRecursiveBoneTransforms(dynamic_cast<osgAnimation::Bone*>(group->getChild(i)), false);
         }
     }
@@ -239,7 +240,7 @@ namespace MWRender
         // Shouldn't happen, but potentially an edge case where a new bone was added
         // between gatherRecursiveBoneTransforms and this update
         // currently OpenMW will never do this
-        assert(mBlendBoneTransforms.find(bone) != mBlendBoneTransforms.end());
+        assert(mBlendBoneTransforms.contains(bone));
 
         // Every frame the osgAnimation controller updates this
         // so it is ok that we update it directly below
@@ -279,7 +280,7 @@ namespace MWRender
         // such as bip01, bip01 spine1 etc. The child bones of these controllers have their own callback wrapper
         // which will call this instance's applyBoneBlend for each child bone. The order of update is important
         // as the blending calculations expect the bone's skeleton matrix to be at the sample point
-        float time = static_cast<float>(nv->getFrameStamp()->getSimulationTime());
+        auto time = static_cast<float>(nv->getFrameStamp()->getSimulationTime());
         assert(node != nullptr);
 
         if (mBlendTrigger)
@@ -308,7 +309,7 @@ namespace MWRender
 
         auto [translation, rotation, scale] = mKeyframeTrack->getCurrentTransformation(nv);
 
-        float time = static_cast<float>(nv->getFrameStamp()->getSimulationTime());
+        auto time = static_cast<float>(nv->getFrameStamp()->getSimulationTime());
 
         if (mBlendTrigger)
         {
@@ -326,7 +327,7 @@ namespace MWRender
             osg::Callback* updateCb = node->getUpdateCallback()->getNestedCallback();
             while (updateCb)
             {
-                MWRender::RotateController* rotateController = dynamic_cast<MWRender::RotateController*>(updateCb);
+                auto* rotateController = dynamic_cast<MWRender::RotateController*>(updateCb);
                 if (rotateController)
                 {
                     const osg::Quat& rotate = rotateController->getRotate();

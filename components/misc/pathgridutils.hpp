@@ -1,13 +1,12 @@
-#ifndef OPENMW_COMPONENTS_MISC_PATHGRIDUTILS_H
-#define OPENMW_COMPONENTS_MISC_PATHGRIDUTILS_H
+#pragma once
 
-#include "convert.hpp"
-
-#include <components/esm3/loadpgrd.hpp>
+#include <stdexcept>
 
 #include <osg/Vec3f>
 
-#include <stdexcept>
+#include <components/esm3/loadpgrd.hpp>
+
+#include "convert.hpp"
 
 namespace Misc
 {
@@ -49,5 +48,3 @@ namespace Misc
         return closestIndex;
     }
 }
-
-#endif

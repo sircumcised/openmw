@@ -84,10 +84,6 @@
         <translation>Annuler</translation>
     </message>
     <message>
-        <source> MiB</source>
-        <translation>Mio</translation>
-    </message>
-    <message>
         <source>Content List</source>
         <translation>Liste de contenu</translation>
     </message>
@@ -151,28 +147,12 @@
         <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Note: archives that are not part of current Content List are &lt;span style=&quot; font-style:italic;font-weight: bold&quot;&gt;highlighted&lt;/span&gt;&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
         <translation>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Note : Les archives qui ne font pas partie de la &lt;em&gt;Liste de contenu&lt;/em&gt; actuelle sont &lt;span style=&quot; font-style:italic;font-weight: bold&quot;&gt;surlignées&lt;/span&gt;.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</translation>
     </message>
-    <message>
-        <source>Remove Unused Tiles</source>
-        <translation>Ignorer les tuiles inutilisées</translation>
-    </message>
-    <message>
-        <source>Max Size</source>
-        <translation>Taille maximale</translation>
-    </message>
 </context>
 <context>
     <name>GraphicsPage</name>
     <message>
-        <source>The resolution the game renders at, the world and the interface together, shown scaled to fit the window. Native renders at the window&apos;s own size. In Windowed mode the window keeps the size you last dragged it to.</source>
-        <translation>La résolution à laquelle le jeu effectue le rendu, monde et interface ensemble, mise à l&apos;échelle pour remplir la fenêtre. Native effectue le rendu à la taille propre de la fenêtre. En mode fenêtré, la fenêtre garde la taille à laquelle vous l&apos;avez redimensionnée en dernier.</translation>
-    </message>
-    <message>
-        <source>Upscaling</source>
-        <translation>Mise à l&apos;échelle</translation>
-    </message>
-    <message>
-        <source>How far below the frame&apos;s size the ray tracer traces. Off traces every pixel with no upscaler; every other mode runs the upscaler, which reconstructs the frame across frames, and every mode but Off and Native traces fewer pixels than it shows.</source>
-        <translation>À quelle distance sous la résolution de l&apos;image le ray tracing est calculé. Inactif calcule chaque pixel sans module de mise à l&apos;échelle ; tout autre mode utilise ce module, qui reconstruit l&apos;image sur plusieurs images, et chaque mode sauf Inactif et Native calcule moins de pixels qu&apos;il n&apos;en affiche.</translation>
+        <source>Upscaling Quality</source>
+        <translation>Qualité de mise à l&apos;échelle</translation>
     </message>
     <message>
         <source>Off</source>
@@ -185,6 +165,14 @@
     <message>
         <source>Native</source>
         <translation>Native</translation>
+    </message>
+    <message>
+        <source>AMD FSR 3.1</source>
+        <translation>AMD FSR 3.1</translation>
+    </message>
+    <message>
+        <source>NVIDIA DLSS</source>
+        <translation>NVIDIA DLSS</translation>
     </message>
     <message>
         <source>Performance</source>
@@ -200,27 +188,15 @@
     </message>
     <message>
         <source>Ray Tracing Distant Land</source>
-        <translation>Terrain distant du ray tracing</translation>
+        <translation>Terrain distant (ray tracing)</translation>
+    </message>
+    <message>
+        <source>How many cells around the player the ray tracer builds. This is separate from the view distance.</source>
+        <translation>Nombre de cellules autour du joueur construites pour le ray tracing. Indépendant de la distance d&apos;affichage.</translation>
     </message>
     <message>
         <source> cells</source>
         <translation> cellules</translation>
-    </message>
-    <message>
-        <source>Specular Maps</source>
-        <translation>Cartes spéculaires</translation>
-    </message>
-    <message>
-        <source>What the content&apos;s _spec maps hold, which the files cannot say. Classic is OpenMW&apos;s own layout, a highlight colour and a glossiness. PBR is the PBR packs&apos; layout, a metalness and a roughness. Content with no _spec maps, vanilla&apos;s, looks the same under either. A change takes effect the next time OpenMW starts.</source>
-        <translation>Ce que contiennent les cartes _spec du contenu, ce que les fichiers ne peuvent pas dire. Classique est le format d&apos;OpenMW : une couleur de reflet et une brillance. PBR est le format des packs PBR : une métallicité et une rugosité. Le contenu sans cartes _spec, comme celui du jeu de base, a le même aspect avec l&apos;un ou l&apos;autre. Un changement prend effet au prochain démarrage d&apos;OpenMW.</translation>
-    </message>
-    <message>
-        <source>Classic (Highlight Colour and Glossiness)</source>
-        <translation>Classique (couleur du reflet et brillance)</translation>
-    </message>
-    <message>
-        <source>PBR (Metalness and Roughness)</source>
-        <translation>PBR (métallicité et rugosité)</translation>
     </message>
     <message>
         <source>Custom:</source>
@@ -243,8 +219,28 @@
         <translation>Fenêtré</translation>
     </message>
     <message>
-        <source>How far out from the eye the world is built, in cells. The ray tracer builds what rays can reach, which is a different question from how far the camera sees.</source>
-        <translation type="unfinished"></translation>
+        <source>The resolution the game renders at, scaled to fit the window. Native uses the window&apos;s size. In windowed mode, the window keeps the size you last gave it.</source>
+        <translation>La résolution de rendu du jeu, mise à l&apos;échelle de la fenêtre. « Native » utilise la taille de la fenêtre. En mode fenêtré, la fenêtre garde sa dernière taille.</translation>
+    </message>
+    <message>
+        <source>How many pixels the ray tracer traces. Native traces every pixel and uses the upscaler as anti-aliasing; the other modes trace fewer pixels and upscale the frame. Waits while the upscaler is off.</source>
+        <translation>Nombre de pixels calculés par le ray tracing. « Native » calcule chaque pixel et utilise la mise à l&apos;échelle comme anticrénelage ; les autres modes calculent moins de pixels et agrandissent l&apos;image. Sans effet si la mise à l&apos;échelle est inactive.</translation>
+    </message>
+    <message>
+        <source>Upscaler</source>
+        <translation>Méthode de mise à l&apos;échelle</translation>
+    </message>
+    <message>
+        <source>Off traces every pixel with no upscaler and no anti-aliasing. NVIDIA DLSS needs an NVIDIA card with DLSS installed; if it is selected and cannot run, OpenMW does not start. Takes effect after a restart.</source>
+        <translation>« Inactif » calcule chaque pixel sans mise à l&apos;échelle ni anticrénelage. NVIDIA DLSS demande une carte NVIDIA avec DLSS installé ; s&apos;il est choisi mais ne peut pas fonctionner, OpenMW ne démarre pas. Prend effet après un redémarrage.</translation>
+    </message>
+    <message>
+        <source>Downloads the DLSS library from NVIDIA&apos;s GitHub. NVIDIA&apos;s licence applies.</source>
+        <translation>Télécharge la bibliothèque DLSS depuis le GitHub de NVIDIA. La licence de NVIDIA s&apos;applique.</translation>
+    </message>
+    <message>
+        <source>Download DLSS</source>
+        <translation>Télécharger DLSS</translation>
     </message>
     <message>
         <source>Disabled</source>
@@ -442,6 +438,38 @@ to default Morrowind fonts. Check this box if you still prefer original fonts ov
 <context>
     <name>Launcher::GraphicsPage</name>
     <message>
+        <source>DLSS is installed.</source>
+        <translation>DLSS est installé.</translation>
+    </message>
+    <message>
+        <source>Download DLSS</source>
+        <translation>Télécharger DLSS</translation>
+    </message>
+    <message>
+        <source>Could not find a folder for DLSS.</source>
+        <translation>Aucun dossier trouvé pour DLSS.</translation>
+    </message>
+    <message>
+        <source>Could not create the DLSS folder: %1</source>
+        <translation>Impossible de créer le dossier DLSS : %1</translation>
+    </message>
+    <message>
+        <source>Could not save DLSS: %1</source>
+        <translation>Impossible d&apos;enregistrer DLSS : %1</translation>
+    </message>
+    <message>
+        <source>Downloading DLSS...</source>
+        <translation>Téléchargement de DLSS...</translation>
+    </message>
+    <message>
+        <source>The downloaded file is larger than expected.</source>
+        <translation>Le fichier téléchargé est plus volumineux que prévu.</translation>
+    </message>
+    <message>
+        <source>The downloaded file has the wrong checksum.</source>
+        <translation>Le fichier téléchargé a une somme de contrôle incorrecte.</translation>
+    </message>
+    <message>
         <source>Error receiving number of screens</source>
         <translation>Erreur lors de l&apos;obtention du nombre d&apos;écrans</translation>
     </message>
@@ -454,8 +482,20 @@ to default Morrowind fonts. Check this box if you still prefer original fonts ov
         <translation>Écran </translation>
     </message>
     <message>
+        <source>DLSS is not installed. &lt;a href=&quot;%1&quot;&gt;NVIDIA&apos;s licence&lt;/a&gt; applies.</source>
+        <translation>DLSS n&apos;est pas installé. La &lt;a href=&quot;%1&quot;&gt;licence de NVIDIA&lt;/a&gt; s&apos;applique.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>Échec du téléchargement : %1</translation>
+    </message>
+    <message>
         <source>&lt;br&gt;&lt;b&gt;SDL_GetDisplays failed:&lt;/b&gt;&lt;br&gt;&lt;br&gt;</source>
-        <translation>&lt;br&gt;&lt;b&gt;SDL_GetDisplays failed:&lt;/b&gt;&lt;br&gt;&lt;br&gt;</translation>
+        <translation>&lt;br&gt;&lt;b&gt;Échec de SDL_GetDisplays :&lt;/b&gt;&lt;br&gt;&lt;br&gt;</translation>
     </message>
     <message>
         <source>Window border is available only in Windowed mode.</source>
@@ -514,14 +554,6 @@ to default Morrowind fonts. Check this box if you still prefer original fonts ov
     <message>
         <source>Skip</source>
         <translation>Passer</translation>
-    </message>
-    <message>
-        <source>OpenMW %1 release</source>
-        <translation>OpenMW %1 release</translation>
-    </message>
-    <message>
-        <source>OpenMW development (%1)</source>
-        <translation>OpenMW development (%1)</translation>
     </message>
     <message>
         <source>Compiled on %1 %2</source>
@@ -657,8 +689,8 @@ Les logs et préférences modifiées y seront sauvegardés.</translation>
 <context>
     <name>MainWindow</name>
     <message>
-        <source>OpenMW Launcher</source>
-        <translation>Lanceur d&apos;OpenMW</translation>
+        <source>OpenMW RTX Launcher</source>
+        <translation>Lanceur d&apos;OpenMW RTX</translation>
     </message>
     <message>
         <source>OpenMW version</source>
@@ -1140,6 +1172,10 @@ Les logs et préférences modifiées y seront sauvegardés.</translation>
         <translation>Taille min des objets pour leur pagination</translation>
     </message>
     <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Shows objects in distant cells, not only terrain. Takes effect after a restart.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Affiche les objets des cellules distantes, pas seulement le terrain. Prend effet après un redémarrage.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</translation>
+    </message>
+    <message>
         <source>Audio Device</source>
         <translation>Périphérique audio</translation>
     </message>
@@ -1148,12 +1184,8 @@ Les logs et préférences modifiées y seront sauvegardés.</translation>
         <translation>Profil HRTF</translation>
     </message>
     <message>
-        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;If true, the objects of the cells past the loaded ones stand in the world the ray tracer builds. If false, only the ground stands there. A change takes effect the next time OpenMW starts.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Distant Objects</source>
-        <translation type="unfinished"></translation>
+        <translation>Objets distants</translation>
     </message>
     <message>
         <source>Tooltip and Crosshair</source>

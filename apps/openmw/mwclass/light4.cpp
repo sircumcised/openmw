@@ -1,9 +1,8 @@
 #include "light4.hpp"
 
-#include "../mwrender/objects.hpp"
-#include "../mwrender/renderinginterface.hpp"
-#include "../mwworld/ptr.hpp"
-
+#include <apps/openmw/mwrender/objects.hpp>
+#include <apps/openmw/mwrender/renderinginterface.hpp>
+#include <apps/openmw/mwworld/ptr.hpp>
 #include <components/esm4/loadligh.hpp>
 
 namespace MWClass
@@ -13,7 +12,7 @@ namespace MWClass
     {
     }
 
-    void ESM4Light ::insertObjectRendering(
+    void ESM4Light::insertObjectRendering(
         const MWWorld::Ptr& ptr, const std::string& model, MWRender::RenderingInterface& renderingInterface) const
     {
         MWWorld::LiveCellRef<ESM4::Light>* ref = ptr.get<ESM4::Light>();

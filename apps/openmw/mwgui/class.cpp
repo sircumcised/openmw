@@ -1,19 +1,19 @@
 #include "class.hpp"
 
+#include <cstddef>
+#include <cstdint>
+
 #include <MyGUI_Gui.h>
 #include <MyGUI_ImageBox.h>
 #include <MyGUI_ListBox.h>
 #include <MyGUI_ScrollView.h>
 #include <MyGUI_UString.h>
 
-#include "../mwbase/environment.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-
-#include "../mwworld/esmstore.hpp"
-
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadnpc.hpp>
 #include <components/misc/resourcehelpers.hpp>
@@ -127,9 +127,9 @@ namespace MWGui
         getWidget(mFavoriteAttribute[0], "FavoriteAttribute0");
         getWidget(mFavoriteAttribute[1], "FavoriteAttribute1");
 
-        for (int i = 0; i < 5; i++)
+        for (std::int32_t i = 0; i < 5; i++)
         {
-            char theIndex = '0' + static_cast<char>(i);
+            char theIndex = static_cast<char>('0' + static_cast<char>(i));
             getWidget(mMajorSkill[i], std::string("MajorSkill").append(1, theIndex));
             getWidget(mMinorSkill[i], std::string("MinorSkill").append(1, theIndex));
         }
@@ -160,7 +160,7 @@ namespace MWGui
 
     void PickClassDialog::setNextButtonShow(bool shown)
     {
-        MyGUI::Button* okButton;
+        MyGUI::Button* okButton = nullptr;
         getWidget(okButton, "OKButton");
 
         if (shown)
@@ -200,8 +200,8 @@ namespace MWGui
     {
         mCurrentClassId = classId;
         mClassList->setIndexSelected(MyGUI::ITEM_NONE);
-        size_t count = mClassList->getItemCount();
-        for (size_t i = 0; i < count; ++i)
+        std::size_t count = mClassList->getItemCount();
+        for (std::size_t i = 0; i < count; ++i)
         {
             if (*mClassList->getItemDataAt<ESM::RefId>(i) == classId)
             {
@@ -227,7 +227,7 @@ namespace MWGui
         eventBack();
     }
 
-    void PickClassDialog::onAccept(MyGUI::ListBox* sender, size_t index)
+    void PickClassDialog::onAccept(MyGUI::ListBox* sender, std::size_t index)
     {
         onSelectClass(sender, index);
         if (mClassList->getIndexSelected() == MyGUI::ITEM_NONE)
@@ -235,7 +235,7 @@ namespace MWGui
         eventDone(this);
     }
 
-    void PickClassDialog::onSelectClass(MyGUI::ListBox* sender, size_t index)
+    void PickClassDialog::onSelectClass(MyGUI::ListBox* sender, std::size_t index)
     {
         if (index == MyGUI::ITEM_NONE)
             return;
@@ -269,7 +269,7 @@ namespace MWGui
         }
         std::sort(items.begin(), items.end(), sortClasses);
 
-        int index = 0;
+        std::int32_t index = 0;
         for (auto& itemPair : items)
         {
             const ESM::RefId& id = itemPair.first;
@@ -277,11 +277,11 @@ namespace MWGui
             if (mCurrentClassId.empty())
             {
                 mCurrentClassId = id;
-                mClassList->setIndexSelected(index);
+                mClassList->setIndexSelected(static_cast<std::size_t>(index));
             }
             else if (id == mCurrentClassId)
             {
-                mClassList->setIndexSelected(index);
+                mClassList->setIndexSelected(static_cast<std::size_t>(index));
             }
             ++index;
         }
@@ -296,8 +296,7 @@ namespace MWGui
         if (!currentClass)
             return;
 
-        ESM::Class::Specialization specialization
-            = static_cast<ESM::Class::Specialization>(currentClass->mData.mSpecialization);
+        auto specialization = static_cast<ESM::Class::Specialization>(currentClass->mData.mSpecialization);
 
         std::string_view specName = MWBase::Environment::get().getWindowManager()->getGameSettingString(
             ESM::Class::sGmstSpecializationIds[specialization], ESM::Class::sGmstSpecializationIds[specialization]);
@@ -309,13 +308,13 @@ namespace MWGui
         ToolTips::createAttributeToolTip(mFavoriteAttribute[0], mFavoriteAttribute[0]->getAttributeId());
         ToolTips::createAttributeToolTip(mFavoriteAttribute[1], mFavoriteAttribute[1]->getAttributeId());
 
-        for (size_t i = 0; i < currentClass->mData.mMinorSkills.size(); ++i)
+        for (std::size_t i = 0; i < currentClass->mData.mMinorSkills.size(); ++i)
         {
             const ESM::RefId& minor = currentClass->mData.mMinorSkills[i];
             mMinorSkill[i]->setSkillId(minor);
             ToolTips::createSkillToolTip(mMinorSkill[i], minor);
         }
-        for (size_t i = 0; i < currentClass->mData.mMajorSkills.size(); ++i)
+        for (std::size_t i = 0; i < currentClass->mData.mMajorSkills.size(); ++i)
         {
             const ESM::RefId& major = currentClass->mData.mMajorSkills[i];
             mMajorSkill[i]->setSkillId(major);
@@ -363,13 +362,13 @@ namespace MWGui
         widget->setSize(size);
     }
 
-    void InfoBoxDialog::layoutVertically(MyGUI::Widget* widget, int margin)
+    void InfoBoxDialog::layoutVertically(MyGUI::Widget* widget, std::int32_t margin)
     {
-        size_t count = widget->getChildCount();
-        int pos = 0;
+        std::size_t count = widget->getChildCount();
+        std::int32_t pos = 0;
         pos += margin;
-        int width = 0;
-        for (unsigned i = 0; i < count; ++i)
+        std::int32_t width = 0;
+        for (std::uint32_t i = 0; i < count; ++i)
         {
             MyGUI::Widget* child = widget->getChildAt(i);
             if (!child->getVisible())
@@ -418,7 +417,7 @@ namespace MWGui
         this->mButtons.clear();
 
         // TODO: The buttons should be generated from a template in the layout file, ie. cloning an existing widget
-        MyGUI::Button* button;
+        MyGUI::Button* button = nullptr;
         MyGUI::IntCoord coord = MyGUI::IntCoord(0, 0, mButtonBar->getWidth(), 10);
         for (const std::string& text : buttons)
         {
@@ -453,7 +452,7 @@ namespace MWGui
 
     void InfoBoxDialog::onButtonClicked(MyGUI::Widget* sender)
     {
-        int i = 0;
+        std::int32_t i = 0;
         for (MyGUI::Button* button : mButtons)
         {
             if (button == sender)
@@ -548,9 +547,9 @@ namespace MWGui
             "MajorSkillT", MWBase::Environment::get().getWindowManager()->getGameSettingString("sSkillClassMajor", {}));
         setText(
             "MinorSkillT", MWBase::Environment::get().getWindowManager()->getGameSettingString("sSkillClassMinor", {}));
-        for (char i = 0; i < 5; i++)
+        for (std::size_t i = 0; i < 5; i++)
         {
-            char theIndex = '0' + i;
+            char theIndex = static_cast<char>('0' + i);
             getWidget(mMajorSkill[i], std::string("MajorSkill").append(1, theIndex));
             getWidget(mMinorSkill[i], std::string("MinorSkill").append(1, theIndex));
             mSkills.push_back(mMajorSkill[i]);
@@ -568,17 +567,17 @@ namespace MWGui
         // Make sure the edit box has focus
         MWBase::Environment::get().getWindowManager()->setKeyFocusWidget(mEditName);
 
-        MyGUI::Button* descriptionButton;
+        MyGUI::Button* descriptionButton = nullptr;
         getWidget(descriptionButton, "DescriptionButton");
         descriptionButton->eventMouseButtonClick += MyGUI::newDelegate(this, &CreateClassDialog::onDescriptionClicked);
         mButtons.push_back(descriptionButton);
 
-        MyGUI::Button* backButton;
+        MyGUI::Button* backButton = nullptr;
         getWidget(backButton, "BackButton");
         backButton->eventMouseButtonClick += MyGUI::newDelegate(this, &CreateClassDialog::onBackClicked);
         mButtons.push_back(backButton);
 
-        MyGUI::Button* okButton;
+        MyGUI::Button* okButton = nullptr;
         getWidget(okButton, "OKButton");
         okButton->eventMouseButtonClick += MyGUI::newDelegate(this, &CreateClassDialog::onOkClicked);
         mButtons.push_back(okButton);
@@ -616,10 +615,12 @@ namespace MWGui
 
     void CreateClassDialog::update()
     {
-        for (int i = 0; i < 5; ++i)
+        for (std::int32_t i = 0; i < 5; ++i)
         {
-            ToolTips::createSkillToolTip(mMajorSkill[i], mMajorSkill[i]->getSkillId());
-            ToolTips::createSkillToolTip(mMinorSkill[i], mMinorSkill[i]->getSkillId());
+            ToolTips::createSkillToolTip(
+                mMajorSkill[static_cast<std::size_t>(i)], mMajorSkill[static_cast<std::size_t>(i)]->getSkillId());
+            ToolTips::createSkillToolTip(
+                mMinorSkill[static_cast<std::size_t>(i)], mMinorSkill[static_cast<std::size_t>(i)]->getSkillId());
         }
 
         ToolTips::createAttributeToolTip(mFavoriteAttribute0, mFavoriteAttribute0->getAttributeId());
@@ -673,7 +674,7 @@ namespace MWGui
 
     void CreateClassDialog::setNextButtonShow(bool shown)
     {
-        MyGUI::Button* okButton;
+        MyGUI::Button* okButton = nullptr;
         getWidget(okButton, "OKButton");
 
         if (shown)
@@ -753,7 +754,7 @@ namespace MWGui
         MWBase::Environment::get().getWindowManager()->removeDialog(std::move(mSpecDialog));
     }
 
-    void CreateClassDialog::setSpecialization(int id)
+    void CreateClassDialog::setSpecialization(std::int32_t id)
     {
         mSpecializationId = ESM::Class::Specialization(id);
         std::string specName{ MWBase::Environment::get().getWindowManager()->getGameSettingString(
@@ -837,7 +838,7 @@ namespace MWGui
 
     void CreateClassDialog::onOkClicked(MyGUI::Widget* /*sender*/)
     {
-        if (getName().size() <= 0)
+        if (getName().empty())
             return;
         eventDone(this);
     }
@@ -880,7 +881,7 @@ namespace MWGui
         ToolTips::createSpecializationToolTip(mSpecialization1, magic, ESM::Class::Magic);
         ToolTips::createSpecializationToolTip(mSpecialization2, stealth, ESM::Class::Stealth);
 
-        MyGUI::Button* cancelButton;
+        MyGUI::Button* cancelButton = nullptr;
         getWidget(cancelButton, "CancelButton");
         cancelButton->eventMouseButtonClick += MyGUI::newDelegate(this, &SelectSpecializationDialog::onCancelClicked);
 
@@ -937,7 +938,7 @@ namespace MWGui
         center();
 
         const auto& store = MWBase::Environment::get().getWorld()->getStore().get<ESM::Attribute>();
-        MyGUI::ScrollView* attributes;
+        MyGUI::ScrollView* attributes = nullptr;
         getWidget(attributes, "Attributes");
         MyGUI::IntCoord coord{ 0, 0, attributes->getWidth(), 18 };
         for (const ESM::Attribute& attribute : store)
@@ -956,13 +957,13 @@ namespace MWGui
         attributes->setVisibleVScroll(true);
         attributes->setViewOffset(MyGUI::IntPoint());
 
-        MyGUI::Button* cancelButton;
+        MyGUI::Button* cancelButton = nullptr;
         getWidget(cancelButton, "CancelButton");
         cancelButton->eventMouseButtonClick += MyGUI::newDelegate(this, &SelectAttributeDialog::onCancelClicked);
 
         if (Settings::gui().mControllerMenus)
         {
-            if (mAttributeButtons.size() > 0)
+            if (!mAttributeButtons.empty())
                 mAttributeButtons[0]->setStateSelected(true);
 
             mControllerButtons.mA = "#{Interface:Select}";
@@ -1038,7 +1039,7 @@ namespace MWGui
         }
         for (const ESM::Skill& skill : MWBase::Environment::get().getESMStore()->get<ESM::Skill>())
         {
-            auto& [widget, coord] = specializations[skill.mData.mSpecialization];
+            auto& [widget, coord] = specializations[static_cast<std::size_t>(skill.mData.mSpecialization)];
             auto* skillWidget
                 = widget->createWidget<Widgets::MWSkill>("MW_StatNameButton", coord, MyGUI::Align::Default);
             coord.top += coord.height;
@@ -1046,7 +1047,7 @@ namespace MWGui
             skillWidget->eventClicked += MyGUI::newDelegate(this, &SelectSkillDialog::onSkillClicked);
             ToolTips::createSkillToolTip(skillWidget, skill.mId);
             mSkillButtons.emplace_back(skillWidget);
-            mNumSkillsPerSpecialization[skill.mData.mSpecialization]++;
+            mNumSkillsPerSpecialization[static_cast<std::size_t>(skill.mData.mSpecialization)]++;
         }
         for (const auto& [widget, coord] : specializations)
         {
@@ -1056,13 +1057,13 @@ namespace MWGui
             widget->setViewOffset(MyGUI::IntPoint());
         }
 
-        MyGUI::Button* cancelButton;
+        MyGUI::Button* cancelButton = nullptr;
         getWidget(cancelButton, "CancelButton");
         cancelButton->eventMouseButtonClick += MyGUI::newDelegate(this, &SelectSkillDialog::onCancelClicked);
 
         if (Settings::gui().mControllerMenus)
         {
-            if (mSkillButtons.size() > 0)
+            if (!mSkillButtons.empty())
                 mSkillButtons[0]->setStateSelected(true);
 
             mControllerButtons.mA = "#{Interface:Select}";
@@ -1124,11 +1125,11 @@ namespace MWGui
         return true;
     }
 
-    void SelectSkillDialog::selectNextColumn(int direction)
+    void SelectSkillDialog::selectNextColumn(std::int32_t direction)
     {
         // Find which column (specialization) the current index is in.
-        size_t specialization = 0;
-        size_t nextSpecializationIndex = 0;
+        std::size_t specialization = 0;
+        std::size_t nextSpecializationIndex = 0;
         for (; specialization < mNumSkillsPerSpecialization.size(); ++specialization)
         {
             nextSpecializationIndex += mNumSkillsPerSpecialization[specialization];
@@ -1141,7 +1142,7 @@ namespace MWGui
             if (mControllerFocus < mNumSkillsPerSpecialization[0])
             {
                 // Wrap around to the right column
-                for (size_t i = 0; i < mNumSkillsPerSpecialization.size() - 1; ++i)
+                for (std::size_t i = 0; i < mNumSkillsPerSpecialization.size() - 1; ++i)
                     mControllerFocus += mNumSkillsPerSpecialization[i];
             }
             else
@@ -1152,7 +1153,7 @@ namespace MWGui
             if (mControllerFocus + mNumSkillsPerSpecialization.back() >= mSkillButtons.size())
             {
                 // Wrap around to the left column
-                for (size_t i = 0; i < mNumSkillsPerSpecialization.size() - 1; ++i)
+                for (std::size_t i = 0; i < mNumSkillsPerSpecialization.size() - 1; ++i)
                     mControllerFocus -= mNumSkillsPerSpecialization[i];
             }
             else
@@ -1170,7 +1171,7 @@ namespace MWGui
 
         getWidget(mTextEdit, "TextEdit");
 
-        MyGUI::Button* okButton;
+        MyGUI::Button* okButton = nullptr;
         getWidget(okButton, "OKButton");
         okButton->eventMouseButtonClick += MyGUI::newDelegate(this, &DescriptionDialog::onOkClicked);
         okButton->setCaption(

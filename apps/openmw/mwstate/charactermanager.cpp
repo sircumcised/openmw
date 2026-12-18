@@ -1,6 +1,7 @@
 #include "charactermanager.hpp"
 
 #include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <sstream>
 #include <utility>
@@ -39,7 +40,7 @@ MWState::Character* MWState::CharacterManager::getCurrentCharacter()
 
 void MWState::CharacterManager::deleteSlot(const MWState::Slot* slot, const MWState::Character*& character)
 {
-    std::list<Character>::iterator it = findCharacter(character);
+    auto it = findCharacter(character);
 
     it->deleteSlot(slot);
 
@@ -63,7 +64,9 @@ MWState::Character* MWState::CharacterManager::createCharacter(const std::string
     while (!nameStream.eof())
     {
         auto c = nameStream.consume();
-        if (c <= 0x7F && std::isalnum(c)) // Ignore multibyte characters and non alphanumeric characters
+        if (c <= 0x7F
+            && std::isalnum(
+                static_cast<std::int32_t>(c))) // Ignore multibyte characters and non alphanumeric characters
             stream << static_cast<char>(c);
         else
             stream << '_';
@@ -72,7 +75,7 @@ MWState::Character* MWState::CharacterManager::createCharacter(const std::string
     std::filesystem::path path = mPath / stream.str();
 
     // Append an index if necessary to ensure a unique directory
-    int i = 0;
+    std::int32_t i = 0;
     while (std::filesystem::exists(path))
     {
         std::ostringstream test;
@@ -86,7 +89,7 @@ MWState::Character* MWState::CharacterManager::createCharacter(const std::string
 
 std::list<MWState::Character>::iterator MWState::CharacterManager::findCharacter(const MWState::Character* character)
 {
-    std::list<Character>::iterator it = mCharacters.begin();
+    auto it = mCharacters.begin();
     for (; it != mCharacters.end(); ++it)
     {
         if (&*it == character)
@@ -103,7 +106,7 @@ void MWState::CharacterManager::setCurrentCharacter(const Character* character)
         mCurrent = nullptr;
     else
     {
-        std::list<Character>::iterator it = findCharacter(character);
+        auto it = findCharacter(character);
 
         mCurrent = &*it;
     }

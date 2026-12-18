@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -9,6 +10,7 @@
 #include <components/rtx/renderer/framezone.hpp>
 
 #include "device.hpp"
+#include "faultreport.hpp"
 #include "handles.hpp"
 
 namespace Rtx
@@ -17,17 +19,18 @@ namespace Rtx
     class GpuZones;
     class ZoneCounters;
 
-    /// Timestamps written into the command stream, so a frame can say where its device time went,
-    /// where a wall clock around a submit measures one number for eight pieces of work. Both ends
-    /// wait for every stage, so a zone cannot overlap its neighbours — which would distort a
-    /// renderer whose passes overlap, and this one puts a full barrier between every pass already.
-    /// Zones may span several command buffers, because each reserves and resets only the pair of
-    /// queries it writes. Where the device reads its counters (`Device::getZoneCounters`), each zone
-    /// is also one query of them, begun and ended in the command buffer that opens and closes it.
+    /// Timestamps written into the command stream, so a frame can say where its device time went, where a
+    /// wall clock around a submit measures one number for eight pieces of work. Both ends wait for every
+    /// stage, so a zone cannot overlap its neighbours, which would distort a renderer whose passes overlap.
+    /// A frame's zones may stand in several command buffers, because each writes only the pair of queries
+    /// it reserved. Where the device reads its counters (`Device::getZoneCounters`), each zone is also one
+    /// query of them, begun and ended in the command buffer that opens and closes it. A frame opens each
+    /// zone as often as the zone states and no more (`frameOpensMax`): a second piece of work filed under
+    /// a zone's name is a second query, and the zone's counters are then neither's.
     class GpuTimer
     {
     public:
-        /// @param timing whether the zones write timestamps at all — `RendererOptions::mTiming`.
+        /// @param timing whether the zones write timestamps at all — `RendererOptions::mReporting`.
         ///        Without it a zone is still filed, labelled and checkpointed, and a frame resolves
         ///        to no spans, as on a queue that cannot write timestamps.
         GpuTimer(const Device& device, bool timing);
@@ -72,13 +75,9 @@ namespace Rtx
         /// Whether the zones write timestamps: asked to, on a queue that can.
         bool mTimes = false;
 
-        /// The first of the two queries bracketing a zone, and the checkpoint the queue was set
-        /// at its open. The checkpoint is in here rather than beside it because the queue keeps a
-        /// pointer to it: `mZones` is reserved to `sMaxGpuZones` and never grows past that, so an
-        /// element stays where it is until the slot's next `beginFrame`.
+        /// The first of the two queries bracketing a zone.
         struct Zone
         {
-            Checkpoint mCheckpoint;
             FrameZone mZone = FrameZone::Count;
             std::uint32_t mFirstQuery = 0;
         };
@@ -86,16 +85,18 @@ namespace Rtx
         std::vector<Zone> mZones;
         std::uint64_t mFrame = 0;
 
+        /// How often this frame opened each zone, which `open` holds to `frameOpensMax`.
+        std::array<std::uint8_t, sFrameZoneCount> mOpens{};
+
         /// Which of `mZones` is open, or `mZones.size()` for none.
         std::size_t mOpen = 0;
     };
 
-    /// Brackets a piece of work where there is a timer to bracket it with: opened where it is made
-    /// and closed where it goes, so no path out of the work, a return or a throw, leaves the zone
-    /// open. Nothing for a null timer: a scene arriving and a picture inside the interface record
-    /// the same commands and are not frames, so zones opened there would land in whichever frame
-    /// report came next. A zone that must end before the work after it is made in a block of its
-    /// own.
+    /// Brackets a piece of work where there is a timer to bracket it with, so no path out of the work, a
+    /// return or a throw, leaves the zone open. Nothing for a null timer: a scene arriving is not a
+    /// frame, so zones opened there with the frame's timer would land in whichever report came next; a
+    /// picture inside the interface has an untimed timer of its own. A zone that must end before the work
+    /// after it is made in a block of its own.
     class [[nodiscard]] GpuZone
     {
     public:
@@ -114,9 +115,7 @@ namespace Rtx
         }
 
         GpuZone(const GpuZone&) = delete;
-        GpuZone(GpuZone&&) = delete;
         GpuZone& operator=(const GpuZone&) = delete;
-        GpuZone& operator=(GpuZone&&) = delete;
 
     private:
         GpuTimer* const mTimer;

@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_PGRD_H
-#define ESM4_PGRD_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -74,11 +73,11 @@ namespace ESM4
         };
 
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId; // FIXME: no such record for PGRD, but keep here to avoid extra work for now
 
-        std::int16_t mData; // number of nodes
+        std::int16_t mData{}; // number of nodes
         std::vector<PGRP> mNodes;
         std::vector<PGRR> mLinks;
         std::vector<PGRI> mForeign;
@@ -91,5 +90,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_PGRD4;
     };
 }
-
-#endif // ESM4_PGRD_H

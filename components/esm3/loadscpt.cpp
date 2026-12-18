@@ -1,6 +1,8 @@
 #include "loadscpt.hpp"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <numeric>
 #include <optional>
 #include <sstream>
@@ -13,33 +15,25 @@
 
 namespace ESM
 {
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
+    template <Misc::SameAsWithoutCvref<Script::SCHD> T>
+    static void decompose(T&& v, const auto& f)
+    {
+        f(v.mNumShorts, v.mNumLongs, v.mNumFloats, v.mScriptDataSize, v.mStringTableSize);
+    }
+    // NOLINTEND(misc-use-anonymous-namespace)
+
     namespace
     {
-        struct SCHD
+        void loadVarNames(const Script::SCHD& header, std::vector<std::string>& varNames, ESMReader& esm)
         {
-            /// Data from script-precompling in the editor.
-            /// \warning Do not use them. OpenCS currently does not precompile scripts.
-            std::uint32_t mNumShorts = 0;
-            std::uint32_t mNumLongs = 0;
-            std::uint32_t mNumFloats = 0;
-            std::uint32_t mScriptDataSize = 0;
-            std::uint32_t mStringTableSize = 0;
-        };
-
-        template <Misc::SameAsWithoutCvref<SCHD> T>
-        void decompose(T&& v, const auto& f)
-        {
-            f(v.mNumShorts, v.mNumLongs, v.mNumFloats, v.mScriptDataSize, v.mStringTableSize);
-        }
-
-        void loadVarNames(const SCHD& header, std::vector<std::string>& varNames, ESMReader& esm)
-        {
-            uint32_t s = header.mStringTableSize;
+            std::uint32_t s = header.mStringTableSize;
 
             std::vector<char> tmp(s);
             // not using getHExact, vanilla doesn't seem to mind unused bytes at the end
             esm.getSubHeader();
-            uint32_t left = esm.getSubSize();
+            std::uint32_t left = esm.getSubSize();
             if (left < s)
                 esm.fail("SCVR string list is smaller than specified");
             esm.getExact(tmp.data(), s);
@@ -77,7 +71,7 @@ namespace ESM
 
             const char* str = tmp.data();
             const char* const tmpEnd = tmp.data() + tmp.size();
-            for (size_t i = 0; i < varNames.size(); i++)
+            for (std::size_t i = 0; i < varNames.size(); i++)
             {
                 varNames[i] = std::string(str);
                 str += varNames[i].size() + 1;
@@ -111,7 +105,7 @@ namespace ESM
 
         mVarNames.clear();
 
-        std::optional<SCHD> header;
+        std::optional<Script::SCHD> header;
         while (esm.hasMoreSubs())
         {
             esm.getSubName();
@@ -139,7 +133,7 @@ namespace ESM
 
                     // compiled script
                     esm.getSubHeader();
-                    uint32_t subSize = esm.getSubSize();
+                    std::uint32_t subSize = esm.getSubSize();
 
                     if (subSize != header->mScriptDataSize)
                     {
@@ -175,7 +169,7 @@ namespace ESM
     {
         esm.startSubRecord("SCHD");
         esm.writeMaybeFixedSizeRefId(mId, 32);
-        esm.writeComposite(SCHD{
+        esm.writeComposite(Script::SCHD{
             .mNumShorts = mNumShorts,
             .mNumLongs = mNumLongs,
             .mNumFloats = mNumFloats,

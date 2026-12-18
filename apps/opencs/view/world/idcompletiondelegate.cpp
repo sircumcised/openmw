@@ -1,14 +1,13 @@
 #include "idcompletiondelegate.hpp"
 
-#include "../../model/world/idcompletionmanager.hpp"
-#include "../../model/world/infoselectwrapper.hpp"
-
-#include <apps/opencs/model/doc/document.hpp>
-#include <apps/opencs/view/world/util.hpp>
-
+#include <cstdint>
 #include <memory>
 
-#include "../widget/droplineedit.hpp"
+#include <apps/opencs/model/doc/document.hpp>
+#include <apps/opencs/model/world/idcompletionmanager.hpp>
+#include <apps/opencs/view/widget/droplineedit.hpp>
+
+#include "util.hpp"
 
 namespace CSMWorld
 {
@@ -42,7 +41,7 @@ QWidget* CSVWorld::IdCompletionDelegate::createEditor(QWidget* parent, const QSt
     if (display == CSMWorld::ColumnBase::Display_InfoCondVar)
     {
         QModelIndex sibling = index.sibling(index.row(), 0);
-        int conditionFunction = sibling.model()->data(sibling, Qt::EditRole).toInt();
+        std::int32_t conditionFunction = sibling.model()->data(sibling, Qt::EditRole).toInt();
 
         switch (conditionFunction)
         {
@@ -55,9 +54,6 @@ QWidget* CSVWorld::IdCompletionDelegate::createEditor(QWidget* parent, const QSt
                 return createEditor(parent, option, index, CSMWorld::ColumnBase::Display_Journal);
             }
             case ESM::DialogueCondition::Function_Item:
-            {
-                return createEditor(parent, option, index, CSMWorld::ColumnBase::Display_Referenceable);
-            }
             case ESM::DialogueCondition::Function_Dead:
             case ESM::DialogueCondition::Function_NotId:
             {
@@ -90,7 +86,7 @@ QWidget* CSVWorld::IdCompletionDelegate::createEditor(QWidget* parent, const QSt
     }
 
     CSMWorld::IdCompletionManager& completionManager = getDocument().getIdCompletionManager();
-    CSVWidget::DropLineEdit* editor = new CSVWidget::DropLineEdit(display, parent);
+    auto* editor = new CSVWidget::DropLineEdit(display, parent);
     editor->setCompleter(completionManager.getCompleter(display).get());
 
     // The savegame format limits the player faction string to 32 characters.

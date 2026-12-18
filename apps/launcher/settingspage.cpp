@@ -1,7 +1,8 @@
 #include "settingspage.hpp"
 
 #include <array>
-#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <string>
 
 #include <QCompleter>
@@ -10,11 +11,10 @@
 #include <QMenu>
 #include <QString>
 
+#include <apps/launcher/utils/openalutil.hpp>
 #include <components/config/gamesettings.hpp>
 #include <components/files/qtconversion.hpp>
 #include <components/settings/values.hpp>
-
-#include "utils/openalutil.hpp"
 
 namespace
 {
@@ -28,17 +28,17 @@ namespace
         value.set(checkbox.checkState() == Qt::Checked);
     }
 
-    void loadSettingInt(const Settings::SettingValue<int>& value, QComboBox& comboBox)
+    void loadSettingInt(const Settings::SettingValue<std::int32_t>& value, QComboBox& comboBox)
     {
         comboBox.setCurrentIndex(value);
     }
 
     void loadSettingInt(const Settings::SettingValue<DetourNavigator::CollisionShapeType>& value, QComboBox& comboBox)
     {
-        comboBox.setCurrentIndex(static_cast<int>(value.get()));
+        comboBox.setCurrentIndex(static_cast<std::int32_t>(value.get()));
     }
 
-    void saveSettingInt(const QComboBox& comboBox, Settings::SettingValue<int>& value)
+    void saveSettingInt(const QComboBox& comboBox, Settings::SettingValue<std::int32_t>& value)
     {
         value.set(comboBox.currentIndex());
     }
@@ -48,17 +48,17 @@ namespace
         value.set(static_cast<DetourNavigator::CollisionShapeType>(comboBox.currentIndex()));
     }
 
-    void loadSettingInt(const Settings::SettingValue<int>& value, QSpinBox& spinBox)
+    void loadSettingInt(const Settings::SettingValue<std::int32_t>& value, QSpinBox& spinBox)
     {
         spinBox.setValue(value);
     }
 
-    void saveSettingInt(const QSpinBox& spinBox, Settings::SettingValue<int>& value)
+    void saveSettingInt(const QSpinBox& spinBox, Settings::SettingValue<std::int32_t>& value)
     {
         value.set(spinBox.value());
     }
 
-    int toIndex(Settings::HrtfMode value)
+    std::int32_t toIndex(Settings::HrtfMode value)
     {
         switch (value)
         {
@@ -123,6 +123,7 @@ Launcher::SettingsPage::SettingsPage(
     mCellNameCompleter.setModel(&mCellNameCompleterModel);
     startDefaultCharacterAtField->setCompleter(&mCellNameCompleter);
 
+    connect(skipMenuCheckBox, &QCheckBox::toggled, this, &SettingsPage::slotSkipMenuToggled);
     connect(configsList, &QTreeWidget::itemActivated, this, &SettingsPage::slotOpenFile);
 
     auto actionOpenDir = new QAction(tr("Open Directory"), configsList);
@@ -135,7 +136,7 @@ Launcher::SettingsPage::SettingsPage(
     openFileActions.reserve(configDirectoryFiles.size());
     for (const auto& fileType : configDirectoryFiles)
     {
-        QAction* action = new QAction(tr("Open %1").arg(fileType.name), configsList);
+        auto* action = new QAction(tr("Open %1").arg(fileType.name), configsList);
         connect(action, &QAction::triggered, [this, role = fileType.itemDataRole]() {
             QVariant fileUrl = configsList->currentItem()->data(0, role);
             if (fileUrl.isValid())
@@ -144,34 +145,36 @@ Launcher::SettingsPage::SettingsPage(
         openFileActions.push_back(action);
     }
 
-    connect(configsList, &QTreeWidget::customContextMenuRequested, [=, this](const QPoint& pos) {
-        if (configsList->currentItem())
-        {
-            QMenu contextMenu;
-
-            contextMenu.addAction(actionOpenDir);
-
-            bool topLevel = !configsList->currentItem()->parent();
-
-            for (qsizetype i = 0; i < openFileActions.size(); ++i)
+    connect(configsList, &QTreeWidget::customContextMenuRequested,
+        [actionOpenDir, openFileActions, this](const QPoint& pos) {
+            if (configsList->currentItem())
             {
-                if (configsList->currentItem()->data(0, Role_IsMainUserConfigDirectory).toBool()
-                    || configDirectoryFiles[i].showInAllConfigDirectories)
-                {
-                    QVariant fileUrl = configsList->currentItem()->data(0, configDirectoryFiles[i].itemDataRole);
-                    bool fileExists = fileUrl.isValid();
-                    openFileActions[i]->setEnabled(fileExists);
-                    openFileActions[i]->setVisible(topLevel || fileExists);
-                    contextMenu.addAction(openFileActions[i]);
-                }
-            }
+                QMenu contextMenu;
 
-            contextMenu.exec(configsList->mapToGlobal(pos));
-        }
-    });
+                contextMenu.addAction(actionOpenDir);
+
+                bool topLevel = !configsList->currentItem()->parent();
+
+                for (qsizetype i = 0; i < openFileActions.size(); ++i)
+                {
+                    if (configsList->currentItem()->data(0, Role_IsMainUserConfigDirectory).toBool()
+                        || configDirectoryFiles[static_cast<std::size_t>(i)].showInAllConfigDirectories)
+                    {
+                        QVariant fileUrl = configsList->currentItem()->data(
+                            0, configDirectoryFiles[static_cast<std::size_t>(i)].itemDataRole);
+                        bool fileExists = fileUrl.isValid();
+                        openFileActions[i]->setEnabled(fileExists);
+                        openFileActions[i]->setVisible(topLevel || fileExists);
+                        contextMenu.addAction(openFileActions[i]);
+                    }
+                }
+
+                contextMenu.exec(configsList->mapToGlobal(pos));
+            }
+        });
 }
 
-void Launcher::SettingsPage::loadCellsForAutocomplete(QStringList cellNames)
+void Launcher::SettingsPage::loadCellsForAutocomplete(const QStringList& cellNames)
 {
     // Update the list of suggestions for the "Start default character at" field
     mCellNameCompleterModel.setStringList(cellNames);
@@ -179,10 +182,10 @@ void Launcher::SettingsPage::loadCellsForAutocomplete(QStringList cellNames)
     mCellNameCompleter.setCaseSensitivity(Qt::CaseSensitivity::CaseInsensitive);
 }
 
-void Launcher::SettingsPage::on_skipMenuCheckBox_stateChanged(int state)
+void Launcher::SettingsPage::slotSkipMenuToggled(bool checked)
 {
-    startDefaultCharacterAtLabel->setEnabled(state == Qt::Checked);
-    startDefaultCharacterAtField->setEnabled(state == Qt::Checked);
+    startDefaultCharacterAtLabel->setEnabled(checked);
+    startDefaultCharacterAtField->setEnabled(checked);
 }
 
 void Launcher::SettingsPage::on_runScriptAfterStartupBrowseButton_clicked()
@@ -261,7 +264,8 @@ bool Launcher::SettingsPage::loadSettings()
         const std::string& selectedAudioDevice = Settings::sound().mDevice;
         if (selectedAudioDevice.empty() == false)
         {
-            int audioDeviceIndex = audioDeviceSelectorComboBox->findData(QString::fromStdString(selectedAudioDevice));
+            std::int32_t audioDeviceIndex
+                = audioDeviceSelectorComboBox->findData(QString::fromStdString(selectedAudioDevice));
             if (audioDeviceIndex != -1)
             {
                 audioDeviceSelectorComboBox->setCurrentIndex(audioDeviceIndex);
@@ -271,7 +275,8 @@ bool Launcher::SettingsPage::loadSettings()
         const std::string& selectedHRTFProfile = Settings::sound().mHrtf;
         if (selectedHRTFProfile.empty() == false)
         {
-            int hrtfProfileIndex = hrtfProfileSelectorComboBox->findData(QString::fromStdString(selectedHRTFProfile));
+            std::int32_t hrtfProfileIndex
+                = hrtfProfileSelectorComboBox->findData(QString::fromStdString(selectedHRTFProfile));
             if (hrtfProfileIndex != -1)
             {
                 hrtfProfileSelectorComboBox->setCurrentIndex(hrtfProfileIndex);
@@ -398,7 +403,7 @@ void Launcher::SettingsPage::populateLoadedConfigs()
                 toolTipText = tr("Logs and settings changed through the launcher and in-game will be saved here.");
         }
 
-        QTreeWidgetItem* configItem = new QTreeWidgetItem(configsList);
+        auto* configItem = new QTreeWidgetItem(configsList);
         configItem->setText(0, configPath);
         configItem->setToolTip(0, Qt::convertFromPlainText(toolTipText));
         configItem->setExpanded(true);
@@ -413,7 +418,7 @@ void Launcher::SettingsPage::populateLoadedConfigs()
             if ((isMainUserConfig || fileType.showInAllConfigDirectories)
                 && std::filesystem::exists(path / fileType.name))
             {
-                QTreeWidgetItem* fileItem = new QTreeWidgetItem(configItem);
+                auto* fileItem = new QTreeWidgetItem(configItem);
                 fileItem->setText(0, fileType.name);
 
                 QUrl url = QUrl::fromLocalFile(Files::pathToQString(path / fileType.name));
@@ -472,7 +477,7 @@ void Launcher::SettingsPage::saveSettings()
         saveSettingBool(*playerMovementIgnoresAnimationCheckBox, Settings::game().mPlayerMovementIgnoresAnimation);
 
         saveSettingBool(*objectPagingCheckBox, Settings::terrain().mObjectPaging);
-        Settings::terrain().mObjectPagingMinSize.set(objectPagingMinSizeComboBox->value());
+        Settings::terrain().mObjectPagingMinSize.set(static_cast<float>(objectPagingMinSizeComboBox->value()));
         saveSettingBool(*nightDaySwitchesCheckBox, Settings::game().mDayNightSwitches);
     }
 
@@ -488,7 +493,7 @@ void Launcher::SettingsPage::saveSettings()
             Settings::HrtfMode::Disable,
             Settings::HrtfMode::Enable,
         };
-        Settings::sound().mHrtfEnable.set(hrtfModes[enableHRTFComboBox->currentIndex()]);
+        Settings::sound().mHrtfEnable.set(hrtfModes[static_cast<std::size_t>(enableHRTFComboBox->currentIndex())]);
 
         if (hrtfProfileSelectorComboBox->currentIndex() != 0)
             Settings::sound().mHrtf.set(hrtfProfileSelectorComboBox->currentText().toStdString());
@@ -498,7 +503,7 @@ void Launcher::SettingsPage::saveSettings()
         const bool cCameraListener = cameraListenerCheckBox->checkState() != Qt::Unchecked;
         Settings::sound().mCameraListener.set(cCameraListener);
 
-        Settings::sound().mDopplerFactor.set(dopplerSpinBox->value());
+        Settings::sound().mDopplerFactor.set(static_cast<float>(dopplerSpinBox->value()));
     }
 
     // Interface Changes
@@ -514,7 +519,7 @@ void Launcher::SettingsPage::saveSettings()
         saveSettingBool(*controllerMenuTooltipsCheckBox, Settings::gui().mControllerTooltips);
         saveSettingBool(*useZoomOnMapCheckBox, Settings::map().mAllowZooming);
         saveSettingBool(*graphicHerbalismCheckBox, Settings::game().mGraphicHerbalism);
-        Settings::gui().mScalingFactor.set(scalingSpinBox->value());
+        Settings::gui().mScalingFactor.set(static_cast<float>(scalingSpinBox->value()));
         Settings::gui().mFontSize.set(fontSizeSpinBox->value());
     }
 
@@ -539,7 +544,7 @@ void Launcher::SettingsPage::saveSettings()
     {
         saveSettingBool(*grabCursorCheckBox, Settings::input().mGrabCursor);
 
-        int skipMenu = skipMenuCheckBox->checkState() == Qt::Checked;
+        std::int32_t skipMenu = skipMenuCheckBox->checkState() == Qt::Checked;
         if (skipMenu != mGameSettings.value("skip-menu").value.toInt())
             mGameSettings.setValue("skip-menu", { QString::number(skipMenu) });
 
@@ -554,9 +559,9 @@ void Launcher::SettingsPage::saveSettings()
     }
 }
 
-void Launcher::SettingsPage::slotLoadedCellsChanged(QStringList cellNames)
+void Launcher::SettingsPage::slotLoadedCellsChanged(const QStringList& cellNames)
 {
-    loadCellsForAutocomplete(std::move(cellNames));
+    loadCellsForAutocomplete(cellNames);
 }
 
 void Launcher::SettingsPage::slotAnimSourcesToggled(bool checked)

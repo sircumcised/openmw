@@ -1,29 +1,32 @@
 #include "weatherbindings.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <format>
 #include <type_traits>
 
 #include <osg/Vec4f>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwlua/types/usertypeutil.hpp>
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/scene.hpp>
+#include <apps/openmw/mwworld/weather.hpp>
 #include <components/esm3/loadregn.hpp>
 #include <components/lua/util.hpp>
 #include <components/misc/color.hpp>
+#include <components/misc/convert.hpp>
 #include <components/misc/finitevalues.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/resource/resourcesystem.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/world.hpp"
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/scene.hpp"
-#include "../mwworld/weather.hpp"
+#include <components/sky/timeofday.hpp>
 
 #include "context.hpp"
 #include "luamanagerimp.hpp"
 #include "object.hpp"
 #include "recordstore.hpp"
-#include "types/usertypeutil.hpp"
 
 namespace
 {
@@ -67,7 +70,7 @@ namespace
     template <class T>
     struct BaseTimeOfDayInterpolator
     {
-        using Interpolator = MWWorld::TimeOfDayInterpolator<T>;
+        using Interpolator = Sky::TimeOfDayInterpolator<T>;
         using Getter = Interpolator(MWWorld::Weather::*);
 
         MWLua::MutableRecord<MWWorld::Weather> mWeather;
@@ -100,7 +103,7 @@ namespace
     {
         auto value = rec[key].get<std::optional<Misc::FiniteVec3f>>();
         if (value)
-            property = *value;
+            property = Misc::Convert::toOsg(*value);
     }
 
     bool addPropertyFromTable(const sol::table& rec, std::string_view key, osg::Vec4f& property)
@@ -129,7 +132,7 @@ namespace
     }
 
     template <class T>
-    void setInterpolatorFromTable(MWWorld::TimeOfDayInterpolator<T>& interpolator, const sol::object value)
+    void setInterpolatorFromTable(Sky::TimeOfDayInterpolator<T>& interpolator, const sol::object& value)
     {
         if (value == sol::nil)
             interpolator.blank();
@@ -150,7 +153,7 @@ namespace
         }
     }
 
-    void setThunderFromTable(MWWorld::Weather& weather, const sol::object value)
+    void setThunderFromTable(MWWorld::Weather& weather, const sol::object& value)
     {
         if (value == sol::nil)
             weather.mThunderSoundID.fill({});
@@ -160,12 +163,13 @@ namespace
         {
             auto table = value.as<sol::lua_table>();
             weather.mThunderSoundID.fill({});
-            const size_t length = table.size();
+            const std::size_t length = table.size();
             if (length > weather.mThunderSoundID.size())
                 throw std::runtime_error("cannot specify more than 4 thunder sound ids");
-            for (size_t i = 0; i < length; ++i)
+            for (std::size_t i = 0; i < length; ++i)
             {
-                const ESM::RefId id = ESM::RefId::deserializeText(table.get<std::string_view>(LuaUtil::toLuaIndex(i)));
+                const ESM::RefId id = ESM::RefId::deserializeText(
+                    table.get<std::string_view>(LuaUtil::toLuaIndex(static_cast<std::int64_t>(i))));
                 weather.mThunderSoundID[i] = id;
             }
         }
@@ -175,11 +179,11 @@ namespace
 namespace sol
 {
     template <>
-    struct is_automagical<MWWorld::TimeOfDayInterpolator<float>> : std::false_type
+    struct is_automagical<Sky::TimeOfDayInterpolator<float>> : std::false_type
     {
     };
     template <>
-    struct is_automagical<MWWorld::TimeOfDayInterpolator<osg::Vec4f>> : std::false_type
+    struct is_automagical<Sky::TimeOfDayInterpolator<osg::Vec4f>> : std::false_type
     {
     };
     template <>
@@ -203,7 +207,7 @@ namespace MWLua
         template <class T>
         struct RecordType<BaseTimeOfDayInterpolator<T>>
         {
-            using Record = MWWorld::TimeOfDayInterpolator<T>;
+            using Record = Sky::TimeOfDayInterpolator<T>;
             constexpr static bool isMutable = true;
 
             static const Record& asRecord(const BaseTimeOfDayInterpolator<T>& rec) { return rec.find(); }
@@ -290,8 +294,11 @@ namespace MWLua
                     });
             record["isStorm"] = sol::property([](const T& w) { return RT::asRecord(w).mIsStorm; },
                 [](T& w, bool isStorm) { RT::asRecord(w).mIsStorm = isStorm; });
-            record["stormDirection"] = sol::property([](const T& w) { return RT::asRecord(w).mStormDirection; },
-                [](T& w, const FiniteVec3f& stormDirection) { RT::asRecord(w).mStormDirection = stormDirection; });
+            record["stormDirection"]
+                = sol::property([](const T& w) { return Misc::Convert::toGlm(RT::asRecord(w).mStormDirection); },
+                    [](T& w, const FiniteVec3f& stormDirection) {
+                        RT::asRecord(w).mStormDirection = Misc::Convert::toOsg(stormDirection);
+                    });
             record["glareView"] = sol::property([](const T& w) { return RT::asRecord(w).mGlareView; },
                 [](T& w, const FiniteFloat glareView) { RT::asRecord(w).mGlareView = glareView; });
             record["rainSpeed"] = sol::property([](const T& w) { return RT::asRecord(w).mRainSpeed; },
@@ -312,7 +319,7 @@ namespace MWLua
                     RT::asRecord(w).mRainEffect = VFS::Path::Normalized(rainEffect.value_or(std::string_view{}));
                 });
             record["rainMaxRaindrops"] = sol::property([](const T& w) { return RT::asRecord(w).mRainMaxRaindrops; },
-                [](T& w, int rainMaxRaindrops) { RT::asRecord(w).mRainMaxRaindrops = rainMaxRaindrops; });
+                [](T& w, std::int32_t rainMaxRaindrops) { RT::asRecord(w).mRainMaxRaindrops = rainMaxRaindrops; });
             record["rainDiameter"] = sol::property([](const T& w) { return RT::asRecord(w).mRainDiameter; },
                 [](T& w, const FiniteFloat rainDiameter) { RT::asRecord(w).mRainDiameter = rainDiameter; });
             record["rainThreshold"] = sol::property([](const T& w) { return RT::asRecord(w).mRainThreshold; },
@@ -362,9 +369,9 @@ namespace MWLua
             record["flashDecrement"] = sol::property([](const T& w) { return RT::asRecord(w).mFlashDecrement; },
                 [](T& w, const FiniteFloat flashDecrement) { RT::asRecord(w).mFlashDecrement = flashDecrement; });
             record["stormParticleRotation"]
-                = sol::property([](const T& w) { return RT::asRecord(w).mStormParticleRotation; },
+                = sol::property([](const T& w) { return Misc::Convert::toGlm(RT::asRecord(w).mStormParticleRotation); },
                     [](T& w, const FiniteVec3f& stormParticleRotation) {
-                        RT::asRecord(w).mStormParticleRotation = stormParticleRotation;
+                        RT::asRecord(w).mStormParticleRotation = Misc::Convert::toOsg(stormParticleRotation);
                     });
             record["hasRipples"] = sol::property([](const T& w) { return RT::asRecord(w).mRipplesEnabled; },
                 [](T& w, bool ripplesEnabled) { RT::asRecord(w).mRipplesEnabled = ripplesEnabled; });
@@ -383,14 +390,14 @@ namespace MWLua
                 auto thunderT = lua.new_usertype<ThunderSoundIds>("BaseWeatherThunderSoundIds");
                 thunderT[sol::meta_function::length] = [](const ThunderSoundIds& ids) { return ids.find().size(); };
                 thunderT[sol::meta_function::index]
-                    = [](const ThunderSoundIds& ids, uint32_t index) -> std::optional<ESM::RefId> {
+                    = [](const ThunderSoundIds& ids, std::uint32_t index) -> std::optional<ESM::RefId> {
                     const auto& array = ids.find();
                     if (index == 0 || index > array.size())
                         return {};
                     return array[index - 1];
                 };
                 thunderT[sol::meta_function::new_index]
-                    = [](ThunderSoundIds& ids, uint32_t i, const sol::object& value) {
+                    = [](ThunderSoundIds& ids, std::uint32_t i, const sol::object& value) {
                           auto& array = ids.find();
                           if (i == 0 || i > array.size())
                               throw std::runtime_error("index out of range");
@@ -412,33 +419,25 @@ namespace MWLua
                         setInterpolatorFromTable(weather.mAmbientColor, value);
                     });
                 record["fogColor"] = sol::property(
-                    [](const T& w) {
-                        return BaseTimeOfDayInterpolator<osg::Vec4f>{ w, &MWWorld::Weather::mFogColor };
-                    },
+                    [](const T& w) { return BaseTimeOfDayInterpolator<osg::Vec4f>{ w, &MWWorld::Weather::mFogColor }; },
                     [](T& rec, const sol::object& value) {
                         MWWorld::Weather& weather = rec.find();
                         setInterpolatorFromTable(weather.mFogColor, value);
                     });
                 record["skyColor"] = sol::property(
-                    [](const T& w) {
-                        return BaseTimeOfDayInterpolator<osg::Vec4f>{ w, &MWWorld::Weather::mSkyColor };
-                    },
+                    [](const T& w) { return BaseTimeOfDayInterpolator<osg::Vec4f>{ w, &MWWorld::Weather::mSkyColor }; },
                     [](T& rec, const sol::object& value) {
                         MWWorld::Weather& weather = rec.find();
                         setInterpolatorFromTable(weather.mSkyColor, value);
                     });
                 record["sunColor"] = sol::property(
-                    [](const T& w) {
-                        return BaseTimeOfDayInterpolator<osg::Vec4f>{ w, &MWWorld::Weather::mSunColor };
-                    },
+                    [](const T& w) { return BaseTimeOfDayInterpolator<osg::Vec4f>{ w, &MWWorld::Weather::mSunColor }; },
                     [](T& rec, const sol::object& value) {
                         MWWorld::Weather& weather = rec.find();
                         setInterpolatorFromTable(weather.mSunColor, value);
                     });
                 record["landFogDepth"] = sol::property(
-                    [](const T& w) {
-                        return BaseTimeOfDayInterpolator<float>{ w, &MWWorld::Weather::mLandFogDepth };
-                    },
+                    [](const T& w) { return BaseTimeOfDayInterpolator<float>{ w, &MWWorld::Weather::mLandFogDepth }; },
                     [](T& rec, const sol::object& value) {
                         MWWorld::Weather& weather = rec.find();
                         setInterpolatorFromTable(weather.mLandFogDepth, value);
@@ -469,8 +468,8 @@ namespace MWLua
         sol::table api(lua, sol::create);
 
         addUserType<MWWorld::Weather>(lua, "Weather");
-        createFloatInterpolator<MWWorld::TimeOfDayInterpolator<float>>(lua, "TimeOfDayInterpolatorFloat");
-        createColorInterpolator<MWWorld::TimeOfDayInterpolator<osg::Vec4f>>(lua, "TimeOfDayInterpolatorColor");
+        createFloatInterpolator<Sky::TimeOfDayInterpolator<float>>(lua, "TimeOfDayInterpolatorFloat");
+        createColorInterpolator<Sky::TimeOfDayInterpolator<osg::Vec4f>>(lua, "TimeOfDayInterpolatorColor");
 
         api["changeWeather"] = [](std::string_view regionId, const MWWorld::Weather& weather) {
             ESM::RefId region = ESM::RefId::deserializeText(regionId);
@@ -506,13 +505,13 @@ namespace MWLua
             });
         };
         api["getCurrentSunLightDirection"] = overloadForActiveCell(
-            []() -> std::optional<osg::Vec4f> {
+            []() -> std::optional<glm::vec4> {
                 osg::Vec4f sunPos = MWBase::Environment::get().getWorld()->getSunLightPosition();
                 // normalize to get the direction towards the sun
                 sunPos.normalize();
 
                 // and invert it to get the direction of the sun light
-                return -sunPos;
+                return Misc::Convert::toGlm(-sunPos);
             },
             false);
         api["getCurrentSunVisibility"] = overloadWeatherGetter(&MWBase::World::getSunVisibility);

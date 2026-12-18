@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstdint>
+
+#include "keyedge.hpp"
+
 namespace RtxTool
 {
     /// What the sky keys asked for since the last frame: how many weathers on, one back for `[` and
@@ -7,7 +11,7 @@ namespace RtxTool
     /// asks for the weather at once rather than for a crossing into it.
     struct SkyPress
     {
-        int mSteps = 0;
+        std::int32_t mSteps = 0;
         bool mAtOnce = false;
     };
 
@@ -26,7 +30,7 @@ namespace RtxTool
         SkyPress listen();
 
     private:
-        bool mBackHeld = false;
-        bool mOnHeld = false;
+        KeyEdge mBack;
+        KeyEdge mOn;
     };
 }

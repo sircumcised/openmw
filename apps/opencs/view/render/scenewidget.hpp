@@ -1,6 +1,6 @@
-#ifndef OPENCS_VIEW_SCENEWIDGET_H
-#define OPENCS_VIEW_SCENEWIDGET_H
+#pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -8,11 +8,9 @@
 #include <QObject>
 #include <QTimer>
 #include <QWidget>
-
 #include <osg/PositionAttitudeTransform>
 #include <osg/Vec4f>
 #include <osg/ref_ptr>
-
 #include <osgViewer/CompositeViewer>
 
 class QMouseEvent;
@@ -70,14 +68,14 @@ namespace CSVRender
         Q_OBJECT
 
     public:
-        RenderWidget(std::shared_ptr<Resource::ResourceSystem> resourceSystem, QWidget* parent = nullptr,
-            Qt::WindowFlags f = Qt::WindowFlags());
-        virtual ~RenderWidget();
+        explicit RenderWidget(const std::shared_ptr<Resource::ResourceSystem>& resourceSystem,
+            QWidget* parent = nullptr, Qt::WindowFlags f = Qt::WindowFlags());
+        ~RenderWidget() override;
 
         /// Initiates a request to redraw the view
         void flagAsModified();
 
-        void setVisibilityMask(unsigned int mask);
+        void setVisibilityMask(std::uint32_t mask);
 
         osg::Camera* getCamera();
 
@@ -106,9 +104,9 @@ namespace CSVRender
     {
         Q_OBJECT
     public:
-        SceneWidget(std::shared_ptr<Resource::ResourceSystem> resourceSystem, QWidget* parent = nullptr,
+        explicit SceneWidget(std::shared_ptr<Resource::ResourceSystem> resourceSystem, QWidget* parent = nullptr,
             Qt::WindowFlags f = Qt::WindowFlags(), bool retrieveInput = true);
-        virtual ~SceneWidget();
+        ~SceneWidget() override;
 
         CSVWidget::SceneToolMode* makeLightingSelector(CSVWidget::SceneToolbar* parent);
         ///< \attention The created tool is not added to the toolbar (via addTool). Doing that
@@ -119,7 +117,7 @@ namespace CSVRender
 
         void setExterior(bool isExterior);
 
-        void setSelectionMarkerRoot(osg::ref_ptr<osg::PositionAttitudeTransform> selectionMarker)
+        void setSelectionMarkerRoot(const osg::ref_ptr<osg::PositionAttitudeTransform>& selectionMarker)
         {
             mSelectionMarkerNode = selectionMarker;
         }
@@ -180,5 +178,3 @@ namespace CSVRender
         void focusToolbarRequest();
     };
 }
-
-#endif

@@ -1,13 +1,15 @@
 #include "shapepass.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <functional>
 
-#include <components/rtx/preprocess/contentkey.hpp>
+#include <components/contentstore/key.hpp>
+#include <components/rtx/shaders/tangent.h>
 
 namespace Rtx
 {
-    void ShapePass::digest(const Input& input, ContentDigest& digest)
+    void ShapePass::digest(const Input& input, ContentStore::Digest& digest)
     {
         digest.add(input.mPositions);
         digest.add(input.mNormals);
@@ -31,13 +33,29 @@ namespace Rtx
         output.mShape = mFold.fold(input.mPositions, output.mKept);
 
         // **A sheet keeps the normals it was written with.** Nothing a split is for reaches one: it
-        // takes a light's side from its plane and its shadow ray is not lifted (`Surface::mSheet`).
-        // And foliage averages its cards' normals on purpose, so a clump lights as one volume — cut
-        // at the angles its cards cross at, a canopy would light card by card. No normals is nothing
-        // to split either, which the split answers by writing nothing.
+        // takes a light's side from its plane and its shadow ray is not lifted. And foliage averages
+        // its cards' normals on purpose, so a clump lights as one volume. No normals is nothing to
+        // split either, which the split answers by writing nothing.
         const bool splits = input.mSplits && !output.mShape.mSheet;
         CreaseSplit::Split split{ .mNormals = output.mNormals, .mSources = output.mSources };
         mSplit.split(input.mPositions, splits ? input.mNormals : std::span<const osg::Vec3f>(), output.mKept,
             input.mBeside, split);
+
+        // **The normals as the device's words read them back**, the form the store keeps them in
+        // (`ContentCodec<ShapePass::Output>`): a shape is one output whether a store holds it, it was run
+        // here, or no store stands at all, where `--content-cache=off` handed the mesh table the floats.
+        for (osg::Vec3f& normal : output.mNormals)
+            normal = Shaders::unpackNormal(Shaders::packNormal(normal));
+    }
+
+    bool ShapePass::fits(const Input& input, const Output& output)
+    {
+        const std::size_t vertices = input.mPositions.size();
+        const std::size_t made = vertices + output.mSources.size();
+        return output.mKept.size() % 3 == 0
+            && std::ranges::all_of(output.mKept, [made](const std::uint32_t corner) { return corner < made; })
+            && std::ranges::all_of(
+                output.mSources, [vertices](const std::uint32_t source) { return source < vertices; })
+            && (output.mNormals.empty() || output.mNormals.size() == made);
     }
 }

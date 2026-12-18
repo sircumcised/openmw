@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -17,10 +18,48 @@ namespace Rtx
 {
     namespace
     {
+        /// **An open surface is exactly as it was, and a closed one sends nothing back.** The fit at a
+        /// visibility and albedo of 0.5: `((0.5a + b) 0.5 + c) 0.5` with `a = 0.6878`, `b = -1.75585`,
+        /// `c = 2.0679` is `0.6809625`. At an albedo of 0.068 it is `0.49353`, under the visibility, which it
+        /// stays at; at 0.8, `0.811125`. An albedo of one reads 1.0001 at a visibility of one, unheld.
+        TEST(RtxBrdfTest, anOcclusionMapsVisibilityRisesWithTheAlbedoAndHoldsAtOne)
+        {
+            for (const float albedo : { 0.0f, 0.068f, 0.5f, 0.8f, 1.0f })
+            {
+                EXPECT_EQ(Shaders::indirectVisibility(1.0f, albedo), 1.0f) << albedo;
+                EXPECT_EQ(Shaders::indirectVisibility(0.0f, albedo), 0.0f) << albedo;
+            }
+
+            EXPECT_NEAR(Shaders::indirectVisibility(0.5f, 0.5f), 0.6809625f, 1e-6f);
+            EXPECT_EQ(Shaders::indirectVisibility(0.5f, 0.068f), 0.5f);
+            EXPECT_NEAR(Shaders::indirectVisibility(0.5f, 0.8f), 0.811125f, 1e-6f);
+        }
+
+        /// **An open map occludes no lobe and a shut one every lobe; between, a rough lobe keeps the visibility and a
+        /// sharp one keeps more looking straight in and less grazing.** At the rough end, alpha one, the exponent is
+        /// `2^-17`, so `(1 + 0.5)^(2^-17) - 1 + 0.5` is `0.5 + ln(1.5) / 131072` = 0.5000031. At the floor's alpha,
+        /// `0.045²` = 0.002025, the exponent is `2^(-16 * 0.002025 - 1)` = 0.488896, and `1.5^0.488896 - 0.5` is
+        /// 0.719243 straight in; grazing at a cosine of 0.1, `0.6^0.488896 - 0.5` is 0.279003. The tolerances are a
+        /// float's steps near one, where the power lands before the one is taken off it. The cosine and the
+        /// roughness each move the answer: 0.719243 against 0.279003, and 0.719243 against 0.5000031.
+        TEST(RtxBrdfTest, aLobesOcclusionIsTheMapsWhereRoughAndHangsOnTheEyeWhereSharp)
+        {
+            const float floorAlpha = Shaders::ROUGHNESS_FLOOR * Shaders::ROUGHNESS_FLOOR;
+            for (const float alpha : { floorAlpha, 0.25f, 1.0f })
+                for (const float cosine : { 0.0f, 0.1f, 0.5f, 1.0f })
+                {
+                    EXPECT_EQ(Shaders::specularOcclusion(cosine, 1.0f, alpha), 1.0f) << cosine << ' ' << alpha;
+                    EXPECT_EQ(Shaders::specularOcclusion(cosine, 0.0f, alpha), 0.0f) << cosine << ' ' << alpha;
+                }
+
+            EXPECT_NEAR(Shaders::specularOcclusion(1.0f, 0.5f, 1.0f), 0.5000031f, 1e-6f);
+            EXPECT_NEAR(Shaders::specularOcclusion(1.0f, 0.5f, floorAlpha), 0.719243f, 2e-6f);
+            EXPECT_NEAR(Shaders::specularOcclusion(0.1f, 0.5f, floorAlpha), 0.279003f, 2e-6f);
+        }
+
         /// **A vanilla surface is the Lambert surface it was.** A reflectance of nought has an edge of
-        /// nought, reflects exactly nothing at every angle, has a directional albedo of exactly
-        /// nothing wherever the table is read, and is scaled by exactly one. A dielectric's 4% reaches
-        /// an edge of one: `50 * 0.04` is two, saturated.
+        /// nought, reflects nothing at every angle, has a directional albedo of nothing, and is scaled by
+        /// exactly one. A dielectric's 4% reaches an edge of one: `50 * 0.04` is two, saturated.
         TEST(RtxBrdfTest, aReflectanceOfNoughtReflectsExactlyNothing)
         {
             const float edge = Shaders::specularEdge(0.0f);
@@ -30,11 +69,10 @@ namespace Rtx
             for (const float weight : { 0.0f, 0.25f, 1.0f })
                 EXPECT_EQ(Shaders::fresnelSchlick(0.0f, edge, weight), 0.0f) << weight;
 
-            const SpecularAlbedo& table = SpecularAlbedo::shared();
             for (const float roughness : { 0.0f, 0.3f, 1.0f })
                 for (const float cosine : { 0.0f, 0.5f, 1.0f })
                 {
-                    const osg::Vec2f cell = table.at(cosine, roughness);
+                    const osg::Vec2f cell = specularAlbedoAt(cosine, roughness);
                     EXPECT_EQ(Shaders::specularAlbedoOf(0.0f, edge, cell.x(), cell.y()), 0.0f)
                         << cosine << ' ' << roughness;
                     EXPECT_EQ(Shaders::specularCompensation(0.0f, cell.y()), 1.0f) << cosine << ' ' << roughness;
@@ -49,10 +87,9 @@ namespace Rtx
             return 2.0 / (1.0 + std::sqrt(1.0 + alpha * alpha * tangent));
         }
 
-        /// **The lobe is reciprocal**: its visibility term is the same with the eye and the light
-        /// swapped, to the rounding of a sum taken in the other order. **And what a visible-normal
-        /// draw leaves of it is the quotient it stands for**: `G2 / G1` with `G2` the visibility
-        /// times `4 (n.v) (n.l)` and `G1` through `Λ`, so nothing is shared with the closed form but
+        /// **The lobe is reciprocal**: its visibility is the same with the eye and the light swapped, to
+        /// the rounding of a sum taken in the other order. **A visible-normal draw leaves the quotient**
+        /// `G2 / G1`, `G2` the visibility times `4 (n.v) (n.l)`, sharing nothing with the closed form but
         /// the visibility.
         TEST(RtxBrdfTest, theSmithTermsAreReciprocalAndAgree)
         {
@@ -92,12 +129,9 @@ namespace Rtx
         }
 
         /// **A bounded draw spends fewer samples under the horizon and keeps the lobe's mean.** The
-        /// reflection of the eye about each drawn facet, over 2^16 Hammersley points, at an eye 84
-        /// degrees off the normal and three alphas: under the whole cap a share of the
-        /// reflections leave under the horizon and weigh nought; under the bounded cap
-        /// (`boundedCap`) fewer do, and each weighs `boundedWeight` of what it did. Both estimate one
-        /// integral, the lobe's directional albedo with no Fresnel, `E[G2 / G1]`, so their means
-        /// agree to the points' own error, 2e-3.
+        /// reflection of the eye about each facet of 2^16 Hammersley points, at an eye 84 degrees off the
+        /// normal and three alphas: the bounded cap (`boundedCap`) sends fewer under the horizon, each
+        /// weighing `boundedWeight` of what it did. Both estimate `E[G2 / G1]`, so the means agree to 2e-3.
         TEST(RtxBrdfTest, aBoundedDrawWastesFewerReflectionsAndKeepsTheLobesMean)
         {
             constexpr std::uint32_t samples = 1u << 16;
@@ -133,32 +167,25 @@ namespace Rtx
             }
         }
 
-        /// **The visible normals are drawn by their density**, `G1 max(v.h, 0) D(h) / (n.v)`: a
-        /// histogram of `visibleNormal`'s draws, bin by bin, against that density integrated over
-        /// the bin.
+        /// **The visible normals are drawn by their density**, `G1 max(v.h, 0) D(h) / (n.v)`: a histogram
+        /// of `visibleNormal`'s draws against that density integrated over each bin.
         ///
-        /// The bins are even in `s = tan²θ / (α² + tan²θ)` — the projected distribution's own
-        /// cumulative share, so each holds some of the lobe at every alpha — and in the facet's
-        /// azimuth from the eye's, folded about the eye's plane, which the density is symmetric
-        /// about. `D cosθ dω` is `ds dφ / 2π` in them, so the density folded is
-        /// `G1 max(v_z + v_x α τ cos φ, 0) / (π v_z)` per `ds dφ` with `τ = sqrt(s / (1 - s))`.
-        /// Taking `s = sin²β` makes `τ = tan β` and `ds = 2 sin β cos β dβ`, which leaves
+        /// The bins are even in `s = tan²θ / (α² + tan²θ)`, the projected distribution's cumulative share,
+        /// and in the facet's azimuth folded about the eye's plane. With `s = sin²β`, `τ = tan β` and the
+        /// folded density per `ds dφ` is `G1 max(v_z + v_x α τ cos φ, 0) / (π v_z)`, which leaves
         /// `v_z sin 2β + 2 v_x α sin²β cos φ` and no singularity at the lobe's edge; the azimuth is
-        /// integrated exactly by `positiveCosineIntegral` and `β` by a midpoint rule. `G1` is
-        /// `smithMasking`'s, so the expectation shares nothing with the draw — and it integrates to
-        /// one within 6e-7 in every case, which this also holds it to.
+        /// integrated by `positiveCosineIntegral`, `β` by a midpoint rule, and `G1` is `smithMasking`'s.
+        /// The density also integrates to one within 6e-7, which this holds it to.
         ///
-        /// **2e-4 a bin is twice the worst the draw is off, and a twenty-fifth of a wrong draw.**
-        /// 2^18 Hammersley points a case — the table's own set — come within 1e-4 of every bin, where
-        /// independent draws would scatter a bin of the mean mass by 1.2e-4 a standard deviation. A
-        /// draw that ignores the eye, the distribution projected onto the normal, is 5e-3 to 5e-2 off
-        /// wherever the eye is not square on.
+        /// **2e-4 a bin is twice the worst the draw is off, and a twenty-fifth of a wrong draw**: 2^18
+        /// Hammersley points come within 1e-4 of every bin, where independent draws would scatter by
+        /// 1.2e-4; a draw that ignores the eye is 5e-3 to 5e-2 off wherever the eye is not square on.
         TEST(RtxBrdfTest, theVisibleNormalsAreDrawnByTheirDensity)
         {
             constexpr std::uint32_t samples = 1u << 18;
             constexpr std::uint32_t bins = 16;
             constexpr std::uint32_t steps = 64;
-            constexpr double pi = 3.14159265358979323846;
+            constexpr double pi = std::numbers::pi;
 
             std::vector<double> drawn(std::size_t{ bins } * bins);
             for (const float alpha : { 0.1f, 0.5f, 1.0f })
@@ -239,12 +266,10 @@ namespace Rtx
             EXPECT_EQ(Shaders::ggxConeWidth(1.0f, 1.0f), 1.0f);
         }
 
-        /// **A refracted cone is the reflected one times half the bend**, checked against Snell's law
-        /// itself in double: a ray square on to a surface whose normal is tilted by a thousandth of a
-        /// radian. The reflection turns by twice the tilt; the refraction into water by
-        /// `1 - 1 / 1.333 = 0.2498125` of it, and out of water by `0.333` of it, so the two cones are
-        /// `0.1249062` and `0.1665` of the reflected one. By hand at a reflected cone of 0.4:
-        /// `0.0499625` entering and `0.0666` leaving.
+        /// **A refracted cone is the reflected one times half the bend**, checked against Snell's law in
+        /// double: a ray square on to a normal tilted by a thousandth of a radian. The reflection turns by
+        /// twice the tilt; refraction into water by `1 - 1 / 1.333 = 0.2498125` of it, out of water by
+        /// `0.333`, so the cones are `0.1249062` and `0.1665` of the reflected one (0.4: `0.0499625`, `0.0666`).
         TEST(RtxBrdfTest, aRefractedConeIsTheReflectedOneTimesHalfTheBend)
         {
             const double tilt = 1e-3;
@@ -252,13 +277,13 @@ namespace Rtx
 
             // Snell's law in vector form, for a unit `incident` against a unit `normal` facing it:
             // the turn of the refracted ray off the incident.
-            const auto turned = [&](const double(&incident)[3], const double eta) {
+            const auto turned = [&](const double (&incident)[3], const double eta) {
                 const double facing = -(incident[0] * normal[0] + incident[1] * normal[1] + incident[2] * normal[2]);
                 const double sign = facing < 0.0 ? -1.0 : 1.0;
                 const double cosine = facing * sign;
                 const double k = 1.0 - eta * eta * (1.0 - cosine * cosine);
                 double bent[3];
-                for (int axis = 0; axis < 3; ++axis)
+                for (std::int32_t axis = 0; axis < 3; ++axis)
                     bent[axis] = eta * incident[axis] + sign * (eta * cosine - std::sqrt(k)) * normal[axis];
                 const double along = bent[0] * incident[0] + bent[1] * incident[1] + bent[2] * incident[2];
                 return std::acos(std::min(along, 1.0));
@@ -278,13 +303,10 @@ namespace Rtx
                 Shaders::refractedConeWidth(0.4f, 1.333f, false), Shaders::refractedConeWidth(0.4f, 1.333f, true));
         }
 
-        /// **A field of slopes is the roughness a painted map would state for it**, so water's guide
-        /// holds the quantity a solid's does and the shore blends two of one thing. By hand: slopes
-        /// of `sigma = 0.1` along each axis are a variance of `0.02` over both, which is GGX's
-        /// `alpha = sqrt(2) * 0.1 = 0.1414214` and a roughness of its root, `0.3760603`; a variance
-        /// of `0.09` is `alpha = 0.3`, the cone test's; none is a mirror; and a sea rougher than GGX
-        /// states is held at a roughness of one. A painted roughness widened by slopes a footprint
-        /// averages is the same sum, and a classic map's exponent is a roughness by Walter's match.
+        /// **A field of slopes is the roughness a painted map would state for it**, so water's guide holds
+        /// the quantity a solid's does. By hand: slopes of `sigma = 0.1` along each axis are a variance of
+        /// `0.02`, GGX's `alpha = sqrt(2) * 0.1 = 0.1414214` and a roughness of its root, `0.3760603`; a
+        /// variance of `0.09` is `alpha = 0.3`; none is a mirror; a sea rougher than GGX states is held at one.
         TEST(RtxBrdfTest, aFieldOfSlopesIsTheRoughnessAMapWouldStateForIt)
         {
             EXPECT_NEAR(Shaders::slopeRoughness(0.02f), 0.3760603f, 1e-6f);
@@ -319,12 +341,9 @@ namespace Rtx
             EXPECT_NEAR(Shaders::ggxAlpha(Shaders::roughnessOfExponent(254.0f)), std::sqrt(2.0f / 256.0f), 1e-6f);
         }
 
-        /// **The distribution is normalised**: `∫ D (n.h) dω` is one for every alpha, which in
-        /// `s = cos²` is `∫ D(√s) π ds` over nought to one — worked out by hand, the antiderivative
-        /// of `α² / (s (α² - 1) + 1)²` is `-α² / ((α² - 1) (s (α² - 1) + 1))`, which rises by
-        /// exactly one across the interval. A million midpoint steps put two and a half thousand
-        /// across the narrowest peak, `α² = 0.0025` wide, and the rule is then good to a part in
-        /// ten million.
+        /// **The distribution is normalised**: `∫ D (n.h) dω` is one for every alpha, which in `s = cos²`
+        /// is `∫ D(√s) π ds` over nought to one; the antiderivative of `α² / (s (α² - 1) + 1)²` is
+        /// `-α² / ((α² - 1) (s (α² - 1) + 1))`. A million midpoint steps are good to a part in ten million.
         TEST(RtxBrdfTest, theDistributionProjectsToOne)
         {
             constexpr std::uint32_t steps = 1000000;
@@ -341,26 +360,44 @@ namespace Rtx
             }
         }
 
-        /// **A mapped normal keeps its light where the surface under it explains it, and fades with
-        /// that surface's cosine where it does not.** The share is the base cosine over the mapped
-        /// cosine times the two normals' cosine, held to one, then `g (1 + g (1 - g))`:
+        /// **A mapped normal's light fades with the cosine of the surface under it, by how far the map
+        /// leans.** `a = tan^2(d) / 8` held to one, and `G = 2c / (c + sqrt(c^2 + a (1 - c^2)))`:
         ///
-        /// - a base that leans as far as the map, `0.5 / (0.5 * 1)`, is a share of one, kept whole;
-        /// - `0.25 / (0.5 * 1)` = 0.5 keeps `0.5 * 1.25` = 0.625;
-        /// - `0.1 / (0.5 * 1)` = 0.2 keeps `0.2 * 1.16` = 0.232;
-        /// - a base turned from the light, or normals more than square apart, keep nothing.
-        ///
-        /// And the smoothing meets one flat: its slope `1 + 2g - 3g^2` is nought at one, so a share
-        /// just under one keeps all but its square of the gap, `0.99` keeping `0.99 * 1.0099`.
+        /// - normals that are one have `a` of nought, and every cosine keeps the whole, to the bit, down to
+        ///   one whose square underflows;
+        /// - at `cos d = 0.8`, `tan^2 d = 0.5625` and `a = 0.0703125`: `c = 0.5` has a root of
+        ///   `sqrt(0.302734375) = 0.550213` and keeps `1 / 1.050213 = 0.952188`, and `c = 0.1` a root of
+        ///   `sqrt(0.079609375) = 0.282151` and keeps `0.2 / 0.382151 = 0.523353`;
+        /// - at `cos d = 0.5`, `a = 0.375`: `c = 0.5` keeps `1 / 1.228869 = 0.813756`;
+        /// - at `cos d = 0.2`, `a` is three, held to one: `c = 0.5` has a root of one and keeps two thirds;
+        /// - a light on the normal keeps the whole however far the map leans;
+        /// - normals square or more apart keep what `cos d = 0.2` keeps, with no step at the square;
+        /// - a base turned from the light or square to it keeps nothing.
         TEST(RtxBrdfTest, aMappedNormalsLightFadesWithTheCosineOfTheSurfaceUnderIt)
         {
-            EXPECT_EQ(Shaders::bumpShadowing(0.5f, 0.5f, 1.0f), 1.0f);
-            EXPECT_EQ(Shaders::bumpShadowing(0.9f, 0.5f, 1.0f), 1.0f) << "past one is held to one";
-            EXPECT_FLOAT_EQ(Shaders::bumpShadowing(0.25f, 0.5f, 1.0f), 0.625f);
-            EXPECT_FLOAT_EQ(Shaders::bumpShadowing(0.1f, 0.5f, 1.0f), 0.232f);
-            EXPECT_EQ(Shaders::bumpShadowing(-0.1f, 0.5f, 1.0f), 0.0f) << "a base turned from the light";
-            EXPECT_EQ(Shaders::bumpShadowing(0.2f, 0.5f, -0.1f), 0.0f) << "normals more than square apart";
-            EXPECT_FLOAT_EQ(Shaders::bumpShadowing(0.495f, 0.5f, 1.0f), 0.99f * 1.0099f);
+            // The surface's half made once, as a surface makes it, and a light's taken of it.
+            const auto shadowing = [](const float baseToLight, const float baseToMapped) {
+                return Shaders::bumpShadowingAt(baseToLight, Shaders::bumpTerminator(baseToMapped));
+            };
+            for (const float cosine : { 1e-30f, 0.001f, 0.1f, 0.5f, 1.0f })
+                EXPECT_EQ(shadowing(cosine, 1.0f), 1.0f) << cosine;
+            EXPECT_EQ(Shaders::bumpTerminator(1.0f), 0.0f) << "no lean, no fade";
+            EXPECT_FLOAT_EQ(Shaders::bumpTerminator(0.8f), 0.0703125f) << "(1 / 0.64 - 1) / 8";
+            EXPECT_EQ(Shaders::bumpTerminator(0.2f), 1.0f) << "past `cos^2 d = 1/9`, held to one";
+
+            EXPECT_NEAR(shadowing(0.5f, 0.8f), 0.952188f, 1e-6f);
+            EXPECT_NEAR(shadowing(0.1f, 0.8f), 0.523353f, 1e-6f);
+            EXPECT_NEAR(shadowing(0.5f, 0.5f), 0.813756f, 1e-6f);
+            EXPECT_NEAR(shadowing(0.5f, 1.0f / 3.0f), 2.0f / 3.0f, 1e-6f) << "where `a` reaches one";
+            EXPECT_NEAR(shadowing(0.5f, 0.2f), 2.0f / 3.0f, 1e-6f);
+            EXPECT_EQ(shadowing(1.0f, 0.2f), 1.0f);
+            EXPECT_EQ(shadowing(1.2f, 0.8f), 1.0f) << "a cosine a rounding past one";
+
+            EXPECT_EQ(shadowing(-0.1f, 0.8f), 0.0f) << "a base turned from the light";
+            EXPECT_EQ(shadowing(0.0f, 0.8f), 0.0f) << "a base square to the light";
+            EXPECT_EQ(shadowing(0.0f, 1.0f), 0.0f) << "and with no map, which divides nought by nought";
+            EXPECT_NEAR(shadowing(0.5f, 0.0f), 2.0f / 3.0f, 1e-6f) << "normals square";
+            EXPECT_NEAR(shadowing(0.5f, -0.1f), 2.0f / 3.0f, 1e-6f) << "normals past square";
         }
     }
 }

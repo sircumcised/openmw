@@ -1,66 +1,75 @@
+#include "openaloutput.hpp"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <memory>
+#include <source_location>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
-#include <cstdint>
+#include <AL/efx-presets.h>
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/constants.hpp>
+#include <components/misc/math.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/thread.hpp>
 #include <components/settings/values.hpp>
-#include <components/vfs/manager.hpp>
 
-#include "efxpresets.h"
 #include "loudness.hpp"
-#include "openaloutput.hpp"
 #include "sound.hpp"
 #include "sounddecoder.hpp"
 #include "soundmanagerimp.hpp"
 
-#ifndef ALC_ALL_DEVICES_SPECIFIER
-#define ALC_ALL_DEVICES_SPECIFIER 0x1013
-#endif
-
-#define MAKE_PTRID(id) ((void*)(uintptr_t)id)
-#define GET_PTRID(ptr) ((ALuint)(uintptr_t)ptr)
-
 namespace
 {
+    // A sound's handle is a pointer wide and holds an OpenAL name, the integer itself and not an address.
+    void* makePtrId(const ALuint id)
+    {
+        return reinterpret_cast<void*>(static_cast<std::uintptr_t>(id));
+    }
+
+    ALuint getPtrId(const void* const handle)
+    {
+        return static_cast<ALuint>(reinterpret_cast<std::uintptr_t>(handle));
+    }
 
     const float sLoudnessFPS = 20.0f; // loudness values per second of audio
 
-    ALCenum checkALCError(ALCdevice* device, const char* func, int line)
+    ALCenum getALCError(ALCdevice* device, const std::source_location at = std::source_location::current())
     {
         ALCenum err = alcGetError(device);
         if (err != ALC_NO_ERROR)
-            Log(Debug::Error) << "ALC error " << alcGetString(device, err) << " (" << err << ") @ " << func << ":"
-                              << line;
+            Log(Debug::Error) << "ALC error " << alcGetString(device, err) << " (" << err << ") @ "
+                              << at.function_name() << ":" << at.line();
         return err;
     }
-#define getALCError(d) checkALCError((d), __FUNCTION__, __LINE__)
 
-    ALenum checkALError(const char* func, int line)
+    ALenum getALError(const std::source_location at = std::source_location::current())
     {
         ALenum err = alGetError();
         if (err != AL_NO_ERROR)
-            Log(Debug::Error) << "AL error " << alGetString(err) << " (" << err << ") @ " << func << ":" << line;
+            Log(Debug::Error) << "AL error " << alGetString(err) << " (" << err << ") @ " << at.function_name() << ":"
+                              << at.line();
         return err;
     }
-#define getALError() checkALError(__FUNCTION__, __LINE__)
 
     // Helper to get an OpenAL extension function
     template <typename T, typename R>
     void convertPointer(T& dest, R src)
     {
-        memcpy(&dest, &src, sizeof(src));
+        // An object pointer becomes a function pointer, which no cast spells portably.
+        // NOLINTNEXTLINE(bugprone-bitwise-pointer-cast)
+        memcpy(static_cast<void*>(&dest), static_cast<const void*>(&src), sizeof(src));
     }
 
     template <typename T>
@@ -183,80 +192,47 @@ namespace
 namespace MWSound
 {
 
-    static ALenum getALFormat(ChannelConfig chans, SampleType type)
+    namespace
     {
-        struct FormatEntry
+        ALenum getALFormat(ChannelConfig chans, SampleType type)
         {
-            ALenum format;
-            ChannelConfig chans;
-            SampleType type;
-        };
-        struct FormatEntryExt
-        {
-            const char name[32];
-            ChannelConfig chans;
-            SampleType type;
-        };
-        static const std::array<FormatEntry, 4> fmtlist{ {
-            { AL_FORMAT_MONO16, ChannelConfig_Mono, SampleType_Int16 },
-            { AL_FORMAT_MONO8, ChannelConfig_Mono, SampleType_UInt8 },
-            { AL_FORMAT_STEREO16, ChannelConfig_Stereo, SampleType_Int16 },
-            { AL_FORMAT_STEREO8, ChannelConfig_Stereo, SampleType_UInt8 },
-        } };
-
-        for (auto& fmt : fmtlist)
-        {
-            if (fmt.chans == chans && fmt.type == type)
-                return fmt.format;
-        }
-
-        if (alIsExtensionPresent("AL_EXT_MCFORMATS"))
-        {
-            static const std::array<FormatEntryExt, 6> mcfmtlist{ {
-                { "AL_FORMAT_QUAD16", ChannelConfig_Quad, SampleType_Int16 },
-                { "AL_FORMAT_QUAD8", ChannelConfig_Quad, SampleType_UInt8 },
-                { "AL_FORMAT_51CHN16", ChannelConfig_5point1, SampleType_Int16 },
-                { "AL_FORMAT_51CHN8", ChannelConfig_5point1, SampleType_UInt8 },
-                { "AL_FORMAT_71CHN16", ChannelConfig_7point1, SampleType_Int16 },
-                { "AL_FORMAT_71CHN8", ChannelConfig_7point1, SampleType_UInt8 },
+            struct FormatEntry
+            {
+                ALenum format;
+                ChannelConfig chans;
+                SampleType type;
+            };
+            struct FormatEntryExt
+            {
+                const char name[32];
+                ChannelConfig chans;
+                SampleType type;
+            };
+            static const std::array<FormatEntry, 4> fmtlist{ {
+                { AL_FORMAT_MONO16, ChannelConfig_Mono, SampleType_Int16 },
+                { AL_FORMAT_MONO8, ChannelConfig_Mono, SampleType_UInt8 },
+                { AL_FORMAT_STEREO16, ChannelConfig_Stereo, SampleType_Int16 },
+                { AL_FORMAT_STEREO8, ChannelConfig_Stereo, SampleType_UInt8 },
             } };
 
-            for (auto& fmt : mcfmtlist)
+            for (auto& fmt : fmtlist)
             {
                 if (fmt.chans == chans && fmt.type == type)
-                {
-                    ALenum format = alGetEnumValue(fmt.name);
-                    if (format != 0 && format != -1)
-                        return format;
-                }
-            }
-        }
-        if (alIsExtensionPresent("AL_EXT_FLOAT32"))
-        {
-            static const std::array<FormatEntryExt, 2> fltfmtlist{ {
-                { "AL_FORMAT_MONO_FLOAT32", ChannelConfig_Mono, SampleType_Float32 },
-                { "AL_FORMAT_STEREO_FLOAT32", ChannelConfig_Stereo, SampleType_Float32 },
-            } };
-
-            for (auto& fmt : fltfmtlist)
-            {
-                if (fmt.chans == chans && fmt.type == type)
-                {
-                    ALenum format = alGetEnumValue(fmt.name);
-                    if (format != 0 && format != -1)
-                        return format;
-                }
+                    return fmt.format;
             }
 
             if (alIsExtensionPresent("AL_EXT_MCFORMATS"))
             {
-                static const std::array<FormatEntryExt, 3> fltmcfmtlist{ {
-                    { "AL_FORMAT_QUAD32", ChannelConfig_Quad, SampleType_Float32 },
-                    { "AL_FORMAT_51CHN32", ChannelConfig_5point1, SampleType_Float32 },
-                    { "AL_FORMAT_71CHN32", ChannelConfig_7point1, SampleType_Float32 },
+                static const std::array<FormatEntryExt, 6> mcfmtlist{ {
+                    { "AL_FORMAT_QUAD16", ChannelConfig_Quad, SampleType_Int16 },
+                    { "AL_FORMAT_QUAD8", ChannelConfig_Quad, SampleType_UInt8 },
+                    { "AL_FORMAT_51CHN16", ChannelConfig_5point1, SampleType_Int16 },
+                    { "AL_FORMAT_51CHN8", ChannelConfig_5point1, SampleType_UInt8 },
+                    { "AL_FORMAT_71CHN16", ChannelConfig_7point1, SampleType_Int16 },
+                    { "AL_FORMAT_71CHN8", ChannelConfig_7point1, SampleType_UInt8 },
                 } };
 
-                for (auto& fmt : fltmcfmtlist)
+                for (auto& fmt : mcfmtlist)
                 {
                     if (fmt.chans == chans && fmt.type == type)
                     {
@@ -266,58 +242,94 @@ namespace MWSound
                     }
                 }
             }
+            if (alIsExtensionPresent("AL_EXT_FLOAT32"))
+            {
+                static const std::array<FormatEntryExt, 2> fltfmtlist{ {
+                    { "AL_FORMAT_MONO_FLOAT32", ChannelConfig_Mono, SampleType_Float32 },
+                    { "AL_FORMAT_STEREO_FLOAT32", ChannelConfig_Stereo, SampleType_Float32 },
+                } };
+
+                for (auto& fmt : fltfmtlist)
+                {
+                    if (fmt.chans == chans && fmt.type == type)
+                    {
+                        ALenum format = alGetEnumValue(fmt.name);
+                        if (format != 0 && format != -1)
+                            return format;
+                    }
+                }
+
+                if (alIsExtensionPresent("AL_EXT_MCFORMATS"))
+                {
+                    static const std::array<FormatEntryExt, 3> fltmcfmtlist{ {
+                        { "AL_FORMAT_QUAD32", ChannelConfig_Quad, SampleType_Float32 },
+                        { "AL_FORMAT_51CHN32", ChannelConfig_5point1, SampleType_Float32 },
+                        { "AL_FORMAT_71CHN32", ChannelConfig_7point1, SampleType_Float32 },
+                    } };
+
+                    for (auto& fmt : fltmcfmtlist)
+                    {
+                        if (fmt.chans == chans && fmt.type == type)
+                        {
+                            ALenum format = alGetEnumValue(fmt.name);
+                            if (format != 0 && format != -1)
+                                return format;
+                        }
+                    }
+                }
+            }
+
+            Log(Debug::Warning) << "Unsupported sound format (" << getChannelConfigName(chans) << ", "
+                                << getSampleTypeName(type) << ")";
+            return AL_NONE;
         }
 
-        Log(Debug::Warning) << "Unsupported sound format (" << getChannelConfigName(chans) << ", "
-                            << getSampleTypeName(type) << ")";
-        return AL_NONE;
+        //
+        // A streaming OpenAL sound.
+        //
+        class OpenAL_SoundStream
+        {
+            static const ALfloat sBufferLength;
+
+        private:
+            ALuint mSource;
+
+            std::array<ALuint, 6> mBuffers{};
+            ALint mCurrentBufIdx;
+
+            ALenum mFormat;
+            ALsizei mSampleRate;
+            ALuint mBufferSize;
+            ALuint mFrameSize;
+            ALint mSilence;
+
+            DecoderPtr mDecoder;
+
+            std::unique_ptr<Sound_Loudness> mLoudnessAnalyzer;
+
+            std::atomic<bool> mIsFinished;
+
+            friend class MWSound::OpenALOutput;
+
+        public:
+            OpenAL_SoundStream(const OpenAL_SoundStream& rhs) = delete;
+            OpenAL_SoundStream& operator=(const OpenAL_SoundStream& rhs) = delete;
+            OpenAL_SoundStream(ALuint src, DecoderPtr decoder);
+            ~OpenAL_SoundStream();
+
+            bool init(bool getLoudnessData = false);
+
+            bool isPlaying();
+            double getStreamDelay() const;
+            float getStreamOffset() const;
+
+            float getCurrentLoudness() const;
+
+            bool process();
+            ALint refillQueue();
+        };
     }
 
-    //
-    // A streaming OpenAL sound.
-    //
-    class OpenAL_SoundStream
-    {
-        static const ALfloat sBufferLength;
-
-    private:
-        ALuint mSource;
-
-        std::array<ALuint, 6> mBuffers;
-        ALint mCurrentBufIdx;
-
-        ALenum mFormat;
-        ALsizei mSampleRate;
-        ALuint mBufferSize;
-        ALuint mFrameSize;
-        ALint mSilence;
-
-        DecoderPtr mDecoder;
-
-        std::unique_ptr<Sound_Loudness> mLoudnessAnalyzer;
-
-        std::atomic<bool> mIsFinished;
-
-        OpenAL_SoundStream(const OpenAL_SoundStream& rhs);
-        OpenAL_SoundStream& operator=(const OpenAL_SoundStream& rhs);
-
-        friend class OpenALOutput;
-
-    public:
-        OpenAL_SoundStream(ALuint src, DecoderPtr decoder);
-        ~OpenAL_SoundStream();
-
-        bool init(bool getLoudnessData = false);
-
-        bool isPlaying();
-        double getStreamDelay() const;
-        float getStreamOffset() const;
-
-        float getCurrentLoudness() const;
-
-        bool process();
-        ALint refillQueue();
-    };
     const ALfloat OpenAL_SoundStream::sBufferLength = 0.125f;
 
     //
@@ -367,7 +379,7 @@ namespace MWSound
 
         void add(OpenAL_SoundStream* stream)
         {
-            std::lock_guard<std::mutex> lock(mMutex);
+            std::scoped_lock lock(mMutex);
             if (std::find(mStreams.begin(), mStreams.end(), stream) == mStreams.end())
             {
                 mStreams.push_back(stream);
@@ -377,7 +389,7 @@ namespace MWSound
 
         void remove(OpenAL_SoundStream* stream)
         {
-            std::lock_guard<std::mutex> lock(mMutex);
+            std::scoped_lock lock(mMutex);
             auto iter = std::find(mStreams.begin(), mStreams.end(), stream);
             if (iter != mStreams.end())
                 mStreams.erase(iter);
@@ -385,7 +397,7 @@ namespace MWSound
 
         void removeAll()
         {
-            std::lock_guard<std::mutex> lock(mMutex);
+            std::scoped_lock lock(mMutex);
             mStreams.clear();
         }
 
@@ -396,6 +408,9 @@ namespace MWSound
     class OpenALOutput::DefaultDeviceThread
     {
     public:
+        DefaultDeviceThread(const DefaultDeviceThread&) = delete;
+        DefaultDeviceThread& operator=(const DefaultDeviceThread&) = delete;
+
         std::basic_string<ALCchar> mCurrentName;
 
     private:
@@ -406,9 +421,6 @@ namespace MWSound
         std::condition_variable mCondVar;
         std::thread mThread;
 
-        DefaultDeviceThread(const DefaultDeviceThread&) = delete;
-        DefaultDeviceThread& operator=(const DefaultDeviceThread&) = delete;
-
         void run()
         {
             Misc::setCurrentThreadIdlePriority();
@@ -416,7 +428,7 @@ namespace MWSound
             while (!mQuitNow)
             {
                 {
-                    const std::lock_guard<std::mutex> openLock(mOutput.mReopenMutex);
+                    const std::scoped_lock openLock(mOutput.mReopenMutex);
                     std::basic_string_view<ALCchar> defaultName = getDeviceName(nullptr);
                     if (mCurrentName != defaultName)
                     {
@@ -433,7 +445,7 @@ namespace MWSound
         }
 
     public:
-        DefaultDeviceThread(OpenALOutput& output, std::basic_string_view<ALCchar> name = {})
+        explicit DefaultDeviceThread(OpenALOutput& output, std::basic_string_view<ALCchar> name = {})
             : mCurrentName(name)
             , mOutput(output)
             , mQuitNow(false)
@@ -482,8 +494,8 @@ namespace MWSound
         if (err != AL_NO_ERROR)
             return false;
 
-        ChannelConfig chans;
-        SampleType type;
+        ChannelConfig chans{};
+        SampleType type{};
 
         try
         {
@@ -502,15 +514,13 @@ namespace MWSound
                 mSilence = 0x80;
                 break;
             case SampleType_Int16:
-                mSilence = 0x00;
-                break;
             case SampleType_Float32:
                 mSilence = 0x00;
                 break;
         }
 
         mFrameSize = static_cast<ALuint>(framesToBytes(1, chans, type));
-        mBufferSize = static_cast<ALuint>(sBufferLength * mSampleRate);
+        mBufferSize = static_cast<ALuint>(sBufferLength * static_cast<ALfloat>(mSampleRate));
         mBufferSize *= mFrameSize;
 
         if (getLoudnessData)
@@ -522,7 +532,7 @@ namespace MWSound
 
     bool OpenAL_SoundStream::isPlaying()
     {
-        ALint state;
+        ALint state = 0;
 
         alGetSourcei(mSource, AL_SOURCE_STATE, &state);
         getALError();
@@ -536,16 +546,17 @@ namespace MWSound
     {
         ALint state = AL_STOPPED;
         double d = 0.0;
-        ALint offset;
+        ALint offset = 0;
 
         alGetSourcei(mSource, AL_SAMPLE_OFFSET, &offset);
         alGetSourcei(mSource, AL_SOURCE_STATE, &state);
         if (state == AL_PLAYING || state == AL_PAUSED)
         {
-            ALint queued;
+            ALint queued = 0;
             alGetSourcei(mSource, AL_BUFFERS_QUEUED, &queued);
-            ALint inqueue = mBufferSize / mFrameSize * queued - offset;
-            d = (double)inqueue / (double)mSampleRate;
+            auto inqueue = static_cast<ALint>(
+                mBufferSize / mFrameSize * static_cast<ALuint>(queued) - static_cast<ALuint>(offset));
+            d = static_cast<double>(inqueue) / static_cast<double>(mSampleRate);
         }
 
         getALError();
@@ -555,23 +566,25 @@ namespace MWSound
     float OpenAL_SoundStream::getStreamOffset() const
     {
         ALint state = AL_STOPPED;
-        ALint offset;
-        float t;
+        ALint offset = 0;
+        float t = NAN;
 
         alGetSourcei(mSource, AL_SAMPLE_OFFSET, &offset);
         alGetSourcei(mSource, AL_SOURCE_STATE, &state);
         if (state == AL_PLAYING || state == AL_PAUSED)
         {
-            ALint queued;
+            ALint queued = 0;
             alGetSourcei(mSource, AL_BUFFERS_QUEUED, &queued);
-            ALint inqueue = mBufferSize / mFrameSize * queued - offset;
-            t = (mDecoder->getSampleOffset() - inqueue) / static_cast<float>(mSampleRate);
+            auto inqueue = static_cast<ALint>(
+                mBufferSize / mFrameSize * static_cast<ALuint>(queued) - static_cast<ALuint>(offset));
+            t = static_cast<float>((mDecoder->getSampleOffset() - static_cast<std::size_t>(inqueue)))
+                / static_cast<float>(mSampleRate);
         }
         else
         {
             /* Underrun, or not started yet. The decoder offset is where we'll play
              * next. */
-            t = mDecoder->getSampleOffset() / static_cast<float>(mSampleRate);
+            t = static_cast<float>(mDecoder->getSampleOffset()) / static_cast<float>(mSampleRate);
         }
 
         getALError();
@@ -593,7 +606,7 @@ namespace MWSound
         {
             if (refillQueue() > 0)
             {
-                ALint state;
+                ALint state = 0;
                 alGetSourcei(mSource, AL_SOURCE_STATE, &state);
                 if (state != AL_PLAYING && state != AL_PAUSED)
                 {
@@ -614,37 +627,38 @@ namespace MWSound
 
     ALint OpenAL_SoundStream::refillQueue()
     {
-        ALint processed;
+        ALint processed = 0;
         alGetSourcei(mSource, AL_BUFFERS_PROCESSED, &processed);
         while (processed > 0)
         {
-            ALuint buf;
+            ALuint buf = 0;
             alSourceUnqueueBuffers(mSource, 1, &buf);
             --processed;
         }
 
-        ALint queued;
+        ALint queued = 0;
         alGetSourcei(mSource, AL_BUFFERS_QUEUED, &queued);
-        if (!mIsFinished && (ALuint)queued < mBuffers.size())
+        if (!mIsFinished && static_cast<ALuint>(queued) < mBuffers.size())
         {
             std::vector<char> data(mBufferSize);
-            for (; !mIsFinished && (ALuint)queued < mBuffers.size(); ++queued)
+            for (; !mIsFinished && static_cast<ALuint>(queued) < mBuffers.size(); ++queued)
             {
-                size_t got = mDecoder->read(data.data(), data.size());
+                std::size_t got = mDecoder->read(data.data(), data.size());
                 if (got < data.size())
                 {
                     mIsFinished = true;
-                    std::fill(data.begin() + got, data.end(), mSilence);
+                    std::fill(data.begin() + static_cast<std::ptrdiff_t>(got), data.end(), mSilence);
                 }
                 if (got > 0)
                 {
                     if (mLoudnessAnalyzer.get())
                         mLoudnessAnalyzer->analyzeLoudness(data);
 
-                    ALuint bufid = mBuffers[mCurrentBufIdx];
+                    ALuint bufid = mBuffers[static_cast<std::size_t>(mCurrentBufIdx)];
                     alBufferData(bufid, mFormat, data.data(), static_cast<ALsizei>(data.size()), mSampleRate);
                     alSourceQueueBuffers(mSource, 1, &bufid);
-                    mCurrentBufIdx = (mCurrentBufIdx + 1) % mBuffers.size();
+                    mCurrentBufIdx
+                        = static_cast<ALint>((static_cast<std::size_t>(mCurrentBufIdx + 1)) % mBuffers.size());
                 }
             }
         }
@@ -658,7 +672,7 @@ namespace MWSound
     std::vector<std::string> OpenALOutput::enumerate()
     {
         std::vector<std::string> devlist;
-        const ALCchar* devnames;
+        const ALCchar* devnames = nullptr;
 
         if (alcIsExtensionPresent(nullptr, "ALC_ENUMERATE_ALL_EXT"))
             devnames = alcGetString(nullptr, ALC_ALL_DEVICES_SPECIFIER);
@@ -673,7 +687,7 @@ namespace MWSound
     }
 
     void OpenALOutput::eventCallback(
-        ALenum eventType, ALuint object, ALuint param, ALsizei length, const ALchar* message, void* userParam)
+        ALenum eventType, ALuint object, ALuint param, ALsizei length, const ALchar* message, void* userParam) noexcept
     {
         if (eventType == AL_EVENT_TYPE_DISCONNECTED_SOFT)
             static_cast<OpenALOutput*>(userParam)->onDisconnect();
@@ -683,7 +697,7 @@ namespace MWSound
     {
         if (!mInitialized || !alcReopenDeviceSOFT)
             return;
-        const std::lock_guard<std::mutex> lock(mReopenMutex);
+        const std::scoped_lock lock(mReopenMutex);
         Log(Debug::Warning) << "Audio device disconnected, attempting to reopen...";
         ALCboolean reopened = alcReopenDeviceSOFT(mDevice, mDeviceName.c_str(), mContextAttributes.data());
         if (reopened == AL_FALSE && !mDeviceName.empty())
@@ -705,7 +719,7 @@ namespace MWSound
     bool OpenALOutput::init(const std::string& devname, const std::string& hrtfname, HrtfMode hrtfmode)
     {
         deinit();
-        std::lock_guard<std::mutex> lock(mReopenMutex);
+        std::scoped_lock lock(mReopenMutex);
 
         Log(Debug::Info) << "Initializing OpenAL...";
 
@@ -747,11 +761,11 @@ namespace MWSound
             mContextAttributes.push_back(hrtfmode == HrtfMode::Disable ? ALC_FALSE
                     : hrtfmode == HrtfMode::Enable                     ? ALC_TRUE
                                                                        :
-                                                   /*hrtfmode == HrtfMode::Auto ?*/ ALC_DONT_CARE_SOFT);
+                                                                       /*hrtfmode == HrtfMode::Auto ?*/ ALC_DONT_CARE_SOFT);
             if (!hrtfname.empty())
             {
                 ALCint index = -1;
-                ALCint numHrtf;
+                ALCint numHrtf = 0;
                 alcGetIntegerv(mDevice, ALC_NUM_HRTF_SPECIFIERS_SOFT, 1, &numHrtf);
                 for (ALCint i = 0; i < numHrtf; ++i)
                 {
@@ -819,7 +833,7 @@ namespace MWSound
             Log(Debug::Warning) << "HRTF status unavailable";
         else
         {
-            ALCint hrtfState;
+            ALCint hrtfState = 0;
             alcGetIntegerv(mDevice, ALC_HRTF_SOFT, 1, &hrtfState);
             if (!hrtfState)
                 Log(Debug::Info) << "HRTF disabled";
@@ -832,7 +846,7 @@ namespace MWSound
 
         AL.SOFT_source_spatialize = alIsExtensionPresent("AL_SOFT_source_spatialize");
 
-        ALCuint maxtotal;
+        ALCuint maxtotal = 0;
         ALCint maxmono = 0, maxstereo = 0;
         alcGetIntegerv(mDevice, ALC_MONO_SOURCES, 1, &maxmono);
         alcGetIntegerv(mDevice, ALC_STEREO_SOURCES, 1, &maxstereo);
@@ -840,11 +854,11 @@ namespace MWSound
             maxtotal = 256;
         else
         {
-            maxtotal = std::min<ALCuint>(maxmono + maxstereo, 256);
+            maxtotal = std::min<ALCuint>(static_cast<std::uint32_t>(maxmono + maxstereo), 256);
             if (maxtotal == 0) // workaround for broken implementations
                 maxtotal = 256;
         }
-        for (size_t i = 0; i < maxtotal; i++)
+        for (std::size_t i = 0; i < maxtotal; i++)
         {
             ALuint src = 0;
             alGenSources(1, &src);
@@ -1017,9 +1031,9 @@ namespace MWSound
         LPALCGETSTRINGISOFT alcGetStringiSOFT = nullptr;
         getALCFunc(alcGetStringiSOFT, mDevice, "alcGetStringiSOFT");
 
-        ALCint numHrtf;
+        ALCint numHrtf = 0;
         alcGetIntegerv(mDevice, ALC_NUM_HRTF_SPECIFIERS_SOFT, 1, &numHrtf);
-        ret.reserve(numHrtf);
+        ret.reserve(static_cast<std::size_t>(numHrtf));
         for (ALCint i = 0; i < numHrtf; ++i)
         {
             const ALCchar* entry = alcGetStringiSOFT(mDevice, ALC_HRTF_SPECIFIER_SOFT, i);
@@ -1029,21 +1043,21 @@ namespace MWSound
         return ret;
     }
 
-    std::pair<Sound_Handle, size_t> OpenALOutput::loadSound(VFS::Path::NormalizedView fname)
+    std::pair<Sound_Handle, std::size_t> OpenALOutput::loadSound(VFS::Path::NormalizedView fname)
     {
         getALError();
 
         std::vector<char> data;
         ALenum format = AL_NONE;
-        int srate = 0;
+        std::int32_t srate = 0;
 
         try
         {
             DecoderPtr decoder = mManager.getDecoder();
             decoder->open(Misc::ResourceHelpers::correctSoundPath(fname, *decoder->mResourceMgr));
 
-            ChannelConfig chans;
-            SampleType type;
+            ChannelConfig chans{};
+            SampleType type{};
             decoder->getInfo(&srate, &chans, &type);
             format = getALFormat(chans, type);
             if (format)
@@ -1062,7 +1076,7 @@ namespace MWSound
             data.assign(8000, -128);
         }
 
-        ALint size;
+        ALint size = 0;
         ALuint buf = 0;
         alGenBuffers(1, &buf);
         alBufferData(buf, format, data.data(), static_cast<ALsizei>(data.size()), srate);
@@ -1074,26 +1088,26 @@ namespace MWSound
             getALError();
             return std::make_pair(nullptr, 0);
         }
-        return std::make_pair(MAKE_PTRID(buf), size);
+        return std::make_pair(makePtrId(buf), size);
     }
 
-    size_t OpenALOutput::unloadSound(Sound_Handle data)
+    std::size_t OpenALOutput::unloadSound(Sound_Handle data)
     {
-        ALuint buffer = GET_PTRID(data);
+        ALuint buffer = getPtrId(data);
         if (!buffer)
             return 0;
 
         // Make sure no sources are playing this buffer before unloading it.
-        SoundVec::const_iterator iter = mActiveSounds.begin();
+        auto iter = mActiveSounds.begin();
         for (; iter != mActiveSounds.end(); ++iter)
         {
             if (!(*iter)->mHandle)
                 continue;
 
-            ALuint source = GET_PTRID((*iter)->mHandle);
-            ALint srcbuf;
+            ALuint source = getPtrId((*iter)->mHandle);
+            ALint srcbuf = 0;
             alGetSourcei(source, AL_BUFFER, &srcbuf);
-            if ((ALuint)srcbuf == buffer)
+            if (std::cmp_equal(srcbuf, buffer))
             {
                 alSourceStop(source);
                 alSourcei(source, AL_BUFFER, 0);
@@ -1103,11 +1117,11 @@ namespace MWSound
         alGetBufferi(buffer, AL_SIZE, &size);
         alDeleteBuffers(1, &buffer);
         getALError();
-        return size;
+        return static_cast<std::size_t>(size);
     }
 
     void OpenALOutput::initCommon2D(
-        ALuint source, const osg::Vec3f& pos, ALfloat gain, ALfloat pitch, bool loop, bool useenv)
+        ALuint source, const glm::vec3& pos, ALfloat gain, ALfloat pitch, bool loop, bool useenv)
     {
         alSourcef(source, AL_REFERENCE_DISTANCE, 1.0f);
         alSourcef(source, AL_MAX_DISTANCE, 1000.0f);
@@ -1120,14 +1134,15 @@ namespace MWSound
         if (useenv)
         {
             if (mWaterFilter)
-                alSourcei(source, AL_DIRECT_FILTER, (mListenerEnv == Env_Underwater) ? mWaterFilter : AL_FILTER_NULL);
+                alSourcei(source, AL_DIRECT_FILTER,
+                    static_cast<ALint>((mListenerEnv == Env_Underwater) ? mWaterFilter : AL_FILTER_NULL));
             else if (mListenerEnv == Env_Underwater)
             {
                 gain *= 0.9f;
                 pitch *= 0.7f;
             }
             if (mEffectSlot)
-                alSource3i(source, AL_AUXILIARY_SEND_FILTER, mEffectSlot, 0, AL_FILTER_NULL);
+                alSource3i(source, AL_AUXILIARY_SEND_FILTER, static_cast<ALint>(mEffectSlot), 0, AL_FILTER_NULL);
         }
         else
         {
@@ -1139,12 +1154,12 @@ namespace MWSound
 
         alSourcef(source, AL_GAIN, gain);
         alSourcef(source, AL_PITCH, pitch);
-        alSourcefv(source, AL_POSITION, pos.ptr());
+        alSource3f(source, AL_POSITION, pos.x, pos.y, pos.z);
         alSource3f(source, AL_DIRECTION, 0.0f, 0.0f, 0.0f);
         alSource3f(source, AL_VELOCITY, 0.0f, 0.0f, 0.0f);
     }
 
-    void OpenALOutput::initCommon3D(ALuint source, const osg::Vec3f& pos, const osg::Vec3f& vel, ALfloat mindist,
+    void OpenALOutput::initCommon3D(ALuint source, const glm::vec3& pos, const glm::vec3& vel, ALfloat mindist,
         ALfloat maxdist, ALfloat gain, ALfloat pitch, bool loop, bool useenv)
     {
         alSourcef(source, AL_REFERENCE_DISTANCE, mindist);
@@ -1155,19 +1170,20 @@ namespace MWSound
         if (AL.SOFT_source_spatialize)
             alSourcei(source, AL_SOURCE_SPATIALIZE_SOFT, AL_TRUE);
 
-        if ((pos - mListenerPos).length2() > maxdist * maxdist)
+        if (Misc::distance2(pos, mListenerPos) > maxdist * maxdist)
             gain = 0.0f;
         if (useenv)
         {
             if (mWaterFilter)
-                alSourcei(source, AL_DIRECT_FILTER, (mListenerEnv == Env_Underwater) ? mWaterFilter : AL_FILTER_NULL);
+                alSourcei(source, AL_DIRECT_FILTER,
+                    static_cast<ALint>((mListenerEnv == Env_Underwater) ? mWaterFilter : AL_FILTER_NULL));
             else if (mListenerEnv == Env_Underwater)
             {
                 gain *= 0.9f;
                 pitch *= 0.7f;
             }
             if (mEffectSlot)
-                alSource3i(source, AL_AUXILIARY_SEND_FILTER, mEffectSlot, 0, AL_FILTER_NULL);
+                alSource3i(source, AL_AUXILIARY_SEND_FILTER, static_cast<ALint>(mEffectSlot), 0, AL_FILTER_NULL);
         }
         else
         {
@@ -1179,12 +1195,12 @@ namespace MWSound
 
         alSourcef(source, AL_GAIN, gain);
         alSourcef(source, AL_PITCH, pitch);
-        alSourcefv(source, AL_POSITION, pos.ptr());
+        alSource3f(source, AL_POSITION, pos.x, pos.y, pos.z);
         alSource3f(source, AL_DIRECTION, 0.0f, 0.0f, 0.0f);
-        alSourcefv(source, AL_VELOCITY, vel.ptr());
+        alSource3f(source, AL_VELOCITY, vel.x, vel.y, vel.z);
     }
 
-    void OpenALOutput::updateCommon(ALuint source, const osg::Vec3f& pos, const osg::Vec3f& vel, ALfloat maxdist,
+    void OpenALOutput::updateCommon(ALuint source, const glm::vec3& pos, const glm::vec3& vel, ALfloat maxdist,
         ALfloat gain, ALfloat pitch, bool useenv)
     {
         if (useenv && mListenerEnv == Env_Underwater && !mWaterFilter)
@@ -1195,14 +1211,14 @@ namespace MWSound
 
         alSourcef(source, AL_GAIN, gain);
         alSourcef(source, AL_PITCH, pitch);
-        alSourcefv(source, AL_POSITION, pos.ptr());
+        alSource3f(source, AL_POSITION, pos.x, pos.y, pos.z);
         alSource3f(source, AL_DIRECTION, 0.0f, 0.0f, 0.0f);
-        alSourcefv(source, AL_VELOCITY, vel.ptr());
+        alSource3f(source, AL_VELOCITY, vel.x, vel.y, vel.z);
     }
 
     bool OpenALOutput::playSound(Sound* sound, Sound_Handle data, float offset)
     {
-        ALuint source;
+        ALuint source = 0;
 
         if (mFreeSources.empty())
         {
@@ -1213,7 +1229,7 @@ namespace MWSound
 
         initCommon2D(source, sound->getPosition(), sound->getRealVolume(), getTimeScaledPitch(sound),
             sound->getIsLooping(), sound->getUseEnv());
-        alSourcei(source, AL_BUFFER, GET_PTRID(data));
+        alSourcei(source, AL_BUFFER, static_cast<ALint>(getPtrId(data)));
         alSourcef(source, AL_SEC_OFFSET, offset);
         if (getALError() != AL_NO_ERROR)
         {
@@ -1233,7 +1249,7 @@ namespace MWSound
         }
 
         mFreeSources.pop_front();
-        sound->mHandle = MAKE_PTRID(source);
+        sound->mHandle = makePtrId(source);
         mActiveSounds.push_back(sound);
 
         return true;
@@ -1241,7 +1257,7 @@ namespace MWSound
 
     bool OpenALOutput::playSound3D(Sound* sound, Sound_Handle data, float offset)
     {
-        ALuint source;
+        ALuint source = 0;
 
         if (mFreeSources.empty())
         {
@@ -1253,7 +1269,7 @@ namespace MWSound
         initCommon3D(source, sound->getPosition(), sound->getVelocity(), sound->getMinDistance(),
             sound->getMaxDistance(), sound->getRealVolume(), getTimeScaledPitch(sound), sound->getIsLooping(),
             sound->getUseEnv());
-        alSourcei(source, AL_BUFFER, GET_PTRID(data));
+        alSourcei(source, AL_BUFFER, static_cast<ALint>(getPtrId(data)));
         alSourcef(source, AL_SEC_OFFSET, offset);
         if (getALError() != AL_NO_ERROR)
         {
@@ -1273,7 +1289,7 @@ namespace MWSound
         }
 
         mFreeSources.pop_front();
-        sound->mHandle = MAKE_PTRID(source);
+        sound->mHandle = makePtrId(source);
         mActiveSounds.push_back(sound);
 
         return true;
@@ -1283,7 +1299,7 @@ namespace MWSound
     {
         if (!sound->mHandle)
             return;
-        ALuint source = GET_PTRID(sound->mHandle);
+        ALuint source = getPtrId(sound->mHandle);
         sound->mHandle = nullptr;
 
         // Rewind the stream to put the source back into an AL_INITIAL state, for
@@ -1300,7 +1316,7 @@ namespace MWSound
     {
         if (!sound->mHandle)
             return false;
-        ALuint source = GET_PTRID(sound->mHandle);
+        ALuint source = getPtrId(sound->mHandle);
         ALint state = AL_STOPPED;
 
         alGetSourcei(source, AL_SOURCE_STATE, &state);
@@ -1313,7 +1329,7 @@ namespace MWSound
     {
         if (!sound->mHandle)
             return;
-        ALuint source = GET_PTRID(sound->mHandle);
+        ALuint source = getPtrId(sound->mHandle);
 
         updateCommon(source, sound->getPosition(), sound->getVelocity(), sound->getMaxDistance(),
             sound->getRealVolume(), getTimeScaledPitch(sound), sound->getUseEnv());
@@ -1337,7 +1353,7 @@ namespace MWSound
         if (getALError() != AL_NO_ERROR)
             return false;
 
-        OpenAL_SoundStream* stream = new OpenAL_SoundStream(source, std::move(decoder));
+        auto* stream = new OpenAL_SoundStream(source, std::move(decoder));
         if (!stream->init(getLoudnessData))
         {
             delete stream;
@@ -1368,7 +1384,7 @@ namespace MWSound
         if (getALError() != AL_NO_ERROR)
             return false;
 
-        OpenAL_SoundStream* stream = new OpenAL_SoundStream(source, std::move(decoder));
+        auto* stream = new OpenAL_SoundStream(source, std::move(decoder));
         if (!stream->init(getLoudnessData))
         {
             delete stream;
@@ -1386,7 +1402,7 @@ namespace MWSound
     {
         if (!sound->mHandle)
             return;
-        OpenAL_SoundStream* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
+        auto* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
         ALuint source = stream->mSource;
 
         sound->mHandle = nullptr;
@@ -1408,7 +1424,7 @@ namespace MWSound
     {
         if (!sound->mHandle)
             return 0.0;
-        OpenAL_SoundStream* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
+        auto* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
         return stream->getStreamDelay();
     }
 
@@ -1416,8 +1432,8 @@ namespace MWSound
     {
         if (!sound->mHandle)
             return 0.f;
-        OpenAL_SoundStream* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
-        std::lock_guard<std::mutex> lock(mStreamThread->mMutex);
+        auto* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
+        std::scoped_lock lock(mStreamThread->mMutex);
         return stream->getStreamOffset();
     }
 
@@ -1425,8 +1441,8 @@ namespace MWSound
     {
         if (!sound->mHandle)
             return 0.0;
-        OpenAL_SoundStream* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
-        std::lock_guard<std::mutex> lock(mStreamThread->mMutex);
+        auto* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
+        std::scoped_lock lock(mStreamThread->mMutex);
         return stream->getCurrentLoudness();
     }
 
@@ -1434,8 +1450,8 @@ namespace MWSound
     {
         if (!sound->mHandle)
             return false;
-        OpenAL_SoundStream* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
-        std::lock_guard<std::mutex> lock(mStreamThread->mMutex);
+        auto* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
+        std::scoped_lock lock(mStreamThread->mMutex);
         return stream->isPlaying();
     }
 
@@ -1443,7 +1459,7 @@ namespace MWSound
     {
         if (!sound->mHandle)
             return;
-        OpenAL_SoundStream* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
+        auto* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
         ALuint source = stream->mSource;
 
         updateCommon(source, sound->getPosition(), sound->getVelocity(), sound->getMaxDistance(),
@@ -1462,13 +1478,13 @@ namespace MWSound
     }
 
     void OpenALOutput::updateListener(
-        const osg::Vec3f& pos, const osg::Vec3f& atdir, const osg::Vec3f& updir, const osg::Vec3f& vel, Environment env)
+        const glm::vec3& pos, const glm::vec3& atdir, const glm::vec3& updir, const glm::vec3& vel, Environment env)
     {
         if (mContext)
         {
-            ALfloat orient[6] = { atdir.x(), atdir.y(), atdir.z(), updir.x(), updir.y(), updir.z() };
-            alListenerfv(AL_POSITION, pos.ptr());
-            alListenerfv(AL_VELOCITY, vel.ptr());
+            ALfloat orient[6] = { atdir.x, atdir.y, atdir.z, updir.x, updir.y, updir.z };
+            alListener3f(AL_POSITION, pos.x, pos.y, pos.z);
+            alListener3f(AL_VELOCITY, vel.x, vel.y, vel.z);
             alListenerfv(AL_ORIENTATION, orient);
 
             if (env != mListenerEnv)
@@ -1483,19 +1499,19 @@ namespace MWSound
                     for (Sound* sound : mActiveSounds)
                     {
                         if (sound->getUseEnv())
-                            alSourcei(GET_PTRID(sound->mHandle), AL_DIRECT_FILTER, filter);
+                            alSourcei(getPtrId(sound->mHandle), AL_DIRECT_FILTER, static_cast<ALint>(filter));
                     }
                     for (Stream* sound : mActiveStreams)
                     {
                         if (sound->getUseEnv())
                             alSourcei(reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle)->mSource, AL_DIRECT_FILTER,
-                                filter);
+                                static_cast<ALint>(filter));
                     }
                 }
                 // Update the environment effect
                 if (mEffectSlot)
-                    alAuxiliaryEffectSloti(
-                        mEffectSlot, AL_EFFECTSLOT_EFFECT, (env == Env_Underwater) ? mWaterEffect : mDefaultEffect);
+                    alAuxiliaryEffectSloti(mEffectSlot, AL_EFFECTSLOT_EFFECT,
+                        static_cast<ALint>((env == Env_Underwater) ? mWaterEffect : mDefaultEffect));
             }
             getALError();
         }
@@ -1505,19 +1521,19 @@ namespace MWSound
         mListenerEnv = env;
     }
 
-    void OpenALOutput::pauseSounds(int types)
+    void OpenALOutput::pauseSounds(std::int32_t types)
     {
         std::vector<ALuint> sources;
         for (Sound* sound : mActiveSounds)
         {
             if ((types & sound->getPlayType()))
-                sources.push_back(GET_PTRID(sound->mHandle));
+                sources.push_back(getPtrId(sound->mHandle));
         }
         for (Stream* sound : mActiveStreams)
         {
             if ((types & sound->getPlayType()))
             {
-                OpenAL_SoundStream* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
+                auto* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
                 sources.push_back(stream->mSource);
             }
         }
@@ -1560,19 +1576,19 @@ namespace MWSound
         alListenerf(AL_GAIN, 1.0f);
     }
 
-    void OpenALOutput::resumeSounds(int types)
+    void OpenALOutput::resumeSounds(std::int32_t types)
     {
         std::vector<ALuint> sources;
         for (Sound* sound : mActiveSounds)
         {
             if ((types & sound->getPlayType()))
-                sources.push_back(GET_PTRID(sound->mHandle));
+                sources.push_back(getPtrId(sound->mHandle));
         }
         for (Stream* sound : mActiveStreams)
         {
             if ((types & sound->getPlayType()))
             {
-                OpenAL_SoundStream* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
+                auto* stream = reinterpret_cast<OpenAL_SoundStream*>(sound->mHandle);
                 sources.push_back(stream->mSource);
             }
         }

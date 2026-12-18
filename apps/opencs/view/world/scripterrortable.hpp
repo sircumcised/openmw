@@ -1,15 +1,14 @@
-#ifndef CSV_WORLD_SCRIPTERRORTABLE_H
-#define CSV_WORLD_SCRIPTERRORTABLE_H
+#pragma once
+
+#include <cstdint>
+#include <string>
 
 #include <QTableWidget>
 
-#include <string>
-
+#include <apps/opencs/model/doc/messages.hpp>
+#include <apps/opencs/model/world/scriptcontext.hpp>
 #include <components/compiler/errorhandler.hpp>
 #include <components/compiler/extensions.hpp>
-
-#include "../../model/doc/messages.hpp"
-#include "../../model/world/scriptcontext.hpp"
 
 namespace Compiler
 {
@@ -41,15 +40,18 @@ namespace CSVWorld
         void report(const std::string& message, Type type) override;
         ///< Report a file related error
 
-        void addMessage(const std::string& message, CSMDoc::Message::Severity severity, int line = -1, int column = -1);
+        void addMessage(const std::string& message, CSMDoc::Message::Severity severity, std::int32_t line = -1,
+            std::int32_t column = -1);
 
         void setWarningsMode(const std::string& value);
 
     public:
-        ScriptErrorTable(const CSMDoc::Document& document, QWidget* parent = nullptr);
+        explicit ScriptErrorTable(const CSMDoc::Document& document, QWidget* parent = nullptr);
 
         void update(const std::string& source);
 
+        // Hides the base's member on purpose: it is called through the derived type.
+        // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
         void clear();
 
         /// Clear local variable cache for \a script.
@@ -61,12 +63,10 @@ namespace CSVWorld
 
         void settingChanged(const CSMPrefs::Setting* setting);
 
-        void cellClicked(int row, int column);
+        void cellClicked(std::int32_t row, std::int32_t column);
 
     signals:
 
-        void highlightError(int line, int column);
+        void highlightError(std::int32_t line, std::int32_t column);
     };
 }
-
-#endif

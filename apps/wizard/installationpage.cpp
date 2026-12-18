@@ -1,13 +1,23 @@
 #include "installationpage.hpp"
 
+#include <cstdint>
+
 #include <QComboBox>
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QThread>
 
-#include <components/debug/debugging.hpp>
+#include <components/config/launchersettings.hpp>
+#include <components/debug/debuglog.hpp>
+#include <components/toutf8/toutf8.hpp>
 
+#include "installsfromdisc.hpp"
 #include "mainwizard.hpp"
+
+QWizardPage* Wizard::makeInstallationPage(QWidget* parent, Config::GameSettings& gameSettings)
+{
+    return new InstallationPage(parent, gameSettings);
+}
 
 Wizard::InstallationPage::InstallationPage(QWidget* parent, Config::GameSettings& gameSettings)
     : QWizardPage(parent)
@@ -87,7 +97,7 @@ void Wizard::InstallationPage::initializePage()
     // That way installing all three components would yield 300%
     // When one component is done the bar will be filled by 33%
 
-    int steps = 0;
+    std::int32_t steps = 0;
     if (!field(QStringLiteral("installation.retailDisc")).toBool())
     {
         steps += tribunal && !installation.hasTribunal;
@@ -95,7 +105,7 @@ void Wizard::InstallationPage::initializePage()
     }
     else
     {
-        steps = installing.count();
+        steps = static_cast<std::int32_t>(installing.count());
     }
 
     installProgressBar->setMinimum(0);
@@ -138,20 +148,8 @@ void Wizard::InstallationPage::startInstallation()
     mUnshield->setPath(path);
 
     // Set the right codec to use for Morrowind.ini
-    const QString language(field(QStringLiteral("installation.language")).toString());
-
-    if (language == QStringLiteral("Polish"))
-    {
-        mUnshield->setIniEncoding(ToUTF8::FromType::WINDOWS_1250);
-    }
-    else if (language == QStringLiteral("Russian"))
-    {
-        mUnshield->setIniEncoding(ToUTF8::FromType::WINDOWS_1251);
-    }
-    else
-    {
-        mUnshield->setIniEncoding(ToUTF8::FromType::WINDOWS_1252);
-    }
+    const QString encoding = Config::encodingOfLanguage(field(QStringLiteral("installation.language")).toString());
+    mUnshield->setIniEncoding(ToUTF8::calculateEncoding(encoding.toStdString()));
 
     mThread->start();
 }
@@ -278,7 +276,7 @@ bool Wizard::InstallationPage::isComplete() const
     return mWizard->mError || mFinished;
 }
 
-int Wizard::InstallationPage::nextId() const
+std::int32_t Wizard::InstallationPage::nextId() const
 {
     if (!field(QStringLiteral("installation.retailDisc")).toBool() && !mWizard->mError)
         return MainWizard::Page_Import;

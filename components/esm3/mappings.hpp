@@ -1,10 +1,9 @@
-#ifndef OPENMW_ESM_MAPPINGS_H
-#define OPENMW_ESM_MAPPINGS_H
+#pragma once
 
 #include <string>
 
-#include <components/esm3/loadarmo.hpp>
-#include <components/esm3/loadbody.hpp>
+#include "loadarmo.hpp"
+#include "loadbody.hpp"
 
 namespace ESM
 {
@@ -12,5 +11,3 @@ namespace ESM
     std::string getBoneName(PartReferenceType type);
     std::string getMeshFilter(PartReferenceType type);
 }
-
-#endif

@@ -1,11 +1,10 @@
-#ifndef OPENMW_MWRENDER_TRANSPARENTPASS_H
-#define OPENMW_MWRENDER_TRANSPARENTPASS_H
+#pragma once
 
 #include <array>
 #include <memory>
+
 #include <osg/FrameBufferObject>
 #include <osg/StateSet>
-
 #include <osgUtil/RenderBin>
 
 namespace Shader
@@ -45,5 +44,3 @@ namespace MWRender
     };
 
 }
-
-#endif

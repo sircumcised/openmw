@@ -1,7 +1,6 @@
-#ifndef OPENW_MWCLASS_LIGHT4
-#define OPENW_MWCLASS_LIGHT4
+#pragma once
 
-#include "../mwworld/registeredclass.hpp"
+#include <apps/openmw/mwworld/registeredclass.hpp>
 
 #include "esm4base.hpp"
 
@@ -19,4 +18,3 @@ namespace MWClass
         ///< Add reference into a cell for rendering
     };
 }
-#endif

@@ -1,9 +1,11 @@
-#ifndef COMPONENTS_LOADINGLISTENER_ASYNCLISTENER_H
-#define COMPONENTS_LOADINGLISTENER_ASYNCLISTENER_H
+#pragma once
 
+#include <cstddef>
+#include <functional>
 #include <mutex>
 #include <optional>
-#include <string>
+#include <string_view>
+#include <vector>
 
 #include "loadinglistener.hpp"
 
@@ -12,56 +14,30 @@ namespace Loading
     class AsyncListener : public Listener
     {
     public:
-        AsyncListener(Listener& baseListener)
+        explicit AsyncListener(Listener& baseListener)
             : mBaseListener(baseListener)
         {
         }
 
-        void setLabel(const std::string& label, bool important) override
-        {
-            std::lock_guard<std::mutex> guard(mMutex);
-            mLabelUpdate = label;
-            mImportantLabel = important;
-        }
+        void setLabel(std::string_view label, bool important) override;
+        void setStages(const std::vector<Stage>& stages) override;
+        void startStage() override;
+        void setItems(std::size_t count, ItemBar bar) override;
+        void startItem(std::string_view name, std::size_t range) override;
+        void setProgressRange(std::size_t range) override;
+        void setProgress(std::size_t value) override;
 
-        void setProgressRange(size_t range) override
-        {
-            std::lock_guard<std::mutex> guard(mMutex);
-            mRangeUpdate = range;
-        }
+        void increaseProgress(std::size_t increase) override { /* not implemented */ }
 
-        void setProgress(size_t value) override
-        {
-            std::lock_guard<std::mutex> guard(mMutex);
-            mProgressUpdate = value;
-        }
-
-        void increaseProgress(size_t increase) override
-        { /* not implemented */
-        }
-
-        void update()
-        {
-            std::lock_guard<std::mutex> guard(mMutex);
-            if (mLabelUpdate)
-                mBaseListener.setLabel(*mLabelUpdate, mImportantLabel);
-            if (mRangeUpdate)
-                mBaseListener.setProgressRange(*mRangeUpdate);
-            if (mProgressUpdate)
-                mBaseListener.setProgress(*mProgressUpdate);
-            mLabelUpdate = std::nullopt;
-            mRangeUpdate = std::nullopt;
-            mProgressUpdate = std::nullopt;
-        }
+        void update();
 
     private:
+        void addCall(std::function<void(Listener&)>&& call);
+        void addRangeStart(std::function<void(Listener&)>&& call);
+
         Listener& mBaseListener;
         std::mutex mMutex;
-        std::optional<std::string> mLabelUpdate;
-        bool mImportantLabel = false;
-        std::optional<size_t> mRangeUpdate;
-        std::optional<size_t> mProgressUpdate;
+        std::vector<std::function<void(Listener&)>> mCalls;
+        std::optional<std::size_t> mProgressUpdate;
     };
 }
-
-#endif // COMPONENTS_LOADINGLISTENER_ASYNCLISTENER_H

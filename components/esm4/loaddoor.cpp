@@ -28,13 +28,15 @@
 
 #include <stdexcept>
 
+#include "common.hpp"
 #include "reader.hpp"
-//#include "writer.hpp"
+// #include "writer.hpp"
 
 void ESM4::Door::load(ESM4::Reader& reader)
 {
     mId = reader.getFormIdFromHeader();
     mFlags = reader.hdr().record.flags;
+    mGameFormat = reader.gameFormat();
 
     while (reader.getSubRecordHeader())
     {
@@ -103,6 +105,12 @@ void ESM4::Door::load(ESM4::Reader& reader)
 // void ESM4::Door::save(ESM4::Writer& writer) const
 //{
 // }
+
+bool ESM4::Door::isFlaggedMarker() const
+{
+    return (mGameFormat == ESM::GameFormat::TES5 || mGameFormat == ESM::GameFormat::FO4)
+        && (mFlags & ESM4::Rec_Marker) != 0;
+}
 
 // void ESM4::Door::blank()
 //{

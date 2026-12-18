@@ -1,6 +1,6 @@
-#ifndef MISC_UTF8ITER_HPP
-#define MISC_UTF8ITER_HPP
+#pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -10,11 +10,11 @@
 class Utf8Stream
 {
 public:
-    typedef uint32_t UnicodeChar;
-    typedef unsigned char const* Point;
+    typedef std::uint32_t UnicodeChar;
+    typedef std::uint8_t const* Point;
 
     // static const unicode_char sBadChar = 0xFFFFFFFF; gcc can't handle this
-    static UnicodeChar sBadChar() { return UnicodeChar(0xFFFFFFFF); }
+    static UnicodeChar sBadChar() { return static_cast<UnicodeChar>(0xFFFFFFFF); }
 
     Utf8Stream(Point begin, Point end)
         : mCur(begin)
@@ -24,15 +24,15 @@ public:
     {
     }
 
-    Utf8Stream(const char* str)
-        : mCur(reinterpret_cast<const unsigned char*>(str))
-        , mNxt(reinterpret_cast<const unsigned char*>(str))
-        , mEnd(reinterpret_cast<const unsigned char*>(str) + strlen(str))
+    explicit Utf8Stream(const char* str)
+        : mCur(reinterpret_cast<const std::uint8_t*>(str))
+        , mNxt(reinterpret_cast<const std::uint8_t*>(str))
+        , mEnd(reinterpret_cast<const std::uint8_t*>(str) + strlen(str))
         , mVal(Utf8Stream::sBadChar())
     {
     }
 
-    Utf8Stream(std::pair<Point, Point> range)
+    explicit Utf8Stream(std::pair<Point, Point> range)
         : mCur(range.first)
         , mNxt(range.first)
         , mEnd(range.second)
@@ -40,7 +40,7 @@ public:
     {
     }
 
-    Utf8Stream(std::string_view str)
+    explicit Utf8Stream(std::string_view str)
         : Utf8Stream(reinterpret_cast<Point>(str.data()), reinterpret_cast<Point>(str.data() + str.size()))
     {
     }
@@ -64,7 +64,7 @@ public:
         return mVal;
     }
 
-    static bool isAscii(unsigned char value) { return (value & 0x80) == 0; }
+    static bool isAscii(std::uint8_t value) { return (value & 0x80) == 0; }
 
     static std::pair<UnicodeChar, Point> decode(Point cur, Point end)
     {
@@ -75,8 +75,8 @@ public:
             return std::make_pair(chr, cur);
         }
 
-        std::size_t octets;
-        UnicodeChar chr;
+        std::size_t octets = 0;
+        UnicodeChar chr = 0;
 
         std::tie(octets, chr) = getOctetCount(*cur++);
 
@@ -98,7 +98,7 @@ public:
             if ((*cur & 0xC0) != 0x80) // check continuation mark
                 return std::make_pair(sBadChar(), cur);
 
-            chr = (chr << 6) | UnicodeChar((*cur++) & 0x3F);
+            chr = (chr << 6) | static_cast<UnicodeChar>((*cur++) & 0x3F);
         }
 
         return std::make_pair(chr, cur);
@@ -169,12 +169,12 @@ public:
         return out;
     }
 
-    static std::pair<std::size_t, UnicodeChar> getOctetCount(unsigned char octet)
+    static std::pair<std::size_t, UnicodeChar> getOctetCount(std::uint8_t octet)
     {
-        std::size_t octets;
+        std::size_t octets = 0;
 
-        unsigned char mark = 0xC0;
-        unsigned char mask = 0xE0;
+        std::uint8_t mark = 0xC0;
+        std::uint8_t mask = 0xE0;
 
         for (octets = 1; octets <= 5; ++octets)
         {
@@ -196,5 +196,3 @@ private:
     Point mEnd;
     UnicodeChar mVal;
 };
-
-#endif

@@ -1,5 +1,8 @@
 #include "waterawaretransparentbin.hpp"
 
+#include <cstddef>
+#include <cstdint>
+
 #include <osg/BoundingBox>
 #include <osg/ClipPlane>
 #include <osg/Plane>
@@ -21,7 +24,7 @@ namespace
         const osg::BoundingBox& localBound = leaf->_drawable->getBoundingBox();
 
         osg::BoundingBox bound;
-        for (unsigned int i = 0; i < 8; ++i)
+        for (std::uint32_t i = 0; i < 8; ++i)
             bound.expandBy(localBound.corner(i) * localToWorld);
 
         return bound;
@@ -82,9 +85,9 @@ namespace MWRender
             {
                 const osg::BoundingBox bound = worldBound(leaf, inverseView);
 
-                if (static_cast<double>(bound.zMax()) < waterHeight)
+                if (bound.zMax() < waterHeight)
                     mUnderwaterLeaves.push_back(leaf);
-                else if (static_cast<double>(bound.zMin()) > waterHeight)
+                else if (bound.zMin() > waterHeight)
                     mAboveWaterLeaves.push_back(leaf);
                 else
                     mStraddlingLeaves.push_back(leaf);
@@ -173,7 +176,7 @@ namespace MWRender
                 && (leafIndex == leaves.size()
                     || straddlingLeaves[straddlingIndex]->_depth >= leaves[leafIndex]->_depth);
 
-            osgUtil::RenderLeaf* leaf;
+            osgUtil::RenderLeaf* leaf = nullptr;
             if (drawStraddling)
                 leaf = straddlingLeaves[straddlingIndex++];
             else

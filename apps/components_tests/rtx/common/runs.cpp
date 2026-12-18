@@ -1,6 +1,7 @@
-#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -14,6 +15,29 @@ namespace Rtx
     {
         /// Runs handed out one after another are laid end to end, and the buffer is as long as they
         /// are together.
+        /// **Items split into runs whose bytes fit the room, in order**: 5 and 3 fill a room of 8, 4 starts the next, 9
+        /// is larger than the room and a run of its own, which the room is then grown to, and 2 starts the last. An
+        /// item that takes no part is neither placed nor ends a run, and nothing is no run at all.
+        TEST(RtxSplitIntoRunsTest, itemsSplitIntoRunsWhoseBytesFitTheRoom)
+        {
+            const std::array<std::optional<std::uint64_t>, 6> bytes{ 5, 3, std::nullopt, 4, 9, 2 };
+            std::vector<std::uint64_t> offsets(bytes.size(), 99);
+            std::vector<std::size_t> ends{ 7 };
+            const std::uint64_t most = splitIntoRuns(
+                bytes.size(), 8, [&](const std::size_t at) { return bytes[at]; },
+                [&](const std::size_t at, const std::uint64_t offset) { offsets[at] = offset; }, ends);
+
+            EXPECT_EQ(most, 9u);
+            EXPECT_EQ(ends, (std::vector<std::size_t>{ 3, 4, 5, 6 }));
+            EXPECT_EQ(offsets, (std::vector<std::uint64_t>{ 0, 5, 99, 0, 0, 0 }));
+
+            EXPECT_EQ(splitIntoRuns(
+                          2, 8, [](std::size_t) { return std::optional<std::uint64_t>(); },
+                          [](std::size_t, std::uint64_t) {}, ends),
+                0u);
+            EXPECT_TRUE(ends.empty()) << "a run of nothing";
+        }
+
         TEST(RtxRunAllocatorTest, runsAreLaidEndToEndAndTheBufferIsAsLongAsTheySum)
         {
             RunAllocator allocator;
@@ -284,47 +308,5 @@ namespace Rtx
         /// fit the one element left of the first block and lands at four. The first run's elements
         /// stay where they were written across the growth, the hole at three is nought as a
         /// vector's growth left it, and each block hands over its reached part in order.
-        TEST(RtxBlockedValuesTest, aGrowthMovesNothingAndTheElementsAreTheFlatBuffers)
-        {
-            BlockedValues<std::uint32_t> values(4);
-            RunAllocator runs(4);
-
-            const Rtx::Run first = runs.allocate(3);
-            ASSERT_EQ(first, (Rtx::Run{ 0, 3 }));
-            values.reach(runs.getEnd());
-            const std::array<std::uint32_t, 3> written{ 10, 11, 12 };
-            std::copy(written.begin(), written.end(), values.in(first).begin());
-            const std::uint32_t* const held = values.in(first).data();
-
-            const Rtx::Run second = runs.allocate(3);
-            ASSERT_EQ(second, (Rtx::Run{ 4, 3 })) << "a run straddled the block";
-            values.reach(runs.getEnd());
-            const std::array<std::uint32_t, 3> more{ 20, 21, 22 };
-            std::copy(more.begin(), more.end(), values.in(second).begin());
-
-            EXPECT_EQ(values.in(first).data(), held) << "the growth moved the block";
-            ASSERT_EQ(values.size(), 7u) << "as far as the runs reach and no further";
-
-            std::vector<std::uint32_t> flat;
-            for (std::uint32_t at = 0; at < values.size(); ++at)
-                flat.push_back(values[at]);
-            EXPECT_EQ(flat, (std::vector<std::uint32_t>{ 10, 11, 12, 0, 20, 21, 22 }));
-
-            std::vector<std::vector<std::uint32_t>> blocks;
-            values.forEachBlock(
-                [&](const std::span<const std::uint32_t> block) { blocks.emplace_back(block.begin(), block.end()); });
-            EXPECT_EQ(blocks, (std::vector<std::vector<std::uint32_t>>{ { 10, 11, 12, 0 }, { 20, 21, 22 } }));
-
-            values.reach(5);
-            EXPECT_EQ(values.size(), 7u) << "a reach short of the end shrank the buffer";
-            EXPECT_TRUE(values.in(Rtx::Run{}).empty());
-
-            // Across two whole blocks at once: every element reached is nought.
-            values.reach(13);
-            ASSERT_EQ(values.size(), 13u);
-            for (std::uint32_t at = 7; at < 13; ++at)
-                EXPECT_EQ(values[at], 0u) << at;
-            EXPECT_EQ(values.in(first).data(), held);
-        }
     }
 }

@@ -1,55 +1,47 @@
 #include "viewmanager.hpp"
 
 #include <algorithm>
-#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <map>
-#include <type_traits>
 #include <utility>
 #include <vector>
-
-#include <apps/opencs/model/prefs/category.hpp>
-#include <apps/opencs/model/prefs/setting.hpp>
-#include <apps/opencs/model/world/columnbase.hpp>
-#include <apps/opencs/model/world/universalid.hpp>
-#include <apps/opencs/view/doc/loader.hpp>
-
-#include <components/esm3/variant.hpp>
-#include <components/files/qtconversion.hpp>
 
 #include <QApplication>
 #include <QMessageBox>
 #include <QPushButton>
 
-#include "../../model/doc/document.hpp"
-#include "../../model/doc/documentmanager.hpp"
+#include <apps/opencs/model/doc/document.hpp>
+#include <apps/opencs/model/doc/documentmanager.hpp>
+#include <apps/opencs/model/prefs/category.hpp>
+#include <apps/opencs/model/prefs/setting.hpp>
+#include <apps/opencs/model/prefs/state.hpp>
+#include <apps/opencs/model/world/columnbase.hpp>
+#include <apps/opencs/model/world/universalid.hpp>
+#include <apps/opencs/view/world/colordelegate.hpp>
+#include <apps/opencs/view/world/enumdelegate.hpp>
+#include <apps/opencs/view/world/idcompletiondelegate.hpp>
+#include <apps/opencs/view/world/idtypedelegate.hpp>
+#include <apps/opencs/view/world/recordstatusdelegate.hpp>
+#include <apps/opencs/view/world/vartypedelegate.hpp>
+#include <components/esm3/variant.hpp>
+#include <components/files/qtconversion.hpp>
 
-#include "../../model/prefs/state.hpp"
-
-#include "../world/colordelegate.hpp"
-#include "../world/enumdelegate.hpp"
-#include "../world/idcompletiondelegate.hpp"
-#include "../world/idtypedelegate.hpp"
-#include "../world/recordstatusdelegate.hpp"
-#include "../world/vartypedelegate.hpp"
-
+#include "loader.hpp"
 #include "view.hpp"
 
 void CSVDoc::ViewManager::updateIndices()
 {
-    std::map<CSMDoc::Document*, std::pair<int, int>> documents;
+    std::map<CSMDoc::Document*, std::pair<std::int32_t, std::int32_t>> documents;
 
-    for (std::vector<View*>::const_iterator iter(mViews.begin()); iter != mViews.end(); ++iter)
+    for (auto* view : mViews)
     {
-        std::map<CSMDoc::Document*, std::pair<int, int>>::iterator document = documents.find((*iter)->getDocument());
+        auto document = documents.find(view->getDocument());
 
         if (document == documents.end())
-            document = documents
-                           .insert(std::make_pair(
-                               (*iter)->getDocument(), std::make_pair(0, countViews((*iter)->getDocument()))))
-                           .first;
+            document = documents.emplace(view->getDocument(), std::make_pair(0, countViews(view->getDocument()))).first;
 
-        (*iter)->setIndex(document->second.first++, document->second.second);
+        view->setIndex(document->second.first++, document->second.second);
     }
 }
 
@@ -73,10 +65,9 @@ CSVDoc::ViewManager::ViewManager(CSMDoc::DocumentManager& documentManager)
     mDelegateFactories->add(CSMWorld::ColumnBase::Display_Colour, new CSVWorld::ColorDelegateFactory());
 
     std::vector<CSMWorld::ColumnBase::Display> idCompletionColumns = CSMWorld::IdCompletionManager::getDisplayTypes();
-    for (std::vector<CSMWorld::ColumnBase::Display>::const_iterator current = idCompletionColumns.begin();
-         current != idCompletionColumns.end(); ++current)
+    for (const auto& display : idCompletionColumns)
     {
-        mDelegateFactories->add(*current, new CSVWorld::IdCompletionDelegateFactory());
+        mDelegateFactories->add(display, new CSVWorld::IdCompletionDelegateFactory());
     }
 
     struct Mapping
@@ -119,10 +110,9 @@ CSVDoc::ViewManager::ViewManager(CSMDoc::DocumentManager& documentManager)
         { CSMWorld::ColumnBase::Display_GenderNpc, CSMWorld::Columns::ColumnId_Gender, false },
     };
 
-    for (std::size_t i = 0; i < sizeof(sMapping) / sizeof(Mapping); ++i)
-        mDelegateFactories->add(sMapping[i].mDisplay,
-            new CSVWorld::EnumDelegateFactory(
-                CSMWorld::Columns::getEnums(sMapping[i].mColumnId), sMapping[i].mAllowNone));
+    for (auto entry : sMapping)
+        mDelegateFactories->add(entry.mDisplay,
+            new CSVWorld::EnumDelegateFactory(CSMWorld::Columns::getEnums(entry.mColumnId), entry.mAllowNone));
 
     connect(&mDocumentManager, &CSMDoc::DocumentManager::loadRequest, &mLoader, &Loader::add);
 
@@ -143,8 +133,8 @@ CSVDoc::ViewManager::~ViewManager()
 {
     delete mDelegateFactories;
 
-    for (std::vector<View*>::iterator iter(mViews.begin()); iter != mViews.end(); ++iter)
-        delete *iter;
+    for (auto* view : mViews)
+        delete view;
 }
 
 CSVDoc::View* CSVDoc::ViewManager::addView(CSMDoc::Document* document)
@@ -154,8 +144,10 @@ CSVDoc::View* CSVDoc::ViewManager::addView(CSMDoc::Document* document)
         // new document
         connect(document, &CSMDoc::Document::stateChanged, this, &ViewManager::documentStateChanged);
 
-        connect(document, qOverload<int, int, int, int, CSMDoc::Document*>(&CSMDoc::Document::progress), this,
-            &ViewManager::progress);
+        connect(document,
+            qOverload<std::int32_t, std::int32_t, std::int32_t, std::int32_t, CSMDoc::Document*>(
+                &CSMDoc::Document::progress),
+            this, &ViewManager::progress);
     }
 
     View* view = new View(*this, document, countViews(document) + 1);
@@ -185,12 +177,12 @@ CSVDoc::View* CSVDoc::ViewManager::addView(
     return view;
 }
 
-int CSVDoc::ViewManager::countViews(const CSMDoc::Document* document) const
+std::int32_t CSVDoc::ViewManager::countViews(const CSMDoc::Document* document) const
 {
-    int count = 0;
+    std::int32_t count = 0;
 
-    for (std::vector<View*>::const_iterator iter(mViews.begin()); iter != mViews.end(); ++iter)
-        if ((*iter)->getDocument() == document)
+    for (auto* view : mViews)
+        if (view->getDocument() == document)
             ++count;
 
     return count;
@@ -198,7 +190,7 @@ int CSVDoc::ViewManager::countViews(const CSMDoc::Document* document) const
 
 bool CSVDoc::ViewManager::closeRequest(View* view)
 {
-    std::vector<View*>::iterator iter = std::find(mViews.begin(), mViews.end(), view);
+    auto iter = std::find(mViews.begin(), mViews.end(), view);
 
     bool continueWithClose = false;
 
@@ -223,7 +215,7 @@ bool CSVDoc::ViewManager::closeRequest(View* view)
 // NOTE: This method assumes that it is called only if the last document
 void CSVDoc::ViewManager::removeDocAndView(CSMDoc::Document* document)
 {
-    for (std::vector<View*>::iterator iter(mViews.begin()); iter != mViews.end(); ++iter)
+    for (auto iter(mViews.begin()); iter != mViews.end(); ++iter)
     {
         // the first match should also be the only match
         if ((*iter)->getDocument() == document)
@@ -277,7 +269,7 @@ bool CSVDoc::ViewManager::showModifiedDocumentMessageBox(CSVDoc::View* view)
     connect(document, &CSMDoc::Document::stateChanged, this, &ViewManager::onExitWarningHandler);
 
     mUserWarned = true;
-    int response = messageBox.exec();
+    std::int32_t response = messageBox.exec();
     mUserWarned = false;
 
     switch (response)
@@ -362,21 +354,22 @@ bool CSVDoc::ViewManager::showSaveInProgressMessageBox(CSVDoc::View* view)
     return retVal;
 }
 
-void CSVDoc::ViewManager::documentStateChanged(int state, CSMDoc::Document* document)
+void CSVDoc::ViewManager::documentStateChanged(std::int32_t state, CSMDoc::Document* document)
 {
-    for (std::vector<View*>::const_iterator iter(mViews.begin()); iter != mViews.end(); ++iter)
-        if ((*iter)->getDocument() == document)
-            (*iter)->updateDocumentState();
+    for (auto* view : mViews)
+        if (view->getDocument() == document)
+            view->updateDocumentState();
 }
 
-void CSVDoc::ViewManager::progress(int current, int max, int type, int threads, CSMDoc::Document* document)
+void CSVDoc::ViewManager::progress(
+    std::int32_t current, std::int32_t max, std::int32_t type, std::int32_t threads, CSMDoc::Document* document)
 {
-    for (std::vector<View*>::const_iterator iter(mViews.begin()); iter != mViews.end(); ++iter)
-        if ((*iter)->getDocument() == document)
-            (*iter)->updateProgress(current, max, type, threads);
+    for (auto* view : mViews)
+        if (view->getDocument() == document)
+            view->updateProgress(current, max, type, threads);
 }
 
-void CSVDoc::ViewManager::onExitWarningHandler(int state, CSMDoc::Document* document)
+void CSVDoc::ViewManager::onExitWarningHandler(std::int32_t state, CSMDoc::Document* document)
 {
     if (!(state & CSMDoc::State_Saving))
     {
@@ -401,7 +394,7 @@ bool CSVDoc::ViewManager::removeDocument(CSVDoc::View* view)
         // don't bother closing views or updating indicies, but remove from mViews
         CSMDoc::Document* document = view->getDocument();
         std::vector<View*> remainingViews;
-        std::vector<View*>::const_iterator iter = mViews.begin();
+        auto iter = mViews.begin();
         for (; iter != mViews.end(); ++iter)
         {
             if (document == (*iter)->getDocument())

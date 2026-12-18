@@ -29,7 +29,7 @@
 #include <stdexcept>
 
 #include "reader.hpp"
-//#include "writer.hpp"
+// #include "writer.hpp"
 
 void ESM4::LevelledItem::load(ESM4::Reader& reader)
 {
@@ -56,7 +56,7 @@ void ESM4::LevelledItem::load(ESM4::Reader& reader)
                 break;
             case ESM::fourCC("LVLO"):
             {
-                LVLO lvlo;
+                LVLO lvlo{};
                 if (subHdr.dataSize != 12)
                 {
                     if (subHdr.dataSize == 8)
@@ -77,9 +77,9 @@ void ESM4::LevelledItem::load(ESM4::Reader& reader)
                 break;
             }
             case ESM::fourCC("LLCT"):
-            case ESM::fourCC("OBND"): // FO3/FONV
-            case ESM::fourCC("COED"): // FO3/FONV
-            case ESM::fourCC("LVLG"): // FO3/FONV
+            case ESM::fourCC("OBND"): // FO3/FNV
+            case ESM::fourCC("COED"): // FO3/FNV
+            case ESM::fourCC("LVLG"): // FO3/FNV
             case ESM::fourCC("LLKC"): // FO4
             case ESM::fourCC("LVLM"): // FO4
             case ESM::fourCC("LVSG"): // FO4
@@ -117,7 +117,7 @@ std::int8_t ESM4::LevelledItem::chanceNone() const
     if (mHasLvlItemFlags)
         return mChanceNone;
     else
-        return (mChanceNone & 0x7f); // FIXME: 0x80 is just a guess
+        return static_cast<std::int8_t>((mChanceNone & 0x7f)); // FIXME: 0x80 is just a guess
 }
 
 bool ESM4::LevelledItem::useAll() const

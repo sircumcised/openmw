@@ -1,6 +1,6 @@
-#ifndef OPENMW_COMPONENTS_TERRAIN_VIEWDATA_H
-#define OPENMW_COMPONENTS_TERRAIN_VIEWDATA_H
+#pragma once
 
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <vector>
@@ -22,7 +22,7 @@ namespace Terrain
 
         QuadTreeNode* mNode;
 
-        unsigned int mLodFlags;
+        std::uint32_t mLodFlags;
         osg::ref_ptr<osg::Node> mRenderingNode;
     };
 
@@ -30,7 +30,9 @@ namespace Terrain
     {
     public:
         ViewData();
-        ~ViewData();
+        ~ViewData() override;
+        ViewData(const ViewData&) = delete;
+        ViewData& operator=(const ViewData&) = delete;
 
         void add(QuadTreeNode* node);
 
@@ -44,8 +46,8 @@ namespace Terrain
 
         void copyFrom(const ViewData& other);
 
-        unsigned int getNumEntries() const { return mNumEntries; }
-        ViewDataEntry& getEntry(unsigned int i) { return mEntries[i]; }
+        std::uint32_t getNumEntries() const { return mNumEntries; }
+        ViewDataEntry& getEntry(std::uint32_t i) { return mEntries[i]; }
 
         double getLastUsageTimeStamp() const { return mLastUsageTimeStamp; }
         void setLastUsageTimeStamp(double timeStamp) { mLastUsageTimeStamp = timeStamp; }
@@ -72,8 +74,11 @@ namespace Terrain
             }
         }
 
-        unsigned int getWorldUpdateRevision() const { return mWorldUpdateRevision; }
-        void setWorldUpdateRevision(int updateRevision) { mWorldUpdateRevision = updateRevision; }
+        std::uint32_t getWorldUpdateRevision() const { return mWorldUpdateRevision; }
+        void setWorldUpdateRevision(std::int32_t updateRevision)
+        {
+            mWorldUpdateRevision = static_cast<std::uint32_t>(updateRevision);
+        }
 
         void buildNodeIndex();
 
@@ -82,13 +87,13 @@ namespace Terrain
     private:
         std::vector<ViewDataEntry> mEntries;
         std::vector<const QuadTreeNode*> mNodes;
-        unsigned int mNumEntries;
+        std::uint32_t mNumEntries;
         double mLastUsageTimeStamp;
         bool mChanged;
         osg::Vec3f mViewPoint;
         bool mHasViewPoint;
         osg::Vec4i mActiveGrid;
-        unsigned int mWorldUpdateRevision;
+        std::uint32_t mWorldUpdateRevision;
     };
 
     class ViewDataMap
@@ -96,10 +101,10 @@ namespace Terrain
     public:
         ViewDataMap()
             : mReuseDistance(
-                150) // large value should be safe because the visibility of each node is still updated individually for
-                     // each camera even if the base view was reused. this value also serves as a threshold for when a
-                     // newly loaded LOD gets unloaded again so that if you hover around an LOD transition point the
-                     // LODs won't keep loading and unloading all the time.
+                  150) // large value should be safe because the visibility of each node is still updated individually
+                       // for each camera even if the base view was reused. this value also serves as a threshold for
+                       // when a newly loaded LOD gets unloaded again so that if you hover around an LOD transition
+                       // point the LODs won't keep loading and unloading all the time.
             , mExpiryDelay(1.f)
             , mWorldUpdateRevision(0)
         {
@@ -125,12 +130,10 @@ namespace Terrain
         float mReuseDistance;
         float mExpiryDelay; // time in seconds for unused view to be removed
 
-        unsigned int mWorldUpdateRevision;
+        std::uint32_t mWorldUpdateRevision;
 
         std::deque<ViewData*> mUsedViews;
         std::deque<ViewData*> mUnusedViews;
     };
 
 }
-
-#endif

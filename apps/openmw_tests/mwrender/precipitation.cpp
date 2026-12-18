@@ -13,6 +13,7 @@
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/niffilemanager.hpp>
 #include <components/resource/scenemanager.hpp>
+#include <components/resource/sptfilemanager.hpp>
 #include <components/vfs/manager.hpp>
 #include <components/vfs/pathutil.hpp>
 
@@ -53,13 +54,15 @@ namespace MWRender
         TEST(RtxPrecipitationTest, nothingFallsWhileTheSkyIsOffOrTheEyeIsUnderTheWater)
         {
             VFS::Manager vfs;
-            Resource::ImageManager images(&vfs, 0);
-            Resource::NifFileManager nifs(&vfs, nullptr);
+            Resource::CacheBudget budget(Resource::CacheBudget::sUnbounded);
+            Resource::ImageManager images(&vfs, budget);
+            Resource::NifFileManager nifs(&vfs, budget, nullptr);
             Resource::BgsmFileManager materials(&vfs, 0);
-            Resource::SceneManager scenes(&vfs, &images, &nifs, &materials, 0);
+            Resource::SptFileManager trees(&vfs, 0);
+            Resource::SceneManager scenes(&vfs, &images, &nifs, &materials, &trees, budget);
 
             // The box's shaders are the rasterizer's, and an empty archive holds none of them.
-            scenes.setShadersEnabled(false);
+            scenes.setModelPrograms(Resource::ModelPrograms::Omitted);
 
             osg::ref_ptr<osg::Group> root = new osg::Group;
             osg::ref_ptr<osg::Camera> camera = new osg::Camera;

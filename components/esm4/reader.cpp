@@ -22,15 +22,16 @@
 */
 #include "reader.hpp"
 
-#undef DEBUG_GROUPSTACK
-
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <iomanip>
 #include <iostream>
 #include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 #include <zlib.h>
 
@@ -52,7 +53,7 @@ namespace ESM4
         using FormId = ESM::FormId;
         using FormId32 = ESM::FormId32;
 
-        std::string getError(const std::string& header, const int errorCode, const char* msg)
+        std::string getError(const std::string& header, const std::int32_t errorCode, const char* msg)
         {
             return header + ": code " + std::to_string(errorCode) + ", " + std::string(msg != nullptr ? msg : "(null)");
         }
@@ -69,7 +70,8 @@ namespace ESM4
                     return ".DLSTRINGS";
             }
 
-            throw std::logic_error("Unsupported LocalizedStringType: " + std::to_string(static_cast<int>(type)));
+            throw std::logic_error(
+                "Unsupported LocalizedStringType: " + std::to_string(static_cast<std::int32_t>(type)));
         }
 
         struct InflateEnd
@@ -86,12 +88,12 @@ namespace ESM4
             stream.avail_in = static_cast<uInt>(compressed.size());
             stream.avail_out = static_cast<uInt>(decompressed.size());
 
-            if (const int ec = inflateInit(&stream); ec != Z_OK)
+            if (const std::int32_t ec = inflateInit(&stream); ec != Z_OK)
                 return getError("inflateInit error", ec, stream.msg);
 
             const std::unique_ptr<z_stream, InflateEnd> streamPtr(&stream);
 
-            if (const int ec = inflate(&stream, Z_NO_FLUSH); ec != Z_STREAM_END)
+            if (const std::int32_t ec = inflate(&stream, Z_NO_FLUSH); ec != Z_STREAM_END)
                 return getError("inflate error", ec, stream.msg);
 
             return std::nullopt;
@@ -102,7 +104,7 @@ namespace ESM4
         {
             z_stream stream{};
 
-            if (const int ec = inflateInit(&stream); ec != Z_OK)
+            if (const std::int32_t ec = inflateInit(&stream); ec != Z_OK)
                 return getError("inflateInit error", ec, stream.msg);
 
             const std::unique_ptr<z_stream, InflateEnd> streamPtr(&stream);
@@ -115,7 +117,7 @@ namespace ESM4
                 stream.avail_in = static_cast<uInt>(std::min(blockSize, compressed.size()));
                 stream.next_out = reinterpret_cast<Bytef*>(decompressed.data());
                 stream.avail_out = static_cast<uInt>(std::min(blockSize, decompressed.size()));
-                const int ec = inflate(&stream, Z_NO_FLUSH);
+                const std::int32_t ec = inflate(&stream, Z_NO_FLUSH);
                 if (ec == Z_STREAM_END)
                     break;
                 if (ec != Z_OK)
@@ -187,14 +189,14 @@ namespace ESM4
 
         mCtx.fileRead = 0;
         mStream->seekg(0, mStream->end);
-        mFileSize = mStream->tellg();
+        mFileSize = static_cast<std::size_t>(mStream->tellg());
         mStream->seekg(20); // go to the start but skip the "TES4" record header
 
         mSavedStream.reset();
 
         // determine header size
         std::uint32_t subRecName = 0;
-        mStream->read((char*)&subRecName, sizeof(subRecName));
+        mStream->read(reinterpret_cast<char*>(&subRecName), sizeof(subRecName));
         if (subRecName == 0x52444548) // "HEDR"
             mCtx.recHeaderSize = sizeof(RecordHeader) - 4; // TES4 header size is 4 bytes smaller than TES5 header
         else
@@ -239,7 +241,7 @@ namespace ESM4
         mCtx.filePos = mStream->tellg();
         if (mCtx.filePos == std::streampos(-1))
             return mCtx;
-        mCtx.filePos -= mCtx.recHeaderSize; // update file position
+        mCtx.filePos -= static_cast<std::streamoff>(mCtx.recHeaderSize); // update file position
         return mCtx;
     }
 
@@ -273,7 +275,7 @@ namespace ESM4
         mCtx.filename = filename;
         mCtx.fileRead = 0;
         mStream->seekg(0, mStream->end);
-        mFileSize = mStream->tellg();
+        mFileSize = static_cast<std::size_t>(mStream->tellg());
         mStream->seekg(0, mStream->beg);
     }
 
@@ -288,12 +290,15 @@ namespace ESM4
         if (getExact(modVer)) // get the first 4 bytes of the record header only
         {
             // FIXME: need to setup header/context
+            // Each branch states its own case, kept apart to be read and changed as its own.
+            // NOLINTBEGIN(bugprone-branch-clone)
             if (modVer == REC_TES4)
             {
             }
             else
             {
             }
+            // NOLINTEND(bugprone-branch-clone)
         }
 
         throw std::runtime_error("Unknown file format"); // can't yet use fail() as mCtx is not setup
@@ -479,7 +484,7 @@ namespace ESM4
         if (!hasLocalizedStrings())
             return (void)getZString(str);
 
-        std::uint32_t stringId; // FormId
+        std::uint32_t stringId = 0; // FormId
         get(stringId);
         if (stringId) // TES5 FoxRace, BOOK
             getLocalizedStringImpl(FormId::fromUint32(stringId), str);
@@ -509,8 +514,8 @@ namespace ESM4
             mStream = std::move(mSavedStream);
         }
 
-        mStream->read((char*)&mCtx.recordHeader, mCtx.recHeaderSize);
-        std::size_t bytesRead = (std::size_t)mStream->gcount();
+        mStream->read(reinterpret_cast<char*>(&mCtx.recordHeader), static_cast<std::streamsize>(mCtx.recHeaderSize));
+        auto bytesRead = static_cast<std::size_t>(mStream->gcount());
 
         // keep track of data left to read from the file
         mCtx.fileRead += mCtx.recHeaderSize;
@@ -524,7 +529,8 @@ namespace ESM4
         //       N.B. the data must be fully read/skipped for this to work
         if (mCtx.recordHeader.record.typeId != REC_GRUP && !mCtx.groupStack.empty())
         {
-            mCtx.groupStack.back().second += (std::uint32_t)mCtx.recHeaderSize + mCtx.recordHeader.record.dataSize;
+            mCtx.groupStack.back().second
+                += static_cast<std::uint32_t>(mCtx.recHeaderSize) + mCtx.recordHeader.record.dataSize;
 
             // keep track of data left to read from the file
             mCtx.fileRead += mCtx.recordHeader.record.dataSize;
@@ -539,11 +545,20 @@ namespace ESM4
 
         if ((mCtx.recordHeader.record.flags & Rec_Compressed) != 0)
         {
+            if (mCtx.recordHeader.record.dataSize < sizeof(std::uint32_t))
+                throw std::runtime_error("Compressed record is too small");
+
             mStream->read(reinterpret_cast<char*>(&uncompressedSize), sizeof(std::uint32_t));
 
             const std::streamoff position = mStream->tellg();
 
             const std::uint32_t recordSize = mCtx.recordHeader.record.dataSize - sizeof(std::uint32_t);
+            if (position < 0 || recordSize > mFileSize - static_cast<std::size_t>(position))
+                throw std::runtime_error("Compressed record is larger than the remaining file");
+            // zlib format theoretical maximum expansion
+            if (uncompressedSize > static_cast<std::uint64_t>(recordSize) * 1032)
+                throw std::runtime_error("Compressed record has an invalid uncompressed size");
+
             std::vector<char> compressed(recordSize);
             mStream->read(compressed.data(), recordSize);
             mSavedStream = std::move(mStream);
@@ -558,12 +573,12 @@ namespace ESM4
             {
                 std::ostringstream ss;
                 char* data = memoryStreamPtr->getRawData();
-                for (unsigned int i = 0; i < uncompressedSize; ++i)
+                for (std::uint32_t i = 0; i < uncompressedSize; ++i)
                 {
                     if (data[i] > 64 && data[i] < 91)
-                        ss << (char)(data[i]) << " ";
+                        ss << data[i] << " ";
                     else
-                        ss << std::setfill('0') << std::setw(2) << std::hex << (int)(data[i]);
+                        ss << std::setfill('0') << std::setw(2) << std::hex << static_cast<std::int32_t>(data[i]);
                     if ((i & 0x000f) == 0xf)
                         ss << "\n";
                     else if (i < uncompressedSize - 1)
@@ -601,10 +616,10 @@ namespace ESM4
             // this will only work if mCtx.subRecordHeader.dataSize was fully read or skipped
             // (i.e. it will only correct mCtx.subRecordHeader.dataSize being incorrect)
             // TODO: not tested
-            std::uint32_t overshoot = (std::uint32_t)mCtx.recordRead - mCtx.recordHeader.record.dataSize;
+            std::uint32_t overshoot = mCtx.recordRead - mCtx.recordHeader.record.dataSize;
 
-            std::size_t pos = mStream->tellg();
-            mStream->seekg(pos - overshoot);
+            std::size_t pos = static_cast<std::size_t>(mStream->tellg());
+            mStream->seekg(static_cast<std::streamoff>(pos - overshoot));
 
             return false;
         }
@@ -613,7 +628,7 @@ namespace ESM4
         // Would need to redesign the loader to support that, so skip over both subrecords.
         if (result && mCtx.subRecordHeader.typeId == ESM::fourCC("XXXX"))
         {
-            std::uint32_t extDataSize;
+            std::uint32_t extDataSize = 0;
             get(extDataSize);
             if (!getSubRecordHeader())
                 return false;
@@ -638,20 +653,9 @@ namespace ESM4
 
     void Reader::enterGroup()
     {
-#ifdef DEBUG_GROUPSTACK
-        std::string padding; // FIXME: debugging only
-        padding.insert(0, mCtx.groupStack.size() * 2, ' ');
-        std::cout << padding << "Starting record group "
-                  << printLabel(mCtx.recordHeader.group.label, mCtx.recordHeader.group.type) << std::endl;
-#endif
         // empty group if the group size is same as the header size
-        if (mCtx.recordHeader.group.groupSize == (std::uint32_t)mCtx.recHeaderSize)
+        if (mCtx.recordHeader.group.groupSize == static_cast<std::uint32_t>(mCtx.recHeaderSize))
         {
-#ifdef DEBUG_GROUPSTACK
-            std::cout << padding << "Ignoring record group " // FIXME: debugging only
-                      << printLabel(mCtx.recordHeader.group.label, mCtx.recordHeader.group.type) << " (empty)"
-                      << std::endl;
-#endif
             if (!mCtx.groupStack.empty()) // top group may be empty (e.g. HAIR in Skyrim)
             {
                 // don't put on the stack, exitGroupCheck() may not get called before recursing into this method
@@ -663,7 +667,8 @@ namespace ESM4
         }
 
         // push group
-        mCtx.groupStack.push_back(std::make_pair(mCtx.recordHeader.group, (std::uint32_t)mCtx.recHeaderSize));
+        mCtx.groupStack.push_back(
+            std::make_pair(mCtx.recordHeader.group, static_cast<std::uint32_t>(mCtx.recHeaderSize)));
     }
 
     void Reader::exitGroupCheck()
@@ -675,24 +680,16 @@ namespace ESM4
         std::uint32_t lastGroupSize = mCtx.groupStack.back().first.groupSize;
         while (mCtx.groupStack.back().second >= lastGroupSize)
         {
-#ifdef DEBUG_GROUPSTACK
-            GroupTypeHeader grp = mCtx.groupStack.back().first; // FIXME: grp is for debugging only
-#endif
             // try to correct any overshoot
             // TODO: not tested
             std::uint32_t overshoot = mCtx.groupStack.back().second - lastGroupSize;
             if (overshoot > 0)
             {
-                std::size_t pos = mStream->tellg();
-                mStream->seekg(pos - overshoot);
+                std::size_t pos = static_cast<std::size_t>(mStream->tellg());
+                mStream->seekg(static_cast<std::streamoff>(pos - overshoot));
             }
 
             mCtx.groupStack.pop_back();
-#ifdef DEBUG_GROUPSTACK
-            std::string padding; // FIXME: debugging only
-            padding.insert(0, mCtx.groupStack.size() * 2, ' ');
-            std::cout << padding << "Finished record group " << printLabel(grp.label, grp.type) << std::endl;
-#endif
             // if the previous group was the final one no need to do below
             if (mCtx.groupStack.empty())
                 return;
@@ -705,7 +702,8 @@ namespace ESM4
 
             // #if 0
             if (mCtx.groupStack.back().second > lastGroupSize) // FIXME: debugging only
-                std::cerr << printLabel(mCtx.groupStack.back().first.label, mCtx.groupStack.back().first.type)
+                std::cerr << printLabel(
+                    mCtx.groupStack.back().first.label, static_cast<std::uint32_t>(mCtx.groupStack.back().first.type))
                           << " read more records than available" << std::endl;
             // #endif
         }
@@ -715,12 +713,12 @@ namespace ESM4
     // else the method may try to dereference an element that does not exist
     const GroupTypeHeader& Reader::grp(std::size_t pos) const
     {
-        if (mCtx.groupStack.size() == 0)
+        if (mCtx.groupStack.empty())
             throw std::runtime_error("ESM4::Reader::grp mCtx.groupStack.size is zero");
         if (pos > mCtx.groupStack.size() - 1)
             throw std::runtime_error("ESM4::Reader::grp - exceeded stack depth");
 
-        return (*(mCtx.groupStack.end() - pos - 1)).first;
+        return (*(mCtx.groupStack.end() - static_cast<std::ptrdiff_t>(pos) - 1)).first;
     }
 
     void Reader::skipGroupData()
@@ -741,14 +739,8 @@ namespace ESM4
 
     void Reader::skipGroup()
     {
-#ifdef DEBUG_GROUPSTACK
-        std::string padding; // FIXME: debugging only
-        padding.insert(0, mCtx.groupStack.size() * 2, ' ');
-        std::cout << padding << "Skipping record group "
-                  << printLabel(mCtx.recordHeader.group.label, mCtx.recordHeader.group.type) << std::endl;
-#endif
         // subtract the size of header already read before skipping
-        std::uint32_t skipSize = mCtx.recordHeader.group.groupSize - (std::uint32_t)mCtx.recHeaderSize;
+        std::uint32_t skipSize = mCtx.recordHeader.group.groupSize - static_cast<std::uint32_t>(mCtx.recHeaderSize);
         mStream->ignore(skipSize);
 
         // keep track of data left to read from the file
@@ -767,15 +759,15 @@ namespace ESM4
         return mCtx.currCellGrid;
     }
 
-    void Reader::updateModIndices(const std::map<std::string, int>& fileToModIndex)
+    void Reader::updateModIndices(const std::map<std::string, std::int32_t>& fileToModIndex)
     {
         mCtx.parentFileIndices.resize(mHeader.mMaster.size());
-        for (unsigned int i = 0; i < mHeader.mMaster.size(); ++i)
+        for (std::uint32_t i = 0; i < mHeader.mMaster.size(); ++i)
         {
             // locate the position of the dependency in already loaded files
             auto it = fileToModIndex.find(Misc::StringUtils::lowerCase(mHeader.mMaster[i].name));
             if (it != fileToModIndex.end())
-                mCtx.parentFileIndices[i] = it->second;
+                mCtx.parentFileIndices[i] = static_cast<std::uint32_t>(it->second);
             else
                 throw std::runtime_error(
                     "ESM4::Reader::updateModIndices required dependency '" + mHeader.mMaster[i].name + "' not found");
@@ -794,10 +786,11 @@ namespace ESM4
     //        (see https://www.uesp.net/wiki/Tes4Mod:Formid#ModIndex_Zero)
     void Reader::adjustFormId(FormId& id) const
     {
-        if (id.hasContentFile() && id.mContentFile < static_cast<int>(mCtx.parentFileIndices.size()))
-            id.mContentFile = mCtx.parentFileIndices[id.mContentFile];
+        if (id.hasContentFile() && std::cmp_less(id.mContentFile, mCtx.parentFileIndices.size()))
+            id.mContentFile
+                = static_cast<std::int32_t>(mCtx.parentFileIndices[static_cast<std::size_t>(id.mContentFile)]);
         else
-            id.mContentFile = mCtx.modIndex;
+            id.mContentFile = static_cast<std::int32_t>(mCtx.modIndex);
     }
 
     void Reader::adjustFormId(FormId32& id) const
@@ -809,7 +802,7 @@ namespace ESM4
 
     bool Reader::getFormId(FormId& id)
     {
-        FormId32 v;
+        FormId32 v = 0;
         if (!getExact(v))
             return false;
         id = FormId::fromUint32(v);
@@ -851,7 +844,7 @@ namespace ESM4
         if (mEncoder != nullptr)
         {
             std::string input(size, '\0');
-            stream.read(input.data(), size);
+            stream.read(input.data(), static_cast<std::streamsize>(size));
             if (stream.gcount() == static_cast<std::streamsize>(size))
             {
                 const std::string_view result
@@ -870,24 +863,16 @@ namespace ESM4
                 newSize -= 1; // don't read the null terminator yet
 
             str.resize(newSize); // assumed C++11
-            stream.read(str.data(), newSize);
-            if (static_cast<std::size_t>(stream.gcount()) == newSize)
+            stream.read(str.data(), static_cast<std::streamsize>(newSize));
+            if (std::cmp_equal(stream.gcount(), newSize))
             {
                 if (hasNull)
                 {
-                    char ch;
+                    char ch = 0;
                     stream.read(&ch, 1); // read the null terminator
                     if (ch != '\0')
                         throw std::runtime_error("ESM4::Reader::getString string is not terminated with a null");
                 }
-#if 0
-            else
-            {
-                // NOTE: normal ESMs don't but omwsave has locals or spells with null terminator
-                assert (str[newSize - 1] != '\0'
-                        && "ESM4::Reader::getString string is unexpectedly terminated with a null");
-            }
-#endif
                 return true;
             }
         }
@@ -900,7 +885,7 @@ namespace ESM4
     {
         const std::size_t size = mCtx.subRecordHeader.dataSize;
         std::string input(size, '\0');
-        mStream->read(input.data(), size);
+        mStream->read(input.data(), static_cast<std::streamsize>(size));
 
         if (mStream->gcount() != static_cast<std::streamsize>(size))
             return false;
@@ -909,7 +894,7 @@ namespace ESM4
         std::string buffer;
         while (true)
         {
-            std::string_view value(inputView.data());
+            std::string_view value = inputView.substr(0, inputView.find('\0'));
             const std::size_t next = inputView.find_first_not_of('\0', value.size());
             if (mEncoder != nullptr)
                 value = mEncoder->getUtf8(value, ToUTF8::BufferAllocationPolicy::UseGrowFactor, buffer);

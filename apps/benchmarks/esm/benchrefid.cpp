@@ -1,12 +1,14 @@
-#include <benchmark/benchmark.h>
-
-#include "components/esm/refid.hpp"
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <random>
 #include <string>
 #include <vector>
+
+#include <benchmark/benchmark.h> // IWYU pragma: keep: the macros this source registers its benchmarks with
+
+#include <components/esm/refid.hpp>
 
 namespace
 {
@@ -15,7 +17,7 @@ namespace
     template <class Random>
     std::string generateText(std::size_t size, Random& random)
     {
-        std::uniform_int_distribution<int> distribution('A', 'z');
+        std::uniform_int_distribution<std::int32_t> distribution('A', 'z');
         std::string result;
         result.reserve(size);
         std::generate_n(std::back_inserter(result), size, [&] { return distribution(random); });
@@ -101,8 +103,10 @@ namespace
 
     void serializeRefId(benchmark::State& state)
     {
+        // The same sequence each run, on purpose.
+        // NOLINTNEXTLINE(bugprone-random-generator-seed)
         std::minstd_rand random;
-        std::vector<ESM::RefId> refIds = generateStringRefIds(state.range(0), random);
+        std::vector<ESM::RefId> refIds = generateStringRefIds(static_cast<std::size_t>(state.range(0)), random);
         std::size_t i = 0;
         for ([[maybe_unused]] auto _ : state)
         {
@@ -114,9 +118,11 @@ namespace
 
     void deserializeRefId(benchmark::State& state)
     {
+        // The same sequence each run, on purpose.
+        // NOLINTNEXTLINE(bugprone-random-generator-seed)
         std::minstd_rand random;
-        std::vector<std::string> serializedRefIds
-            = generateSerializedStringRefIds(state.range(0), random, [](ESM::RefId v) { return v.serialize(); });
+        std::vector<std::string> serializedRefIds = generateSerializedStringRefIds(
+            static_cast<std::size_t>(state.range(0)), random, [](ESM::RefId v) { return v.serialize(); });
         std::size_t i = 0;
         for ([[maybe_unused]] auto _ : state)
         {
@@ -128,8 +134,10 @@ namespace
 
     void serializeTextStringRefId(benchmark::State& state)
     {
+        // The same sequence each run, on purpose.
+        // NOLINTNEXTLINE(bugprone-random-generator-seed)
         std::minstd_rand random;
-        std::vector<ESM::RefId> refIds = generateStringRefIds(state.range(0), random);
+        std::vector<ESM::RefId> refIds = generateStringRefIds(static_cast<std::size_t>(state.range(0)), random);
         std::size_t i = 0;
         for ([[maybe_unused]] auto _ : state)
         {
@@ -141,9 +149,11 @@ namespace
 
     void deserializeTextStringRefId(benchmark::State& state)
     {
+        // The same sequence each run, on purpose.
+        // NOLINTNEXTLINE(bugprone-random-generator-seed)
         std::minstd_rand random;
-        std::vector<std::string> serializedRefIds
-            = generateSerializedStringRefIds(state.range(0), random, [](ESM::RefId v) { return v.serializeText(); });
+        std::vector<std::string> serializedRefIds = generateSerializedStringRefIds(
+            static_cast<std::size_t>(state.range(0)), random, [](ESM::RefId v) { return v.serializeText(); });
         std::size_t i = 0;
         for ([[maybe_unused]] auto _ : state)
         {
@@ -155,6 +165,8 @@ namespace
 
     void serializeTextGeneratedRefId(benchmark::State& state)
     {
+        // The same sequence each run, on purpose.
+        // NOLINTNEXTLINE(bugprone-random-generator-seed)
         std::minstd_rand random;
         std::vector<ESM::RefId> refIds = generateGeneratedRefIds(random);
         std::size_t i = 0;
@@ -168,6 +180,8 @@ namespace
 
     void deserializeTextGeneratedRefId(benchmark::State& state)
     {
+        // The same sequence each run, on purpose.
+        // NOLINTNEXTLINE(bugprone-random-generator-seed)
         std::minstd_rand random;
         std::vector<std::string> serializedRefIds
             = generateSerializedGeneratedRefIds(random, [](ESM::RefId v) { return v.serializeText(); });
@@ -182,6 +196,8 @@ namespace
 
     void serializeTextIndexRefId(benchmark::State& state)
     {
+        // The same sequence each run, on purpose.
+        // NOLINTNEXTLINE(bugprone-random-generator-seed)
         std::minstd_rand random;
         std::vector<ESM::RefId> refIds = generateIndexRefIds(random);
         std::size_t i = 0;
@@ -195,6 +211,8 @@ namespace
 
     void deserializeTextIndexRefId(benchmark::State& state)
     {
+        // The same sequence each run, on purpose.
+        // NOLINTNEXTLINE(bugprone-random-generator-seed)
         std::minstd_rand random;
         std::vector<std::string> serializedRefIds
             = generateSerializedIndexRefIds(random, [](ESM::RefId v) { return v.serializeText(); });
@@ -209,6 +227,8 @@ namespace
 
     void serializeTextESM3ExteriorCellRefId(benchmark::State& state)
     {
+        // The same sequence each run, on purpose.
+        // NOLINTNEXTLINE(bugprone-random-generator-seed)
         std::minstd_rand random;
         std::vector<ESM::RefId> refIds = generateESM3ExteriorCellRefIds(random);
         std::size_t i = 0;
@@ -222,6 +242,8 @@ namespace
 
     void deserializeTextESM3ExteriorCellRefId(benchmark::State& state)
     {
+        // The same sequence each run, on purpose.
+        // NOLINTNEXTLINE(bugprone-random-generator-seed)
         std::minstd_rand random;
         std::vector<std::string> serializedRefIds
             = generateSerializedESM3ExteriorCellRefIds(random, [](ESM::RefId v) { return v.serializeText(); });

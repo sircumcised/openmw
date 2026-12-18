@@ -1,12 +1,16 @@
 #include "loadregn.hpp"
 
+#include <cstddef>
+#include <cstdint>
+
+#include <components/esm/common.hpp>
+
 #include "esmreader.hpp"
 #include "esmwriter.hpp"
-#include <components/esm/common.hpp>
 
 namespace
 {
-    const static std::array<ESM::RefId, 10> sWeatherIds = {
+    const std::array<ESM::RefId, 10> sWeatherIds = {
         ESM::StringRefId("Clear"),
         ESM::StringRefId("Cloudy"),
         ESM::StringRefId("Foggy"),
@@ -24,20 +28,20 @@ namespace ESM
 {
     namespace Weather
     {
-        int refIdToIndex(ESM::RefId id)
+        std::int32_t refIdToIndex(ESM::RefId id)
         {
-            for (size_t i = 0; i < sWeatherIds.size(); ++i)
+            for (std::size_t i = 0; i < sWeatherIds.size(); ++i)
             {
                 if (id == sWeatherIds[i])
-                    return static_cast<int>(i);
+                    return static_cast<std::int32_t>(i);
             }
             return -1;
         }
 
-        ESM::RefId indexToRefId(int index)
+        ESM::RefId indexToRefId(std::int32_t index)
         {
-            if (index >= 0 && static_cast<size_t>(index) < sWeatherIds.size())
-                return sWeatherIds[index];
+            if (index >= 0 && static_cast<std::size_t>(index) < sWeatherIds.size())
+                return sWeatherIds[static_cast<std::size_t>(index)];
             return {};
         }
     }
@@ -65,7 +69,7 @@ namespace ESM
                     esm.getSubHeader();
                     if (esm.getFormatVersion() <= ESM::MaxWeatherIndexFormatVersion)
                     {
-                        std::array<uint8_t, Weather::Length> probabilities;
+                        std::array<std::uint8_t, Weather::Length> probabilities{};
                         // Cold weather not included before 1.3
                         if (esm.getSubSize() == Weather::Length)
                         {
@@ -80,15 +84,16 @@ namespace ESM
                         {
                             esm.fail("Don't know what to do in this version");
                         }
-                        for (int i = 0; i < Weather::Length; ++i)
+                        for (std::int32_t i = 0; i < Weather::Length; ++i)
                         {
-                            if (probabilities[i] != 0)
-                                mData.mProbabilities[Weather::indexToRefId(i)] = probabilities[i];
+                            if (probabilities[static_cast<std::size_t>(i)] != 0)
+                                mData.mProbabilities[Weather::indexToRefId(i)]
+                                    = probabilities[static_cast<std::size_t>(i)];
                         }
                     }
                     else
                     {
-                        uint8_t chance;
+                        std::uint8_t chance = 0;
                         esm.getT(chance);
                         ESM::RefId weather = esm.getRefId(esm.getSubSize() - sizeof(chance));
                         mData.mProbabilities[weather] = chance;
@@ -138,13 +143,13 @@ namespace ESM
 
         if (esm.getFormatVersion() <= ESM::MaxWeatherIndexFormatVersion)
         {
-            std::array<uint8_t, Weather::Length> probabilities;
+            std::array<std::uint8_t, Weather::Length> probabilities{};
             probabilities.fill(0);
             for (const auto& [id, chance] : mData.mProbabilities)
             {
-                const int index = Weather::refIdToIndex(id);
+                const std::int32_t index = Weather::refIdToIndex(id);
                 if (index >= 0)
-                    probabilities[index] = chance;
+                    probabilities[static_cast<std::size_t>(index)] = chance;
             }
             if (esm.getVersion() == VER_120)
                 esm.writeHNT("WEAT", probabilities, probabilities.size() - 2);
@@ -167,11 +172,11 @@ namespace ESM
         esm.writeHNOCRefId("BNAM", mSleepList);
 
         esm.writeHNT("CNAM", mMapColor);
-        for (std::vector<SoundRef>::const_iterator it = mSoundList.begin(); it != mSoundList.end(); ++it)
+        for (const auto& entry : mSoundList)
         {
             esm.startSubRecord("SNAM");
-            esm.writeMaybeFixedSizeRefId(it->mSound, 32);
-            esm.writeT(it->mChance);
+            esm.writeMaybeFixedSizeRefId(entry.mSound, 32);
+            esm.writeT(entry.mChance);
             esm.endRecord("SNAM");
         }
     }

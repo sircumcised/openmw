@@ -1,5 +1,4 @@
-#ifndef GAME_MWMECHANICS_STAT_H
-#define GAME_MWMECHANICS_STAT_H
+#pragma once
 
 namespace ESM
 {
@@ -56,6 +55,8 @@ namespace MWMechanics
         typedef T Type;
 
         DynamicStat();
+        // A number converts to the stat whose base it is.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         DynamicStat(T base);
         DynamicStat(T base, T modified, T current);
         DynamicStat(const Stat<T>& stat, T current);
@@ -129,7 +130,11 @@ namespace MWMechanics
         float getProgress() const;
         void setProgress(float progress);
 
+        // Hides the base's member on purpose: it is called through the derived type.
+        // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
         void writeState(ESM::StatState<float>& state) const;
+        // Hides the base's member on purpose: it is called through the derived type.
+        // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
         void readState(const ESM::StatState<float>& state);
     };
 
@@ -153,5 +158,3 @@ namespace MWMechanics
         return !(left == right);
     }
 }
-
-#endif

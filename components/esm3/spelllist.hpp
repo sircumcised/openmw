@@ -1,9 +1,9 @@
-#ifndef OPENMW_ESM_SPELLLIST_H
-#define OPENMW_ESM_SPELLLIST_H
+#pragma once
 
-#include <components/esm/refid.hpp>
 #include <string>
 #include <vector>
+
+#include <components/esm/refid.hpp>
 
 namespace ESM
 {
@@ -27,5 +27,3 @@ namespace ESM
         void save(ESMWriter& esm) const;
     };
 }
-
-#endif

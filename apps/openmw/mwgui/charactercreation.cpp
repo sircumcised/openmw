@@ -1,28 +1,26 @@
 #include "charactercreation.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <format>
 #include <string_view>
 
-#include <MyGUI_ITexture.h>
-
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/soundmanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwmechanics/creaturestats.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/player.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/fallback/fallback.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/soundmanager.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/creaturestats.hpp"
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/player.hpp"
 
 #include "birth.hpp"
 #include "class.hpp"
@@ -46,7 +44,7 @@ namespace
         const VFS::Path::Normalized mSound;
     };
 
-    constexpr std::array<std::size_t, 3> getIndices(int order)
+    constexpr std::array<std::size_t, 3> getIndices(std::int32_t order)
     {
         switch (order)
         {
@@ -65,7 +63,7 @@ namespace
         }
     }
 
-    Step generateClassSteps(int number)
+    Step generateClassSteps(std::int32_t number)
     {
         number++;
 
@@ -79,7 +77,7 @@ namespace
         };
 
         // randomize order in which responses are displayed
-        const int order = Misc::Rng::rollDice(6);
+        const std::int32_t order = Misc::Rng::rollDice(6);
         const std::array<std::size_t, 3> indices = getIndices(order);
 
         return Step{
@@ -198,8 +196,7 @@ namespace MWGui
                     mRaceDialog->eventDone += MyGUI::newDelegate(this, &CharacterCreation::onRaceDialogDone);
                     mRaceDialog->eventBack += MyGUI::newDelegate(this, &CharacterCreation::onRaceDialogBack);
                     mRaceDialog->setVisible(true);
-                    if (mCreationStage < CSE_NameChosen)
-                        mCreationStage = CSE_NameChosen;
+                    mCreationStage = std::max(mCreationStage, CSE_NameChosen);
                     break;
                 }
                 case GM_Class:
@@ -209,8 +206,7 @@ namespace MWGui
                     mClassChoiceDialog->eventButtonSelected
                         += MyGUI::newDelegate(this, &CharacterCreation::onClassChoice);
                     mClassChoiceDialog->setVisible(true);
-                    if (mCreationStage < CSE_RaceChosen)
-                        mCreationStage = CSE_RaceChosen;
+                    mCreationStage = std::max(mCreationStage, CSE_RaceChosen);
                     break;
                 }
                 case GM_ClassPick:
@@ -222,8 +218,7 @@ namespace MWGui
                     mPickClassDialog->eventDone += MyGUI::newDelegate(this, &CharacterCreation::onPickClassDialogDone);
                     mPickClassDialog->eventBack += MyGUI::newDelegate(this, &CharacterCreation::onPickClassDialogBack);
                     mPickClassDialog->setVisible(true);
-                    if (mCreationStage < CSE_RaceChosen)
-                        mCreationStage = CSE_RaceChosen;
+                    mCreationStage = std::max(mCreationStage, CSE_RaceChosen);
                     break;
                 }
                 case GM_Birth:
@@ -235,8 +230,7 @@ namespace MWGui
                     mBirthSignDialog->eventDone += MyGUI::newDelegate(this, &CharacterCreation::onBirthSignDialogDone);
                     mBirthSignDialog->eventBack += MyGUI::newDelegate(this, &CharacterCreation::onBirthSignDialogBack);
                     mBirthSignDialog->setVisible(true);
-                    if (mCreationStage < CSE_ClassChosen)
-                        mCreationStage = CSE_ClassChosen;
+                    mCreationStage = std::max(mCreationStage, CSE_ClassChosen);
                     break;
                 }
                 case GM_ClassCreate:
@@ -251,8 +245,7 @@ namespace MWGui
                     }
                     mCreateClassDialog->setNextButtonShow(mCreationStage >= CSE_ClassChosen);
                     mCreateClassDialog->setVisible(true);
-                    if (mCreationStage < CSE_RaceChosen)
-                        mCreationStage = CSE_RaceChosen;
+                    mCreationStage = std::max(mCreationStage, CSE_RaceChosen);
                     break;
                 }
                 case GM_ClassGenerate:
@@ -263,8 +256,7 @@ namespace MWGui
                     mGenerateClassSpecializations[1] = 0;
                     mGenerateClassSpecializations[2] = 0;
                     showClassQuestionDialog();
-                    if (mCreationStage < CSE_RaceChosen)
-                        mCreationStage = CSE_RaceChosen;
+                    mCreationStage = std::max(mCreationStage, CSE_RaceChosen);
                     break;
                 }
                 case GM_Review:
@@ -306,8 +298,7 @@ namespace MWGui
                     mReviewDialog->eventActivateDialog
                         += MyGUI::newDelegate(this, &CharacterCreation::onReviewActivateDialog);
                     mReviewDialog->setVisible(true);
-                    if (mCreationStage < CSE_BirthSignChosen)
-                        mCreationStage = CSE_BirthSignChosen;
+                    mCreationStage = std::max(mCreationStage, CSE_BirthSignChosen);
                     break;
                 }
                 default:
@@ -337,7 +328,7 @@ namespace MWGui
         MWBase::Environment::get().getWindowManager()->pushGuiMode(GM_Birth);
     }
 
-    void CharacterCreation::onReviewActivateDialog(int parDialog)
+    void CharacterCreation::onReviewActivateDialog(std::int32_t parDialog)
     {
         MWBase::Environment::get().getWindowManager()->removeDialog(std::move(mReviewDialog));
         mCreationStage = CSE_ReviewNext;
@@ -357,6 +348,9 @@ namespace MWGui
                 break;
             case ReviewDialog::BIRTHSIGN_DIALOG:
                 MWBase::Environment::get().getWindowManager()->pushGuiMode(GM_Birth);
+                break;
+            default:
+                break;
         };
     }
 
@@ -392,7 +386,7 @@ namespace MWGui
         MWBase::Environment::get().getWindowManager()->pushGuiMode(GM_Class);
     }
 
-    void CharacterCreation::onClassChoice(int index)
+    void CharacterCreation::onClassChoice(std::int32_t index)
     {
         MWBase::Environment::get().getWindowManager()->removeDialog(std::move(mClassChoiceDialog));
 
@@ -411,6 +405,8 @@ namespace MWGui
                 break;
             case ClassChoiceDialog::Class_Back:
                 MWBase::Environment::get().getWindowManager()->pushGuiMode(GM_Race);
+                break;
+            default:
                 break;
         };
     }
@@ -494,20 +490,21 @@ namespace MWGui
             createdClass.mDescription = mCreateClassDialog->getDescription();
             createdClass.mData.mSpecialization = mCreateClassDialog->getSpecializationId();
             createdClass.mData.mIsPlayable = true;
+            createdClass.mData.mServices = 0;
             createdClass.mRecordFlags = 0;
 
             std::vector<ESM::RefId> attributes = mCreateClassDialog->getFavoriteAttributes();
             assert(attributes.size() >= createdClass.mData.mAttribute.size());
-            for (size_t i = 0; i < createdClass.mData.mAttribute.size(); ++i)
+            for (std::size_t i = 0; i < createdClass.mData.mAttribute.size(); ++i)
                 createdClass.mData.mAttribute[i] = attributes[i];
 
             std::vector<ESM::RefId> majorSkills = mCreateClassDialog->getMajorSkills();
             std::vector<ESM::RefId> minorSkills = mCreateClassDialog->getMinorSkills();
             assert(majorSkills.size() >= createdClass.mData.mMajorSkills.size());
             assert(minorSkills.size() >= createdClass.mData.mMinorSkills.size());
-            for (size_t i = 0; i < createdClass.mData.mMajorSkills.size(); ++i)
+            for (std::size_t i = 0; i < createdClass.mData.mMajorSkills.size(); ++i)
                 createdClass.mData.mMajorSkills[i] = majorSkills[i];
-            for (size_t i = 0; i < createdClass.mData.mMinorSkills.size(); ++i)
+            for (std::size_t i = 0; i < createdClass.mData.mMinorSkills.size(); ++i)
                 createdClass.mData.mMinorSkills[i] = minorSkills[i];
 
             MWBase::Environment::get().getMechanicsManager()->setPlayerClass(createdClass);
@@ -534,7 +531,7 @@ namespace MWGui
         MWBase::Environment::get().getWindowManager()->pushGuiMode(GM_Class);
     }
 
-    void CharacterCreation::onClassQuestionChosen(int index)
+    void CharacterCreation::onClassQuestionChosen(std::int32_t index)
     {
         MWBase::Environment::get().getSoundManager()->stopSay();
 
@@ -562,9 +559,9 @@ namespace MWGui
     {
         if (mGenerateClassStep == 10)
         {
-            unsigned combat = mGenerateClassSpecializations[0];
-            unsigned magic = mGenerateClassSpecializations[1];
-            unsigned stealth = mGenerateClassSpecializations[2];
+            std::uint32_t combat = mGenerateClassSpecializations[0];
+            std::uint32_t magic = mGenerateClassSpecializations[1];
+            std::uint32_t stealth = mGenerateClassSpecializations[2];
             std::string_view className;
             if (combat > 7)
             {
@@ -676,7 +673,7 @@ namespace MWGui
 
         mGenerateClassQuestionDialog = std::make_unique<InfoBoxDialog>();
 
-        const Step step = generateClassSteps(mGenerateClassStep);
+        const Step step = generateClassSteps(static_cast<std::int32_t>(mGenerateClassStep));
         mGenerateClassResponses[0] = step.mResponses[0].mSpecialization;
         mGenerateClassResponses[1] = step.mResponses[1].mSpecialization;
         mGenerateClassResponses[2] = step.mResponses[2].mSpecialization;
@@ -723,7 +720,7 @@ namespace MWGui
 
     CharacterCreation::~CharacterCreation() = default;
 
-    void CharacterCreation::handleDialogDone(CSE currentStage, int nextMode)
+    void CharacterCreation::handleDialogDone(CSE currentStage, std::int32_t nextMode)
     {
         MWBase::Environment::get().getWindowManager()->popGuiMode();
         if (mCreationStage == CSE_ReviewNext)
@@ -732,7 +729,7 @@ namespace MWGui
         }
         else if (mCreationStage >= currentStage)
         {
-            MWBase::Environment::get().getWindowManager()->pushGuiMode((GuiMode)nextMode);
+            MWBase::Environment::get().getWindowManager()->pushGuiMode(static_cast<GuiMode>(nextMode));
         }
         else
         {

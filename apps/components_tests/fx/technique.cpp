@@ -1,10 +1,8 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
-#include <components/files/configurationmanager.hpp>
 #include <components/fx/technique.hpp>
 #include <components/resource/imagemanager.hpp>
-#include <components/settings/settings.hpp>
 #include <components/testing/util.hpp>
 
 namespace
@@ -146,23 +144,24 @@ namespace
     struct TechniqueTest : Test
     {
         std::unique_ptr<VFS::Manager> mVFS;
+        Resource::CacheBudget mBudget{ Resource::CacheBudget::sUnbounded };
         Resource::ImageManager mImageManager;
         std::unique_ptr<Technique> mTechnique;
 
         TechniqueTest()
             : mVFS(TestingOpenMW::createTestVFS({
-                { techniquePropertiesPath, &techniqueProperties },
-                { rendertargetPropertiesPath, &rendertargetProperties },
-                { uniformPropertiesPath, &uniformProperties },
-                { missingSamplerSourcePath, &missingSamplerSource },
-                { repeatedSharedBlockPath, &repeatedSharedBlock },
-                { invalidNumberInfPath, &invalidNumberInf },
-                { invalidNumberNegativeInfPath, &invalidNumberNegativeInf },
-                { invalidNumberUnsignedLongPath, &invalidNumberUnsignedLong },
-                { invalidNumberHexFloatPath, &invalidNumberHexFloat },
-                { invalidNumberDoublePath, &invalidNumberDouble },
-            }))
-            , mImageManager(mVFS.get(), 0)
+                  { techniquePropertiesPath, &techniqueProperties },
+                  { rendertargetPropertiesPath, &rendertargetProperties },
+                  { uniformPropertiesPath, &uniformProperties },
+                  { missingSamplerSourcePath, &missingSamplerSource },
+                  { repeatedSharedBlockPath, &repeatedSharedBlock },
+                  { invalidNumberInfPath, &invalidNumberInf },
+                  { invalidNumberNegativeInfPath, &invalidNumberNegativeInf },
+                  { invalidNumberUnsignedLongPath, &invalidNumberUnsignedLong },
+                  { invalidNumberHexFloatPath, &invalidNumberHexFloat },
+                  { invalidNumberDoublePath, &invalidNumberDouble },
+              }))
+            , mImageManager(mVFS.get(), mBudget)
         {
         }
 

@@ -1,16 +1,19 @@
 #include "locals.hpp"
-#include "globalscripts.hpp"
 
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/scriptmanager.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/compiler/locals.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadscpt.hpp>
 #include <components/esm3/locals.hpp>
 #include <components/esm3/variant.hpp>
 
-#include "../mwbase/environment.hpp"
-#include "../mwbase/scriptmanager.hpp"
-
-#include "../mwworld/esmstore.hpp"
+#include "globalscripts.hpp"
 
 namespace MWScript
 {
@@ -69,7 +72,7 @@ namespace MWScript
         ensure(script);
 
         const Compiler::Locals& locals = MWBase::Environment::get().getScriptManager()->getLocals(script);
-        int index = locals.getIndex(var);
+        std::int32_t index = locals.getIndex(var);
         return (index != -1);
     }
 
@@ -78,19 +81,19 @@ namespace MWScript
         ensure(script);
 
         const Compiler::Locals& locals = MWBase::Environment::get().getScriptManager()->getLocals(script);
-        int index = locals.getIndex(var);
+        std::int32_t index = locals.getIndex(var);
         if (index == -1)
             return 0;
         switch (locals.getType(var))
         {
             case 's':
-                return mShorts.at(index);
+                return mShorts.at(static_cast<std::size_t>(index));
 
             case 'l':
-                return mLongs.at(index);
+                return mLongs.at(static_cast<std::size_t>(index));
 
             case 'f':
-                return mFloats.at(index);
+                return mFloats.at(static_cast<std::size_t>(index));
             default:
                 return 0;
         }
@@ -101,21 +104,23 @@ namespace MWScript
         ensure(script);
 
         const Compiler::Locals& locals = MWBase::Environment::get().getScriptManager()->getLocals(script);
-        int index = locals.getIndex(var);
+        std::int32_t index = locals.getIndex(var);
         if (index == -1)
             return false;
         switch (locals.getType(var))
         {
             case 's':
-                mShorts.at(index) = static_cast<Interpreter::Type_Short>(val);
+                mShorts.at(static_cast<std::size_t>(index)) = static_cast<Interpreter::Type_Short>(val);
                 break;
 
             case 'l':
-                mLongs.at(index) = static_cast<Interpreter::Type_Integer>(val);
+                mLongs.at(static_cast<std::size_t>(index)) = static_cast<Interpreter::Type_Integer>(val);
                 break;
 
             case 'f':
-                mFloats.at(index) = static_cast<Interpreter::Type_Float>(val);
+                mFloats.at(static_cast<std::size_t>(index)) = static_cast<Interpreter::Type_Float>(val);
+                break;
+            default:
                 break;
         }
         return true;
@@ -134,7 +139,7 @@ namespace MWScript
 
         const Compiler::Locals& declarations = MWBase::Environment::get().getScriptManager()->getLocals(script);
 
-        for (int i = 0; i < 3; ++i)
+        for (std::int32_t i = 0; i < 3; ++i)
         {
             char type = 0;
 
@@ -149,11 +154,13 @@ namespace MWScript
                 case 2:
                     type = 'f';
                     break;
+                default:
+                    break;
             }
 
             const std::vector<std::string>& names = declarations.get(type);
 
-            for (int i2 = 0; i2 < static_cast<int>(names.size()); ++i2)
+            for (std::int32_t i2 = 0; std::cmp_less(i2, names.size()); ++i2)
             {
                 ESM::Variant value;
 
@@ -161,19 +168,21 @@ namespace MWScript
                 {
                     case 0:
                         value.setType(ESM::VT_Int);
-                        value.setInteger(mShorts.at(i2));
+                        value.setInteger(mShorts.at(static_cast<std::size_t>(i2)));
                         break;
                     case 1:
                         value.setType(ESM::VT_Int);
-                        value.setInteger(mLongs.at(i2));
+                        value.setInteger(mLongs.at(static_cast<std::size_t>(i2)));
                         break;
                     case 2:
                         value.setType(ESM::VT_Float);
-                        value.setFloat(mFloats.at(i2));
+                        value.setFloat(mFloats.at(static_cast<std::size_t>(i2)));
+                        break;
+                    default:
                         break;
                 }
 
-                locals.mVariables.emplace_back(names[i2], value);
+                locals.mVariables.emplace_back(names[static_cast<std::size_t>(i2)], value);
             }
         }
 
@@ -186,7 +195,7 @@ namespace MWScript
 
         const Compiler::Locals& declarations = MWBase::Environment::get().getScriptManager()->getLocals(script);
 
-        int index = 0, numshorts = 0, numlongs = 0;
+        std::int32_t index = 0, numshorts = 0, numlongs = 0;
         for (const auto& [_, value] : locals.mVariables)
         {
             ESM::VarType type = value.getType();
@@ -204,11 +213,12 @@ namespace MWScript
                 try
                 {
                     if (index >= numshorts + numlongs)
-                        mFloats.at(index - (numshorts + numlongs)) = value.getFloat();
+                        mFloats.at(static_cast<std::size_t>(index - (numshorts + numlongs))) = value.getFloat();
                     else if (index >= numshorts)
-                        mLongs.at(index - numshorts) = value.getInteger();
+                        mLongs.at(static_cast<std::size_t>(index - numshorts)) = value.getInteger();
                     else
-                        mShorts.at(index) = static_cast<Interpreter::Type_Short>(value.getInteger());
+                        mShorts.at(static_cast<std::size_t>(index))
+                            = static_cast<Interpreter::Type_Short>(value.getInteger());
                 }
                 catch (std::exception& e)
                 {
@@ -220,7 +230,7 @@ namespace MWScript
             else
             {
                 char type = declarations.getType(name);
-                int index2 = declarations.getIndex(name);
+                std::int32_t index2 = declarations.getIndex(name);
 
                 // silently ignore locals that don't exist anymore
                 if (type == ' ' || index2 == -1)
@@ -231,16 +241,21 @@ namespace MWScript
                     switch (type)
                     {
                         case 's':
-                            mShorts.at(index2) = static_cast<Interpreter::Type_Short>(value.getInteger());
+                            mShorts.at(static_cast<std::size_t>(index2))
+                                = static_cast<Interpreter::Type_Short>(value.getInteger());
                             break;
                         case 'l':
-                            mLongs.at(index2) = value.getInteger();
+                            mLongs.at(static_cast<std::size_t>(index2)) = value.getInteger();
                             break;
                         case 'f':
-                            mFloats.at(index2) = value.getFloat();
+                            mFloats.at(static_cast<std::size_t>(index2)) = value.getFloat();
+                            break;
+                        default:
                             break;
                     }
                 }
+                // A local whose type changed keeps its default.
+                // NOLINTNEXTLINE(bugprone-empty-catch)
                 catch (...)
                 {
                     // ignore type changes

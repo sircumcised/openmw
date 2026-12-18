@@ -1,124 +1,99 @@
 #pragma once
 
 #include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <span>
-#include <string>
 #include <vector>
 
-#include <components/rtx/common/cardaddress.hpp>
 #include <components/rtx/common/index.hpp>
-#include <components/rtx/common/jobprogress.hpp>
+#include <components/rtx/common/rowvector.hpp>
 #include <components/rtx/frame/frameextents.hpp>
 #include <components/rtx/frame/frameoptions.hpp>
 #include <components/rtx/frame/reconstruction.hpp>
+#include <components/rtx/frame/renderprofile.hpp>
 #include <components/rtx/frame/upscale.hpp>
 #include <components/rtx/image/texturedata.hpp>
 #include <components/rtx/renderer/guirenderer.hpp>
-#include <components/rtx/renderer/memoryreport.hpp>
+#include <components/rtx/renderer/nullrenderer.hpp>
 #include <components/rtx/renderer/renderer.hpp>
+#include <components/rtx/renderer/rendereroptions.hpp>
+#include <components/rtx/renderer/residencyop.hpp>
 #include <components/rtx/renderer/slot.hpp>
-#include <components/rtx/renderer/verticalsync.hpp>
 #include <components/rtx/scene/refusal.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
 #include <components/rtx/shaders/visibility.h>
 
+#include "firsttexel.hpp"
+
 namespace Rtx::Testing
 {
-    /// A renderer that records what it was given.
+    /// A renderer that records what it was given, over `NullRenderer`, which keeps every promise it does
+    /// not record.
     ///
-    /// **The decision is what is under test, so nothing here draws.** What `extendScene` and
-    /// `setScene` do with the descriptions has its own tests against a real device
-    /// (`apps/components_tests/rtxvulkan/trace/visibility/`); what nothing else covers is which of
-    /// them a frame picks, and that answer is the same one on every machine.
-    class CountingRenderer final : public Rtx::Renderer
+    /// **The decision is what is under test, so nothing here draws.** What a backend stands of residency's
+    /// operations has its own tests against a real device (`apps/components_tests/rtxvulkan/`); what nothing else
+    /// covers is what a frame hands over, and that answer is the same one on every machine.
+    class CountingRenderer final : public Rtx::NullRenderer
     {
     public:
-        std::string describeDevice() const override { return "a renderer that counts rather than draws"; }
-        Rtx::CardAddress getCardAddress() const override { return {}; }
-        const Rtx::RenderProfile& getProfile() const override { return mProfile; }
-        bool isValidating() const override { return false; }
+        CountingRenderer()
+            : NullRenderer(Rtx::RendererOptions{})
+        {
+        }
 
-        void setScene(
-            Rtx::SceneSlot slot, const Rtx::SceneDesc& scene, std::span<const Rtx::TextureData> textures) override
+        const Rtx::RenderProfile& getProfile() const override { return mProfile; }
+
+        void standScene(Rtx::SceneSlot slot, const Rtx::SceneDesc& scene) override
         {
             ++mRebuilt;
-            recordSlots(textures);
+            mDroppedThrough = scene.textures().getFreedCount();
+            NullRenderer::standScene(slot, scene);
 
-            // What the backend does: the array is made again and ends where the scene's table
-            // does, whatever it held before.
+            // What the backend does: the array is made again and ends where the scene's table does, whatever it held
+            // before.
             countAt(slot) = static_cast<std::uint32_t>(scene.textures().getRows().size());
             heldAt(slot) = { scene.getIdentity(), scene.getStructureRevision() };
         }
 
-        void extendScene(
-            Rtx::SceneSlot slot, const Rtx::SceneDesc& scene, std::span<const Rtx::TextureData> arrived) override
+        Rtx::DeviceEpoch handOver(
+            Rtx::SceneSlot slot, const Rtx::SceneDesc& scene, std::span<const Rtx::ResidencyOp> ops) override
         {
-            ++mExtended;
-            recordSlots(arrived);
+            ++mPlaced;
+            if (heldAt(slot).mRevision != scene.getStructureRevision())
+                ++mExtended;
+            recordStood(ops);
+            recordDropped(scene);
 
-            // **The array reaches the highest slot written, and is not a count of what arrived.**
-            // A slot the table freed is handed out again, so an arrival can land below the end and
-            // lengthen nothing at all.
-            for (const Rtx::TextureData& one : arrived)
-                countAt(slot) = std::max(countAt(slot), one.mSlot + 1);
-
-            // The contract `extendScene` is given rather than one it checks: appending only the
-            // arrivals has to leave the array exactly as long as the scene's table.
-            mAppendedToWrongEnd |= countAt(slot) != scene.textures().getRows().size();
+            // **The array reaches the end of the scene's table**: a slot the table freed is handed out again, so an
+            // arrival can land below the end and lengthen nothing at all.
+            countAt(slot) = std::max(countAt(slot), static_cast<std::uint32_t>(scene.textures().getRows().size()));
             heldAt(slot).mRevision = scene.getStructureRevision();
+            return NullRenderer::handOver(slot, scene, ops);
         }
-
-        void placeScene(Rtx::SceneSlot, const Rtx::SceneDesc&) override { ++mPlaced; }
 
         Rtx::SceneHeld describeHeld(Rtx::SceneSlot slot) const override
         {
             const Built& built = heldAt(slot);
-            return Rtx::SceneHeld{ .mIdentity = built.mIdentity, .mStructureRevision = built.mRevision };
+            return Rtx::SceneHeld{ .mIdentity = built.mIdentity,
+                .mStructureRevision = built.mRevision,
+                .mOrigin = NullRenderer::describeHeld(slot).mOrigin };
         }
 
-        /// How long `slot`'s texture array stands: the highest slot written, plus one.
+        /// How long `slot`'s texture array stands: its scene's table.
         std::uint32_t textureCountOf(Rtx::SceneSlot slot) const { return countAt(slot); }
 
-        /// What the device refused, which a test fills to be what the next hand-over answers.
-        std::span<const Rtx::Refusal> getRefusals(Rtx::SceneSlot) const override { return mRefusing; }
-
-        /// **The texture array does not shrink**, which is what `mTextures` staying put records: a
-        /// slot goes on being where an append begins from whether or not it holds an image.
-        void dropTextures(Rtx::SceneSlot, std::span<const Rtx::Index> slots) override
-        {
-            ++mDropCalls;
-            mDropped.insert(mDropped.end(), slots.begin(), slots.end());
-        }
-
-        const Rtx::SceneStats& getSceneStats() const override { return mStats; }
-        Rtx::MemoryReport getMemoryReport() const override { return {}; }
-        void resize(std::uint32_t, std::uint32_t) override {}
-        void showIn(std::uint32_t, std::uint32_t) override {}
         void setUpscale(Upscale upscale) override { mProfile.mUpscale = upscale; }
-        void setVerticalSync(VerticalSync) override {}
-        void setAnisotropy(std::uint32_t) override {}
-        void setGamma(float) override {}
-        void setIndirectLighting(bool) override {}
-        void setBounceRays(std::uint32_t) override {}
-        Rtx::JobProgress awaitKernels(Rtx::KernelSet, std::chrono::milliseconds) override { return {}; }
         Rtx::FrameExtents getExtents() const override { return mExtents; }
         Rtx::FrameTraced renderFrame(const Rtx::FrameRequest&) override
         {
             ++mFrames;
             return {};
         }
-        void holdAir(const Rtx::AirClock&) override {}
         void skipFrame() override { ++mSkipped; }
         std::uint64_t getFrameCount() const override { return mFrames + mSkipped; }
-        std::optional<Rtx::FrameResult> finishFrame() override { return std::nullopt; }
-        std::optional<Rtx::FrameResult> collectFrame() override { return std::nullopt; }
-        void presentFrame() override {}
-        void awaitPresented() override {}
 
         /// Slots go up, what a texture is sent is kept for a test to read, and nothing is drawn. A
         /// side past `mGuiSide` is refused, as a device refuses one past its own.
@@ -126,8 +101,8 @@ namespace Rtx::Testing
         {
             ++mGuiAsked;
             if (width > mGuiSide || height > mGuiSide)
-                return Rtx::GuiSlot::none();
-            return Rtx::GuiSlot::at(mGuiTextures++);
+                return Rtx::GuiSlot();
+            return Rtx::GuiSlot(mGuiTextures++);
         }
         std::span<std::uint8_t> lendGuiTexture(Rtx::GuiSlot, const Rtx::GuiRegion& region) override
         {
@@ -155,19 +130,32 @@ namespace Rtx::Testing
         }
         Rtx::SceneSlot addViewScene() override
         {
-            mViewTextures.push_back(0);
-            mViewBuilt.emplace_back();
-            return Rtx::SceneSlot::view(mViewScenes++);
+            // The base's slot, which a hand-over of it reaches.
+            const Rtx::SceneSlot slot = NullRenderer::addViewScene();
+            ++mViewScenes;
+            const std::size_t at = slot.getViewIndex();
+            if (at >= mViewTextures.size())
+            {
+                mViewTextures.resize(at + 1, 0);
+                mViewBuilt.resize(at + 1);
+            }
+            mViewTextures[at] = 0;
+            mViewBuilt[at] = Built{};
+            return slot;
         }
 
         /// What a slot was built from, which is what says whether an uploader may append.
         struct Built
         {
-            std::uint64_t mIdentity = 0;
+            Rtx::SceneIdentity mIdentity{};
             Rtx::StructureRevision mRevision;
         };
 
+        // Hides the base's member on purpose: it is called through the derived type.
+        // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
         Built& heldAt(Rtx::SceneSlot slot) { return slot.isWorld() ? mBuilt : mViewBuilt[slot.getViewIndex()]; }
+        // Hides the base's member on purpose: it is called through the derived type.
+        // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
         const Built& heldAt(Rtx::SceneSlot slot) const
         {
             return slot.isWorld() ? mBuilt : mViewBuilt[slot.getViewIndex()];
@@ -187,25 +175,60 @@ namespace Rtx::Testing
             return slot.isWorld() ? mTextures : mViewTextures[slot.getViewIndex()];
         }
 
-        void recordSlots(std::span<const Rtx::TextureData> described)
+        /// The texture slots the scene gave up since the last hand-over, read as the backend reads them: once, at
+        /// the first extension or placement that sees the scene's count of freed slots move. **The texture array
+        /// does not shrink**, which is what `mTextures` staying put records.
+        void recordDropped(const Rtx::SceneDesc& scene)
         {
-            mDescribedSlots.clear();
-            for (const Rtx::TextureData& texture : described)
-                mDescribedSlots.push_back(texture.mSlot);
+            if (scene.textures().getFreedCount() == mDroppedThrough)
+                return;
+            const std::span<const Rtx::TextureIndex> freed = scene.textures().getFreed();
+            mDropped.insert(mDropped.end(), freed.begin(), freed.end());
+            mDroppedThrough = scene.textures().getFreedCount();
         }
 
-        void dropViewScene(Rtx::SceneSlot slot) override { mViewDropped.push_back(slot.getViewIndex()); }
+        /// What a hand-over stood, from the operations residency issued: each texture stood, with what it was made of.
+        void recordStood(std::span<const Rtx::ResidencyOp> ops)
+        {
+            mDescribedSlots.clear();
+            mDescribedSecondTexels.clear();
+            mDescribedBytes.clear();
+            for (const Rtx::ResidencyOp& op : ops)
+            {
+                const auto* stand = std::get_if<Rtx::StandImage>(&op);
+                if (stand == nullptr || stand->mTexels == nullptr)
+                    continue;
+                const Rtx::TextureData& texture = *stand->mTexels;
+                mDescribedSlots.push_back(stand->mTexture);
+                mDescribedBytes.push_back(texture.mBytes.size());
+                mDescribedSources.growTo(stand->mTexture, Rtx::TextureSource::StandIn);
+                mDescribedSources[stand->mTexture] = texture.mSource;
+                mDescribedSecondTexels.push_back(
+                    texture.mLevels.size() > 1 ? firstTexelOf(texture.mFormat, texture.bytesOf(1)) : Texel{});
+            }
+        }
+
+        void dropViewScene(Rtx::SceneSlot slot) override
+        {
+            mViewDropped.push_back(slot.getViewIndex());
+            NullRenderer::dropViewScene(slot);
+        }
         bool takeGuiCopy(Rtx::GuiSlot, std::span<std::uint8_t>) override { return false; }
-        void finishGuiTraces() override {}
-        void readPixels(std::vector<std::uint8_t>&) override {}
+        void readPixels(std::vector<std::uint8_t>& pixels) override { pixels = mFrame; }
         void readDeepPixels(std::vector<std::uint16_t>&) override {}
 
-        /// Which slots the last hand-over described, in the order it described them.
-        ///
-        /// **What says the loader answered about this scene and not the last one.** `SceneTextures`
-        /// is held by the uploader and cleared per arrival, so a buffer left unclear would show up
-        /// here as a slot belonging to a scene that has gone.
-        std::vector<std::uint32_t> mDescribedSlots;
+        /// The first texel of each stood texture's second level, beside `mDescribedSlots`, or nought for one of one
+        /// level: what says which chain a slot was stood with.
+        std::vector<Texel> mDescribedSecondTexels;
+
+        /// The bytes each described texture hands the device, beside `mDescribedSlots`.
+        std::vector<std::uint64_t> mDescribedBytes;
+
+        /// What each slot was last described as, by slot, across every hand-over.
+        Rtx::RowVector<Rtx::TextureSource, Rtx::TextureIndex> mDescribedSources;
+
+        /// Which slots the last hand-over stood from texels, in the order it stood them.
+        std::vector<Rtx::TextureIndex> mDescribedSlots;
 
         std::vector<std::uint32_t> mViewTextures;
         std::vector<Built> mViewBuilt;
@@ -221,16 +244,13 @@ namespace Rtx::Testing
         std::uint32_t mRebuilt = 0;
 
         std::uint32_t mTextures = 0;
-        bool mAppendedToWrongEnd = false;
 
-        /// Every texture slot given back, across every call, in the order it was named.
-        std::vector<std::uint32_t> mDropped;
+        /// Every texture slot given back, across every call, in the order it was named, and the scene's count of
+        /// freed slots as it last read them.
+        std::vector<Rtx::TextureIndex> mDropped;
+        std::uint64_t mDroppedThrough = 0;
         std::uint64_t mFrames = 0;
         std::uint64_t mSkipped = 0;
-        std::uint32_t mDropCalls = 0;
-
-        /// What `getRefusals` answers, as a device short of room would after a hand-over.
-        std::vector<Rtx::Refusal> mRefusing;
 
         /// What `getProfile` answers, which a test sets to say what the run decided.
         Rtx::RenderProfile mProfile;
@@ -239,6 +259,9 @@ namespace Rtx::Testing
         /// and how many were sent back: what a mirror of a picture the game holds sent the device.
         std::vector<Rtx::GuiRegion> mLent;
         std::vector<std::uint8_t> mLending;
+
+        /// What `readPixels` answers: the frame last traced, as a test states it.
+        std::vector<std::uint8_t> mFrame;
         std::uint32_t mGuiSent = 0;
 
         /// The last frame of interface `drawGui` was handed.
@@ -266,7 +289,6 @@ namespace Rtx::Testing
         std::uint32_t mPictureHeight = 0;
 
     private:
-        Rtx::SceneStats mStats;
         std::uint32_t mGuiTextures = 0;
     };
 }

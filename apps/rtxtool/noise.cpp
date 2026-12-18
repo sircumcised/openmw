@@ -6,32 +6,31 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <fstream>
+#include <iterator>
 #include <optional>
-#include <ostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include <osg/Vec3f>
+
 #include <apps/rtxtool/instruments/jsontext.hpp>
 #include <apps/rtxtool/instruments/png.hpp>
+#include <apps/rtxtool/instruments/reportfile.hpp>
 #include <apps/rtxtool/model/benchrun.hpp>
 #include <apps/rtxtool/model/pictureshelf.hpp>
 #include <components/debug/debugging.hpp>
 #include <components/files/conversion.hpp>
 #include <components/misc/result.hpp>
+#include <components/rtx/frame/exposurerule.hpp>
 
 namespace RtxTool
 {
     namespace
     {
-        std::ostream& out()
-        {
-            return Debug::getRawStdout();
-        }
-
         /// Where the stop called `name` writes the picture `suffix` names, which is where the judge
         /// finds it on the shelf.
         std::filesystem::path noisePicture(
@@ -41,37 +40,29 @@ namespace RtxTool
         }
     }
 
-    std::uint32_t noiseBarFramesAfter(const std::uint32_t frames, const Rtx::FrameExtents& extents)
+    Result<NoiseFrame, std::string> noiseFrameFor(const std::uint32_t cut, const bool flies)
     {
-        const std::uint64_t traced = std::uint64_t{ extents.mRenderWidth } * extents.mRenderHeight;
-        const std::uint64_t shown = std::uint64_t{ extents.mOutputWidth } * extents.mOutputHeight;
-        const std::uint64_t held = frames * traced / shown;
-        return static_cast<std::uint32_t>(std::clamp<std::uint64_t>(held, 1, sNoiseBarFrames));
-    }
-
-    Misc::Result<NoiseFrame, std::string> noiseFrameFor(
-        const std::uint32_t cut, const bool flies, const Rtx::FrameExtents& extents)
-    {
+        const auto barAfter
+            = [](const std::uint32_t frames) { return HeldFrames{ .mAfter = frames, .mMost = sNoiseBarFrames }; };
         if (cut > 0 && flies)
-            return Misc::Err{ std::string(
+            return Err{ std::string(
                 "--cut takes the frame standing after a cut, and --strafe and --walk fly it in: name one") };
 
         if (flies)
-            return NoiseFrame{ .mWarmup = std::nullopt,
-                .mBarFrames = noiseBarFramesAfter(sNoiseFlightFrames, extents) };
+            return NoiseFrame{ .mWarmup = std::nullopt, .mBar = barAfter(sNoiseFlightFrames) };
         if (cut > 0)
-            return NoiseFrame{ .mWarmup = cut - 1, .mBarFrames = noiseBarFramesAfter(cut + 1, extents) };
-        return NoiseFrame{ .mWarmup = std::nullopt, .mBarFrames = noiseBarFramesAfter(sHistoryFrames + 2, extents) };
+            return NoiseFrame{ .mWarmup = cut - 1, .mBar = barAfter(cut + 1) };
+        return NoiseFrame{ .mWarmup = std::nullopt, .mBar = barAfter(sHistoryFrames + 2) };
     }
 
-    int judgeNoise(const PictureShelf& drawn, const std::filesystem::path& wrote,
+    ExitStatus judgeNoise(const PictureShelf& drawn, const std::filesystem::path& wrote,
         const std::span<const NoiseSide> places, const std::uint32_t barFrames, std::vector<NoiseFigures>& measured)
     {
         // A run that measured nothing has not shown that anything is as clean as its bar.
         if (places.empty())
         {
-            out() << "  no place was measured\n";
-            return 1;
+            Debug::getRawStdout() << "  no place was measured\n";
+            return ExitStatus::Failed;
         }
 
         std::uint32_t noisier = 0;
@@ -88,7 +79,7 @@ namespace RtxTool
             const auto unwritten = std::ranges::find(pictures, nullptr);
             if (unwritten != pictures.end())
             {
-                out() << std::format("  {:<28} {} was not written\n", place,
+                Debug::getRawStdout() << std::format("  {:<28} {} was not written\n", place,
                     Files::pathToUnicodeString(files[static_cast<std::size_t>(unwritten - pictures.begin())]));
                 ++missing;
                 continue;
@@ -104,10 +95,11 @@ namespace RtxTool
             const std::optional<double> frameBias = blurredDifference(frameMean, reference, sNoiseBiasBlur);
             const std::optional<double> barBias = blurredDifference(barLimit, reference, sNoiseBiasBlur);
             const std::optional<double> fireflies = fireflyShare(single, reference);
+            const std::optional<TileNoise> tile = worstTile(single, frameMean, barMean, barLimit);
             if (frame.mMismatched || bar.mMismatched || !frameBias.has_value() || !barBias.has_value()
-                || !fireflies.has_value())
+                || !fireflies.has_value() || !tile.has_value())
             {
-                out() << std::format("  {:<28} a picture is of another size than the others\n", place);
+                Debug::getRawStdout() << std::format("  {:<28} a picture is of another size than the others\n", place);
                 ++missing;
                 continue;
             }
@@ -117,33 +109,46 @@ namespace RtxTool
                 .mBarNoise = bar,
                 .mBias = *frameBias,
                 .mBarBias = *barBias,
-                .mFireflies = *fireflies });
+                .mFireflies = *fireflies,
+                .mWorstTile = *tile });
             if (!figures.clean())
                 ++noisier;
 
-            out() << std::format(
+            Debug::getRawStdout() << std::format(
                 "  {:<28} noise: frame mean {:.2f} p99 {:.2f}, {} averaged mean {:.2f} p99 {:.2f} — {}; "
-                "bias: frame {:.2f}, {} averaged {:.2f}; fireflies {:.2f} in a thousand\n",
+                "bias: frame {:.2f}, {} averaged {:.2f}; fireflies {:.2f} in a thousand; worst tile at {},{}: "
+                "frame mean {:.2f}, averaged {:.2f}\n",
                 place, frame.mMean, frame.mP99, barFrames, bar.mMean, bar.mP99,
                 figures.clean() ? "as clean" : "noisier", figures.mBias, barFrames, figures.mBarBias,
-                figures.mFireflies);
+                figures.mFireflies, tile->mX, tile->mY, tile->mNoise, tile->mBarNoise);
         }
 
         if (noisier == 0 && missing == 0)
         {
-            out() << std::format("  every frame is as clean as {} frames averaged\n", barFrames);
-            return 0;
+            Debug::getRawStdout() << std::format("  every frame is as clean as {} frames averaged\n", barFrames);
+            return ExitStatus::Passed;
         }
 
-        out() << std::format("  {} of {} frames noisier than {} frames averaged, {} could not be measured\n", noisier,
-            places.size(), barFrames, missing);
-        return 1;
+        Debug::getRawStdout() << std::format(
+            "  {} of {} frames noisier than {} frames averaged, {} could not be measured\n", noisier, places.size(),
+            barFrames, missing);
+        return missing > 0 ? ExitStatus::Failed : ExitStatus::Differed;
     }
 
-    Misc::Result<void, std::string> writeNoiseRecord(
+    std::vector<NoiseSide> sidesStood(
+        const std::span<const NoiseSide> sides, const std::span<const std::string> passedOver)
+    {
+        std::vector<NoiseSide> stood;
+        stood.reserve(sides.size());
+        std::ranges::copy_if(sides, std::back_inserter(stood),
+            [&](const NoiseSide& side) { return std::ranges::find(passedOver, side.mFrame) == passedOver.end(); });
+        return stood;
+    }
+
+    Result<void, std::string> writeNoiseRecord(
         const std::filesystem::path& path, const std::span<const std::vector<NoiseFigures>> sides)
     {
-        std::ofstream file(path);
+        std::ostringstream file;
         file << "{\"sides\": [";
         for (std::size_t side = 0; side < sides.size(); ++side)
         {
@@ -152,37 +157,35 @@ namespace RtxTool
             {
                 const NoiseFigures& place = sides[side][at];
                 file << (at == 0 ? "\n    " : ",\n    ")
-                     << std::format(R"({{"place": {}, "mean": {:.4f}, "p99": {:.4f}, "barMean": {:.4f}, )"
-                                    R"("barP99": {:.4f}, "bias": {:.4f}, "barBias": {:.4f}, "fireflies": {:.4f}, )"
-                                    R"("clean": {}}})",
-                            jsonString(place.mPlace), place.mNoise.mMean, place.mNoise.mP99, place.mBarNoise.mMean,
-                            place.mBarNoise.mP99, place.mBias, place.mBarBias, place.mFireflies, place.clean());
+                     << std::format(R"({{"place": {}, "mean": {}, "p99": {}, "barMean": {}, )"
+                                    R"("barP99": {}, "bias": {}, "barBias": {}, "fireflies": {}, )"
+                                    R"("tileX": {}, "tileY": {}, "tileMean": {}, "tileBarMean": {}, "clean": {}}})",
+                            jsonString(place.mPlace), jsonNumber(place.mNoise.mMean, 4),
+                            jsonNumber(place.mNoise.mP99, 4), jsonNumber(place.mBarNoise.mMean, 4),
+                            jsonNumber(place.mBarNoise.mP99, 4), jsonNumber(place.mBias, 4),
+                            jsonNumber(place.mBarBias, 4), jsonNumber(place.mFireflies, 4), place.mWorstTile.mX,
+                            place.mWorstTile.mY, jsonNumber(place.mWorstTile.mNoise, 4),
+                            jsonNumber(place.mWorstTile.mBarNoise, 4), place.clean());
             }
             file << "\n  ]";
         }
         file << "\n]}\n";
 
-        // Closed and then asked, because a write the system reports late reports it at the close.
-        file.close();
-        if (!file)
-            return Misc::Err{ "could not write " + Files::pathToUnicodeString(path) };
-        return {};
+        return writeReport(path, file.view());
     }
 
     namespace
     {
-        /// **The truth a side is held against traces unfiltered, every frame a draw of its own**
-        /// (`ReconstructionRequest::unfiltered`): a frame that reused the ones before it is not one
-        /// more sample of the truth. Its indirect light stays the run's, since a traced bounce and
-        /// none are two integrands.
+        /// The truth a side is held against traces unfiltered, every frame a draw of its own
+        /// (`ReconstructionRequest::unfiltered`): a frame that reused the ones before it is not another sample of
+        /// the truth. Its indirect light stays the run's, since a traced bounce and none are two integrands.
         Rtx::ReconstructionRequest referenceOf(const Rtx::ReconstructionRequest& side)
         {
             Rtx::ReconstructionRequest truth = side.unfiltered();
             truth.mJitter = true;
-            truth.mSampling.mNoise = Rtx::NoiseSource::WhiteHash;
-            // **The truth reads every texture at the level its footprint asks**, whatever the
-            // run's epsilon: an epsilon is a knob on the frame, and a reference that moved with
-            // it would take the frame's softness for its own and report no bias at all.
+            truth.mNoise = Rtx::NoiseSource::WhiteHash;
+            // The truth reads every texture at the level its footprint asks, whatever the run's epsilon: a reference
+            // that moved with it would take the frame's softness for its own and report no bias at all.
             truth.mLevelEpsilon = 0.0f;
             // **And draws every source for its bit**: a floor rides a minor source's light on
             // another's shadow, which is the bias the A/B of the floor measures.
@@ -199,15 +202,13 @@ namespace RtxTool
         const std::optional<Rtx::ReconstructionRequest>& versus = ask.mVersus;
         const std::filesystem::path& folder = ask.mFolder;
 
-        // **The bar traces unfiltered too**, for the reason `referenceOf` gives: a frame of the bar
-        // is a sample of what the frame converges to. So the other side traces its own only where
-        // its unfiltered frames trace otherwise.
+        // The bar traces unfiltered too, for the reason `referenceOf` gives: a frame of the bar is a sample of what
+        // the frame converges to. So the other side traces its own only where its unfiltered frames trace otherwise.
         const bool ownBar = versus.has_value() && versus->unfiltered() != played.unfiltered();
-        // **And its own reference only where the truth it traces is another**: a switch the truth
-        // sets for itself — the jitter, the noise, the level epsilon, the floor, the lamps it
-        // weighs — leaves the first side's, which is 256 frames a place not traced twice. Every
-        // field the truth keeps is one the unfiltered request keeps, so an own reference comes
-        // with an own bar.
+        // And its own reference only where the truth it traces is another: a switch the truth sets for itself (the
+        // jitter, the noise, the level epsilon, the floor, the lamps it weighs) leaves the first side's, which is
+        // 256 frames a place not traced twice. Every field the truth keeps is one the unfiltered request keeps, so
+        // an own reference comes with an own bar.
         const bool ownReference = versus.has_value() && referenceOf(*versus) != referenceOf(played);
         assert(!ownReference || ownBar);
         const Rtx::ExposureRule held = Rtx::HeldExposure{};
@@ -219,13 +220,13 @@ namespace RtxTool
                   const std::optional<Rtx::ReconstructionRequest>& reconstruction,
                   const std::optional<Rtx::ExposureRule>& exposure, const std::optional<Rtx::Upscale> upscale) {
                   Stop stop = place;
-                  stop.mName += suffix;
+                  stop.mPlace.mName += suffix;
                   measureFrames(stop, frames);
                   stop.mSchedule.mAccumulate = summed ? frames : 0;
                   stop.mSchedule.mReconstruction = reconstruction;
                   stop.mSchedule.mExposure = exposure;
                   stop.mSchedule.mUpscale = upscale;
-                  stop.mActions.mCapture = noisePicture(folder, stop.mName, "");
+                  stop.mActions.mCapture = Actions::Capture{ .mFile = noisePicture(folder, stop.mPlace.mName, "") };
                   return stop;
               };
 
@@ -235,32 +236,34 @@ namespace RtxTool
 
         // Each leg's frame is held to the samples a shown pixel its history could hold
         // (`noiseFrameFor`), standing as well.
-        const Misc::Result<NoiseFrame, std::string> taken = noiseFrameFor(ask.mCut, flies, ask.mExtents);
+        const Result<NoiseFrame, std::string> taken = noiseFrameFor(ask.mCut, flies);
         if (!taken.isOk())
             throw std::runtime_error(taken.error());
         const NoiseFrame& leg = taken.value();
-        const std::uint32_t barFrames = leg.mBarFrames;
 
         // The frame's own stop, flying in where the line asks: a route that holds the world, so
         // the frame flies through the world the reference stands in (`applyPolicy`).
         const auto frame = [&](const Stop& place, const Rtx::ReconstructionRequest& side) {
             Stop stop = picture(place, "", flies ? sNoiseFlightFrames : 1, false, side, held, std::nullopt);
             if (leg.mWarmup.has_value())
-                stop.mSchedule.mSpec.mWarm = BenchSpan{ .mFrames = *leg.mWarmup };
+                stop.mSchedule.mSpec.mWarm = BenchSpan::frames(*leg.mWarmup);
             if (!flies)
                 return stop;
 
-            if (!place.mStand.mEye.has_value())
-                throw std::runtime_error(
-                    std::format("--strafe and --walk need a place that names an eye, and {} names none", place.mName));
+            if (!place.mPlace.mStand.mEye.has_value())
+                throw std::runtime_error(std::format(
+                    "--strafe and --walk need a place that names an eye, and {} names none", place.mPlace.mName));
 
             // An eye that started past the point it faces would fly in facing backwards.
-            if (walk < 0.0f && -walk >= (place.mStand.getLook() - *place.mStand.mEye) * place.mStand.getLevelAhead())
-                throw std::runtime_error(std::format("--walk={} starts past the point {} faces", walk, place.mName));
+            if (walk < 0.0f
+                && -walk >= osg::Vec3f(place.mPlace.mStand.getLook() - *place.mPlace.mStand.mEye)
+                        * place.mPlace.mStand.getLevelAhead())
+                throw std::runtime_error(
+                    std::format("--walk={} starts past the point {} faces", walk, place.mPlace.mName));
 
-            Approach approach = stop.mStand.approachFrom(strafe, walk, ask.mStep, sNoiseFlightFrames);
-            stop.mStand = std::move(approach.mFrom);
-            stop.mSchedule.mRoute = approach.mRoute;
+            Approach approach = stop.mPlace.mStand.approachFrom(strafe, walk, ask.mStep, sNoiseFlightFrames);
+            stop.mPlace.mStand = std::move(approach.mFrom);
+            stop.mSchedule.mMotion = approach.mRoute;
             return stop;
         };
 
@@ -269,7 +272,7 @@ namespace RtxTool
         // that asks what the first asked took the frame to the byte at the glow-lit chamber, and
         // the frame's mean to within 50 bytes of 8.3 million, each by one level, which no figure
         // of the report showed: the card's arithmetic under the wavelet
-        // (`docs/rtx/architecture.md`, the denoiser), which two runs differ by too. The places:
+        // (`docs/architecture.md`, the denoiser), which two runs differ by too. The places:
         // the reference, the bar, the bar's limit's draws, the frame, the frame's mean's draws.
         constexpr std::size_t stopsASide = 3 + 2 * sNoiseMeanDraws;
         static_assert(stopsASide * std::uint64_t{ sNoiseSampleStride } <= ~std::uint32_t{ 0 },
@@ -285,10 +288,10 @@ namespace RtxTool
             for (std::uint32_t draw = 0; draw < sNoiseMeanDraws; ++draw)
             {
                 Stop again = drawn;
-                again.mName = place.mName + std::string(suffix);
-                again.mActions.mCapture.clear();
+                again.mPlace.mName = place.mPlace.mName + std::string(suffix);
+                again.mActions.mCapture.reset();
                 again.mActions.mMean = Actions::Mean{
-                    .mFile = noisePicture(folder, place.mName, suffix),
+                    .mFile = noisePicture(folder, place.mPlace.mName, suffix),
                     .mOf = sNoiseMeanDraws,
                 };
                 again.mSchedule.mSampleOffset = offsetAt(at + draw, later);
@@ -308,7 +311,7 @@ namespace RtxTool
             {
                 Stop truth = picture(place, sNoiseReferenceSuffix, sNoiseReferenceFrames, true, referenceOf(side),
                     std::nullopt, Rtx::Upscale::Off);
-                truth.mActions.mDeepCapture = true;
+                truth.mActions.mCapture->mDepth = Actions::Capture::Depth::Deep;
                 truth.mSchedule.mSampleOffset = offsetAt(0, 0);
                 into.push_back(std::move(truth));
             }
@@ -316,9 +319,11 @@ namespace RtxTool
             {
                 // Unfiltered at a held exposure, so the air's is its one history (`sAirFrames`).
                 const std::uint32_t shortened = sHistoryFrames - sAirFrames;
-                Stop averaged
-                    = picture(place, sNoiseBarSuffix, barFrames, true, side.unfiltered(), held, Rtx::Upscale::Off);
-                averaged.mSchedule.mSpec.mWarm = BenchSpan{ .mFrames = sAirFrames };
+                // No length of its own here: its frames summed, as many as the frame's history holds samples
+                // (`NoiseFrame::mBar`), which the session counts once the renderer has made the run's extents.
+                Stop averaged = picture(place, sNoiseBarSuffix, 0, false, side.unfiltered(), held, Rtx::Upscale::Off);
+                averaged.mSchedule.mHeld = leg.mBar;
+                averaged.mSchedule.mSpec.mWarm = BenchSpan::frames(sAirFrames);
                 averaged.mSchedule.mSampleOffset = offsetAt(1, shortened);
                 into.push_back(averaged);
                 drawMean(place, averaged, sNoiseBarLimitSuffix, 2, shortened, into);
@@ -330,7 +335,7 @@ namespace RtxTool
         };
 
         NoisePlan plan;
-        plan.mBarFrames = barFrames;
+        plan.mBar = leg.mBar;
         plan.mOwnBar = ownBar;
         plan.mOwnReference = ownReference;
         plan.mStops.reserve(ask.mPlaces.size() * stopsASide * (versus.has_value() ? 2 : 1));
@@ -338,19 +343,21 @@ namespace RtxTool
         plan.mVersusSides.reserve(versus.has_value() ? ask.mPlaces.size() : 0);
         for (const Stop& place : ask.mPlaces)
         {
-            plan.mSides.push_back(NoiseSide{
-                .mPlace = place.mName, .mFrame = place.mName, .mBar = place.mName, .mReference = place.mName });
+            plan.mSides.push_back(NoiseSide{ .mPlace = place.mPlace.mName,
+                .mFrame = place.mPlace.mName,
+                .mBar = place.mPlace.mName,
+                .mReference = place.mPlace.mName });
             drawSide(place, played, true, true, plan.mStops);
             if (!versus.has_value())
                 continue;
 
             // After the first side's reference, whose exposure every picture after it holds.
             Stop other = place;
-            other.mName += sNoiseVersusSuffix;
-            plan.mVersusSides.push_back(NoiseSide{ .mPlace = place.mName,
-                .mFrame = other.mName,
-                .mBar = ownBar ? other.mName : place.mName,
-                .mReference = ownReference ? other.mName : place.mName });
+            other.mPlace.mName += sNoiseVersusSuffix;
+            plan.mVersusSides.push_back(NoiseSide{ .mPlace = place.mPlace.mName,
+                .mFrame = other.mPlace.mName,
+                .mBar = ownBar ? other.mPlace.mName : place.mPlace.mName,
+                .mReference = ownReference ? other.mPlace.mName : place.mPlace.mName });
             drawSide(other, *versus, ownReference, ownBar, plan.mStops);
         }
 

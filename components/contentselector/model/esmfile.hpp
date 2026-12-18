@@ -1,5 +1,4 @@
-#ifndef ESMFILE_HPP
-#define ESMFILE_HPP
+#pragma once
 
 #include <QDateTime>
 #include <QStringList>
@@ -31,7 +30,7 @@ namespace ContentSelectorModel
             FileProperty_GameFile = 8,
         };
 
-        EsmFile(const QString& fileName = QString(), ModelItem* parent = nullptr);
+        explicit EsmFile(const QString& fileName = QString(), ModelItem* parent = nullptr);
 
         void setFileProperty(const FileProperty prop, const QString& value);
 
@@ -105,5 +104,3 @@ namespace ContentSelectorModel
         bool mHasGameExtension = false;
     };
 }
-
-#endif

@@ -1,5 +1,4 @@
-#ifndef MWGUI_SPELLWINDOW_H
-#define MWGUI_SPELLWINDOW_H
+#pragma once
 
 #include <memory>
 
@@ -14,7 +13,7 @@ namespace MWGui
     class SpellWindow : public WindowPinnableBase, public NoDrop
     {
     public:
-        SpellWindow(DragAndDrop* drag);
+        explicit SpellWindow(DragAndDrop* drag);
 
         void updateSpells();
 
@@ -28,7 +27,7 @@ namespace MWGui
         std::string_view getWindowIdForLua() const override { return "Magic"; }
 
     protected:
-        MyGUI::Widget* mEffectBox;
+        MyGUI::Widget* mEffectBox{};
 
         ESM::RefId mSpellToDelete;
 
@@ -48,11 +47,9 @@ namespace MWGui
 
         SpellView* mSpellView;
         std::unique_ptr<SpellIcons> mSpellIcons;
-        MyGUI::EditBox* mFilterEdit;
+        MyGUI::EditBox* mFilterEdit{};
 
     private:
         float mUpdateTimer;
     };
 }
-
-#endif

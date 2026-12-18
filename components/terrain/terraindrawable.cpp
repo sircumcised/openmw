@@ -3,7 +3,6 @@
 #include <osg/ClusterCullingCallback>
 #include <osgUtil/CullVisitor>
 
-#include <components/crashcatcher/crash.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 
 #include "compositemaprenderer.hpp"
@@ -36,28 +35,31 @@ namespace Terrain
         }
     }
 
-    inline float distance(const osg::Vec3& coord, const osg::Matrix& matrix)
+    namespace
     {
-        return -(coord[0] * static_cast<float>(matrix(0, 2)) + coord[1] * static_cast<float>(matrix(1, 2))
-            + coord[2] * static_cast<float>(matrix(2, 2)) + static_cast<float>(matrix(3, 2)));
-    }
+        inline float distance(const osg::Vec3& coord, const osg::Matrix& matrix)
+        {
+            return -(coord[0] * static_cast<float>(matrix(0, 2)) + coord[1] * static_cast<float>(matrix(1, 2))
+                + coord[2] * static_cast<float>(matrix(2, 2)) + static_cast<float>(matrix(3, 2)));
+        }
 
-    // canot use ClusterCullingCallback::cull: viewpoint != eyepoint
-    //  !osgfixpotential!
-    bool clusterCull(osg::ClusterCullingCallback* cb, const osg::Vec3f& eyePoint, bool shadowcam)
-    {
-        const float deviation = cb->getDeviation();
-        const osg::Vec3& controlPoint = cb->getControlPoint();
-        osg::Vec3 normal = cb->getNormal();
-        if (shadowcam)
-            normal = normal * -1; // inverting for shadowcam frontfaceculing
-        if (deviation <= -1.0f)
-            return false;
-        const osg::Vec3 eyeControlPoint = eyePoint - controlPoint;
-        const float radius = eyeControlPoint.length();
-        if (radius < cb->getRadius())
-            return false;
-        return (eyeControlPoint * normal) / radius < deviation;
+        // canot use ClusterCullingCallback::cull: viewpoint != eyepoint
+        //  !osgfixpotential!
+        bool clusterCull(osg::ClusterCullingCallback* cb, const osg::Vec3f& eyePoint, bool shadowcam)
+        {
+            const float deviation = cb->getDeviation();
+            const osg::Vec3& controlPoint = cb->getControlPoint();
+            osg::Vec3 normal = cb->getNormal();
+            if (shadowcam)
+                normal = normal * -1; // inverting for shadowcam frontfaceculing
+            if (deviation <= -1.0f)
+                return false;
+            const osg::Vec3 eyeControlPoint = eyePoint - controlPoint;
+            const float radius = eyeControlPoint.length();
+            if (radius < cb->getRadius())
+                return false;
+            return (eyeControlPoint * normal) / radius < deviation;
+        }
     }
 
     void TerrainDrawable::cull(osgUtil::CullVisitor* cv)
@@ -67,7 +69,7 @@ namespace Terrain
         if (_cullingActive && cv->isCulled(getBoundingBox()))
             return;
 
-        bool shadowcam = Crash::notNull(cv->getCurrentCamera(), "a cull with no camera")->getName() == "ShadowCamera";
+        bool shadowcam = cv->getCurrentCamera()->getName() == "ShadowCamera";
 
         if (cv->getCullingMode() & osg::CullStack::CLUSTER_CULLING
             && clusterCull(mClusterCullingCallback, cv->getEyePoint(), shadowcam))
@@ -103,9 +105,9 @@ namespace Terrain
         if (stateset)
             cv->pushStateSet(stateset);
 
-        for (PassVector::const_iterator it = mPasses.begin(); it != mPasses.end(); ++it)
+        for (auto& pass : mPasses)
         {
-            cv->pushStateSet(*it);
+            cv->pushStateSet(pass);
             cv->addDrawableAndDepth(this, &matrix, depth);
             cv->popStateSet();
         }
@@ -133,10 +135,9 @@ namespace Terrain
 
     void TerrainDrawable::setupWaterBoundingBox(float waterheight, float margin)
     {
-        osg::Vec3Array* vertices = static_cast<osg::Vec3Array*>(getVertexArray());
-        for (unsigned int i = 0; i < vertices->size(); ++i)
+        auto* vertices = static_cast<osg::Vec3Array*>(getVertexArray());
+        for (auto vertex : *vertices)
         {
-            const osg::Vec3f& vertex = (*vertices)[i];
             if (vertex.z() <= waterheight)
                 mWaterBoundingBox.expandBy(vertex);
         }
@@ -152,9 +153,9 @@ namespace Terrain
 
     void TerrainDrawable::compileGLObjects(osg::RenderInfo& renderInfo) const
     {
-        for (PassVector::const_iterator it = mPasses.begin(); it != mPasses.end(); ++it)
+        for (const auto& pass : mPasses)
         {
-            osg::StateSet* stateset = *it;
+            osg::StateSet* stateset = pass;
             stateset->compileGLObjects(*renderInfo.getState());
         }
 

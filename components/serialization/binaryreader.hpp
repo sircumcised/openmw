@@ -1,7 +1,4 @@
-#ifndef OPENMW_COMPONENTS_SERIALIZATION_BINARYREADER_H
-#define OPENMW_COMPONENTS_SERIALIZATION_BINARYREADER_H
-
-#include <components/misc/endianness.hpp>
+#pragma once
 
 #include <algorithm>
 #include <cassert>
@@ -9,6 +6,8 @@
 #include <cstring>
 #include <stdexcept>
 #include <type_traits>
+
+#include <components/misc/endianness.hpp>
 
 namespace Serialization
 {
@@ -31,6 +30,8 @@ namespace Serialization
         }
 
         BinaryReader(const BinaryReader&) = delete;
+        ~BinaryReader() = default;
+        BinaryReader& operator=(const BinaryReader&) = delete;
 
         template <class Format, class T>
         void operator()(Format&& format, T& value)
@@ -63,7 +64,8 @@ namespace Serialization
                 const std::size_t size = sizeof(T) * count;
                 if (mEnd - mPos < static_cast<std::ptrdiff_t>(size))
                     throw NotEnoughData();
-                std::memcpy(data, mPos, size);
+                // Not `memcpy`, undefined on a null pointer even for no bytes: an array of nothing has none.
+                std::copy_n(mPos, size, reinterpret_cast<std::byte*>(data));
                 mPos += size;
                 if constexpr (!Misc::IS_LITTLE_ENDIAN)
                     std::for_each(data, data + count, [&](T& v) { v = Misc::fromLittleEndian(v); });
@@ -79,5 +81,3 @@ namespace Serialization
         const std::byte* const mEnd;
     };
 }
-
-#endif

@@ -1,11 +1,10 @@
-#ifndef OPENCS_VIEW_CELLMARKER_H
-#define OPENCS_VIEW_CELLMARKER_H
-
-#include "tagbase.hpp"
+#pragma once
 
 #include <osg/ref_ptr>
 
-#include "../../model/world/cellcoordinates.hpp"
+#include <apps/opencs/model/world/cellcoordinates.hpp>
+
+#include "tagbase.hpp"
 
 namespace osg
 {
@@ -23,7 +22,7 @@ namespace CSVRender
         CellMarker* mMarker;
 
     public:
-        CellMarkerTag(CellMarker* marker);
+        explicit CellMarkerTag(CellMarker* marker);
 
         CellMarker* getCellMarker() const;
     };
@@ -38,8 +37,6 @@ namespace CSVRender
         bool mExists;
 
         // Not implemented.
-        CellMarker(const CellMarker&);
-        CellMarker& operator=(const CellMarker&);
 
         /// \brief Build marker containing cell's coordinates.
         void buildMarker();
@@ -48,6 +45,8 @@ namespace CSVRender
         void positionMarker();
 
     public:
+        CellMarker(const CellMarker&) = delete;
+        CellMarker& operator=(const CellMarker&) = delete;
         /// \brief Constructor.
         /// \param cellNode Cell to create marker for.
         /// \param coordinates Coordinates of cell.
@@ -57,5 +56,3 @@ namespace CSVRender
         ~CellMarker();
     };
 }
-
-#endif

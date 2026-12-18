@@ -17,13 +17,7 @@
  * OpenSceneGraph Public License for more details.
  */
 
-#ifndef OPENMW_COMPONENTS_RESOURCE_OBJECTCACHE
-#define OPENMW_COMPONENTS_RESOURCE_OBJECTCACHE
-
-#include "cachestats.hpp"
-
-#include <osg/Node>
-#include <osg/ref_ptr>
+#pragma once
 
 #include <algorithm>
 #include <map>
@@ -33,6 +27,11 @@
 #include <string>
 #include <type_traits>
 #include <vector>
+
+#include <osg/Node>
+#include <osg/ref_ptr>
+
+#include "cachestats.hpp"
 
 namespace osg
 {
@@ -55,12 +54,14 @@ namespace Resource
     // children, so a second refcount over the same object would be a bug, not a
     // design choice.
     template <class T>
+    // NOLINTNEXTLINE(google-runtime-int): use_count's type
     long useCount(const std::shared_ptr<T>& value)
     {
         return value.use_count();
     }
 
     template <class T>
+    // NOLINTNEXTLINE(google-runtime-int): use_count's type
     long useCount(const osg::ref_ptr<T>& value)
     {
         // nullptr is a storable value, so this has to answer for it; shared_ptr's
@@ -71,10 +72,7 @@ namespace Resource
     // The two things a value type may or may not be able to do. Named, because an
     // inline requires-expression on the member declaration formats unreadably.
     template <class T>
-    concept ReleasesGLObjects = requires(T value, osg::State* state)
-    {
-        value->releaseGLObjects(state);
-    };
+    concept ReleasesGLObjects = requires(T value, osg::State* state) { value->releaseGLObjects(state); };
 
     template <class T>
     concept HoldsOsgObject = std::is_convertible_v<decltype(std::declval<T>().get()), osg::Object*>;
@@ -109,7 +107,7 @@ namespace Resource
             std::vector<ValueType> objectsToRemove;
             {
                 const double expiryTime = referenceTime - expiryDelay;
-                std::lock_guard<std::mutex> lock(mMutex);
+                const std::scoped_lock lock(mMutex);
 
                 std::erase_if(mItems, [&](auto& v) {
                     Item& item = v.second;
@@ -139,7 +137,7 @@ namespace Resource
         /** Remove all objects in the cache regardless of having external references or expiry times.*/
         void clear()
         {
-            std::lock_guard<std::mutex> lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             mItems.clear();
         }
 
@@ -147,7 +145,7 @@ namespace Resource
         template <class K>
         void addEntryToObjectCache(K&& key, ValueType object, double timestamp = 0.0)
         {
-            std::lock_guard<std::mutex> lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             const auto it = mItems.find(key);
             if (it == mItems.end())
                 mItems.emplace_hint(it, std::forward<K>(key), Item{ std::move(object), timestamp });
@@ -158,7 +156,7 @@ namespace Resource
         /** Remove Object from cache.*/
         void removeFromObjectCache(const auto& key)
         {
-            std::lock_guard<std::mutex> lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             const auto itr = mItems.find(key);
             if (itr != mItems.end())
                 mItems.erase(itr);
@@ -167,7 +165,7 @@ namespace Resource
         /** Get a value from the object cache; a default-constructed one if absent. */
         ValueType getRefFromObjectCache(const auto& key)
         {
-            std::lock_guard<std::mutex> lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             if (Item* const item = find(key))
                 return item->mValue;
             return ValueType();
@@ -175,7 +173,7 @@ namespace Resource
 
         std::optional<ValueType> getRefFromObjectCacheOrNone(const auto& key)
         {
-            const std::lock_guard<std::mutex> lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             if (Item* const item = find(key))
                 return item->mValue;
             return std::nullopt;
@@ -184,7 +182,7 @@ namespace Resource
         /** Check if an object is in the cache, and if it is, update its usage time stamp. */
         bool checkInObjectCache(const auto& key, double timeStamp)
         {
-            std::lock_guard<std::mutex> lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             if (Item* const item = find(key))
             {
                 item->mLastUsage = timeStamp;
@@ -196,21 +194,23 @@ namespace Resource
         /** call releaseGLObjects on all objects attached to the object cache.
             Constrained, so instantiating the cache with a value type that has no such
             method is not an error — it simply does not offer this. */
-        void releaseGLObjects(osg::State* state) requires ReleasesGLObjects<ValueType>
+        void releaseGLObjects(osg::State* state)
+            requires ReleasesGLObjects<ValueType>
         {
-            std::lock_guard<std::mutex> lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             for (const auto& [k, v] : mItems)
                 v.mValue->releaseGLObjects(state);
         }
 
         /** call node->accept(nv); for all nodes in the objectCache. Constrained for
             the same reason as releaseGLObjects. */
-        void accept(osg::NodeVisitor& nv) requires HoldsOsgObject<ValueType>
+        void accept(osg::NodeVisitor& nv)
+            requires HoldsOsgObject<ValueType>
         {
-            std::lock_guard<std::mutex> lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             for (const auto& [k, v] : mItems)
                 if (osg::Object* const object = v.mValue.get())
-                    if (osg::Node* const node = dynamic_cast<osg::Node*>(object))
+                    if (auto* const node = dynamic_cast<osg::Node*>(object))
                         node->accept(nv);
         }
 
@@ -218,7 +218,7 @@ namespace Resource
         template <class Functor>
         void call(Functor&& f)
         {
-            std::lock_guard<std::mutex> lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             for (const auto& [k, v] : mItems)
                 f(k, v.mValue.get());
         }
@@ -226,7 +226,7 @@ namespace Resource
         template <class K>
         std::optional<std::pair<KeyType, ValueType>> lowerBound(K&& key)
         {
-            const std::lock_guard<std::mutex> lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             const auto it = mItems.lower_bound(std::forward<K>(key));
             if (it == mItems.end())
                 return std::nullopt;
@@ -235,7 +235,7 @@ namespace Resource
 
         CacheStats getStats() const
         {
-            const std::lock_guard<std::mutex> lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             return CacheStats{
                 .mSize = mItems.size(),
                 .mGet = mGet,
@@ -264,5 +264,3 @@ namespace Resource
         }
     };
 }
-
-#endif

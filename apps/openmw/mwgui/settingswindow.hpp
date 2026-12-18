@@ -1,8 +1,12 @@
-#ifndef MWGUI_SETTINGS_H
-#define MWGUI_SETTINGS_H
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
 
 #include <components/files/configurationmanager.hpp>
 #include <components/lua_ui/adapter.hpp>
+#include <components/rtx/frame/upscale.hpp>
 
 #include "windowbase.hpp"
 
@@ -11,7 +15,9 @@ namespace MWGui
     class SettingsWindow : public WindowBase
     {
     public:
-        SettingsWindow(Files::ConfigurationManager& cfgMgr);
+        /// @param upscalers what the renderer offers (`MWRender::Renderer::getUpscalers`), which
+        ///        outlives the window.
+        SettingsWindow(Files::ConfigurationManager& cfgMgr, std::span<const Rtx::UpscalerChoice> upscalers);
 
         void onOpen() override;
 
@@ -23,77 +29,79 @@ namespace MWGui
 
         void updateVSyncModeSettings();
         void updateRayTracingSettings();
+        void updateUpscaleList();
         void updateBounceRaysSlider();
 
         void updateWindowModeSettings();
 
-        void onResChange(int, int) override;
+        void onResChange(std::int32_t, std::int32_t) override;
 
         void refitText() override { layoutControlsBox(); }
 
         bool onControllerButtonEvent(const SDL_GamepadButtonEvent& arg) override;
 
     protected:
-        MyGUI::TabControl* mSettingsTab;
-        MyGUI::Button* mOkButton;
+        MyGUI::TabControl* mSettingsTab{};
+        MyGUI::Button* mOkButton{};
 
         // graphics
-        MyGUI::ListBox* mResolutionList;
-        MyGUI::ComboBox* mWindowModeList;
-        MyGUI::ComboBox* mVSyncModeList;
-        MyGUI::Button* mWindowBorderButton;
-        MyGUI::ComboBox* mAnisotropy;
+        MyGUI::ListBox* mResolutionList{};
+        MyGUI::ComboBox* mWindowModeList{};
+        MyGUI::ComboBox* mVSyncModeList{};
+        MyGUI::Button* mWindowBorderButton{};
+        MyGUI::ComboBox* mAnisotropy{};
 
-        MyGUI::ComboBox* mPrimaryLanguage;
-        MyGUI::ComboBox* mSecondaryLanguage;
-        MyGUI::Button* mGmstOverridesL10n;
+        MyGUI::ComboBox* mPrimaryLanguage{};
+        MyGUI::ComboBox* mSecondaryLanguage{};
+        MyGUI::Button* mGmstOverridesL10n{};
 
-        MyGUI::ComboBox* mRayTracingUpscale;
-        MyGUI::ComboBox* mRayTracingSpecularMaps;
-        MyGUI::ScrollBar* mRayTracingBounceRays;
+        MyGUI::ComboBox* mRayTracingUpscale{};
+        MyGUI::ComboBox* mRayTracingUpscaler{};
+        MyGUI::ScrollBar* mRayTracingBounceRays{};
+        std::span<const Rtx::UpscalerChoice> mUpscalers;
 
         // controls
-        MyGUI::ScrollView* mControlsBox;
-        MyGUI::Button* mResetControlsButton;
-        MyGUI::Button* mKeyboardSwitch;
-        MyGUI::Button* mControllerSwitch;
+        MyGUI::ScrollView* mControlsBox{};
+        MyGUI::Button* mResetControlsButton{};
+        MyGUI::Button* mKeyboardSwitch{};
+        MyGUI::Button* mControllerSwitch{};
         bool mKeyboardMode; // if true, setting up the keyboard. Otherwise, it's controller
 
-        MyGUI::EditBox* mScriptFilter;
-        MyGUI::ListBox* mScriptList;
-        MyGUI::Widget* mScriptBox;
-        MyGUI::Widget* mScriptDisabled;
-        MyGUI::ScrollView* mScriptView;
-        LuaUi::LuaAdapter* mScriptAdapter;
-        size_t mCurrentPage;
+        MyGUI::EditBox* mScriptFilter{};
+        MyGUI::ListBox* mScriptList{};
+        MyGUI::Widget* mScriptBox{};
+        MyGUI::Widget* mScriptDisabled{};
+        MyGUI::ScrollView* mScriptView{};
+        LuaUi::LuaAdapter* mScriptAdapter{};
+        std::size_t mCurrentPage;
 
-        void onTabChanged(MyGUI::TabControl* sender, size_t index);
+        void onTabChanged(MyGUI::TabControl* sender, std::size_t index);
         void onOkButtonClicked(MyGUI::Widget* sender);
-        void onAnisotropyChanged(MyGUI::ComboBox* sender, size_t pos);
-        void onSliderChangePosition(MyGUI::ScrollBar* scroller, size_t pos);
-        void onSliderSettled(MyGUI::ScrollBar* scroller, size_t pos);
+        void onAnisotropyChanged(MyGUI::ComboBox* sender, std::size_t pos);
+        void onSliderChangePosition(MyGUI::ScrollBar* scroller, std::size_t pos);
+        void onSliderSettled(MyGUI::ScrollBar* scroller, std::size_t pos);
 
         /// Shows the value a slider's position stands for on its label, and `write`s it to its
         /// setting.
-        void takeSliderPosition(MyGUI::ScrollBar* scroller, size_t pos, bool write);
+        void takeSliderPosition(MyGUI::ScrollBar* scroller, std::size_t pos, bool write);
         void onButtonToggled(MyGUI::Widget* sender);
-        void onResolutionSelected(MyGUI::ListBox* sender, size_t index);
+        void onResolutionSelected(MyGUI::ListBox* sender, std::size_t index);
         void onResolutionAccept();
         void onResolutionCancel();
         void highlightCurrentResolution();
 
-        void onPrimaryLanguageChanged(MyGUI::ComboBox* sender, size_t pos) { onLanguageChanged(0, sender, pos); }
-        void onSecondaryLanguageChanged(MyGUI::ComboBox* sender, size_t pos) { onLanguageChanged(1, sender, pos); }
-        void onLanguageChanged(size_t langPriority, MyGUI::ComboBox* sender, size_t pos);
+        void onPrimaryLanguageChanged(MyGUI::ComboBox* sender, std::size_t pos) { onLanguageChanged(0, sender, pos); }
+        void onSecondaryLanguageChanged(MyGUI::ComboBox* sender, std::size_t pos) { onLanguageChanged(1, sender, pos); }
+        void onLanguageChanged(std::size_t langPriority, MyGUI::ComboBox* sender, std::size_t pos);
         void onGmstOverridesL10nChanged(MyGUI::Widget* sender);
 
-        void onWindowModeChanged(MyGUI::ComboBox* sender, size_t pos);
-        void onVSyncModeChanged(MyGUI::ComboBox* sender, size_t pos);
-        void onRayTracingUpscaleChanged(MyGUI::ComboBox* sender, size_t pos);
-        void onRayTracingSpecularMapsChanged(MyGUI::ComboBox* sender, size_t pos);
+        void onWindowModeChanged(MyGUI::ComboBox* sender, std::size_t pos);
+        void onVSyncModeChanged(MyGUI::ComboBox* sender, std::size_t pos);
+        void onRayTracingUpscaleChanged(MyGUI::ComboBox* sender, std::size_t pos);
+        void onRayTracingUpscalerChanged(MyGUI::ComboBox* sender, std::size_t pos);
 
         void onRebindAction(MyGUI::Widget* sender);
-        void onInputTabMouseWheel(MyGUI::Widget* sender, int rel);
+        void onInputTabMouseWheel(MyGUI::Widget* sender, std::int32_t rel);
         void onResetDefaultBindings(MyGUI::Widget* sender);
         void onResetDefaultBindingsAccept();
         void onKeyboardSwitchClicked(MyGUI::Widget* sender);
@@ -102,7 +110,7 @@ namespace MWGui
         void onWindowResize(MyGUI::Window* sender);
 
         void onScriptFilterChange(MyGUI::EditBox*);
-        void onScriptListSelection(MyGUI::ListBox*, size_t index);
+        void onScriptListSelection(MyGUI::ListBox*, std::size_t index);
 
         void apply();
 
@@ -119,5 +127,3 @@ namespace MWGui
         Files::ConfigurationManager& mCfgMgr;
     };
 }
-
-#endif

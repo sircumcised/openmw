@@ -56,7 +56,8 @@ namespace
         std::filesystem::path mFolder;
     };
 
-    std::tm localOf(int year, int month, int day, int hour, int minute, int second)
+    std::tm localOf(std::int32_t year, std::int32_t month, std::int32_t day, std::int32_t hour, std::int32_t minute,
+        std::int32_t second)
     {
         std::tm local{};
         local.tm_year = year - 1900;
@@ -89,8 +90,7 @@ namespace
             { "αρχείο.log", write("journal.txt", "Crash: SIGSEGV at 0x10 in thread 7\n") },
         };
         const std::filesystem::path zip = mFolder / "package.zip";
-        const Misc::Result<void, std::string> written
-            = Crash::writePackage(zip, files, localOf(2026, 9, 27, 14, 30, 13));
+        const Result<void, std::string> written = Crash::writePackage(zip, files, localOf(2026, 9, 27, 14, 30, 13));
         ASSERT_TRUE(written.isOk()) << written.error();
 
         std::vector<CrashTests::ZipEntry> entries;
@@ -139,7 +139,7 @@ namespace
         for (const Case& one : cases)
         {
             const std::filesystem::path zip = mFolder / "stamped.zip";
-            const Misc::Result<void, std::string> written = Crash::writePackage(zip, files, one.mLocal);
+            const Result<void, std::string> written = Crash::writePackage(zip, files, one.mLocal);
             ASSERT_TRUE(written.isOk()) << written.error();
             std::vector<CrashTests::ZipEntry> entries;
             ASSERT_EQ(CrashTests::readZip(zip, entries), std::nullopt);
@@ -149,9 +149,9 @@ namespace
     }
 
     /// **Every way a package fails says why, and leaves nothing behind**: a source that is gone, a
-    /// source that is a folder, which has no size to read to, a destination whose
-    /// folder is gone, and a destination a folder already holds, which fails at the rename, after
-    /// the whole archive was written. Neither the zip nor the part it was written as is left.
+    /// source that is a folder, which does not read, a destination whose folder is gone, and a
+    /// destination a folder already holds, which fails at the rename, after the whole archive was
+    /// written. Neither the zip nor the temporary it was written as is left.
     TEST_F(CrashPackageTest, everyFailureSaysWhyAndLeavesNothing)
     {
         const std::filesystem::path log = write("openmw.log", "log");
@@ -173,15 +173,15 @@ namespace
             { "a source that is a folder", { { "openmw.log", log }, { "folder.dmp", folder } }, mFolder / "b.zip",
                 Files::pathToUnicodeString(folder) + " could not be read" },
             { "a destination whose folder is gone", { { "openmw.log", log } }, mFolder / "absent" / "c.zip",
-                " could not be made" },
+                Files::pathToUnicodeString(mFolder / "absent" / "c.zip") + " could not be written" },
             { "a destination a folder holds", { { "openmw.log", log } }, mFolder / "taken.zip",
-                Files::pathToUnicodeString(mFolder / "taken.zip") + " could not be put in place" },
+                Files::pathToUnicodeString(mFolder / "taken.zip") + " could not be written" },
         };
 
         const std::vector<std::filesystem::path> before = contents();
         for (const Case& one : cases)
         {
-            const Misc::Result<void, std::string> written
+            const Result<void, std::string> written
                 = Crash::writePackage(one.mZip, one.mFiles, localOf(2026, 9, 27, 14, 30, 13));
             ASSERT_FALSE(written.isOk()) << one.mName;
             EXPECT_NE(written.error().find(one.mSays), std::string::npos) << one.mName << ": " << written.error();
@@ -224,13 +224,13 @@ namespace
         for (std::size_t i = 0; i < value.size(); ++i)
         {
             const char c = value[i];
-            if (c == '%' && i + 2 < value.size() && std::isxdigit(static_cast<unsigned char>(value[i + 1]))
-                && std::isxdigit(static_cast<unsigned char>(value[i + 2])))
+            if (c == '%' && i + 2 < value.size() && std::isxdigit(static_cast<std::uint8_t>(value[i + 1]))
+                && std::isxdigit(static_cast<std::uint8_t>(value[i + 2])))
             {
                 text += static_cast<char>(std::stoi(std::string(value.substr(i + 1, 2)), nullptr, 16));
                 i += 2;
             }
-            else if (std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '.' || c == '_' || c == '~')
+            else if (std::isalnum(static_cast<std::uint8_t>(c)) || c == '-' || c == '.' || c == '_' || c == '~')
                 text += c;
             else
                 return std::nullopt;
@@ -280,12 +280,11 @@ namespace
             "```\n");
     }
 
-    /// **A summary too long for GitHub is cut at a line**: the address stays within the 6000 bytes
-    /// GitHub serves, it keeps as many whole lines as leave room for the cut line, and the body says
-    /// where the rest is. A line of 100 "a" and its newline encode to 103 bytes, and the cut line,
-    /// "[the rest is in OpenMW-crash-x.zip]" and a newline, to 29 kept bytes and seven encoded ones,
-    /// 29 + 7 * 3 = 50, so the kept lines end within 103 + 50 of the limit. A summary that
-    /// fits is not cut, and its last line needs no room for the cut line after it.
+    /// **A summary too long for GitHub is cut at a line**: the address stays within the 6000 bytes GitHub
+    /// serves, it keeps as many whole lines as leave room for the cut line, and the body says where the rest is.
+    /// A line of 100 "a" and its newline encode to 103 bytes, and the cut line, "[the rest is in
+    /// OpenMW-crash-x.zip]" and a newline, to 29 kept bytes and seven encoded ones, 29 + 7 * 3 = 50, so the
+    /// kept lines end within 103 + 50 of the limit. A summary that fits is not cut.
     TEST(CrashPackageUrlTest, aLongSummaryIsCutAtALineWithinGithubsLimit)
     {
         const std::string issues = "https://github.com/o/r/issues";
@@ -359,7 +358,8 @@ namespace
         std::ofstream(notes).put('x');
 
         std::vector<std::filesystem::path> written;
-        for (int minute = 0; minute < 12; ++minute)
+        written.reserve(12);
+        for (std::int32_t minute = 0; minute < 12; ++minute)
             written.push_back(
                 Crash::writeSessionPackage(reports, "OpenMW", {}, dumps, localOf(2026, 9, 27, 14, minute, 0)).mZip);
         written.push_back(
@@ -375,8 +375,8 @@ namespace
 
     /// **The log is what the game had**: none at all, from a crash before the log was set up, is no
     /// missing file and packages the dumps alone, and one named but gone is a missing one. A
-    /// session with no dump reported nothing and is not packaged, and one with nothing on disk
-    /// says so. Neither leaves a file.
+    /// session with no dump, a crash whose dump could not be written, packages the log alone, and
+    /// one with nothing on disk says so and leaves no file.
     TEST_F(CrashPackageTest, aSessionPackagesOnlyWhatItReported)
     {
         const std::filesystem::path dump = write("only.dmp", "MDMP");
@@ -404,10 +404,13 @@ namespace
 
         const std::vector<std::filesystem::path> before = contents();
 
-        const Crash::SessionPackage nothingReported = Crash::writeSessionPackage(mFolder, "OpenMW", log, {}, local);
-        EXPECT_EQ(nothingReported.mZip, std::filesystem::path());
-        EXPECT_EQ(nothingReported.mFailure, "");
-        EXPECT_TRUE(nothingReported.mMissing.empty());
+        const Crash::SessionPackage logAlone = Crash::writeSessionPackage(mFolder, "OpenMW", log, {}, local);
+        EXPECT_EQ(logAlone.mFailure, "");
+        EXPECT_TRUE(logAlone.mMissing.empty());
+        ASSERT_EQ(CrashTests::readZip(logAlone.mZip, entries), std::nullopt);
+        ASSERT_EQ(entries.size(), 1u);
+        EXPECT_EQ(entries[0].mName, "openmw.log");
+        std::filesystem::remove(logAlone.mZip);
 
         const Crash::SessionPackage nothingOnDisk
             = Crash::writeSessionPackage(mFolder, "OpenMW", goneLog, { &goneDump, 1 }, local);
@@ -418,7 +421,7 @@ namespace
         const Crash::SessionPackage refused
             = Crash::writeSessionPackage(mFolder / "absent", "OpenMW", log, { &dump, 1 }, local);
         EXPECT_EQ(refused.mZip, std::filesystem::path());
-        EXPECT_NE(refused.mFailure.find(" could not be made"), std::string::npos) << refused.mFailure;
+        EXPECT_NE(refused.mFailure.find(" could not be written"), std::string::npos) << refused.mFailure;
 
         EXPECT_EQ(contents(), before);
     }

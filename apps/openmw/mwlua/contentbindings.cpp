@@ -1,5 +1,12 @@
 #include "contentbindings.hpp"
 
+#include <cstddef>
+#include <cstdint>
+
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwlua/types/types.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/weather.hpp>
 #include <components/esm3/loadacti.hpp>
 #include <components/esm3/loadalch.hpp>
 #include <components/esm3/loadappa.hpp>
@@ -29,13 +36,7 @@
 #include "racebindings.hpp"
 #include "soundbindings.hpp"
 #include "stats.hpp"
-#include "types/modelproperty.hpp"
-#include "types/types.hpp"
 #include "weatherbindings.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/weather.hpp"
 
 namespace
 {
@@ -93,21 +94,22 @@ namespace MWLua
             sol::usertype<Store> storeT = lua.new_usertype<Store>(name);
             storeT[sol::meta_function::length] = [](const Store& self) { return self.mStore.getSize(); };
             storeT[sol::meta_function::index] = sol::overload(
-                [=](const Store& self, size_t index, sol::this_state state) -> LuaType {
+                [=](const Store& self, std::size_t index, sol::this_state state) -> LuaType {
                     if (index == 0 || index > self.mStore.getSize())
                         return mapper(nullptr, state);
-                    const Record* rec = self.mStore.at(LuaUtil::fromLuaIndex(index));
+                    const Record* rec = self.mStore.at(
+                        static_cast<std::size_t>(LuaUtil::fromLuaIndex(static_cast<std::int64_t>(index))));
                     return mapper(rec, state);
                 },
                 [=](const Store& self, std::string_view id, sol::this_state state) -> LuaType {
                     const Record* rec = self.mStore.search(ESM::RefId::deserializeText(id));
                     return mapper(rec, state);
                 });
-            storeT[sol::meta_function::new_index] = std::move(newIndex);
+            storeT[sol::meta_function::new_index] = std::forward<decltype(newIndex)>(newIndex);
             storeT[sol::meta_function::ipairs] = lua["ipairsForArray"].template get<sol::function>();
             storeT[sol::meta_function::pairs] = [=](const Store& self) {
                 return sol::as_function(
-                    [&, index = std::size_t(0)](
+                    [&, index = static_cast<std::size_t>(0)](
                         sol::this_state state) mutable -> std::pair<std::optional<ESM::RefId>, LuaType> {
                         if (index >= self.mStore.getSize())
                             return { {}, mapper(nullptr, state) };
@@ -160,9 +162,9 @@ namespace MWLua
                     else
                     {
                         const double value = LuaUtil::cast<double>(obj);
-                        const int32_t intV = static_cast<int32_t>(value);
-                        const float floatV = static_cast<float>(value);
-                        if (intV == value && (!preferFloat || static_cast<double>(floatV) != value))
+                        const auto intV = static_cast<std::int32_t>(value);
+                        const auto floatV = static_cast<float>(value);
+                        if (intV == value && (!preferFloat || floatV != value))
                         {
                             gmst.mValue.setType(ESM::VT_Int);
                             gmst.mValue.setInteger(intV);
@@ -219,8 +221,8 @@ namespace MWLua
                         global.blank();
                         global.mId = id;
                     }
-                    int32_t intV = static_cast<int32_t>(value);
-                    if (intV == value && !preferFloat)
+                    auto intV = static_cast<std::int32_t>(value);
+                    if (static_cast<float>(intV) == value && !preferFloat)
                     {
                         global.mValue.setType(ESM::VT_Long);
                         global.mValue.setInteger(intV);
@@ -246,10 +248,13 @@ namespace MWLua
             storeT[sol::meta_function::ipairs] = lua["ipairsForArray"].template get<sol::function>();
             storeT[sol::meta_function::pairs] = lua["ipairsForArray"].template get<sol::function>();
             storeT[sol::meta_function::index] = sol::overload(
-                [](const Store& self, size_t index) -> std::optional<MutableRecord<T>> {
+                [](const Store& self, std::size_t index) -> std::optional<MutableRecord<T>> {
                     if (index == 0 || index > self.mStore.getSize())
                         return {};
-                    return MutableRecord<T>{ self.mStore, self.mStore.at(LuaUtil::fromLuaIndex(index))->mId };
+                    return MutableRecord<T>{ self.mStore,
+                        self.mStore
+                            .at(static_cast<std::size_t>(LuaUtil::fromLuaIndex(static_cast<std::int64_t>(index))))
+                            ->mId };
                 },
                 [](const Store& self, std::string_view id) -> std::optional<MutableRecord<T>> {
                     const auto* record = self.mStore.search(ESM::RefId::deserializeText(id));
@@ -264,7 +269,7 @@ namespace MWLua
                     record.mId = id;
                     self.mStore.insertStatic(record);
                 },
-                [parseRecord](Store& self, std::string_view idString, sol::lua_table table) {
+                [parseRecord](Store& self, std::string_view idString, const sol::lua_table& table) {
                     ESM::RefId id = validateId(idString);
                     T record = parseRecord(table);
                     record.mId = id;
@@ -411,7 +416,7 @@ namespace MWLua
             // Lua file we've got this hidden function to generate it
             api["_getGMSTs"] = [](sol::this_state state) {
                 sol::table gmsts(state, sol::create);
-                for (int i = 0; i < ESM::MagicEffect::Length; ++i)
+                for (std::int32_t i = 0; i < ESM::MagicEffect::Length; ++i)
                 {
                     const ESM::RefId effect = ESM::MagicEffect::indexToRefId(i);
                     const std::string_view gmst = ESM::MagicEffect::refIdToGmstString(effect);

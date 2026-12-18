@@ -1,5 +1,7 @@
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -8,22 +10,33 @@
 #include <osg/Vec3f>
 #include <vulkan/vulkan_core.h>
 
-#include <apps/components_tests/rtx/support/device/harness.hpp>
-#include <apps/components_tests/rtx/support/device/memorylimits.hpp>
+#include <apps/components_tests/rtx/support/death.hpp>
+#include <apps/components_tests/rtx/support/geometry.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/scenestander.hpp>
 #include <components/rtx/common/index.hpp>
-#include <components/rtx/common/slots.hpp>
+#include <components/rtx/common/slotledger.hpp>
+#include <components/rtx/renderer/framereport.hpp>
+#include <components/rtx/renderer/framezone.hpp>
+#include <components/rtx/renderer/residencydevice.hpp>
+#include <components/rtx/renderer/residencyop.hpp>
 #include <components/rtx/scene/mesh.hpp>
-#include <components/rtx/scene/refusal.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
+#include <components/rtx/scene/sceneidentities.hpp>
 #include <components/rtx/shaders/scene.h>
 #include <components/rtxvulkan/device/commands.hpp>
-#include <components/rtxvulkan/device/graveyard.hpp>
-#include <components/rtxvulkan/device/memory/blockedbuffer.hpp>
+#include <components/rtxvulkan/device/device.hpp>
+#include <components/rtxvulkan/device/gputimer.hpp>
+#include <components/rtxvulkan/device/memory/batch.hpp>
+#include <components/rtxvulkan/device/memory/blockrun.hpp>
 #include <components/rtxvulkan/device/memory/bufferusage.hpp>
+#include <components/rtxvulkan/device/memory/contentarena.hpp>
 #include <components/rtxvulkan/device/memory/frameslots.hpp>
+#include <components/rtxvulkan/device/memory/memory.hpp>
 #include <components/rtxvulkan/device/memory/slottable.hpp>
+#include <components/rtxvulkan/device/memory/uploads.hpp>
+#include <components/rtxvulkan/device/physicaldevice.hpp>
 #include <components/rtxvulkan/scene/bottomlevelstore.hpp>
-#include <components/rtxvulkan/scene/structurebuild.hpp>
 
 namespace Rtx
 {
@@ -31,318 +44,456 @@ namespace Rtx
     {
         /// A level grid of `side` quads a side at height `z`: a cell's ground at sixty-four, which
         /// is large enough that a tight copy of its structure is smaller than the loose one.
-        Index addGrid(SceneDesc& scene, const unsigned side, const float z)
+        MeshIndex addGrid(SceneDesc& scene, const std::uint32_t side, const float z)
         {
             std::vector<osg::Vec3f> positions;
             std::vector<osg::Vec3f> normals;
             std::vector<std::uint32_t> indices;
-            for (unsigned y = 0; y <= side; ++y)
-                for (unsigned x = 0; x <= side; ++x)
+            for (std::uint32_t y = 0; y <= side; ++y)
+                for (std::uint32_t x = 0; x <= side; ++x)
                 {
                     positions.emplace_back(static_cast<float>(x), static_cast<float>(y), z);
                     normals.emplace_back(0.0f, 0.0f, 1.0f);
                 }
-            for (unsigned y = 0; y < side; ++y)
-                for (unsigned x = 0; x < side; ++x)
+            for (std::uint32_t y = 0; y < side; ++y)
+                for (std::uint32_t x = 0; x < side; ++x)
                 {
                     const std::uint32_t corner = y * (side + 1) + x;
                     indices.insert(indices.end(),
                         { corner, corner + 1, corner + side + 2, corner, corner + side + 2, corner + side + 1 });
                 }
-            return scene.addMesh(MeshArrays{ .mPositions = positions, .mNormals = normals, .mIndices = indices });
+            return Testing::addMesh(
+                scene, MeshArrays{ .mPositions = positions, .mNormals = normals, .mIndices = indices });
         }
 
+        /// A store's scene, its geometry on the device, and a ledger of the device's arena to reserve the slots an
+        /// operation names, as residency would.
         struct RtxBottomLevelStoreTest : Testing::DeviceTest
         {
-            SceneDesc mScene;
-            SlotBlocks mPoses{ Shaders::VERTEX_BLOCK, sizeof(osg::Vec3f) };
-            BlockedBuffer mPositions{ Shaders::VERTEX_BLOCK, sizeof(osg::Vec3f) };
-            BlockedBuffer mIndices{ Shaders::INDEX_BLOCK, sizeof(std::uint32_t) };
-            bool mOpened = false;
+            SceneIdentities mIdentities;
+            SceneDesc mScene{ mIdentities };
+            /// What a build reads through, made at the first `stage`, once the device stands.
+            struct Staged
+            {
+                explicit Staged(const Device& device)
+                    : mPoses(device, 1, Shaders::VERTEX_BLOCK, sizeof(osg::Vec3f), sBuildInputUsage, "poses")
+                    , mPositions(device, Shaders::VERTEX_BLOCK, sizeof(osg::Vec3f), sBuildInputUsage, "positions")
+                    , mIndices(device, Shaders::INDEX_BLOCK, sizeof(std::uint32_t), sBuildInputUsage, "indices")
+                {
+                }
 
-            /// Puts the scene's static positions and index runs on the device, as `SceneBuffers` and
-            /// `SceneAcceleration` do, which is what a build reads through. Again after meshes are
+                SlotBlocks<MeshIndex> mPoses;
+                BlockRun mPositions;
+                BlockRun mIndices;
+            };
+            std::optional<Staged> mStaged;
+            std::optional<Testing::ArenaDevice> mArena;
+            std::optional<SlotLedger> mLedger;
+            std::vector<BlockIndex> mBlocks;
+            DeviceEvents mEvents;
+
+            void SetUp() override
+            {
+                Testing::DeviceTest::SetUp();
+                mArena.emplace(getDevice());
+                SlotLayout layout;
+                layout.mArenaOf = { mArena->arenaOf(SlotKind::Image), mArena->arenaOf(SlotKind::Buffer) };
+                mLedger.emplace(layout);
+            }
+
+            void TearDown() override
+            {
+                getDevice().waitIdle();
+                getDevice().collectIdle();
+                for (const BlockIndex block : mBlocks)
+                    mArena->releaseBlock(block);
+                mBlocks.clear();
+                Testing::DeviceTest::TearDown();
+            }
+
+            /// Puts the scene's static positions and index runs on the device, and room for its bodies' poses, as
+            /// `SceneBuffers` and `SceneAcceleration` do, which is what a build reads through. Again after meshes are
             /// added, which writes every run once more.
             void stage()
             {
                 const Device& device = getDevice();
                 const SceneDesc& tables = mScene;
 
-                if (!mOpened)
-                {
-                    mPoses.open(device, 1, sBuildInputUsage, "poses");
-                    mPositions.open(device, sBuildInputUsage, "positions");
-                    mIndices.open(device, sBuildInputUsage, "indices");
-                    mOpened = true;
-                }
+                if (!mStaged.has_value())
+                    mStaged.emplace(device);
 
                 Batch setup(getPool());
-                mPositions.reserve(setup, static_cast<std::uint32_t>(tables.meshes().getPositions().size()));
-                mIndices.reserve(setup, static_cast<std::uint32_t>(tables.meshes().getIndices().size()));
-                for (const MeshRange& range : tables.meshes().getRows())
+                mStaged->mPoses.reserve(setup, tables.deformers().getBindVertexCount());
+                mStaged->mPositions.reserve(setup, tables.meshes().getVertexRuns().getEnd());
+                mStaged->mIndices.reserve(setup, tables.meshes().getIndexRuns().getEnd());
+                Uploads uploads(setup);
+                const auto rows = tables.meshes().getRows();
+                for (const MeshIndex at : everyRow<MeshIndex>(rows.size()))
                 {
-                    if (!range.deforms())
-                        mPositions.writeAt(
-                            setup, range.mVertices.mOffset, range.mVertices.in(tables.meshes().getPositions()));
-                    mIndices.writeAt(setup, range.mIndices.mOffset, range.mIndices.in(tables.meshes().getIndices()));
+                    const MeshRange& range = rows[at];
+                    if (range.mVertices.empty())
+                        continue;
+                    const MeshGeometry geometry = tables.meshes().getArrival(at);
+                    if (!range.mDeformed.has_value())
+                        mStaged->mPositions.writeAt(uploads, range.mVertices.mOffset, geometry.mPositions);
+                    mStaged->mIndices.writeAt(uploads, range.mIndices.mOffset, geometry.mIndices);
                 }
-                orderStagedWrites(setup);
+                uploads.order();
                 setup.flush();
 
-                mPoses.settle(FrameSlot{});
+                mStaged->mPoses.settle(FrameSlot{});
             }
 
-            /// Builds and waits, so the answers are on the device when this returns.
-            void build(BottomLevelStore& store, std::span<const Index> meshes)
+            /// A slot of `bytes` at `alignment` in the arena's structures, the block asked and waited for where none
+            /// has room, as residency reserves one.
+            SlotPlace reserve(const std::uint64_t bytes, const std::uint64_t alignment)
+            {
+                SlotLedger& ledger = *mLedger;
+                const ClassIndex of = ledger.classOf(SlotKind::Buffer, bytes, alignment);
+                if (!ledger.hasRoom(of))
+                {
+                    const BlockIndex block
+                        = ledger.isLarge(of) ? ledger.askLarge(of) : ledger.askChunk(ledger.getArena(of));
+                    mArena->acquireBlock(block, ledger.getArena(of), ledger.getBlockBytes(block));
+                    mArena->awaitBlocks();
+                    std::ignore = mArena->openFrame(mEvents);
+                    for (const BlockIndex arrived : mEvents.mBlocksArrived)
+                    {
+                        ledger.blockArrived(arrived);
+                        mBlocks.push_back(arrived);
+                    }
+                }
+                const Slot slot
+                    = ledger.reserve(of, SlotOwner{ static_cast<std::uint32_t>(mBlocks.size() * 4096 + mReserved++) });
+                ledger.commit(slot);
+                return SlotPlace{
+                    .mSlot = slot, .mBlock = ledger.getBlockOf(slot), .mOffset = ledger.getOffsetOf(slot)
+                };
+            }
+
+            /// The build residency would issue of `mesh`: priced by the store, into a slot of its own.
+            BuildStructure buildOf(const MeshIndex mesh)
+            {
+                const MeshRange& range = mScene.meshes().getRows()[mesh];
+                const ContentPrice price = BottomLevelStore::price(getDevice(),
+                    StructureShape{ .mTriangles = range.getTriangleCount(),
+                        .mVertices = range.mVertices.mCount,
+                        .mRefits = range.mDeformed.has_value() });
+                return BuildStructure{ .mMesh = mesh,
+                    .mGeneration = mScene.meshes().generationOf(mesh),
+                    .mLoose = reserve(price.mBytes, price.mAlignment),
+                    .mBytes = price.mBytes };
+            }
+
+            /// What a hand-over into `batch` is done with, its zones opened on `timer`.
+            BottomLevelStore::Executing executingInto(Batch& batch, GpuTimer* const timer)
+            {
+                return BottomLevelStore::Executing{ .mBatch = batch,
+                    .mArena = getDevice().getContent(),
+                    .mPoses = mStaged->mPoses.at(FrameSlot{}).getRun(),
+                    .mPositions = mStaged->mPositions,
+                    .mIndices = mStaged->mIndices,
+                    .mTimer = timer };
+            }
+
+            /// `ops` done into a batch that waits, or rides the pool's next submit where `deferred`.
+            void execute(BottomLevelStore& store, std::span<const ResidencyOp> ops, const bool deferred = false)
             {
                 Batch batch(getPool());
-                std::vector<Refusal> refused;
-                store.build(batch, mScene, meshes, mPoses.at(FrameSlot{}), mPositions, mIndices, 0, refused);
-                EXPECT_TRUE(refused.empty()) << "a device with room refused a structure";
-                batch.flush();
+                store.execute(executingInto(batch, nullptr), mScene, ops);
+                if (deferred)
+                    batch.defer();
+                else
+                    batch.flush();
             }
 
-            /// Builds into a batch that rides the pool's next submit, which nothing has made yet.
-            void buildDeferred(BottomLevelStore& store, std::span<const Index> meshes)
+            /// `ops` done into a batch that waits, and the zones they opened in a frame's report, in order: none
+            /// where the device cannot write timestamps (`timestamps`).
+            std::vector<FrameZone> zonesOf(BottomLevelStore& store, std::span<const ResidencyOp> ops)
             {
-                Batch batch(getPool());
-                std::vector<Refusal> refused;
-                store.build(batch, mScene, meshes, mPoses.at(FrameSlot{}), mPositions, mIndices, 0, refused);
-                EXPECT_TRUE(refused.empty()) << "a device with room refused a structure";
-                batch.defer();
-            }
-
-            /// One placement: what it copies is recorded and run, so the next can build on it.
-            const SlotSet& place(BottomLevelStore& store)
-            {
-                const SlotSet& moved = store.prepareCompaction();
-                if (!moved.empty())
+                GpuTimer timer(getDevice(), true);
+                timer.beginFrame();
                 {
                     Batch batch(getPool());
-                    store.recordCompaction(batch.getCommands(), nullptr);
+                    store.execute(executingInto(batch, &timer), mScene, ops);
                     batch.flush();
                 }
-                return moved;
+                GpuZones zones;
+                timer.resolve(zones);
+                std::vector<FrameZone> opened;
+                for (const GpuSpan& span : zones.spans())
+                    opened.push_back(span.mZone);
+                return opened;
             }
+
+            /// Whether a hand-over's zones are read at all: `zonesOf` answers none where they are not.
+            bool timestamps() { return getDevice().getPhysicalDevice().getTimestampBits() > 0; }
+
+            /// Each mesh of `meshes` built.
+            std::vector<ResidencyOp> builds(std::span<const MeshIndex> meshes)
+            {
+                std::vector<ResidencyOp> ops;
+                for (const MeshIndex mesh : meshes)
+                    ops.emplace_back(buildOf(mesh));
+                return ops;
+            }
+
+            std::vector<TightSize> answers(BottomLevelStore& store)
+            {
+                std::vector<TightSize> read;
+                store.readAnswers(SceneSlot::world(), read);
+                return read;
+            }
+
+            std::uint32_t mReserved = 0;
         };
 
-        /// A structure's answer is read once the submit that carried its question has run, and
-        /// not before, whatever was built after it.
-        ///
-        /// **The store counted placements and called the count a fence**: an answer was read once
-        /// no build had followed for two placements, which a route that builds on every frame never
-        /// reached, and a crossing that placed twice in one frame ran the count ahead of the queue.
-        /// It asks the timeline now. A build that waited is readable on the next placement however
-        /// many builds followed; one deferred into a submit nothing has made is not readable until
-        /// that submit has run.
+        /// **One spelling of a bottom level's flags**, which the first build and every refit and rebuild take: a still
+        /// structure may be compacted and never updated, a refit one updated and never compacted, and both are
+        /// traced fast and fetch their corners.
+        TEST_F(RtxBottomLevelStoreTest, aStillStructureCompactsAndARefitOneUpdates)
+        {
+            constexpr VkBuildAccelerationStructureFlagsKHR every
+                = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
+                | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_DATA_ACCESS_BIT_KHR;
+            EXPECT_EQ(BottomLevelStore::buildFlagsOf(StructureMotion::Still),
+                every | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR);
+            EXPECT_EQ(BottomLevelStore::buildFlagsOf(StructureMotion::Refit),
+                every | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR);
+        }
+
+        /// **A still structure is built loose where it is handed, answered tight, and copied tight where the copy is
+        /// handed; a body's is built where it stays and never answered**: a grid of sixty-four and a body. The build
+        /// stands each in its slot at the price it was handed, both changed; once the submit has run, the grid alone
+        /// is answered, smaller than built, as the scene's tenant it was built for. Its compaction into a slot of that
+        /// size stands it there, the live bytes the body's and the tight size, and is answered no more.
+        TEST_F(RtxBottomLevelStoreTest, aStillStructureIsAnsweredTightAndCopiedWhereItIsHanded)
+        {
+            const MeshIndex grid = addGrid(mScene, 64, 0.0f);
+            const MeshArrays arrays{ .mPositions = Testing::sUnitQuad, .mIndices = Testing::sQuadIndices };
+            const MeshIndex body = Testing::addOneBoneBody(mScene, arrays).mMesh;
+            stage();
+
+            BottomLevelStore store(getDevice());
+            const std::vector<ResidencyOp> built = builds(std::array{ grid, body });
+            const std::vector<FrameZone> building = zonesOf(store, built);
+            if (timestamps())
+            {
+                EXPECT_EQ(building, std::vector{ FrameZone::Blas }) << "a hand-over of builds is one zone of them";
+            }
+            const VkDeviceSize gridBuilt = std::get<BuildStructure>(built[0]).mBytes;
+            const VkDeviceSize bodyBuilt = std::get<BuildStructure>(built[1]).mBytes;
+            ASSERT_TRUE(store.stands(grid));
+            ASSERT_TRUE(store.stands(body));
+            EXPECT_FALSE(store.isUpdatable(grid));
+            EXPECT_TRUE(store.isUpdatable(body));
+            EXPECT_EQ(store.getLiveBytes(), gridBuilt + bodyBuilt) << "a structure built at another size than priced";
+            std::vector<MeshIndex> changed(store.getChanged().begin(), store.getChanged().end());
+            std::ranges::sort(changed);
+            EXPECT_EQ(changed, (std::vector<MeshIndex>{ grid, body }));
+            store.clearChanged();
+
+            const std::vector<TightSize> answered = answers(store);
+            ASSERT_EQ(answered.size(), 1u) << "a body that refits was asked its tight size";
+            EXPECT_EQ(answered[0].mMesh, grid);
+            EXPECT_EQ(answered[0].mGeneration, mScene.meshes().generationOf(grid));
+            EXPECT_EQ(answered[0].mScene, SceneSlot::world());
+            ASSERT_LT(answered[0].mBytes, gridBuilt) << "a grid of sixty-four came out no smaller tight";
+            EXPECT_EQ(store.getCompactableNowBytes(), gridBuilt);
+            EXPECT_EQ(store.getCompactableBytes(), answered[0].mBytes);
+
+            const VkDeviceAddress loose = store.getAddress(grid);
+            const CopyStructure compact{ .mMesh = grid,
+                .mGeneration = answered[0].mGeneration,
+                .mFrom = std::get<BuildStructure>(built[0]).mLoose.mSlot,
+                .mTo = reserve(answered[0].mBytes, sStructureOffsetAlignment),
+                .mBytes = answered[0].mBytes,
+                .mKind = StructureCopy::Compact };
+            const std::vector<FrameZone> copying = zonesOf(store, std::array{ ResidencyOp(compact) });
+            if (timestamps())
+            {
+                EXPECT_EQ(copying, std::vector{ FrameZone::Compact }) << "a tight copy recorded in no zone";
+            }
+            EXPECT_NE(store.getAddress(grid), loose) << "the copy stood where the loose structure did";
+            EXPECT_EQ(store.getLiveBytes(), answered[0].mBytes + bodyBuilt);
+            EXPECT_EQ(store.getCompactableBytes(), 0u) << "an answer outlived its copy";
+            EXPECT_EQ(store.getCompactableNowBytes(), 0u);
+            EXPECT_EQ(std::vector<MeshIndex>(store.getChanged().begin(), store.getChanged().end()),
+                (std::vector<MeshIndex>{ grid }));
+            EXPECT_TRUE(answers(store).empty()) << "a structure answered twice";
+        }
+
+        /// A structure's answer is read once the submit that carried its question has run, and not before, whatever
+        /// was built after it: one deferred into a submit nothing has made is not readable until that submit has run.
         TEST_F(RtxBottomLevelStoreTest, anAnswerIsReadOnceItsOwnSubmitHasRunAndNotBefore)
         {
-            const std::array<Index, 3> grids{ addGrid(mScene, 64, 0.0f), addGrid(mScene, 64, 1.0f),
-                addGrid(mScene, 64, 2.0f) };
+            const std::array<MeshIndex, 2> grids{ addGrid(mScene, 64, 0.0f), addGrid(mScene, 64, 1.0f) };
             stage();
 
             BottomLevelStore store(getDevice());
+            execute(store, builds(std::span(grids).subspan(0, 1)));
+            execute(store, builds(std::span(grids).subspan(1, 1)), true);
+            const std::vector<TightSize> first = answers(store);
+            ASSERT_EQ(first.size(), 1u) << "an answer read before its submit could have run";
+            EXPECT_EQ(first[0].mMesh, grids[0]);
+            EXPECT_TRUE(answers(store).empty()) << "an answer read before its submit could have run";
 
-            // Waited for, so the first placement reads it — and the build after it changes nothing.
-            build(store, std::span(grids).subspan(0, 1));
-            build(store, std::span(grids).subspan(1, 1));
-            const SlotSet& atOne = place(store);
-            EXPECT_TRUE(atOne.has(grids[0])) << "a question whose submit has run was not read";
-            EXPECT_TRUE(atOne.has(grids[1])) << "a question whose submit has run was not read";
-
-            // Deferred and never submitted: the timeline has not passed the value it rides, so the
-            // placement reads nothing, and it is not the count of placements that decides.
-            buildDeferred(store, std::span(grids).subspan(2, 1));
-            EXPECT_TRUE(place(store).empty()) << "an answer read before its submit could have run";
-            EXPECT_TRUE(place(store).empty()) << "an answer read before its submit could have run";
-
-            // Submitted and waited, and the next placement reads it.
             getPool().finishDeferred();
-            EXPECT_TRUE(place(store).has(grids[2])) << "an answer whose submit has run was not read";
-
-            EXPECT_TRUE(place(store).empty()) << "something was copied twice";
-            EXPECT_EQ(store.getCompactableBytes(), 0u) << "an answer outlived its copy";
-            EXPECT_EQ(store.getCompactableNowBytes(), 0u) << "an answer outlived its copy";
-
-            // Before the store goes: a buried structure gives its room back to the store's storage.
-            getDevice().waitIdle();
-            getDevice().collectIdle();
+            const std::vector<TightSize> second = answers(store);
+            ASSERT_EQ(second.size(), 1u) << "an answer whose submit has run was not read";
+            EXPECT_EQ(second[0].mMesh, grids[1]);
         }
 
-        /// A structure released before its answer is read is neither read nor copied, and what the
-        /// report says is left to save does not count it.
-        TEST_F(RtxBottomLevelStoreTest, aStructureReleasedBeforeItsAnswerIsReadIsForgotten)
+        /// **A structure dropped before its answer is read is forgotten**: two grids built into a submit nothing has
+        /// made, the first dropped by residency, its slot named. Once the submit runs, the second alone is answered.
+        /// **A drop names what stands**, the one way a structure leaves: one that names another slot than the
+        /// structure's dies.
+        TEST_F(RtxBottomLevelStoreTest, aStructureDroppedBeforeItsAnswerIsReadIsForgotten)
         {
-            const std::array<Index, 2> grids{ addGrid(mScene, 64, 0.0f), addGrid(mScene, 64, 1.0f) };
+            const std::array<MeshIndex, 2> grids{ addGrid(mScene, 64, 0.0f), addGrid(mScene, 64, 1.0f) };
             stage();
 
             BottomLevelStore store(getDevice());
-            build(store, grids);
+            const std::vector<ResidencyOp> built = builds(grids);
+            execute(store, built, true);
+            const DropStructure dropped{ .mMesh = grids[0], .mFrom = std::get<BuildStructure>(built[0]).mLoose.mSlot };
+            execute(store, std::array{ ResidencyOp(dropped) }, true);
+            EXPECT_FALSE(store.stands(grids[0]));
+            EXPECT_TRUE(store.stands(grids[1]));
+            const DropStructure elsewhere{ .mMesh = grids[1],
+                .mFrom = std::get<BuildStructure>(built[0]).mLoose.mSlot };
+            Testing::expectAssertDies([&] { execute(store, std::array{ ResidencyOp(elsewhere) }, true); },
+                "a structure dropped from another slot than it stands in");
 
-            store.release(std::span(grids).subspan(0, 1));
-            EXPECT_EQ(store.getStructure(grids[0]), VK_NULL_HANDLE);
-
-            // **A release of a slot this never built, or built and already released, is nothing**
-            // — what the hand-over relies on: a slot the scene took and gave back inside one frame
-            // reaches the backend as gone, and the last word of a slot given back and taken over
-            // is arrived, so the same slot can be told gone again a frame later.
-            const std::array<Index, 2> unbuilt{ grids[0], static_cast<Index>(mScene.meshes().size() + 7) };
-            store.release(unbuilt);
-            EXPECT_EQ(store.getStructure(grids[0]), VK_NULL_HANDLE);
-            EXPECT_NE(store.getStructure(grids[1]), VK_NULL_HANDLE);
-
-            const SlotSet& moved = place(store);
-            EXPECT_FALSE(moved.has(grids[0])) << "a released structure was copied";
-            EXPECT_TRUE(moved.has(grids[1])) << "the structure still standing was not copied";
-
-            EXPECT_EQ(store.getCompactableBytes(), 0u);
-            EXPECT_EQ(store.getCompactableNowBytes(), 0u);
-
-            // Before the store goes: a buried structure gives its room back to the store's storage.
-            getDevice().waitIdle();
-            getDevice().collectIdle();
+            getPool().finishDeferred();
+            const std::vector<TightSize> answered = answers(store);
+            ASSERT_EQ(answered.size(), 1u);
+            EXPECT_EQ(answered[0].mMesh, grids[1]);
+            EXPECT_EQ(store.getLiveBytes(), std::get<BuildStructure>(built[1]).mBytes);
         }
 
-        /// **A question the query pool is replaced under is asked again through the new one.** The
-        /// pool holds one query a mesh slot and is made again where the scene outgrows it, and a
-        /// question still in a batch the queue has not reached is lost with the old pool. So the
-        /// first grid is asked through the pool of two, the scene grows to five, and the build
-        /// that outgrows it asks the first grid again beside the three it builds — handed over
-        /// out of slot order, and asked in the two runs their slots make, around the second grid
-        /// that was never built. Every answer then reads from the new pool.
+        /// **A question the query pool is replaced under is asked again through the new one.** The pool holds one
+        /// query a mesh slot and is made again where the scene outgrows it, and a question still in a batch the queue
+        /// has not reached is lost with the old pool. So the first grid is asked through the pool of two, the scene
+        /// grows to five, and the build that outgrows it asks the first grid again beside the three it builds, around
+        /// the second grid that was never built. Every answer then reads from the new pool.
         TEST_F(RtxBottomLevelStoreTest, aQuestionThePoolIsReplacedUnderIsAskedAgain)
         {
-            const Index first = addGrid(mScene, 64, 0.0f);
-            const Index unbuilt = addGrid(mScene, 64, 1.0f);
+            const MeshIndex first = addGrid(mScene, 64, 0.0f);
+            const MeshIndex unbuilt = addGrid(mScene, 64, 1.0f);
             stage();
 
             BottomLevelStore store(getDevice());
-            buildDeferred(store, std::span(&first, 1));
+            execute(store, builds(std::span(&first, 1)), true);
 
-            const std::array<Index, 3> late{ addGrid(mScene, 64, 4.0f), addGrid(mScene, 64, 2.0f),
+            const std::array<MeshIndex, 3> late{ addGrid(mScene, 64, 4.0f), addGrid(mScene, 64, 2.0f),
                 addGrid(mScene, 64, 3.0f) };
             stage();
-            build(store, late);
+            execute(store, builds(late));
 
-            const SlotSet& moved = place(store);
-            EXPECT_TRUE(moved.has(first)) << "a question lost with the pool it was asked through";
-            for (const Index grid : late)
-                EXPECT_TRUE(moved.has(grid)) << "grid " << grid << " built beside the pool's growth";
-            EXPECT_FALSE(moved.has(unbuilt)) << "a slot never built was asked about";
-            EXPECT_EQ(moved.getSlots().size(), 4u);
-
-            EXPECT_TRUE(place(store).empty()) << "something was copied twice";
-            EXPECT_EQ(store.getCompactableBytes(), 0u) << "an answer outlived its copy";
-
-            // Before the store goes: a buried structure gives its room back to the store's storage.
-            getDevice().waitIdle();
-            getDevice().collectIdle();
+            std::vector<MeshIndex> answered;
+            for (const TightSize& size : answers(store))
+                answered.push_back(size.mMesh);
+            std::ranges::sort(answered);
+            std::vector<MeshIndex> built{ first, late[0], late[1], late[2] };
+            std::ranges::sort(built);
+            EXPECT_EQ(answered, built) << "a question lost with the pool it was asked through";
+            EXPECT_EQ(std::ranges::count(answered, unbuilt), 0) << "a slot never built was asked about";
+            EXPECT_TRUE(answers(store).empty()) << "something was answered twice";
         }
 
-        /// A mesh the device has no room for is left out: its slot holds no structure, so a row
-        /// placing it names none and the top level skips it, and the meshes built before it stand.
-        ///
-        /// **Room for the frame's memory and none for content's**, which is what the build asks
-        /// both of: its scratch and the staged positions are the frame's and are made, and the
-        /// structure's room is content's and is refused. The first grid's block was made to its
-        /// size, so the second has nowhere to go but a block of its own.
-        TEST_F(RtxBottomLevelStoreTest, aMeshTheDeviceHasNoRoomForIsLeftOutAndPlacesNothing)
+        /// **A structure moved out of a draining slab is cloned whole**: a grid built, then moved to a slot of its own
+        /// size, stands there at the size it was built, its move counted, and is still answered tight once its build
+        /// ran, for the slot it stands in now.
+        TEST_F(RtxBottomLevelStoreTest, aStructureMovedIsClonedWholeToItsNewSlot)
         {
-            const std::array<Index, 2> grids{ addGrid(mScene, 64, 0.0f), addGrid(mScene, 64, 1.0f) };
+            const MeshIndex grid = addGrid(mScene, 64, 0.0f);
             stage();
 
             BottomLevelStore store(getDevice());
-            build(store, std::span(grids).subspan(0, 1));
-            EXPECT_FALSE(store.wasRefusedRoom());
+            const std::vector<ResidencyOp> built = builds(std::span(&grid, 1));
+            execute(store, built);
+            const auto& build = std::get<BuildStructure>(built[0]);
+            const VkDeviceAddress loose = store.getAddress(grid);
+            store.clearChanged();
 
-            std::vector<Refusal> refused;
+            const CopyStructure moved{ .mMesh = grid,
+                .mGeneration = build.mGeneration,
+                .mFrom = build.mLoose.mSlot,
+                .mTo = reserve(build.mBytes, sStructureOffsetAlignment),
+                .mBytes = build.mBytes,
+                .mKind = StructureCopy::Clone };
+            const std::vector<FrameZone> moving = zonesOf(store, std::array{ ResidencyOp(moved) });
+            if (timestamps())
             {
-                const Testing::NoRoomForContent full(getDevice());
-                Batch batch(getPool());
-                store.build(batch, mScene, std::span(grids).subspan(1, 1), mPoses.at(FrameSlot{}), mPositions, mIndices,
-                    0, refused);
-                batch.flush();
+                EXPECT_EQ(moving, std::vector{ FrameZone::Compact }) << "a move recorded in no zone";
             }
-
-            ASSERT_EQ(refused.size(), 1u);
-            EXPECT_EQ(refused[0].mKind, Refused::Mesh);
-            EXPECT_EQ(refused[0].mWhy, "no device memory is left for it");
-
-            EXPECT_FALSE(store.stands(grids[1]));
-            EXPECT_EQ(store.getStructure(grids[1]), VK_NULL_HANDLE);
-            EXPECT_EQ(store.getAddress(grids[1]), 0u) << "a row placing a mesh left out would name a structure";
-            EXPECT_TRUE(store.stands(grids[0])) << "a mesh built before the device ran out was taken down";
-            EXPECT_NE(store.getAddress(grids[0]), 0u);
-
-            build(store, std::span(grids).subspan(1, 1));
-            EXPECT_TRUE(store.stands(grids[1]));
-            EXPECT_TRUE(store.wasRefusedRoom()) << "a refusal was forgotten once its mesh stood";
-
-            // Before the store goes: a buried structure gives its room back to the store's storage.
-            getDevice().waitIdle();
-            getDevice().collectIdle();
+            EXPECT_NE(store.getAddress(grid), loose);
+            EXPECT_EQ(store.getLiveBytes(), build.mBytes);
+            EXPECT_EQ(store.getMovedOutBytes(), build.mBytes);
+            EXPECT_EQ(std::vector<MeshIndex>(store.getChanged().begin(), store.getChanged().end()),
+                (std::vector<MeshIndex>{ grid }));
+            const std::vector<TightSize> answered = answers(store);
+            ASSERT_EQ(answered.size(), 1u);
+            EXPECT_LT(answered[0].mBytes, build.mBytes);
         }
 
-        /// **A build runs in runs that fit its room, each over the room the one before used.** Four
-        /// grids of sixty-four built under a room of a byte are four runs, so the scratch is one
-        /// grid's, `s`; the same four under the whole room are one run, and the scratch is `4s`,
-        /// which says the room is what splits them. Every structure stands either way, and the suite
-        /// runs under synchronization validation, so a run that wrote the scratch or the positions
-        /// under the build before it would be a hazard reported.
+        /// **Builds run in runs whose scratch fits the build room**, one mesh past it a run of its own: four grids
+        /// under a room of a byte are four runs over the one scratch, which settles at the largest grid's, and every
+        /// grid stands.
         TEST_F(RtxBottomLevelStoreTest, aBuildRunsInRunsThatFitItsRoom)
         {
-            const std::array<Index, 4> grids{ addGrid(mScene, 64, 0.0f), addGrid(mScene, 64, 1.0f),
-                addGrid(mScene, 64, 2.0f), addGrid(mScene, 64, 3.0f) };
+            const std::array<MeshIndex, 4> grids{ addGrid(mScene, 16, 0.0f), addGrid(mScene, 64, 1.0f),
+                addGrid(mScene, 32, 2.0f), addGrid(mScene, 8, 3.0f) };
             stage();
 
-            const auto scratchOf = [&](const VkDeviceSize room) {
-                BottomLevelStore store(getDevice(), room);
-                build(store, grids);
-                for (const Index grid : grids)
-                    EXPECT_TRUE(store.stands(grid)) << "room " << room << ", grid " << grid;
-                const VkDeviceSize scratch = store.getScratchBytes();
-                getDevice().waitIdle();
-                getDevice().collectIdle();
-                return scratch;
-            };
+            BottomLevelStore whole(getDevice());
+            execute(whole, builds(std::span(grids).subspan(1, 1)));
+            const VkDeviceSize largest = whole.getScratchBytes();
 
-            const VkDeviceSize alone = scratchOf(1);
-            const VkDeviceSize together = scratchOf(sStructureBuildRoom);
-            ASSERT_GT(alone, 0u);
-            EXPECT_EQ(together, 4 * alone) << "four grids in one run do not share one scratch";
+            BottomLevelStore store(getDevice(), 1);
+            execute(store, builds(grids));
+            for (const MeshIndex grid : grids)
+                EXPECT_TRUE(store.stands(grid)) << "grid " << grid.at();
+            EXPECT_EQ(store.getScratchBytes(), largest) << "a run held more than one mesh's scratch";
         }
 
-        /// **A block made part way through an arrival covers what is still to place.** Two grids of
-        /// sixty-four make one block of `2s`, `s` a grid's aligned room; one goes, leaving a hole of
-        /// `s`. An arrival of a small grid and another of sixty-four puts the small one into the
-        /// hole, and the large one then fits nowhere: its block is `s`, the rest of the arrival, and
-        /// the storage `3s`. A block of the whole arrival was `s` and the small grid's room again,
-        /// stranded in a block no structure fills.
-        TEST_F(RtxBottomLevelStoreTest, aBlockMadeMidArrivalCoversWhatIsStillToPlace)
+        /// **The rota builds whole again the body built whole longest ago**, one a placement, and the refit's scratch
+        /// holds every update and the largest rebuild past its update.
+        TEST_F(RtxBottomLevelStoreTest, theRotaRebuildsTheBodyBuiltWholeLongestAgo)
         {
-            const std::array<Index, 4> grids{ addGrid(mScene, 64, 0.0f), addGrid(mScene, 64, 1.0f),
-                addGrid(mScene, 8, 2.0f), addGrid(mScene, 64, 3.0f) };
+            const std::vector<osg::Vec3f> corners{ { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
+            const std::vector<osg::Vec3f> up(3, osg::Vec3f(0, 0, 1));
+            const std::vector<std::uint32_t> triangle{ 0, 1, 2 };
+            const MeshArrays arrays{ .mPositions = corners, .mNormals = up, .mIndices = triangle };
+            const std::array<MeshIndex, 2> bodies{ Testing::addOneBoneBody(mScene, arrays).mMesh,
+                Testing::addOneBoneBody(mScene, arrays).mMesh };
             stage();
 
             BottomLevelStore store(getDevice());
-            build(store, std::span(grids).subspan(0, 2));
-            const VkDeviceSize pair = store.getBytes();
-            ASSERT_EQ(pair % 2, 0u);
-            const VkDeviceSize grid = pair / 2;
+            execute(store, builds(bodies));
 
-            // The room comes back once the submit its structure was buried under has run.
-            store.release(std::span(grids).subspan(0, 1));
-            getPool().submitAndWait([](VkCommandBuffer) {});
-            getDevice().waitIdle();
-            getDevice().collectIdle();
+            // Both arrived at placement nought: the first posed goes first, then the other, then the first again.
+            EXPECT_EQ(store.pickRebuild(bodies, 1), bodies[0]);
+            EXPECT_EQ(store.pickRebuild(bodies, 2), bodies[1]);
+            EXPECT_EQ(store.pickRebuild(bodies, 3), bodies[0]);
+            EXPECT_EQ(store.pickRebuild(std::span(bodies.data(), 1), 3), sNoRow) << "a body rebuilt twice at once";
+            EXPECT_EQ(store.pickRebuild({}, 4), sNoRow);
 
-            build(store, std::span(grids).subspan(2, 2));
-            EXPECT_EQ(store.getBytes(), pair + grid)
-                << "the block made for the large grid held the small one's room too";
-
-            // Before the store goes: a buried structure gives its room back to the store's storage.
-            getDevice().waitIdle();
-            getDevice().collectIdle();
+            const VkDeviceSize alignment = getDevice().getPhysicalDevice().getStructureScratchAlignment();
+            VkDeviceSize updates = 0;
+            VkDeviceSize rebuild = 0;
+            for (const MeshIndex body : bodies)
+            {
+                const VkDeviceSize update
+                    = alignUp(store.getScratchFor(body, VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR), alignment);
+                const VkDeviceSize whole
+                    = alignUp(store.getScratchFor(body, VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR), alignment);
+                updates += update;
+                rebuild = std::max(rebuild, whole > update ? whole - update : 0);
+            }
+            ASSERT_GT(updates, 0u);
+            EXPECT_EQ(store.getRefitScratchBytes(), updates + rebuild);
         }
     }
 }

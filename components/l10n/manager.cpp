@@ -1,7 +1,7 @@
 #include "manager.hpp"
 
+#include <cstdint>
 #include <set>
-#include <unicode/errorcode.h>
 
 #include <components/debug/debuglog.hpp>
 #include <components/vfs/manager.hpp>
@@ -62,7 +62,7 @@ namespace L10n
     {
         icu::Locale fallbackLocale = ctx.getFallbackLocale();
         ctx.setPreferredLocales(mPreferredLocales);
-        int localeCount = 0;
+        std::int32_t localeCount = 0;
         bool fallbackLocaleInPreferred = false;
         for (const icu::Locale& loc : ctx.getPreferredLocales())
         {

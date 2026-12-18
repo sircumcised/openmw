@@ -1,14 +1,16 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_NAVIGATORIMPL_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_NAVIGATORIMPL_H
+#pragma once
 
-#include "navigator.hpp"
-#include "navmeshmanager.hpp"
-#include "updateguard.hpp"
-
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
 #include <unordered_map>
+
+#include "navigator.hpp"
+#include "navmeshmanager.hpp"
+#include "updateguard.hpp"
 
 namespace DetourNavigator
 {
@@ -19,7 +21,8 @@ namespace DetourNavigator
          * @brief Navigator constructor initializes all internal data. Constructed object is ready to build a scene.
          * @param settings allows to customize navigator work. Constructor is only place to set navigator settings.
          */
-        explicit NavigatorImpl(const Settings& settings, std::unique_ptr<NavMeshDb>&& db);
+        /// @param budget what the caches of the process may hold, which its tiles are kept by, and which outlives it.
+        NavigatorImpl(Settings settings, std::unique_ptr<NavMeshTileStore>&& store, Resource::CacheBudget& budget);
 
         ScopedUpdateGuard makeUpdateGuard() override { return mNavMeshManager.makeUpdateGuard(); }
 
@@ -31,10 +34,10 @@ namespace DetourNavigator
             const osg::Vec3f& playerPosition, const UpdateGuard* guard) override;
 
         void addObject(const ObjectId id, const ObjectShapes& shapes, const btTransform& transform,
-            const UpdateGuard* guard) override;
+            ObjectPlacement placement, const UpdateGuard* guard) override;
 
         void addObject(const ObjectId id, const DoorShapes& shapes, const btTransform& transform,
-            const UpdateGuard* guard) override;
+            ObjectPlacement placement, const UpdateGuard* guard) override;
 
         void updateObject(const ObjectId id, const ObjectShapes& shapes, const btTransform& transform,
             const UpdateGuard* guard) override;
@@ -42,13 +45,16 @@ namespace DetourNavigator
         void updateObject(const ObjectId id, const DoorShapes& shapes, const btTransform& transform,
             const UpdateGuard* guard) override;
 
+        void settle(std::chrono::nanoseconds elapsed, const UpdateGuard* guard) override;
+
         void removeObject(const ObjectId id, const UpdateGuard* guard) override;
 
-        void addWater(const osg::Vec2i& cellPosition, int cellSize, float level, const UpdateGuard* guard) override;
+        void addWater(
+            const osg::Vec2i& cellPosition, std::int32_t cellSize, float level, const UpdateGuard* guard) override;
 
         void removeWater(const osg::Vec2i& cellPosition, const UpdateGuard* guard) override;
 
-        void addHeightfield(const osg::Vec2i& cellPosition, int cellSize, const HeightfieldShape& shape,
+        void addHeightfield(const osg::Vec2i& cellPosition, std::int32_t cellSize, const HeightfieldShape& shape,
             const UpdateGuard* guard) override;
 
         void removeHeightfield(const osg::Vec2i& cellPosition, const UpdateGuard* guard) override;
@@ -81,12 +87,12 @@ namespace DetourNavigator
         std::unordered_map<ObjectId, ObjectId> mAvoidIds;
         std::unordered_map<ObjectId, ObjectId> mWaterIds;
 
-        inline bool addObjectImpl(
-            const ObjectId id, const ObjectShapes& shapes, const btTransform& transform, const UpdateGuard* guard);
+        inline bool addObjectImpl(const ObjectId id, const ObjectShapes& shapes, const btTransform& transform,
+            ObjectPlacement placement, const UpdateGuard* guard);
 
         inline void updateAvoidShapeId(const ObjectId id, const ObjectId avoidId, const UpdateGuard* guard);
 
-        inline void updateId(const ObjectId id, const ObjectId waterId, std::unordered_map<ObjectId, ObjectId>& ids,
+        inline void updateId(const ObjectId id, const ObjectId updateId, std::unordered_map<ObjectId, ObjectId>& ids,
             const UpdateGuard* guard);
 
         inline void removeUnusedNavMeshes();
@@ -94,5 +100,3 @@ namespace DetourNavigator
         friend class UpdateGuard;
     };
 }
-
-#endif

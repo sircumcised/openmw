@@ -1,5 +1,4 @@
-#ifndef OPENMW_COMPONENTS_NIFBULLET_BULLETNIFLOADER_HPP
-#define OPENMW_COMPONENTS_NIFBULLET_BULLETNIFLOADER_HPP
+#pragma once
 
 #include <cassert>
 #include <map>
@@ -7,9 +6,8 @@
 #include <set>
 #include <string>
 
-#include <osg/BoundingBox>
-
 #include <BulletCollision/CollisionShapes/btCompoundShape.h>
+#include <osg/BoundingBox>
 
 #include <components/debug/debuglog.hpp>
 #include <components/nif/niffile.hpp>
@@ -23,7 +21,6 @@ namespace Nif
 {
     struct NiAVObject;
     struct NiNode;
-    struct NiGeometry;
     struct Parent;
 }
 
@@ -44,7 +41,7 @@ namespace NifBullet
             abort();
         }
 
-        std::shared_ptr<Resource::BulletShape> load(Nif::FileView file);
+        std::shared_ptr<Resource::BulletShape> load(Nif::FileView nif);
 
     private:
         bool findBoundingBox(const Nif::NiAVObject& node);
@@ -61,7 +58,7 @@ namespace NifBullet
 
         void handleRoot(Nif::FileView nif, const Nif::NiAVObject& node, HandleNodeArgs args);
         void handleNode(const Nif::NiAVObject& node, const Nif::Parent* parent, HandleNodeArgs args);
-        void handleGeometry(const Nif::NiGeometry& nifNode, const Nif::Parent* parent, HandleNodeArgs args);
+        void handleGeometry(const Nif::NiAVObject& geometry, const Nif::Parent* nodeParent, HandleNodeArgs args);
 
         std::unique_ptr<btCompoundShape, Resource::DeleteCollisionShape> mCompoundShape;
         std::unique_ptr<btCompoundShape, Resource::DeleteCollisionShape> mAvoidCompoundShape;
@@ -70,5 +67,3 @@ namespace NifBullet
     };
 
 }
-
-#endif

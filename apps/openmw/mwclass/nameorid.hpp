@@ -1,12 +1,10 @@
-#ifndef OPENMW_MWCLASS_NAMEORID_H
-#define OPENMW_MWCLASS_NAMEORID_H
-
-#include <components/esm/refid.hpp>
-
-#include "../mwworld/livecellref.hpp"
-#include "../mwworld/ptr.hpp"
+#pragma once
 
 #include <string_view>
+
+#include <apps/openmw/mwworld/livecellref.hpp>
+#include <apps/openmw/mwworld/ptr.hpp>
+#include <components/esm/refid.hpp>
 
 namespace MWClass
 {
@@ -21,5 +19,3 @@ namespace MWClass
         return {};
     }
 }
-
-#endif

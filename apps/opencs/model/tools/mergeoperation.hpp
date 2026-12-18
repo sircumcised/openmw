@@ -1,15 +1,11 @@
-#ifndef CSM_TOOLS_MERGEOPERATION_H
-#define CSM_TOOLS_MERGEOPERATION_H
+#pragma once
 
 #include <memory>
 
+#include <apps/opencs/model/doc/operation.hpp>
 #include <components/toutf8/toutf8.hpp>
 
-#include "../doc/operation.hpp"
-
 #include "mergestate.hpp"
-
-Q_MOC_INCLUDE("apps/opencs/model/doc/document.hpp")
 
 class QObject;
 
@@ -43,5 +39,3 @@ namespace CSMTools
         void mergeDone(CSMDoc::Document* document);
     };
 }
-
-#endif

@@ -1,5 +1,5 @@
 #include <array>
-#include <cstddef>
+#include <cstdint>
 #include <utility>
 
 #include <gtest/gtest.h>
@@ -14,7 +14,6 @@
 #include <osg/GL>
 #include <osg/Image>
 #include <osg/Matrixf>
-#include <osg/PolygonMode>
 #include <osg/PolygonOffset>
 #include <osg/StateAttribute>
 #include <osg/StateSet>
@@ -28,6 +27,8 @@
 
 #include <apps/components_tests/rtx/support/allocations.hpp>
 #include <components/rtx/image/colour.hpp>
+#include <components/rtx/image/specularlayout.hpp>
+#include <components/rtx/image/textureencoding.hpp>
 #include <components/rtx/image/texturewrap.hpp>
 #include <components/rtx/mirror/statereading.hpp>
 #include <components/rtx/mirror/surfacedescription.hpp>
@@ -144,23 +145,14 @@ namespace Rtx
             EXPECT_EQ(twoChannels.getTexture(SurfaceMap::Normal), height.get());
             EXPECT_FALSE(twoChannels.mNormalHeight);
 
-            // What stays declined is what no shipped file binds, and it is kept nowhere: a
-            // description that held it paid a reference for nothing.
+            // Every role the content can bind is a map the trace reads, a normal map with its height or without.
             EXPECT_EQ(mapOf(TextureRole::Normal), SurfaceMap::Normal);
             EXPECT_EQ(mapOf(TextureRole::NormalHeight), SurfaceMap::Normal);
             EXPECT_EQ(mapOf(TextureRole::Specular), SurfaceMap::Specular);
-            osg::ref_ptr<osg::Image> detail = new osg::Image;
-            osg::ref_ptr<osg::StateSet> onlyDetail = new osg::StateSet;
-            onlyDetail->setTextureAttributeAndModes(0, new osg::Texture2D(detail));
-            onlyDetail->setTextureAttribute(0, new SceneUtil::TextureType("detailMap"));
-            SurfaceDescription declined;
-            EXPECT_TRUE(describeStateSet(*onlyDetail, declined)) << "a detail map alone still says a surface";
-            EXPECT_EQ(detail->referenceCount(), 2) << "the image and its texture, and no description";
-            for (std::size_t map = 0; map < sSurfaceMapCount; ++map)
-                EXPECT_EQ(declined.getTexture(static_cast<SurfaceMap>(map)), nullptr) << map;
-            for (const TextureRole declinedRole :
-                { TextureRole::Detail, TextureRole::Decal, TextureRole::Gloss, TextureRole::Bump })
-                EXPECT_FALSE(mapOf(declinedRole).has_value()) << sTextureRoleNames.name(declinedRole);
+            EXPECT_EQ(mapOf(TextureRole::Detail), SurfaceMap::Detail);
+            EXPECT_EQ(mapOf(TextureRole::Decal), SurfaceMap::Decal);
+            EXPECT_EQ(mapOf(TextureRole::Gloss), SurfaceMap::Gloss);
+            EXPECT_EQ(mapOf(TextureRole::Bump), SurfaceMap::Bump);
         }
 
         /// The colours come off the material attribute, and the opacity off it too until an
@@ -213,8 +205,8 @@ namespace Rtx
                 colours->setVertexColorMode(read.mMode);
                 SurfaceDescription tinted;
                 describeStateSet(*state, tinted);
-                EXPECT_FLOAT_EQ(tinted.mOpacity, read.mOpacity) << static_cast<int>(read.mMode);
-                EXPECT_EQ(tinted.mVertexColour, read.mReplaces) << static_cast<int>(read.mMode);
+                EXPECT_FLOAT_EQ(tinted.mOpacity, read.mOpacity) << static_cast<std::int32_t>(read.mMode);
+                EXPECT_EQ(tinted.mVertexColour, read.mReplaces) << static_cast<std::int32_t>(read.mMode);
             }
             colours->setVertexColorMode(SceneUtil::VertexColorModes::Emission);
 
@@ -273,6 +265,37 @@ namespace Rtx
             EXPECT_EQ(material.mAlphaMode, AlphaMode::Blend);
             EXPECT_FLOAT_EQ(material.mAlphaTest.mReference, 128.0f / 255.0f);
 
+            // **The mode says whether a surface blends, and the function how.** A function attached with its mode off
+            // blends nothing and falls back to the test, and still says how a mode turned on nearer composites; a
+            // function alone turns nothing on; and a parent that turned blending off for everything under it, with
+            // `OVERRIDE`, keeps it off against a child's function and mode.
+            osg::ref_ptr<osg::StateSet> additiveOff = new osg::StateSet;
+            additiveOff->setAttributeAndModes(new osg::BlendFunc(GL_SRC_ALPHA, GL_ONE), osg::StateAttribute::OFF);
+            describeStateSet(*additiveOff, material);
+            EXPECT_EQ(material.mAlphaMode, AlphaMode::Cutout);
+            EXPECT_EQ(material.mBlend, BlendKind::Add);
+            osg::ref_ptr<osg::StateSet> modeOn = new osg::StateSet;
+            modeOn->setMode(GL_BLEND, osg::StateAttribute::ON);
+            describeStateSet(*modeOn, material);
+            EXPECT_EQ(material.mAlphaMode, AlphaMode::Blend);
+            EXPECT_EQ(material.mBlend, BlendKind::Add);
+
+            osg::ref_ptr<osg::StateSet> functionAlone = new osg::StateSet;
+            functionAlone->setAttribute(new osg::BlendFunc(GL_ONE, GL_ONE));
+            material = SurfaceDescription{};
+            describeStateSet(*functionAlone, material);
+            EXPECT_EQ(material.mAlphaMode, AlphaMode::Opaque);
+            EXPECT_EQ(material.mBlend, BlendKind::AddWhole);
+
+            osg::ref_ptr<osg::StateSet> offForAll = new osg::StateSet;
+            offForAll->setAttributeAndModes(
+                new osg::BlendFunc, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE);
+            SurfaceLocks locks;
+            material = SurfaceDescription{};
+            describeStateSet(*offForAll, material, locks);
+            describeStateSet(*blended, material, locks);
+            EXPECT_EQ(material.mAlphaMode, AlphaMode::Opaque);
+
             osg::ref_ptr<osg::StateSet> root = new osg::StateSet;
             root->setAttribute(Shader::RemovedAlphaFunc::getInstance(GL_ALWAYS));
             material = SurfaceDescription{};
@@ -285,10 +308,10 @@ namespace Rtx
             // The two that cut nothing at their reference read as no test.
             const struct
             {
-                osg::AlphaFunc::ComparisonFunction mFunction;
-                float mReference;
+                osg::AlphaFunc::ComparisonFunction mFunction = osg::AlphaFunc::NEVER;
+                float mReference{};
                 AlphaTest mRead;
-                AlphaMode mMode;
+                AlphaMode mMode{};
             } functions[] = {
                 { osg::AlphaFunc::NEVER, 0.5f, { 0.5f, 0u }, AlphaMode::Cutout },
                 { osg::AlphaFunc::LESS, 0.5f, { 0.5f, Shaders::ALPHA_PASSES_BELOW }, AlphaMode::Cutout },
@@ -474,7 +497,7 @@ namespace Rtx
             const auto unreadOf = [](const osg::StateSet& state) {
                 SurfaceDescription material;
                 describeStateSet(state, material);
-                return material.mUnread;
+                return material.getUnread();
             };
             const auto bit = [](UnreadState state) { return static_cast<std::uint32_t>(state); };
 
@@ -491,38 +514,58 @@ namespace Rtx
             multiply->setAttributeAndModes(new osg::BlendFunc(GL_DST_COLOR, GL_ZERO));
             EXPECT_EQ(unreadOf(*multiply), bit(UnreadState::BlendPair));
 
+            // **By what it does, not by its presence**: the same pair with its mode off composites nothing, and a fog
+            // attached with its mode off, or a mode turned off with no fog, fogs nothing.
+            osg::ref_ptr<osg::StateSet> multiplyOff = new osg::StateSet;
+            multiplyOff->setAttributeAndModes(new osg::BlendFunc(GL_DST_COLOR, GL_ZERO), osg::StateAttribute::OFF);
+            EXPECT_EQ(unreadOf(*multiplyOff), 0u);
+            osg::ref_ptr<osg::StateSet> fogOff = new osg::StateSet;
+            fogOff->setAttributeAndModes(new osg::Fog, osg::StateAttribute::OFF);
+            EXPECT_EQ(unreadOf(*fogOff), 0u);
+            osg::ref_ptr<osg::StateSet> fogModeOff = new osg::StateSet;
+            fogModeOff->setMode(GL_FOG, osg::StateAttribute::OFF);
+            EXPECT_EQ(unreadOf(*fogModeOff), 0u);
+            osg::ref_ptr<osg::StateSet> fogUnset = new osg::StateSet;
+            fogUnset->setAttribute(new osg::Fog);
+            EXPECT_EQ(unreadOf(*fogUnset), 0u);
+
             osg::ref_ptr<osg::StateSet> wire = new osg::StateSet;
-            wire->setAttributeAndModes(new osg::PolygonMode(osg::PolygonMode::FRONT_AND_BACK, osg::PolygonMode::LINE));
             wire->setAttributeAndModes(new osg::Fog);
-            wire->setAttributeAndModes(new osg::Stencil);
+            osg::ref_ptr<osg::Stencil> stencil = new osg::Stencil;
+            stencil->setFunction(osg::Stencil::EQUAL, 1, ~0u);
+            wire->setAttributeAndModes(stencil);
             wire->setAttributeAndModes(new osg::CullFace(osg::CullFace::FRONT));
-            EXPECT_EQ(unreadOf(*wire),
-                bit(UnreadState::PolygonMode) | bit(UnreadState::Fog) | bit(UnreadState::Stencil)
-                    | bit(UnreadState::CulledFront));
+            EXPECT_EQ(
+                unreadOf(*wire), bit(UnreadState::Fog) | bit(UnreadState::Stencil) | bit(UnreadState::CulledFront));
 
-            osg::ref_ptr<osg::StateSet> detailed = new osg::StateSet;
-            osg::ref_ptr<osg::Texture2D> detail = new osg::Texture2D(new osg::Image);
-            detailed->setTextureAttributeAndModes(0, detail);
-            detailed->setTextureAttribute(0, new SceneUtil::TextureType("detailMap"));
-            EXPECT_EQ(unreadOf(*detailed), bit(UnreadState::Role));
+            // A stencil test that passes everywhere, which the repack's storm atronach enables for its draw mode,
+            // rejects nothing whatever it writes; so does the mode alone, whose test is OpenGL's default.
+            osg::ref_ptr<osg::StateSet> passing = new osg::StateSet;
+            osg::ref_ptr<osg::Stencil> always = new osg::Stencil;
+            always->setFunction(osg::Stencil::ALWAYS, 1, ~0u);
+            always->setOperation(osg::Stencil::KEEP, osg::Stencil::KEEP, osg::Stencil::REPLACE);
+            passing->setAttributeAndModes(always);
+            EXPECT_EQ(unreadOf(*passing), 0u);
+            osg::ref_ptr<osg::StateSet> modeAlone = new osg::StateSet;
+            modeAlone->setMode(GL_STENCIL_TEST, osg::StateAttribute::ON);
+            EXPECT_EQ(unreadOf(*modeAlone), 0u);
 
-            // Folded: a parent's lines, and a child that fills again.
-            osg::ref_ptr<osg::StateSet> filled = new osg::StateSet;
-            filled->setAttributeAndModes(
-                new osg::PolygonMode(osg::PolygonMode::FRONT_AND_BACK, osg::PolygonMode::FILL));
-            SurfaceDescription folded;
-            SurfaceLocks locks;
-            describeStateSet(*wire, folded, locks);
-            describeStateSet(*filled, folded, locks);
-            EXPECT_FALSE(folded.isUnread(UnreadState::PolygonMode)) << "the child fills";
-            EXPECT_TRUE(folded.isUnread(UnreadState::Fog)) << "and the parent's fog still stands";
+            // The four maps a mod's surfaces bind beside the diffuse are read, and say nothing unread.
+            osg::ref_ptr<osg::StateSet> layered = new osg::StateSet;
+            for (const auto& [unit, name] : std::vector<std::pair<std::uint32_t, const char*>>{
+                     { 0, "detailMap" }, { 1, "decalMap" }, { 2, "glossMap" }, { 3, "bumpMap" } })
+            {
+                layered->setTextureAttributeAndModes(unit, new osg::Texture2D(new osg::Image));
+                layered->setTextureAttribute(unit, new SceneUtil::TextureType(name));
+            }
+            EXPECT_EQ(unreadOf(*layered), 0u);
 
             for (const UnreadState state : sUnreadStates)
                 EXPECT_FALSE(whyUnread(state).empty());
         }
 
-        /// The environment map's tint, the ambient the game overrides for a magic effect, and the
-        /// unit a dark map is bound at are all read where the loader and the game put them.
+        /// The environment map's tint, the ambient the game overrides for a magic effect, the unit a dark map is
+        /// bound at, and the bump map's matrix and luma are all read where the loader and the game put them.
         TEST(RtxStateReadingTest, theEnvironmentTintTheAmbientOverrideAndTheDarkUnitAreRead)
         {
             osg::ref_ptr<osg::Image> sheet = new osg::Image;
@@ -541,9 +584,37 @@ namespace Rtx
             EXPECT_EQ(material.getTexture(SurfaceMap::Environment), sheet.get());
             EXPECT_EQ(material.mEnvironmentColour, (EncodedColour{ 0.25f, 0.5f, 1.0f }));
             EXPECT_EQ(material.getTexture(SurfaceMap::Dark), dark.get());
-            EXPECT_EQ(material.mDarkUnit, 1);
+            EXPECT_EQ(material.getUnit(SurfaceMap::Dark), 1);
             ASSERT_TRUE(material.mAmbientOverride.has_value());
             EXPECT_EQ(*material.mAmbientOverride, (EncodedColour{ 1.0f, 1.0f, 1.0f }));
+
+            // The matrix as `NifOsg` builds it from the `NiTexturingProperty`'s four numbers, entries row by row, and
+            // the luma pair as it is handed over; each map at the unit it is bound at.
+            osg::ref_ptr<osg::StateSet> bumped = new osg::StateSet;
+            for (const auto& [unit, name] : std::vector<std::pair<std::uint32_t, const char*>>{
+                     { 3, "detailMap" }, { 4, "decalMap" }, { 5, "bumpMap" }, { 6, "glossMap" } })
+            {
+                bumped->setTextureAttributeAndModes(unit, new osg::Texture2D(new osg::Image));
+                bumped->setTextureAttribute(unit, new SceneUtil::TextureType(name));
+            }
+            bumped->addUniform(new osg::Uniform("bumpMapMatrix", osg::Matrix2(0.5f, -0.25f, 0.125f, 2.0f)));
+            bumped->addUniform(new osg::Uniform("envMapLumaBias", osg::Vec2f(0.75f, 0.0625f)));
+            SurfaceDescription bump;
+            EXPECT_TRUE(describeStateSet(*bumped, bump));
+            EXPECT_EQ(bump.getUnit(SurfaceMap::Detail), 3);
+            EXPECT_EQ(bump.getUnit(SurfaceMap::Decal), 4);
+            EXPECT_EQ(bump.getUnit(SurfaceMap::Bump), 5);
+            EXPECT_EQ(bump.getUnit(SurfaceMap::Gloss), 6);
+            EXPECT_EQ(bump.mBumpMatrix, osg::Vec4f(0.5f, -0.25f, 0.125f, 2.0f));
+            EXPECT_EQ(bump.mBumpLuma, osg::Vec2f(0.75f, 0.0625f));
+            for (const SurfaceMap map : { SurfaceMap::Detail, SurfaceMap::Decal, SurfaceMap::Bump, SurfaceMap::Gloss })
+                EXPECT_NE(bump.getTexture(map), nullptr) << static_cast<std::int32_t>(map);
+
+            // Encoded as each is read: the detail, the gloss and the decal maps as colour, and the bump map as data.
+            EXPECT_EQ(bump.encodingOf(SurfaceMap::Detail, SpecularLayout::MetalRoughness), TextureEncoding::Colour);
+            EXPECT_EQ(bump.encodingOf(SurfaceMap::Gloss, SpecularLayout::MetalRoughness), TextureEncoding::Colour);
+            EXPECT_EQ(bump.encodingOf(SurfaceMap::Decal, SpecularLayout::MetalRoughness), TextureEncoding::Colour);
+            EXPECT_EQ(bump.encodingOf(SurfaceMap::Bump, SpecularLayout::MetalRoughness), TextureEncoding::Data);
 
             // A state set with neither leaves both where they were, as everything else does.
             osg::ref_ptr<osg::StateSet> plain = new osg::StateSet;
@@ -568,13 +639,19 @@ namespace Rtx
             state->setTextureAttribute(0, new SceneUtil::TextureType("diffuseMap"));
             SceneUtil::setupTexMatForStateSet(*state, 0, transform);
 
+            // And unit two's own, offset alone, as a controller of the third set writes it.
+            SceneUtil::setupTexMatForStateSet(*state, 2, osg::Matrixf::translate(0.0f, 0.75f, 0.0f));
+
             SurfaceDescription material;
             describeStateSet(*state, material);
-            EXPECT_EQ(material.mTextureScale, osg::Vec2f(2.0f, 4.0f));
-            EXPECT_EQ(material.mTextureOffset, osg::Vec2f(-0.25f, 0.5f));
+            EXPECT_EQ(material.mUnitTransforms[0].mScale, osg::Vec2f(2.0f, 4.0f));
+            EXPECT_EQ(material.mUnitTransforms[0].mOffset, osg::Vec2f(-0.25f, 0.5f));
+            EXPECT_EQ(material.mUnitTransforms[1], UnitTransform{}) << "a unit no matrix names";
+            EXPECT_EQ(material.mUnitTransforms[2].mScale, osg::Vec2f(1.0f, 1.0f));
+            EXPECT_EQ(material.mUnitTransforms[2].mOffset, osg::Vec2f(0.0f, 0.75f));
         }
 
-        /// A surface emits by any one of the five things `litSurface` adds past the light it
+        /// A surface emits by any one of the five things `glowOf` adds past the light it
         /// receives, and by nothing else: a colour its multiplier leaves at nought is none, and an
         /// additive blend counts only where the surface blends at all.
         TEST(RtxStateReadingTest, aSurfaceEmitsByAnyOfTheFiveThingsTheTraceAddsOfItsOwn)
@@ -589,9 +666,7 @@ namespace Rtx
             const Way ways[] = {
                 { "nothing", [](SurfaceDescription&, const osg::Image&) {}, false },
                 { "an emissive colour",
-                    [](SurfaceDescription& into, const osg::Image&) {
-                        into.mEmissiveColour = { 0.5f, 0.0f, 0.0f };
-                    },
+                    [](SurfaceDescription& into, const osg::Image&) { into.mEmissiveColour = { 0.5f, 0.0f, 0.0f }; },
                     true },
                 { "an emissive colour at a multiplier of nought",
                     [](SurfaceDescription& into, const osg::Image&) {
@@ -643,6 +718,39 @@ namespace Rtx
             }
         }
 
+        /// **One rule binds every slot**, encoding and partner: a classic pair converts its diffuse
+        /// beside its `_spec` and its `_spec` beside its diffuse; under a metal-roughness layout the
+        /// diffuse is a colour and the `_spec` data, with no partner; a lone diffuse is painted; and no
+        /// other map has a partner.
+        TEST(RtxStateReadingTest, everySlotIsBoundByTheEncodingAndThePartnerOfOneRule)
+        {
+            const osg::ref_ptr<osg::Image> diffuse = new osg::Image;
+            const osg::ref_ptr<osg::Image> specular = new osg::Image;
+            const osg::ref_ptr<osg::Image> normal = new osg::Image;
+            SurfaceDescription paired;
+            paired.setTexture(SurfaceMap::Diffuse, diffuse.get());
+            paired.setTexture(SurfaceMap::Specular, specular.get());
+            paired.setTexture(SurfaceMap::Normal, normal.get());
+
+            EXPECT_EQ(
+                paired.encodingOf(SurfaceMap::Diffuse, SpecularLayout::Classic), TextureEncoding::ConvertedColour);
+            EXPECT_EQ(paired.partnerOf(SurfaceMap::Diffuse, SpecularLayout::Classic), specular.get());
+            EXPECT_EQ(
+                paired.encodingOf(SurfaceMap::Specular, SpecularLayout::Classic), TextureEncoding::ConvertedSpecular);
+            EXPECT_EQ(paired.partnerOf(SurfaceMap::Specular, SpecularLayout::Classic), diffuse.get());
+            EXPECT_EQ(paired.partnerOf(SurfaceMap::Normal, SpecularLayout::Classic), nullptr);
+
+            EXPECT_EQ(paired.encodingOf(SurfaceMap::Diffuse, SpecularLayout::MetalRoughness), TextureEncoding::Colour);
+            EXPECT_EQ(paired.partnerOf(SurfaceMap::Diffuse, SpecularLayout::MetalRoughness), nullptr);
+            EXPECT_EQ(paired.encodingOf(SurfaceMap::Specular, SpecularLayout::MetalRoughness), TextureEncoding::Data);
+            EXPECT_EQ(paired.partnerOf(SurfaceMap::Specular, SpecularLayout::MetalRoughness), nullptr);
+
+            SurfaceDescription lone;
+            lone.setTexture(SurfaceMap::Diffuse, diffuse.get());
+            EXPECT_EQ(lone.encodingOf(SurfaceMap::Diffuse, SpecularLayout::Classic), TextureEncoding::Colour);
+            EXPECT_EQ(lone.partnerOf(SurfaceMap::Diffuse, SpecularLayout::Classic), nullptr);
+        }
+
         /// **A uniform is found by its name and keeps its flags**, and the lookup allocates nothing:
         /// it is asked of every state set of every drawable's chain, every frame. A name longer than
         /// any small-string buffer holds, twenty-four characters, is found without one being built.
@@ -656,11 +764,15 @@ namespace Rtx
             stateSet->addUniform(alpha, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
             stateSet->addUniform(named);
 
-            const std::size_t before = Testing::getAllocationCount();
-            const osg::StateSet::RefUniformPair* const foundAlpha = findUniform(*stateSet, "alpha");
-            const osg::StateSet::RefUniformPair* const foundNamed = findUniform(*stateSet, "aVeryLongUniformNameHere");
-            const osg::StateSet::RefUniformPair* const missing = findUniform(*stateSet, "alphaRef");
-            EXPECT_EQ(Testing::getAllocationCount(), before);
+            const osg::StateSet::RefUniformPair* foundAlpha = nullptr;
+            const osg::StateSet::RefUniformPair* foundNamed = nullptr;
+            const osg::StateSet::RefUniformPair* missing = nullptr;
+            EXPECT_EQ(Testing::allocationsIn([&] {
+                foundAlpha = findUniform(*stateSet, "alpha");
+                foundNamed = findUniform(*stateSet, "aVeryLongUniformNameHere");
+                missing = findUniform(*stateSet, "alphaRef");
+            }),
+                0u);
 
             ASSERT_NE(foundAlpha, nullptr);
             EXPECT_EQ(foundAlpha->first.get(), alpha.get());

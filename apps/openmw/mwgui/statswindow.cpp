@@ -1,36 +1,34 @@
 #include "statswindow.hpp"
 
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
 #include <MyGUI_Button.h>
 #include <MyGUI_Gui.h>
 #include <MyGUI_ImageBox.h>
 #include <MyGUI_InputManager.h>
-#include <MyGUI_LanguageManager.h>
 #include <MyGUI_ProgressBar.h>
 #include <MyGUI_RenderManager.h>
 #include <MyGUI_ScrollView.h>
 #include <MyGUI_TextIterator.h>
 #include <MyGUI_Window.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwmechanics/npcstats.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/player.hpp>
 #include <components/debug/debuglog.hpp>
-
 #include <components/esm3/loadbsgn.hpp>
 #include <components/esm3/loadclas.hpp>
 #include <components/esm3/loadfact.hpp>
 #include <components/esm3/loadgmst.hpp>
 #include <components/esm3/loadrace.hpp>
-
 #include <components/settings/values.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/player.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/npcstats.hpp"
 
 #include "tooltips.hpp"
 
@@ -78,7 +76,7 @@ namespace MWGui
             mSkillWidgetMap.emplace(skill.mId, std::make_pair<MyGUI::TextBox*, MyGUI::TextBox*>(nullptr, nullptr));
         }
 
-        MyGUI::Window* t = mMainWidget->castType<MyGUI::Window>();
+        auto* t = mMainWidget->castType<MyGUI::Window>();
         t->eventWindowChangeCoord += MyGUI::newDelegate(this, &StatsWindow::onWindowResize);
 
         if (Settings::gui().mControllerMenus)
@@ -92,19 +90,19 @@ namespace MWGui
         onWindowResize(t);
     }
 
-    void StatsWindow::onMouseWheel(MyGUI::Widget* /*sender*/, int rel)
+    void StatsWindow::onMouseWheel(MyGUI::Widget* /*sender*/, std::int32_t rel)
     {
         if (mSkillView->getViewOffset().top + rel * 0.3 > 0)
             mSkillView->setViewOffset(MyGUI::IntPoint(0, 0));
         else
             mSkillView->setViewOffset(
-                MyGUI::IntPoint(0, static_cast<int>(mSkillView->getViewOffset().top + rel * 0.3)));
+                MyGUI::IntPoint(0, static_cast<std::int32_t>(mSkillView->getViewOffset().top + rel * 0.3)));
     }
 
     void StatsWindow::onWindowResize(MyGUI::Window* window)
     {
-        int windowWidth = window->getSize().width;
-        int windowHeight = window->getSize().height;
+        std::int32_t windowWidth = window->getSize().width;
+        std::int32_t windowHeight = window->getSize().height;
 
         // initial values defined in openmw_stats_window.layout, if custom options are not present in .layout, a default
         // is loaded
@@ -112,13 +110,13 @@ namespace MWGui
         if (mLeftPane->isUserString("LeftPaneRatio"))
             leftPaneRatio = MyGUI::utility::parseFloat(mLeftPane->getUserString("LeftPaneRatio"));
 
-        int leftOffsetWidth = 24;
+        std::int32_t leftOffsetWidth = 24;
         if (mLeftPane->isUserString("LeftOffsetWidth"))
             leftOffsetWidth = MyGUI::utility::parseInt(mLeftPane->getUserString("LeftOffsetWidth"));
 
         float rightPaneRatio = 1.f - leftPaneRatio;
-        int minLeftWidth = static_cast<int>(mMinFullWidth * leftPaneRatio);
-        int minLeftOffsetWidth = minLeftWidth + leftOffsetWidth;
+        auto minLeftWidth = static_cast<std::int32_t>(static_cast<float>(mMinFullWidth) * leftPaneRatio);
+        std::int32_t minLeftOffsetWidth = minLeftWidth + leftOffsetWidth;
 
         // if there's no space for right pane
         mRightPane->setVisible(windowWidth >= minLeftOffsetWidth);
@@ -135,9 +133,11 @@ namespace MWGui
         // if there's enough space for both panes
         else
         {
-            mLeftPane->setCoord(MyGUI::IntCoord(0, 0, static_cast<int>(leftPaneRatio * windowWidth), windowHeight));
-            mRightPane->setCoord(MyGUI::IntCoord(static_cast<int>(leftPaneRatio * windowWidth), 0,
-                static_cast<int>(rightPaneRatio * windowWidth), windowHeight));
+            mLeftPane->setCoord(MyGUI::IntCoord(
+                0, 0, static_cast<std::int32_t>(leftPaneRatio * static_cast<float>(windowWidth)), windowHeight));
+            mRightPane->setCoord(
+                MyGUI::IntCoord(static_cast<std::int32_t>(leftPaneRatio * static_cast<float>(windowWidth)), 0,
+                    static_cast<std::int32_t>(rightPaneRatio * static_cast<float>(windowWidth)), windowHeight));
         }
 
         // Canvas size must be expressed with VScroll disabled, otherwise MyGUI would expand the scroll area when the
@@ -147,17 +147,17 @@ namespace MWGui
         mSkillView->setVisibleVScroll(true);
     }
 
-    void StatsWindow::setBar(const std::string& name, const std::string& tname, int val, int max)
+    void StatsWindow::setBar(const std::string& name, const std::string& tname, std::int32_t val, std::int32_t max)
     {
-        MyGUI::ProgressBar* pt;
+        MyGUI::ProgressBar* pt = nullptr;
         getWidget(pt, name);
 
         std::stringstream out;
         out << val << "/" << max;
         setText(tname, out.str());
 
-        pt->setProgressRange(std::max(0, max));
-        pt->setProgressPosition(std::max(0, val));
+        pt->setProgressRange(static_cast<std::size_t>(std::max(0, max)));
+        pt->setProgressPosition(static_cast<std::size_t>(std::max(0, val)));
     }
 
     void StatsWindow::setPlayerName(const std::string& playerName)
@@ -171,7 +171,7 @@ namespace MWGui
         if (it != mAttributeWidgets.end())
         {
             MyGUI::TextBox* box = it->second;
-            box->setCaption(std::to_string(static_cast<int>(value.getModified())));
+            box->setCaption(std::to_string(static_cast<std::int32_t>(value.getModified())));
             if (value.getModified() > value.getBase())
                 box->_setWidgetState("increased");
             else if (value.getModified() < value.getBase())
@@ -183,8 +183,8 @@ namespace MWGui
 
     void StatsWindow::setValue(std::string_view id, const MWMechanics::DynamicStat<float>& value)
     {
-        int current = static_cast<int>(value.getCurrent());
-        int modified = static_cast<int>(value.getModified(false));
+        auto current = static_cast<std::int32_t>(value.getCurrent());
+        auto modified = static_cast<std::int32_t>(value.getModified(false));
 
         // Fatigue can be negative
         if (id != "FBar")
@@ -193,7 +193,7 @@ namespace MWGui
         setBar(std::string(id), std::string(id) + "T", current, modified);
 
         // health, magicka, fatigue tooltip
-        MyGUI::Widget* w;
+        MyGUI::Widget* w = nullptr;
         std::string valStr = MyGUI::utility::toString(current) + " / " + MyGUI::utility::toString(modified);
         if (id == "HBar")
         {
@@ -222,7 +222,7 @@ namespace MWGui
             setText("ClassText", value);
     }
 
-    void StatsWindow::setValue(std::string_view id, int value)
+    void StatsWindow::setValue(std::string_view id, std::int32_t value)
     {
         if (id == "level")
         {
@@ -232,22 +232,25 @@ namespace MWGui
         }
     }
 
-    void setSkillProgress(MyGUI::Widget* w, float progress, ESM::RefId skillId)
+    namespace
     {
-        MWWorld::Ptr player = MWMechanics::getPlayer();
-        const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
+        void setSkillProgress(MyGUI::Widget* w, float progress, ESM::RefId skillId)
+        {
+            MWWorld::Ptr player = MWMechanics::getPlayer();
+            const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
 
-        float progressRequirement = player.getClass().getNpcStats(player).getSkillProgressRequirement(
-            skillId, *esmStore.get<ESM::Class>().find(player.get<ESM::NPC>()->mBase->mClass));
+            float progressRequirement = player.getClass().getNpcStats(player).getSkillProgressRequirement(
+                skillId, *esmStore.get<ESM::Class>().find(player.get<ESM::NPC>()->mBase->mClass));
 
-        // This is how vanilla MW displays the progress bar (I think). Note it's slightly inaccurate,
-        // due to the int casting in the skill levelup logic. Also the progress label could in rare cases
-        // reach 100% without the skill levelling up.
-        // Leaving the original display logic for now, for consistency with ess-imported savegames.
-        int progressPercent = int(float(progress) / float(progressRequirement) * 100.f + 0.5f);
+            // This is how vanilla MW displays the progress bar (I think). Note it's slightly inaccurate,
+            // due to the int casting in the skill levelup logic. Also the progress label could in rare cases
+            // reach 100% without the skill levelling up.
+            // Leaving the original display logic for now, for consistency with ess-imported savegames.
+            auto progressPercent = static_cast<std::int32_t>(std::lround(progress / progressRequirement * 100.f));
 
-        w->setUserString("Caption_SkillProgressText", MyGUI::utility::toString(progressPercent) + "/100");
-        w->setUserString("RangePosition_SkillProgress", MyGUI::utility::toString(progressPercent));
+            w->setUserString("Caption_SkillProgressText", MyGUI::utility::toString(progressPercent) + "/100");
+            w->setUserString("RangePosition_SkillProgress", MyGUI::utility::toString(progressPercent));
+        }
     }
 
     void StatsWindow::setValue(ESM::RefId id, const MWMechanics::SkillValue& value)
@@ -259,19 +262,19 @@ namespace MWGui
         if (valueWidget && nameWidget)
         {
             float modified = value.getModified(), base = value.getBase();
-            std::string text = MyGUI::utility::toString(static_cast<int>(modified));
+            std::string text = MyGUI::utility::toString(static_cast<std::int32_t>(modified));
             std::string state = "normal";
             if (modified > base)
                 state = "increased";
             else if (modified < base)
                 state = "decreased";
 
-            int widthBefore = valueWidget->getTextSize().width;
+            std::int32_t widthBefore = valueWidget->getTextSize().width;
 
             valueWidget->setCaption(text);
             valueWidget->_setWidgetState(state);
 
-            int widthAfter = valueWidget->getTextSize().width;
+            std::int32_t widthAfter = valueWidget->getTextSize().width;
             if (widthBefore != widthAfter)
             {
                 valueWidget->setCoord(valueWidget->getLeft() - (widthAfter - widthBefore), valueWidget->getTop(),
@@ -341,8 +344,8 @@ namespace MWGui
         bool first = true;
         for (const auto& attribute : store->get<ESM::Attribute>())
         {
-            int mult = playerStats.getLevelupAttributeMultiplier(attribute.mId);
-            mult = std::min(mult, static_cast<int>(100 - playerStats.getAttribute(attribute.mId).getBase()));
+            std::int32_t mult = playerStats.getLevelupAttributeMultiplier(attribute.mId);
+            mult = std::min(mult, static_cast<std::int32_t>(100 - playerStats.getAttribute(attribute.mId).getBase()));
             if (mult > 1)
             {
                 if (!first)
@@ -354,10 +357,10 @@ namespace MWGui
         std::string detailText = detail.str();
 
         // level progress
-        MyGUI::Widget* levelWidget;
-        for (int i = 0; i < 2; ++i)
+        MyGUI::Widget* levelWidget = nullptr;
+        for (std::int32_t i = 0; i < 2; ++i)
         {
-            int max = store->get<ESM::GameSetting>().find("iLevelUpTotal")->mValue.getInteger();
+            std::int32_t max = store->get<ESM::GameSetting>().find("iLevelUpTotal")->mValue.getInteger();
             getWidget(levelWidget, i == 0 ? "Level_str" : "LevelText");
 
             levelWidget->setUserString(
@@ -410,7 +413,7 @@ namespace MWGui
 
     void StatsWindow::addSeparator(MyGUI::IntCoord& coord1, MyGUI::IntCoord& coord2)
     {
-        MyGUI::ImageBox* separator = mSkillView->createWidget<MyGUI::ImageBox>("MW_HLine",
+        auto* separator = mSkillView->createWidget<MyGUI::ImageBox>("MW_HLine",
             MyGUI::IntCoord(10, coord1.top, coord1.width + coord2.width - 4, 18),
             MyGUI::Align::Left | MyGUI::Align::Top | MyGUI::Align::HStretch);
         separator->eventMouseWheel += MyGUI::newDelegate(this, &StatsWindow::onMouseWheel);
@@ -422,14 +425,14 @@ namespace MWGui
 
     void StatsWindow::addGroup(std::string_view label, MyGUI::IntCoord& coord1, MyGUI::IntCoord& coord2)
     {
-        MyGUI::TextBox* groupWidget = mSkillView->createWidget<MyGUI::TextBox>("SandBrightText",
+        auto* groupWidget = mSkillView->createWidget<MyGUI::TextBox>("SandBrightText",
             MyGUI::IntCoord(0, coord1.top, coord1.width + coord2.width, coord1.height),
             MyGUI::Align::Left | MyGUI::Align::Top | MyGUI::Align::HStretch);
         groupWidget->setCaption(MyGUI::UString(label));
         groupWidget->eventMouseWheel += MyGUI::newDelegate(this, &StatsWindow::onMouseWheel);
         mSkillWidgets.push_back(groupWidget);
 
-        const int lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
+        const std::int32_t lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
         coord1.top += lineHeight;
         coord2.top += lineHeight;
     }
@@ -437,7 +440,7 @@ namespace MWGui
     std::pair<MyGUI::TextBox*, MyGUI::TextBox*> StatsWindow::addValueItem(std::string_view text,
         const std::string& value, const std::string& state, MyGUI::IntCoord& coord1, MyGUI::IntCoord& coord2)
     {
-        MyGUI::TextBox *skillNameWidget, *skillValueWidget;
+        MyGUI::TextBox *skillNameWidget = nullptr, *skillValueWidget = nullptr;
 
         skillNameWidget = mSkillView->createWidget<MyGUI::TextBox>(
             "SandText", coord1, MyGUI::Align::Left | MyGUI::Align::Top | MyGUI::Align::HStretch);
@@ -451,7 +454,7 @@ namespace MWGui
         skillValueWidget->eventMouseWheel += MyGUI::newDelegate(this, &StatsWindow::onMouseWheel);
 
         // resize dynamically according to text size
-        int textWidthPlusMargin = skillValueWidget->getTextSize().width + 12;
+        std::int32_t textWidthPlusMargin = skillValueWidget->getTextSize().width + 12;
         skillValueWidget->setCoord(
             coord2.left + coord2.width - textWidthPlusMargin, coord2.top, textWidthPlusMargin, coord2.height);
         skillNameWidget->setSize(skillNameWidget->getSize() + MyGUI::IntSize(coord2.width - textWidthPlusMargin, 0));
@@ -459,7 +462,7 @@ namespace MWGui
         mSkillWidgets.push_back(skillNameWidget);
         mSkillWidgets.push_back(skillValueWidget);
 
-        const int lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
+        const std::int32_t lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
         coord1.top += lineHeight;
         coord2.top += lineHeight;
 
@@ -468,19 +471,19 @@ namespace MWGui
 
     MyGUI::Widget* StatsWindow::addItem(const std::string& text, MyGUI::IntCoord& coord1, MyGUI::IntCoord& coord2)
     {
-        MyGUI::TextBox* skillNameWidget;
+        MyGUI::TextBox* skillNameWidget = nullptr;
 
         skillNameWidget = mSkillView->createWidget<MyGUI::TextBox>("SandText", coord1, MyGUI::Align::Default);
 
         skillNameWidget->setCaption(text);
         skillNameWidget->eventMouseWheel += MyGUI::newDelegate(this, &StatsWindow::onMouseWheel);
 
-        int textWidth = skillNameWidget->getTextSize().width;
+        std::int32_t textWidth = skillNameWidget->getTextSize().width;
         skillNameWidget->setSize(textWidth, skillNameWidget->getHeight());
 
         mSkillWidgets.push_back(skillNameWidget);
 
-        const int lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
+        const std::int32_t lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
         coord1.top += lineHeight;
         coord2.top += lineHeight;
 
@@ -519,19 +522,23 @@ namespace MWGui
                 = addValueItem(skill->mName, {}, "normal", coord1, coord2);
             mSkillWidgetMap[skill->mId] = std::move(widgets);
 
-            for (int i = 0; i < 2; ++i)
+            for (std::int32_t i = 0; i < 2; ++i)
             {
-                mSkillWidgets[mSkillWidgets.size() - 1 - i]->setUserString("ToolTipType", "Layout");
-                mSkillWidgets[mSkillWidgets.size() - 1 - i]->setUserString("ToolTipLayout", "SkillToolTip");
-                mSkillWidgets[mSkillWidgets.size() - 1 - i]->setUserString(
+                mSkillWidgets[mSkillWidgets.size() - 1 - static_cast<std::size_t>(i)]->setUserString(
+                    "ToolTipType", "Layout");
+                mSkillWidgets[mSkillWidgets.size() - 1 - static_cast<std::size_t>(i)]->setUserString(
+                    "ToolTipLayout", "SkillToolTip");
+                mSkillWidgets[mSkillWidgets.size() - 1 - static_cast<std::size_t>(i)]->setUserString(
                     "Caption_SkillName", MyGUI::TextIterator::toTagsString(skill->mName));
-                mSkillWidgets[mSkillWidgets.size() - 1 - i]->setUserString(
+                mSkillWidgets[mSkillWidgets.size() - 1 - static_cast<std::size_t>(i)]->setUserString(
                     "Caption_SkillDescription", skill->mDescription);
-                mSkillWidgets[mSkillWidgets.size() - 1 - i]->setUserString("Caption_SkillAttribute",
+                mSkillWidgets[mSkillWidgets.size() - 1 - static_cast<std::size_t>(i)]->setUserString(
+                    "Caption_SkillAttribute",
                     "#{sGoverningAttribute}: " + MyGUI::TextIterator::toTagsString(attr->mName));
-                mSkillWidgets[mSkillWidgets.size() - 1 - i]->setUserString(
+                mSkillWidgets[mSkillWidgets.size() - 1 - static_cast<std::size_t>(i)]->setUserString(
                     "ImageTexture_SkillImage", skill->mIcon.getNormalized());
-                mSkillWidgets[mSkillWidgets.size() - 1 - i]->setUserString("Range_SkillProgress", "100");
+                mSkillWidgets[mSkillWidgets.size() - 1 - static_cast<std::size_t>(i)]->setUserString(
+                    "Range_SkillProgress", "100");
             }
 
             setValue(skill->mId, skillValue->second);
@@ -548,7 +555,7 @@ namespace MWGui
         }
         mSkillWidgets.clear();
 
-        const int valueSize = 40;
+        const std::int32_t valueSize = 40;
         MyGUI::IntCoord coord1(10, 0, mSkillView->getWidth() - (10 + valueSize) - 24, 18);
         MyGUI::IntCoord coord2(coord1.left + coord1.width, coord1.top, valueSize, coord1.height);
 
@@ -568,14 +575,14 @@ namespace MWGui
         // race tooltip
         const ESM::Race* playerRace = store.get<ESM::Race>().find(player->mRace);
 
-        MyGUI::Widget* raceWidget;
+        MyGUI::Widget* raceWidget = nullptr;
         getWidget(raceWidget, "RaceText");
         ToolTips::createRaceToolTip(raceWidget, playerRace);
         getWidget(raceWidget, "Race_str");
         ToolTips::createRaceToolTip(raceWidget, playerRace);
 
         // class tooltip
-        MyGUI::Widget* classWidget;
+        MyGUI::Widget* classWidget = nullptr;
 
         const ESM::Class* playerClass = store.get<ESM::Class>().find(player->mClass);
 
@@ -615,11 +622,11 @@ namespace MWGui
 
                 text += std::string("#{fontcolourhtml=header}") + faction->mName;
 
-                if (expelled.find(factionId) != expelled.end())
+                if (expelled.contains(factionId))
                     text += "\n#{fontcolourhtml=normal}#{sExpelled}";
                 else
                 {
-                    const auto rank = static_cast<size_t>(std::max(0, factionRank));
+                    const auto rank = static_cast<std::size_t>(std::max(0, factionRank));
                     if (rank < faction->mRanks.size())
                         text += std::string("\n#{fontcolourhtml=normal}") + faction->mRanks[rank];
                     if (rank + 1 < faction->mRanks.size() && !faction->mRanks[rank + 1].empty())
@@ -652,7 +659,7 @@ namespace MWGui
                             }
                         }
 
-                        text += "\n";
+                        text += '\n';
 
                         if (rankData.mPrimarySkill > 0)
                             text += "\n#{sNeedOneSkill} " + MyGUI::utility::toString(rankData.mPrimarySkill);
@@ -686,23 +693,29 @@ namespace MWGui
             addSeparator(coord1, coord2);
 
         addValueItem(MWBase::Environment::get().getWindowManager()->getGameSettingString("sReputation", "Reputation"),
-            MyGUI::utility::toString(static_cast<int>(mReputation)), "normal", coord1, coord2);
+            MyGUI::utility::toString(mReputation), "normal", coord1, coord2);
 
-        for (int i = 0; i < 2; ++i)
+        for (std::int32_t i = 0; i < 2; ++i)
         {
-            mSkillWidgets[mSkillWidgets.size() - 1 - i]->setUserString("ToolTipType", "Layout");
-            mSkillWidgets[mSkillWidgets.size() - 1 - i]->setUserString("ToolTipLayout", "TextToolTip");
-            mSkillWidgets[mSkillWidgets.size() - 1 - i]->setUserString("Caption_Text", "#{sSkillsMenuReputationHelp}");
+            mSkillWidgets[mSkillWidgets.size() - 1 - static_cast<std::size_t>(i)]->setUserString(
+                "ToolTipType", "Layout");
+            mSkillWidgets[mSkillWidgets.size() - 1 - static_cast<std::size_t>(i)]->setUserString(
+                "ToolTipLayout", "TextToolTip");
+            mSkillWidgets[mSkillWidgets.size() - 1 - static_cast<std::size_t>(i)]->setUserString(
+                "Caption_Text", "#{sSkillsMenuReputationHelp}");
         }
 
         addValueItem(MWBase::Environment::get().getWindowManager()->getGameSettingString("sBounty", "Bounty"),
-            MyGUI::utility::toString(static_cast<int>(mBounty)), "normal", coord1, coord2);
+            MyGUI::utility::toString(mBounty), "normal", coord1, coord2);
 
-        for (int i = 0; i < 2; ++i)
+        for (std::int32_t i = 0; i < 2; ++i)
         {
-            mSkillWidgets[mSkillWidgets.size() - 1 - i]->setUserString("ToolTipType", "Layout");
-            mSkillWidgets[mSkillWidgets.size() - 1 - i]->setUserString("ToolTipLayout", "TextToolTip");
-            mSkillWidgets[mSkillWidgets.size() - 1 - i]->setUserString("Caption_Text", "#{sCrimeHelp}");
+            mSkillWidgets[mSkillWidgets.size() - 1 - static_cast<std::size_t>(i)]->setUserString(
+                "ToolTipType", "Layout");
+            mSkillWidgets[mSkillWidgets.size() - 1 - static_cast<std::size_t>(i)]->setUserString(
+                "ToolTipLayout", "TextToolTip");
+            mSkillWidgets[mSkillWidgets.size() - 1 - static_cast<std::size_t>(i)]->setUserString(
+                "Caption_Text", "#{sCrimeHelp}");
         }
 
         // Canvas size must be expressed with VScroll disabled, otherwise MyGUI would expand the scroll area when the
@@ -726,7 +739,7 @@ namespace MWGui
         else if (MyGUI::InputManager::getInstance().isShiftPressed())
         {
             MWBase::Environment::get().getWindowManager()->toggleMaximized(this);
-            MyGUI::Window* t = mMainWidget->castType<MyGUI::Window>();
+            auto* t = mMainWidget->castType<MyGUI::Window>();
             onWindowResize(t);
         }
         else if (!mPinned)
@@ -749,12 +762,12 @@ namespace MWGui
             // Fill the screen, or limit to a certain size on large screens. Size chosen to
             // show all stats.
             MyGUI::IntSize viewSize = MyGUI::RenderManager::getInstance().getViewSize();
-            int width = std::min(viewSize.width, getIdealWidth());
-            int height = std::min(winMgr->getControllerMenuHeight(), getIdealHeight());
-            int x = (viewSize.width - width) / 2;
-            int y = (viewSize.height - height) / 2;
+            std::int32_t width = std::min(viewSize.width, getIdealWidth());
+            std::int32_t height = std::min(winMgr->getControllerMenuHeight(), getIdealHeight());
+            std::int32_t x = (viewSize.width - width) / 2;
+            std::int32_t y = (viewSize.height - height) / 2;
 
-            MyGUI::Window* window = mMainWidget->castType<MyGUI::Window>();
+            auto* window = mMainWidget->castType<MyGUI::Window>();
             window->setCoord(x, active ? y : viewSize.height + 1, width, height);
 
             if (active)

@@ -4,19 +4,23 @@
 #include <cstdint>
 #include <initializer_list>
 #include <span>
+#include <tuple>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include <osg/GL>
 #include <osg/Image>
-#include <osg/Texture> // The S3TC and RGTC formats, which Windows's and Apple's gl.h lack.
+#include <osg/Texture> // IWYU pragma: keep: the S3TC, RGTC and BPTC formats, which Windows's gl.h lacks
 #include <osg/ref_ptr>
 
 #include <apps/components_tests/rtx/support/allocations.hpp>
+#include <apps/components_tests/rtx/support/bc7block.hpp>
 #include <apps/components_tests/rtx/support/death.hpp>
+#include <apps/components_tests/rtx/support/image.hpp>
 #include <apps/components_tests/rtx/support/testtexture.hpp>
 #include <components/rtx/image/alphaimage.hpp>
+#include <components/rtx/image/alpharange.hpp>
 #include <components/rtx/image/texturedata.hpp>
 #include <components/rtx/image/textureformat.hpp>
 #include <components/rtx/preprocess/contentpreprocessor.hpp>
@@ -30,6 +34,17 @@ namespace Rtx
         {
             Testing::TestTexture texture;
             texture.mBytes.assign(bytes);
+            texture.mLevels.assign(1, MipLevel{ 0, 4, 4 });
+            texture.describe(4, 4, "one block", format);
+            return texture;
+        }
+
+        /// The same, of a block already in bytes.
+        Testing::TestTexture oneBlock(const TextureFormat format, std::span<const std::byte> bytes)
+        {
+            Testing::TestTexture texture;
+            for (const std::byte byte : bytes)
+                texture.mBytes.push_back(std::to_integer<std::uint8_t>(byte));
             texture.mLevels.assign(1, MipLevel{ 0, 4, 4 });
             texture.describe(4, 4, "one block", format);
             return texture;
@@ -59,12 +74,10 @@ namespace Rtx
             EXPECT_EQ(alpha.at(0, 3, 3), 255) << "the last nibble is fifteen and must be fully opaque";
         }
 
-        /// BC3 builds a palette from two endpoints, and which palette depends on their order.
-        ///
-        /// **Both spellings, because a decoder that assumed one reads half the blocks wrong.** With the
-        /// first endpoint the larger, all eight entries are interpolated between them; with it smaller,
-        /// six are and the last two are nought and full outright — which is the spelling a texture with
-        /// hard cutout edges is compressed into.
+        /// BC3 builds a palette from two endpoints, and which palette depends on their order. **Both spellings,
+        /// because a decoder that assumed one reads half the blocks wrong**: with the first endpoint the larger,
+        /// all eight entries are interpolated; with it smaller, six are and the last two are nought and full
+        /// outright, the spelling a texture with hard cutout edges is compressed into.
         TEST(RtxAlphaImageTest, bc3InterpolatesEightWaysDescendingAndSixWithTheEndsAscending)
         {
             // Indices are three bits each, little-endian over six bytes. All zero picks endpoint one,
@@ -118,6 +131,30 @@ namespace Rtx
             EXPECT_EQ(stepped.at(0, 1, 0), 36);
         }
 
+        /// BC7 states its alpha in the block it decodes whole: the shared mode 6 block (`Testing::sharedBc7Block`)
+        /// holds 254 in every texel but the sixth, 120, and the last, 1. A mode 5 block keeps its alpha on indices of
+        /// its own and can trade it with a colour: red 0 and 255 under alpha 10 and 250, rotation 1, so a texel of
+        /// colour index nought and alpha index nought has the red's nought as its alpha, and the second texel, colour
+        /// index 2 and alpha index 1, the red's `(43 × 255 + 32) >> 6 = 171`.
+        TEST(RtxAlphaImageTest, bc7StatesItsAlphaInTheBlockItDecodesWhole)
+        {
+            const std::array<std::byte, 16> shared = Testing::sharedBc7Block();
+            const AlphaImage mode6(oneBlock(TextureFormat::Bc7Srgb, std::span(shared)).mData);
+            for (std::uint32_t texel = 0; texel < 16; ++texel)
+                EXPECT_EQ(mode6.at(0, texel % 4, texel / 4), texel == 5 ? 120 : (texel == 15 ? 1 : 254))
+                    << "texel " << texel;
+
+            std::array<std::uint32_t, 16> colourIndices{};
+            std::array<std::uint32_t, 16> alphaIndices{};
+            colourIndices[1] = 2;
+            alphaIndices[1] = 1;
+            const std::array<std::byte, 16> rotated
+                = Testing::bc7Mode5(1, { 0, 64, 0 }, { 127, 64, 0 }, 10, 250, colourIndices, alphaIndices);
+            const AlphaImage mode5(oneBlock(TextureFormat::Bc7Unorm, std::span(rotated)).mData);
+            EXPECT_EQ(mode5.at(0, 0, 0), 0) << "the red's nought, traded";
+            EXPECT_EQ(mode5.at(0, 1, 0), 171);
+        }
+
         /// BC1 has no alpha channel at all — it has a fourth palette entry meaning "nothing here", and
         /// only when the endpoints are stored ascending.
         TEST(RtxAlphaImageTest, bc1IsCutoutOrNothingAndOnlyWhenItsEndpointsAscend)
@@ -166,16 +203,13 @@ namespace Rtx
                 const AlphaImage alpha(texture);
                 for (std::uint32_t texel = 0; texel < 16; ++texel)
                     EXPECT_EQ(alpha.at(0, texel % 4, texel / 4), static_cast<std::uint8_t>(texel * 16))
-                        << "texel " << texel << " of format " << static_cast<int>(format);
+                        << "texel " << texel << " of format " << static_cast<std::int32_t>(format);
             }
         }
 
-        /// The whole mip chain is decoded, because the whole mip chain is what the shader can read.
-        ///
-        /// `candidateStops` samples the mask at the level the ray's cone resolves to, so a classifier that
-        /// saw only the largest level would be bounding a fetch that never happens. The two levels below
-        /// disagree outright — a level that was read from the wrong offset, or skipped, comes back with
-        /// the other one's values.
+        /// The whole mip chain is decoded, because the whole mip chain is what the shader can read:
+        /// `candidateStops` samples the mask at the level the ray's cone resolves to. The two levels below
+        /// disagree outright, so a level read from the wrong offset, or skipped, comes back with the other's values.
         TEST(RtxAlphaImageTest, everyLevelTheFileCarriesIsDecodedAndNotOnlyTheLargest)
         {
             // Four by four at 40, then two by two at 200. A real chain averages; these do not, so that
@@ -234,13 +268,10 @@ namespace Rtx
             EXPECT_TRUE(nothing.levelsFit()) << "no level is a level that fits";
         }
 
-        /// An image read again is the texture it was handed and nothing of the one before, and it
-        /// costs the heap nothing to say so.
-        ///
-        /// **What lets `MipChain` and `SceneTextures` keep one of these.** Both read a cell's worth
-        /// of textures through a single image; one that carried the last texture's levels through
-        /// would weigh one texture's colours by another's alpha, and one that gave its room back
-        /// would go to the heap once a texture on the frame the cell lands.
+        /// An image read again is the texture it was handed and nothing of the one before, and it costs the heap
+        /// nothing to say so. `ChainBuild` and `TextureHands` keep one of these through a cell's worth of
+        /// textures: one that carried the last texture's levels through would weigh one texture's colours by
+        /// another's alpha, and one that gave its room back would go to the heap once a texture.
         TEST(RtxAlphaImageTest, anImageReadAgainIsTheNewTextureAndKeepsTheRoomOfTheLast)
         {
             std::vector<std::byte> bytes(2 * 2 * 4, std::byte{ 0 });
@@ -264,9 +295,7 @@ namespace Rtx
             alpha.build(TextureData{});
             EXPECT_TRUE(alpha.isEmpty()) << "the last texture's levels came through";
 
-            const std::size_t before = Testing::getAllocationCount();
-            alpha.build(texture);
-            const std::size_t spent = Testing::getAllocationCount() - before;
+            const std::size_t spent = Testing::allocationsIn([&] { alpha.build(texture); });
 
             EXPECT_EQ(spent, 0u) << "a rebuild reached the heap " << spent << " times";
             EXPECT_EQ(alpha.at(0, 1, 1), 77);
@@ -275,9 +304,7 @@ namespace Rtx
         /// Two texels by two, in the plain spelling `describeImage` reads.
         osg::ref_ptr<osg::Image> makeAlphaImage(std::array<std::uint8_t, 4> alphas)
         {
-            osg::ref_ptr<osg::Image> image = new osg::Image;
-            image->setFileName("paint.dds");
-            image->allocateImage(2, 2, 1, GL_RGBA, GL_UNSIGNED_BYTE);
+            osg::ref_ptr<osg::Image> image = Testing::makeImage("paint.dds", 2, 2);
 
             for (std::size_t texel = 0; texel < alphas.size(); ++texel)
             {
@@ -291,34 +318,34 @@ namespace Rtx
 
         /// A wisp is told from a mask by whether the paint ever closes, and 255 is the whole test.
         ///
-        /// **One below solid is a wisp and solid is a mask**, because that is the difference between
-        /// a cloud and a leaf: a leaf card is opaque wherever the artist drew leaf, and `Tx_Dagoth
-        /// _Cloud` peaks at seven fifteenths of the way up — 119 — over the whole of its 128 by 128.
-        /// A test at anything but the top would call some leaf in the game a cloud.
-        ///
-        /// The solid texel is last, so a walk that answered off the first texel it read fails.
+        /// **One below solid is a wisp and solid is a mask**: a leaf card is opaque wherever the artist drew leaf,
+        /// and `Tx_Dagoth_Cloud` peaks at seven fifteenths of the way up, 119, so a test at anything but the top
+        /// would call some leaf a cloud. The solid texel is last, so a walk that answered off the first texel it
+        /// read fails.
         TEST(RtxAlphaImageTest, reachesSolidIsTrueOnlyWhereSomeTexelIsFullyOpaque)
         {
             // One preprocessor for all four, which is how a thread holds it: a cell asks this once
             // per translucent diffuse map it arrives with.
             ContentPreprocessor content;
 
-            EXPECT_TRUE(content.reachesSolid(*makeAlphaImage({ 0, 119, 254, 255 }))) << "one solid texel is a mask";
-            EXPECT_FALSE(content.reachesSolid(*makeAlphaImage({ 0, 119, 254, 254 }))) << "one short of solid is a wisp";
-            EXPECT_FALSE(content.reachesSolid(*makeAlphaImage({ 119, 119, 119, 119 })))
+            EXPECT_TRUE(content.facts(*makeAlphaImage({ 0, 119, 254, 255 })).mReachesSolid)
+                << "one solid texel is a mask";
+            EXPECT_FALSE(content.facts(*makeAlphaImage({ 0, 119, 254, 254 })).mReachesSolid)
+                << "one short of solid is a wisp";
+            EXPECT_FALSE(content.facts(*makeAlphaImage({ 119, 119, 119, 119 })).mReachesSolid)
                 << "the blight cloud's own peak";
-            EXPECT_TRUE(content.reachesSolid(*makeAlphaImage({ 255, 255, 255, 255 })))
+            EXPECT_TRUE(content.facts(*makeAlphaImage({ 255, 255, 255, 255 })).mReachesSolid)
                 << "an untextured surface's stand-in";
 
             // **A spare byte is no alpha**: an X8 file, whose fourth byte the header gave no mask,
             // is opaque wherever its byte reads, nought included, as GL samples the `GL_RGB`
             // OpenSceneGraph states it in.
-            for (const GLenum order : { GL_RGBA, GL_BGRA })
+            for (const GLenum order : std::array<GLenum, 2>{ GL_RGBA, GL_BGRA })
             {
                 const osg::ref_ptr<osg::Image> spare = makeAlphaImage({ 0, 0, 0, 0 });
                 spare->setPixelFormat(order);
                 spare->setInternalTextureFormat(GL_RGB);
-                EXPECT_TRUE(content.reachesSolid(*spare)) << "a spare byte of nought cut a hole, " << order;
+                EXPECT_TRUE(content.facts(*spare).mReachesSolid) << "a spare byte of nought cut a hole, " << order;
             }
         }
 
@@ -327,7 +354,24 @@ namespace Rtx
         std::size_t countedBytes(GLenum spelling, std::uint32_t width, std::uint32_t height)
         {
             return osg::Image::computeImageSizeInBytes(
-                static_cast<int>(width), static_cast<int>(height), 1, spelling, GL_UNSIGNED_BYTE, 1);
+                static_cast<std::int32_t>(width), static_cast<std::int32_t>(height), 1, spelling, GL_UNSIGNED_BYTE, 1);
+        }
+
+        /// One BC7 block in its sRGB spelling, `width` by `height` texels of it in the image, as `makeBlockImage` hands
+        /// one over.
+        osg::ref_ptr<osg::Image> makeBc7Image(
+            std::uint32_t width, std::uint32_t height, const std::array<std::byte, 16>& block)
+        {
+            auto* const data = new std::uint8_t[block.size()];
+            for (std::size_t at = 0; at < block.size(); ++at)
+                data[at] = std::to_integer<std::uint8_t>(block[at]);
+
+            osg::ref_ptr<osg::Image> image = new osg::Image;
+            image->setFileName("block.dds");
+            image->setImage(static_cast<std::int32_t>(width), static_cast<std::int32_t>(height), 1,
+                static_cast<GLint>(GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM), GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM,
+                GL_UNSIGNED_BYTE, data, osg::Image::USE_NEW_DELETE);
+            return image;
         }
 
         /// One block of `spelling`, `width` by `height` texels of it in the image — fewer than four
@@ -337,13 +381,13 @@ namespace Rtx
         osg::ref_ptr<osg::Image> makeBlockImage(
             GLenum spelling, std::uint32_t width, std::uint32_t height, std::initializer_list<std::uint8_t> bytes)
         {
-            auto* const data = new unsigned char[bytes.size()];
+            auto* const data = new std::uint8_t[bytes.size()];
             std::copy(bytes.begin(), bytes.end(), data);
 
             osg::ref_ptr<osg::Image> image = new osg::Image;
             image->setFileName("block.dds");
-            image->setImage(static_cast<int>(width), static_cast<int>(height), 1, static_cast<GLint>(spelling),
-                spelling, GL_UNSIGNED_BYTE, data, osg::Image::USE_NEW_DELETE);
+            image->setImage(static_cast<std::int32_t>(width), static_cast<std::int32_t>(height), 1,
+                static_cast<GLint>(spelling), spelling, GL_UNSIGNED_BYTE, data, osg::Image::USE_NEW_DELETE);
             return image;
         }
 
@@ -362,76 +406,137 @@ namespace Rtx
         {
             ContentPreprocessor content;
 
-            EXPECT_TRUE(content.reachesSolid(*makeBlockImage(
-                GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 4, 4, { 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF })))
+            EXPECT_TRUE(content
+                    .facts(*makeBlockImage(
+                        GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 4, 4, { 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF }))
+                    .mReachesSolid)
                 << "descending endpoints: four colours and no hole";
-            EXPECT_FALSE(content.reachesSolid(*makeBlockImage(
-                GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 4, 4, { 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF })))
+            EXPECT_FALSE(content
+                    .facts(*makeBlockImage(
+                        GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 4, 4, { 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF }))
+                    .mReachesSolid)
                 << "ascending endpoints and every index three: all hole";
-            EXPECT_TRUE(content.reachesSolid(*makeBlockImage(
-                GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 4, 4, { 0x00, 0x00, 0xFF, 0xFF, 0xFC, 0xFF, 0xFF, 0xFF })))
+            EXPECT_TRUE(content
+                    .facts(*makeBlockImage(
+                        GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 4, 4, { 0x00, 0x00, 0xFF, 0xFF, 0xFC, 0xFF, 0xFF, 0xFF }))
+                    .mReachesSolid)
                 << "ascending endpoints and one index nought: one texel of paint";
 
             // Where OpenSceneGraph counts the level short of its block, `describeImage` refuses the
             // image, and a refused image answers what changes nothing about how the surface is traced.
             const bool wholeBlock = countedBytes(GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 2, 2) == 16;
-            EXPECT_EQ(content.reachesSolid(*makeBlockImage(GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 2, 2,
-                          { 0, 200, 0x09, 0x9E, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 })),
+            EXPECT_EQ(content
+                          .facts(*makeBlockImage(GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 2, 2,
+                              { 0, 200, 0x09, 0x9E, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }))
+                          .mReachesSolid,
                 !wholeBlock)
                 << "the 255 is in the padding";
-            EXPECT_TRUE(content.reachesSolid(*makeBlockImage(
-                GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 4, 4, { 0, 200, 0x09, 0x9E, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 })))
+            EXPECT_TRUE(content
+                    .facts(*makeBlockImage(GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 4, 4,
+                        { 0, 200, 0x09, 0x9E, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }))
+                    .mReachesSolid)
                 << "the same block whole: texel three is in the picture";
-            EXPECT_FALSE(content.reachesSolid(*makeBlockImage(
-                GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 4, 4, { 200, 0, 0x09, 0x9E, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 })))
+            EXPECT_FALSE(content
+                    .facts(*makeBlockImage(GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 4, 4,
+                        { 200, 0, 0x09, 0x9E, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }))
+                    .mReachesSolid)
                 << "descending from 200, index seven is a step of the ramp and nothing reaches 255";
+
+            // BC7, its blocks decoded whole: the shared block's alpha peaks at 254; a mode 6 block whose second
+            // endpoint's alpha is 127 and p-bit 1, 255, chosen by texel three alone, the first endpoint's 254 in
+            // every other texel.
+            EXPECT_FALSE(content.facts(*makeBc7Image(4, 4, Testing::sharedBc7Block())).mReachesSolid)
+                << "BC7 whose alpha peaks at 254";
+            std::array<std::uint32_t, 16> third{};
+            third[3] = 15;
+            const std::array<std::byte, 16> solidThird
+                = Testing::bc7Mode6({ 0, 0, 0, 127 }, { 0, 0, 0, 127 }, 0, 1, third);
+            EXPECT_TRUE(content.facts(*makeBc7Image(4, 4, solidThird)).mReachesSolid) << "BC7 whose texel three is 255";
+            const bool wholeBc7 = countedBytes(GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM, 2, 2) == 16;
+            EXPECT_EQ(content.facts(*makeBc7Image(2, 2, solidThird)).mReachesSolid, !wholeBc7)
+                << "BC7's 255 in the padding";
         }
 
-        /// **One texel under solid is a fall, and none is not**: what tells a dark map whose alpha a
-        /// see-through hit's coverage takes from the opaque one nearly every dark map is. The texel
-        /// under solid is last, so a walk that answered off the first texel it read fails; a BC1
-        /// block's punch-through hole is a fall, and a block of four colours is none; a spare byte
-        /// of nought is no alpha, as it is to `reachesSolid`.
-        TEST(RtxAlphaImageTest, fallsBelowSolidIsTrueWhereSomeTexelIsLessThanOpaque)
+        /// **The heights a relief spans are its lowest and its highest texel, whatever spells them.**
+        ///
+        /// Loose, the fourth byte of each texel. BC3 descending from 200 to 40, indices 0, 1, 2 and 4
+        /// repeating (`0x88` six times): the endpoints, `(6 * 200 + 40 + 3) / 7 = 177` and
+        /// `(4 * 200 + 3 * 40 + 3) / 7 = 131`, so 40 to 200. Ascending from 40 to 200, its six-entry
+        /// palette with nought and 255 last: index one in texel nought and nought in the rest is 200
+        /// and 40; index six in texel nought and one in texel one, `6 | 1 << 3 = 0x0E`, is nought,
+        /// 200 and 40. A BC1 block all hole is nought throughout. And a texel the block pads past
+        /// the picture's edge bounds nothing: the two-by-two block of
+        /// `aBlockFormatReachesSolidByItsBlocksAndNeverByItsPadding` holds 200 in the picture and 255
+        /// in its padding.
+        TEST(RtxAlphaImageTest, alphaRangeIsTheLowestAndTheHighestTexelOfThePicture)
         {
             ContentPreprocessor content;
-            EXPECT_TRUE(content.fallsBelowSolid(*makeAlphaImage({ 255, 255, 255, 254 }))) << "one short of solid";
-            EXPECT_FALSE(content.fallsBelowSolid(*makeAlphaImage({ 255, 255, 255, 255 }))) << "opaque";
-            EXPECT_TRUE(content.fallsBelowSolid(*makeAlphaImage({ 0, 0, 0, 0 }))) << "empty";
+            const auto range = [&](const osg::ref_ptr<osg::Image>& image) {
+                const AlphaRange read = content.facts(*image).mAlphaRange;
+                return std::array<std::int32_t, 2>{ read.mLow, read.mHigh };
+            };
+            using Range = std::array<std::int32_t, 2>;
 
-            const osg::ref_ptr<osg::Image> spare = makeAlphaImage({ 0, 0, 0, 0 });
-            spare->setInternalTextureFormat(GL_RGB);
-            EXPECT_FALSE(content.fallsBelowSolid(*spare)) << "a spare byte of nought";
+            EXPECT_EQ(range(makeAlphaImage({ 30, 90, 200, 120 })), (Range{ 30, 200 })) << "loose";
 
-            EXPECT_FALSE(content.fallsBelowSolid(*makeBlockImage(
-                GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 4, 4, { 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF })))
-                << "descending endpoints: four colours and no hole";
-            EXPECT_TRUE(content.fallsBelowSolid(*makeBlockImage(
-                GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 4, 4, { 0x00, 0x00, 0xFF, 0xFF, 0xFC, 0xFF, 0xFF, 0xFF })))
-                << "ascending endpoints and fifteen holes";
+            // **And what a cut at a half misstates of it**, `Σ min(a, 255 − a) / Σ a`: of `0, 255, 128, 64`, `127 + 64
+            // = 191` of 447, 0.427293; nothing of a mask whose texels are nought or solid; nothing where nothing is
+            // painted.
+            EXPECT_FLOAT_EQ(content.facts(*makeAlphaImage({ 0, 255, 128, 64 })).mCutMisstates, 191.0f / 447.0f);
+            EXPECT_EQ(content.facts(*makeAlphaImage({ 0, 255, 255, 0 })).mCutMisstates, 0.0f);
+            EXPECT_EQ(content.facts(*makeAlphaImage({ 0, 0, 0, 0 })).mCutMisstates, 0.0f);
+            EXPECT_EQ(range(makeBlockImage(GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 4, 4,
+                          { 200, 40, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0, 0, 0, 0, 0, 0, 0, 0 })),
+                (Range{ 40, 200 }))
+                << "eight entries";
+            EXPECT_EQ(range(makeBlockImage(GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 4, 4,
+                          { 40, 200, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 })),
+                (Range{ 40, 200 }))
+                << "six entries, and neither end named";
+            EXPECT_EQ(range(makeBlockImage(GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 4, 4,
+                          { 40, 200, 0x0E, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 })),
+                (Range{ 0, 200 }))
+                << "six entries, and nought named";
+            EXPECT_EQ(range(makeBlockImage(
+                          GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 4, 4, { 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF })),
+                (Range{ 0, 0 }))
+                << "a BC1 block all hole";
+            EXPECT_EQ(range(makeBc7Image(4, 4, Testing::sharedBc7Block())), (Range{ 1, 254 }))
+                << "BC7, the shared block's last texel and the rest";
+
+            // Refused where OpenSceneGraph counts the level short of its block, and a refused image is
+            // bounded by the whole byte range, which bounds whatever it holds.
+            const bool wholeBlock = countedBytes(GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 2, 2) == 16;
+            EXPECT_EQ(range(makeBlockImage(GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 2, 2,
+                          { 0, 200, 0x09, 0x9E, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 })),
+                wholeBlock ? (Range{ 200, 200 }) : (Range{ 0, 255 }))
+                << "the 255 is in the padding";
         }
 
-        /// The second image a preprocessor reads costs the heap nothing, and reads as itself.
-        ///
-        /// **What holding one is for.** `MaterialResolver` asks this of every translucent diffuse
-        /// map a cell arrives with, and a reading that took its levels table and its decoded alpha
-        /// from the heap would take them again for each of those, on the frame the cell lands.
-        /// Reading as itself is the other half: a scratch that carried the last image's levels
-        /// through would answer for a texture it was never shown.
+        /// The second image a preprocessor reads costs the heap nothing, and reads as itself. `MaterialResolver`
+        /// asks this of every translucent diffuse map a cell arrives with, so a reading that took its levels
+        /// table and decoded alpha from the heap would take them again for each, on the frame the cell lands; and
+        /// a scratch that carried the last image's levels through would answer for a texture it was never shown.
         TEST(RtxAlphaImageTest, aScratchTheCallerKeepsAnswersForEachImageAndAllocatesForNone)
         {
             const osg::ref_ptr<osg::Image> mask = makeAlphaImage({ 0, 119, 254, 255 });
             const osg::ref_ptr<osg::Image> wisp = makeAlphaImage({ 0, 119, 254, 254 });
 
             ContentPreprocessor content;
-            ASSERT_TRUE(content.reachesSolid(*mask)) << "the image this one has to stop carrying";
+            ASSERT_TRUE(content.facts(*mask).mReachesSolid) << "the image this one has to stop carrying";
 
-            const std::size_t before = Testing::getAllocationCount();
-            const bool answer = content.reachesSolid(*wisp);
-            const std::size_t spent = Testing::getAllocationCount() - before;
+            bool answer{};
+            const std::size_t spent = Testing::allocationsIn([&] { answer = content.facts(*wisp).mReachesSolid; });
 
             EXPECT_FALSE(answer) << "the last image's alpha came through";
             EXPECT_EQ(spent, 0u) << "a second reading reached the heap " << spent << " times";
+
+            // And a BC7 image, its blocks decoded in place, with the room the loose one of sixteen texels grew.
+            const osg::ref_ptr<osg::Image> bc7 = makeBc7Image(4, 4, Testing::sharedBc7Block());
+            std::ignore = content.facts(*bc7);
+            const std::size_t again = Testing::allocationsIn([&] { answer = content.facts(*bc7).mReachesSolid; });
+            EXPECT_FALSE(answer) << "the BC7 block's alpha peaks at 254";
+            EXPECT_EQ(again, 0u) << "a BC7 reading reached the heap " << again << " times";
         }
 
         /// An image in a format nothing in the game produces is one this cannot answer for.
@@ -441,12 +546,10 @@ namespace Rtx
         /// stopping on.
         TEST(RtxAlphaImageTest, aFormatNobodyShipsReachesSolidRatherThanBecomingAMedium)
         {
-            osg::ref_ptr<osg::Image> luminance = new osg::Image;
-            luminance->setFileName("odd.dds");
-            luminance->allocateImage(2, 2, 1, GL_LUMINANCE, GL_UNSIGNED_BYTE);
+            osg::ref_ptr<osg::Image> luminance = Testing::makeImage("odd.dds", 2, 2, GL_LUMINANCE, GL_UNSIGNED_BYTE);
 
             ContentPreprocessor content;
-            EXPECT_TRUE(content.reachesSolid(*luminance));
+            EXPECT_TRUE(content.facts(*luminance).mReachesSolid);
         }
     }
 }

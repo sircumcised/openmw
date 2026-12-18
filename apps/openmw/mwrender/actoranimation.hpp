@@ -1,13 +1,12 @@
-#ifndef GAME_RENDER_ACTORANIMATION_H
-#define GAME_RENDER_ACTORANIMATION_H
+#pragma once
 
+#include <cstdint>
 #include <map>
 
 #include <osg/ref_ptr>
 
+#include <apps/openmw/mwworld/containerstore.hpp>
 #include <components/vfs/pathutil.hpp>
-
-#include "../mwworld/containerstore.hpp"
 
 #include "animation.hpp"
 
@@ -35,10 +34,10 @@ namespace MWRender
     public:
         ActorAnimation(
             const MWWorld::Ptr& ptr, osg::ref_ptr<osg::Group> parentNode, Resource::ResourceSystem* resourceSystem);
-        virtual ~ActorAnimation();
+        ~ActorAnimation() override;
 
-        void itemAdded(const MWWorld::ConstPtr& item, int count) override;
-        void itemRemoved(const MWWorld::ConstPtr& item, int count) override;
+        void itemAdded(const MWWorld::ConstPtr& item, std::int32_t count) override;
+        void itemRemoved(const MWWorld::ConstPtr& item, std::int32_t count) override;
         virtual bool isArrowAttached() const { return false; }
         bool useShieldAnimations() const override;
         bool updateCarriedLeftVisible(ESM::RefId weaptype) const override;
@@ -74,5 +73,3 @@ namespace MWRender
     };
 
 }
-
-#endif

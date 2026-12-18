@@ -1,9 +1,9 @@
-#ifndef COMPONENTS_LUA_STORAGE_H
-#define COMPONENTS_LUA_STORAGE_H
+#pragma once
 
 #include <map>
-#include <sol/sol.hpp>
 #include <stdexcept>
+
+#include <sol/sol.hpp>
 
 #include "asyncpackage.hpp"
 #include "serialization.hpp"
@@ -55,8 +55,8 @@ namespace LuaUtil
         {
         public:
             virtual ~Listener() = default;
-            virtual void valueChanged(
-                std::string_view section, std::string_view key, const sol::object& value) const = 0;
+            virtual void valueChanged(std::string_view section, std::string_view key, const sol::object& value) const
+                = 0;
             virtual void sectionReplaced(std::string_view section, const sol::optional<sol::table>& values) const = 0;
         };
         void setListener(const Listener* listener) { mListener = listener; }
@@ -67,7 +67,7 @@ namespace LuaUtil
         {
         public:
             Value() {}
-            Value(const sol::object& value)
+            explicit Value(const sol::object& value)
                 : mSerializedValue(serialize(value))
             {
             }
@@ -114,7 +114,7 @@ namespace LuaUtil
         struct SectionView
         {
             std::shared_ptr<Section> mSection;
-            bool mReadOnly;
+            bool mReadOnly{};
             bool mForMenuScripts = false;
         };
 
@@ -133,5 +133,3 @@ namespace LuaUtil
     };
 
 }
-
-#endif // COMPONENTS_LUA_STORAGE_H

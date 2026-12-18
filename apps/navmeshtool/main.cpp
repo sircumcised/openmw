@@ -1,11 +1,26 @@
-#include "navmesh.hpp"
-#include "worldspacedata.hpp"
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <iostream>
+#include <map>
+#include <regex>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include <boost/program_options/options_description.hpp>
+#include <boost/program_options/parsers.hpp>
+#include <boost/program_options/value_semantic.hpp>
+#include <boost/program_options/variables_map.hpp>
 
 #include <components/debug/debugging.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/detournavigator/agentbounds.hpp>
-#include <components/detournavigator/collisionshapetype.hpp>
-#include <components/detournavigator/navmeshdb.hpp>
+#include <components/detournavigator/navmeshtilestore.hpp>
 #include <components/detournavigator/recastglobalallocator.hpp>
 #include <components/detournavigator/settings.hpp>
 #include <components/esm3/readerscache.hpp>
@@ -18,38 +33,24 @@
 #include <components/files/configurationmanager.hpp>
 #include <components/files/conversion.hpp>
 #include <components/files/multidircollection.hpp>
+#include <components/platform/file.hpp>
 #include <components/platform/platform.hpp>
 #include <components/resource/bgsmfilemanager.hpp>
 #include <components/resource/bulletshapemanager.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/niffilemanager.hpp>
 #include <components/resource/scenemanager.hpp>
+#include <components/resource/sptfilemanager.hpp>
 #include <components/sceneutil/workqueue.hpp>
+#include <components/settings/settings.hpp>
 #include <components/settings/values.hpp>
 #include <components/toutf8/toutf8.hpp>
 #include <components/version/version.hpp>
 #include <components/vfs/manager.hpp>
 #include <components/vfs/registerarchives.hpp>
 
-#include <osg/Vec3f>
-
-#include <boost/program_options.hpp>
-
-#include <cstddef>
-#include <cstdint>
-#include <filesystem>
-#include <iostream>
-#include <map>
-#include <regex>
-#include <string>
-#include <thread>
-#include <utility>
-#include <vector>
-
-#ifdef WIN32
-#include <fcntl.h>
-#include <io.h>
-#endif
+#include "navmesh.hpp"
+#include "worldspacedata.hpp"
 
 namespace NavMeshTool
 {
@@ -114,9 +115,6 @@ namespace NavMeshTool
             addOption("process-interior-cells", bpo::value<bool>()->implicit_value(true)->default_value(false),
                 "build navmesh for interior cells");
 
-            addOption("remove-unused-tiles", bpo::value<bool>()->implicit_value(true)->default_value(false),
-                "remove tiles from cache that will not be used with current content profile");
-
             addOption("write-binary-log", bpo::value<bool>()->implicit_value(true)->default_value(false),
                 "write progress in binary messages to be consumed by the launcher");
 
@@ -132,7 +130,7 @@ namespace NavMeshTool
             return result;
         }
 
-        int runNavMeshTool(int argc, char* argv[])
+        std::int32_t runNavMeshTool(std::int32_t argc, char* argv[])
         {
             Platform::init();
 
@@ -144,7 +142,7 @@ namespace NavMeshTool
             bpo::store(options, variables);
             bpo::notify(variables);
 
-            if (variables.find("help") != variables.end())
+            if (variables.contains("help"))
             {
                 Debug::getRawStdout() << desc << std::endl;
                 return 0;
@@ -154,7 +152,7 @@ namespace NavMeshTool
             config.processPaths(variables, std::filesystem::current_path());
             config.readConfiguration(variables, desc);
 
-            Debug::setupLogging(config.getLogPath(), applicationName);
+            Debug::setupLogging(config.getLogPath(), config.getUserDataPath(), applicationName);
 
             const std::string encoding(variables["encoding"].as<std::string>());
             Log(Debug::Info) << ToUTF8::encodingUsingMessage(encoding);
@@ -185,35 +183,32 @@ namespace NavMeshTool
             }
 
             const bool processInteriorCells = variables["process-interior-cells"].as<bool>();
-            const bool removeUnusedTiles = variables["remove-unused-tiles"].as<bool>();
             const bool writeBinaryLog = variables["write-binary-log"].as<bool>();
             const bool collectStats = variables["collect-stats"].as<bool>();
 
             const std::regex worldspaceFilter(variables["worldspace-filter"].as<std::string>());
 
-#ifdef WIN32
             if (writeBinaryLog)
-                _setmode(_fileno(stderr), _O_BINARY);
-#endif
+                Platform::File::makeStandardErrorBinary();
 
             Fallback::Map::init(variables["fallback"].as<Fallback::FallbackMap>().mMap);
 
             VFS::Manager vfs;
 
-            VFS::registerArchives(&vfs, fileCollections, archives, true, &encoder.getStatelessEncoder());
-
             Settings::Manager::load(config);
+
+            VFS::registerArchives(&vfs, fileCollections, archives, true, Settings::general().mIgnoredDataNames,
+                &encoder.getStatelessEncoder());
 
             const DetourNavigator::AgentBounds agentBounds{
                 Settings::game().mActorCollisionShapeType,
                 Settings::game().mDefaultActorPathfindHalfExtents,
             };
-            const std::uint64_t maxDbFileSize = Settings::navigator().mMaxNavmeshdbFileSize;
-            const auto dbPath = Files::pathToUnicodeString(config.getUserDataPath() / "navmesh.db");
+            const std::filesystem::path storePath = config.getCachePath() / DetourNavigator::sNavMeshTileStoreFolder;
 
-            Log(Debug::Info) << "Using navmeshdb at " << dbPath;
+            Log(Debug::Info) << "Using " << Files::pathToUnicodeString(storePath) << " to store navigation mesh tiles";
 
-            DetourNavigator::NavMeshDb db(dbPath, maxDbFileSize);
+            DetourNavigator::NavMeshTileStore store(storePath);
 
             ESM::ReadersCache readers;
             EsmLoader::Query query;
@@ -229,11 +224,17 @@ namespace NavMeshTool
 
             constexpr double expiryDelay = 0;
 
-            Resource::ImageManager imageManager(&vfs, expiryDelay);
-            Resource::NifFileManager nifFileManager(&vfs, &encoder.getStatelessEncoder());
+            // Keeps everything, as the delay did, which nothing here ever applied: a budget of nought found
+            // everything in use at its first insertion and never looked again, and what it had evicted was
+            // destroyed by a look nothing here makes.
+            Resource::CacheBudget cacheBudget(Resource::CacheBudget::sUnbounded);
+            Resource::ImageManager imageManager(&vfs, cacheBudget);
+            Resource::NifFileManager nifFileManager(&vfs, cacheBudget, &encoder.getStatelessEncoder());
             Resource::BgsmFileManager bgsmFileManager(&vfs, expiryDelay);
-            Resource::SceneManager sceneManager(&vfs, &imageManager, &nifFileManager, &bgsmFileManager, expiryDelay);
-            Resource::BulletShapeManager bulletShapeManager(&vfs, &sceneManager, &nifFileManager, expiryDelay);
+            Resource::SptFileManager sptFileManager(&vfs, expiryDelay);
+            Resource::SceneManager sceneManager(
+                &vfs, &imageManager, &nifFileManager, &bgsmFileManager, &sptFileManager, cacheBudget);
+            Resource::BulletShapeManager bulletShapeManager(&vfs, &sceneManager, &nifFileManager, cacheBudget);
             DetourNavigator::RecastGlobalAllocator::init();
             DetourNavigator::Settings navigatorSettings
                 = DetourNavigator::makeSettingsFromSettingsManager(Debug::getRecastMaxLogLevel());
@@ -245,9 +246,9 @@ namespace NavMeshTool
 
             Status status = Status::Ok;
             std::size_t provided = 0;
-            std::size_t inserted = 0;
-            std::size_t updated = 0;
-            std::size_t deleted = 0;
+            std::size_t found = 0;
+            std::size_t written = 0;
+            std::size_t unwritten = 0;
             std::size_t count = 0;
             GenerateTilesStats stats;
 
@@ -257,13 +258,12 @@ namespace NavMeshTool
                 Log(Debug::Info) << "Using " << threadsNumber << " parallel workers...";
 
                 const GenerateAllNavMeshTilesOptions generateAllNavMeshTilesOptions{
-                    .mRemoveUnusedTiles = removeUnusedTiles,
                     .mWriteBinaryLog = writeBinaryLog,
                     .mCollectStats = collectStats,
                 };
 
                 NavMeshTilesGenerator generator(
-                    agentBounds, navigatorSettings, generateAllNavMeshTilesOptions, db, workQueue);
+                    agentBounds, navigatorSettings, generateAllNavMeshTilesOptions, store, workQueue);
 
                 for (const auto& [worldspace, cells] : worldspaceCells)
                 {
@@ -285,25 +285,22 @@ namespace NavMeshTool
 
                 status = result.mStatus;
                 provided = result.mProvided;
-                inserted = result.mInserted;
-                updated = result.mUpdated;
-                deleted = result.mDeleted;
+                found = result.mFound;
+                written = result.mWritten;
+                unwritten = result.mUnwritten;
                 stats = result.mStats;
             }
 
-            Log(Debug::Info) << "Generated navmesh for " << provided << " tiles: " << inserted << " inserted, "
-                             << updated << " updated, " << deleted << " deleted";
+            Log(Debug::Info) << "Generated navmesh for " << provided << " tiles: " << found << " stored already, "
+                             << written << " written";
+            if (unwritten > 0)
+                Log(Debug::Warning) << unwritten << " navmesh tiles could not be written to "
+                                    << Files::pathToUnicodeString(storePath) << ", whose first failure is logged above";
 
             if (collectStats)
             {
                 Log(Debug::Info) << "Stats:";
                 Log(Debug::Info) << "max polygons per tile = " << stats.mMaxPolyCountPerTile;
-            }
-
-            if (status == Status::Ok && inserted + updated + deleted > 0)
-            {
-                Log(Debug::Info) << "Vacuuming the database...";
-                db.vacuum();
             }
 
             switch (status)
@@ -314,14 +311,6 @@ namespace NavMeshTool
                 case Status::Cancelled:
                     Log(Debug::Warning) << "Cancelled";
                     break;
-                case Status::NotEnoughSpace:
-                    Log(Debug::Warning)
-                        << "Navmesh generation is cancelled due to running out of disk space or limits "
-                        << "for navmesh db. Check disk space at the db location \"" << dbPath
-                        << "\". If there is enough space, adjust \"max navmeshdb file size\" setting (see "
-                        << "https://openmw.readthedocs.io/en/latest/reference/modding/settings/"
-                           "navigator.html?highlight=navmesh#max-navmeshdb-file-size).";
-                    break;
             }
 
             return 0;
@@ -329,11 +318,7 @@ namespace NavMeshTool
     }
 }
 
-#ifdef ANDROID
-extern "C" int SDL_main(int argc, char* argv[])
-#else
-int main(int argc, char* argv[])
-#endif
+int main(std::int32_t argc, char* argv[])
 {
     return Debug::wrapApplication(NavMeshTool::runNavMeshTool, argc, argv, NavMeshTool::applicationName);
 }

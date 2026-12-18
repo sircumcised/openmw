@@ -1,14 +1,15 @@
 #include "png.hpp"
 
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
 #include <ios>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <osg/GL>
 #include <osg/Image>
@@ -23,13 +24,15 @@
 #include <components/files/conversion.hpp>
 #include <components/rtx/renderer/frameimage.hpp>
 
+#include "reportfile.hpp"
+
 namespace RtxTool
 {
     namespace
     {
         void appendBigEndian(std::string& bytes, const std::uint32_t value)
         {
-            for (int shift = 24; shift >= 0; shift -= 8)
+            for (std::int32_t shift = 24; shift >= 0; shift -= 8)
                 bytes += static_cast<char>((value >> shift) & 0xffu);
         }
 
@@ -52,25 +55,23 @@ namespace RtxTool
         }
 
         /// `image` as a PNG at `path`, with `description` as its text where there is one.
-        Misc::Result<void, std::string> writeImage(
+        Result<void, std::string> writeImage(
             const std::filesystem::path& path, const osg::Image& image, const std::string_view description)
         {
             // zlib's fastest level: a 1080p frame in 60 ms against 260 at the plugin's default, for a
             // file a fifth larger — and a run that keeps every frame writes hundreds of them.
             const osg::ref_ptr<osgDB::Options> options = new osgDB::Options("PNG_COMPRESSION 1");
 
-            // **Encoded in memory and written here, every picture**: the plugin's own file is a stream
-            // it never checks, and closed by nobody who asks, so a full disk or a share that reports a
-            // failed write at its close wrote half a picture that a run said it wrote. And the chunk
-            // put in before the end, because OSG's plugin writes no text of its own: before `IEND`,
-            // which is the last twelve bytes of every PNG and after which a decoder reads nothing.
+            // Encoded in memory and written by `writeReport`: the plugin's own file stream is never checked, so a
+            // full disk left half a picture that a run said it wrote. The text chunk goes before `IEND` (the last
+            // twelve bytes), because OSG's plugin writes none and a decoder reads nothing after it.
             osgDB::ReaderWriter* const png = osgDB::Registry::instance()->getReaderWriterForExtension("png");
             if (png == nullptr)
-                return Misc::Err{ "cannot write " + Files::pathToUnicodeString(path) + ": no PNG plugin" };
+                return Err{ "cannot write " + Files::pathToUnicodeString(path) + ": no PNG plugin" };
 
             std::ostringstream encoded(std::ios::binary);
             if (!png->writeImage(image, encoded, options.get()).success())
-                return Misc::Err{ "cannot write " + Files::pathToUnicodeString(path) };
+                return Err{ "cannot write " + Files::pathToUnicodeString(path) };
 
             std::string bytes = std::move(encoded).str();
             if (!description.empty())
@@ -81,27 +82,30 @@ namespace RtxTool
                 bytes.insert(bytes.size() - endChunk, textChunk("Description", description));
             }
 
-            std::ofstream file(path, std::ios::binary);
-            file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-            file.close();
-            if (!file)
-                return Misc::Err{ "cannot write " + Files::pathToUnicodeString(path) };
-            return {};
+            return writeReport(path, bytes);
         }
     }
 
-    Misc::Result<void, std::string> writePng(const std::filesystem::path& path, std::uint32_t width,
-        std::uint32_t height, std::span<const std::uint8_t> pixels, const std::string_view description)
+    PngImage::PngImage(const std::uint32_t width, const std::uint32_t height, std::vector<std::uint16_t> samples)
+        : mWidth(width)
+        , mHeight(height)
+        , mSamples(std::move(samples))
+    {
+        assert(mSamples.size() == std::size_t{ mWidth } * mHeight * 4 && "a picture of another size than it says");
+    }
+
+    Result<void, std::string> writePng(const std::filesystem::path& path, std::uint32_t width, std::uint32_t height,
+        std::span<const std::uint8_t> pixels, const std::string_view description)
     {
         // The one conversion of a traced picture to OpenSceneGraph's rows, at its own size.
         const osg::ref_ptr<osg::Image> image
             = Rtx::frameImage(Rtx::TracedFrame{ .mWidth = width, .mHeight = height, .mPixels = pixels },
-                static_cast<int>(width), static_cast<int>(height), Rtx::RowOrder::BottomFirst);
+                static_cast<std::int32_t>(width), static_cast<std::int32_t>(height), Rtx::RowOrder::BottomFirst);
         Crash::contract(image != nullptr, "a picture written from fewer pixels than its size");
         return writeImage(path, *image, description);
     }
 
-    Misc::Result<void, std::string> writePng(const std::filesystem::path& path, const std::uint32_t width,
+    Result<void, std::string> writePng(const std::filesystem::path& path, const std::uint32_t width,
         const std::uint32_t height, const std::span<const std::uint16_t> samples, const std::string_view description)
     {
         const std::size_t row = std::size_t{ width } * 4;
@@ -110,38 +114,43 @@ namespace RtxTool
 
         // OSG's rows start at the bottom, as `frameImage` turns an eight-bit picture's.
         const osg::ref_ptr<osg::Image> image = new osg::Image;
-        image->allocateImage(static_cast<int>(width), static_cast<int>(height), 1, GL_RGBA, GL_UNSIGNED_SHORT);
+        image->allocateImage(
+            static_cast<std::int32_t>(width), static_cast<std::int32_t>(height), 1, GL_RGBA, GL_UNSIGNED_SHORT);
         for (std::uint32_t y = 0; y < height; ++y)
-            std::memcpy(image->data(0, static_cast<int>(height - 1 - y)), samples.data() + row * y,
-                row * sizeof(std::uint16_t));
+            std::memcpy(image->data(0, static_cast<std::uint32_t>(static_cast<std::int32_t>(height - 1 - y))),
+                samples.data() + row * y, row * sizeof(std::uint16_t));
         return writeImage(path, *image, description);
     }
 
-    Misc::Result<PngImage, std::string> readPng(const std::filesystem::path& path)
+    Result<PngImage, std::string> readPng(const std::filesystem::path& path)
     {
         if (!std::filesystem::exists(path))
-            return Misc::Err{ Files::pathToUnicodeString(path) + " is missing" };
+            return Err{ Files::pathToUnicodeString(path) + " is missing" };
 
         const osg::ref_ptr<osg::Image> image = osgDB::readRefImageFile(Files::pathToUnicodeString(path));
         if (image == nullptr || image->s() <= 0 || image->t() <= 0)
-            return Misc::Err{ Files::pathToUnicodeString(path) + " does not decode" };
+            return Err{ Files::pathToUnicodeString(path) + " does not decode" };
 
-        const int channels = image->getPixelFormat() == GL_RGBA ? 4 : image->getPixelFormat() == GL_RGB ? 3 : 0;
+        const std::int32_t channels = image->getPixelFormat() == GL_RGBA ? 4
+            : image->getPixelFormat() == GL_RGB                          ? 3
+                                                                         : 0;
         const GLenum type = image->getDataType();
         if ((type != GL_UNSIGNED_BYTE && type != GL_UNSIGNED_SHORT) || channels == 0)
-            return Misc::Err{ Files::pathToUnicodeString(path) + " is not eight- or sixteen-bit RGB or RGBA" };
+            return Err{ Files::pathToUnicodeString(path) + " is not eight- or sixteen-bit RGB or RGBA" };
 
-        PngImage read{ static_cast<std::uint32_t>(image->s()), static_cast<std::uint32_t>(image->t()), {} };
-        read.mSamples.resize(std::size_t{ read.mWidth } * read.mHeight * 4);
+        const auto width = static_cast<std::uint32_t>(image->s());
+        const auto height = static_cast<std::uint32_t>(image->t());
+        std::vector<std::uint16_t> samples(std::size_t{ width } * height * 4);
 
         // Back the way `writePng` sent them: OSG's first row is the bottom one.
-        for (std::uint32_t y = 0; y < read.mHeight; ++y)
+        for (std::uint32_t y = 0; y < height; ++y)
         {
-            const unsigned char* row = image->data(0, static_cast<int>(read.mHeight - 1 - y));
-            std::uint16_t* into = read.mSamples.data() + std::size_t{ y } * read.mWidth * 4;
+            const std::uint8_t* row
+                = image->data(0, static_cast<std::uint32_t>(static_cast<std::int32_t>(height - 1 - y)));
+            std::uint16_t* into = samples.data() + std::size_t{ y } * width * 4;
 
-            for (std::uint32_t x = 0; x < read.mWidth; ++x)
-                for (int channel = 0; channel < 4; ++channel)
+            for (std::uint32_t x = 0; x < width; ++x)
+                for (std::int32_t channel = 0; channel < 4; ++channel)
                 {
                     const std::size_t from
                         = std::size_t{ x } * static_cast<std::size_t>(channels) + static_cast<std::size_t>(channel);
@@ -154,6 +163,6 @@ namespace RtxTool
                 }
         }
 
-        return read;
+        return PngImage(width, height, std::move(samples));
     }
 }

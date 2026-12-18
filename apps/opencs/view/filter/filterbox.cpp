@@ -2,24 +2,23 @@
 
 #include <string>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include <QDragEnterEvent>
 #include <QHBoxLayout>
 #include <QVariant>
 
-#include "filterdata.hpp"
-#include "recordfilterbox.hpp"
-
 #include <apps/opencs/model/world/tablemimedata.hpp>
 #include <apps/opencs/model/world/universalid.hpp>
 #include <apps/opencs/view/world/dragrecordtable.hpp>
 
+#include "filterdata.hpp"
+#include "recordfilterbox.hpp"
+
 CSVFilter::FilterBox::FilterBox(CSMWorld::Data& worldData, QWidget* parent)
     : QWidget(parent)
 {
-    QHBoxLayout* layout = new QHBoxLayout(this);
+    auto* layout = new QHBoxLayout(this);
 
     layout->setContentsMargins(0, 0, 0, 0);
 
@@ -41,7 +40,7 @@ void CSVFilter::FilterBox::setRecordFilter(const std::string& filter)
 
 void CSVFilter::FilterBox::dropEvent(QDropEvent* event)
 {
-    const CSMWorld::TableMimeData* mime = dynamic_cast<const CSMWorld::TableMimeData*>(event->mimeData());
+    const auto* mime = dynamic_cast<const CSMWorld::TableMimeData*>(event->mimeData());
     if (!mime) // May happen when non-records (e.g. plain text) are dragged and dropped
         return;
 

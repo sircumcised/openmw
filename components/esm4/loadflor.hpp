@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_FLOR_H
-#define ESM4_FLOR_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -60,13 +59,13 @@ namespace ESM4
 #pragma pack(pop)
 
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
         std::string mFullName;
         ESM::Path mModel;
 
-        float mBoundRadius;
+        float mBoundRadius{};
 
         ESM::FormId mScriptId;
         ESM::FormId mIngredient;
@@ -80,5 +79,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_FLOR4;
     };
 }
-
-#endif // ESM4_FLOR_H

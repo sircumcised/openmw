@@ -2,25 +2,22 @@
 
 #include <QHBoxLayout>
 
+#include <apps/opencs/model/doc/document.hpp>
 #include <apps/opencs/model/world/data.hpp>
 #include <apps/opencs/model/world/record.hpp>
 #include <apps/opencs/model/world/ref.hpp>
 #include <apps/opencs/model/world/refcollection.hpp>
 #include <apps/opencs/model/world/refidcollection.hpp>
 #include <apps/opencs/view/doc/subview.hpp>
-
-#include "../render/previewwidget.hpp"
-
-#include "../widget/scenetoolbar.hpp"
-#include "../widget/scenetoolmode.hpp"
-
-#include "../../model/doc/document.hpp"
+#include <apps/opencs/view/render/previewwidget.hpp>
+#include <apps/opencs/view/widget/scenetoolbar.hpp>
+#include <apps/opencs/view/widget/scenetoolmode.hpp>
 
 CSVWorld::PreviewSubView::PreviewSubView(const CSMWorld::UniversalId& id, CSMDoc::Document& document)
     : SubView(id)
-    , mTitle(id.toString().c_str())
+    , mTitle(id.toString())
 {
-    QHBoxLayout* layout = new QHBoxLayout;
+    auto* layout = new QHBoxLayout;
 
     if (document.getData().getReferenceables().searchId(ESM::RefId::stringRefId(id.getId())) == -1)
     {
@@ -39,7 +36,7 @@ CSVWorld::PreviewSubView::PreviewSubView(const CSMWorld::UniversalId& id, CSMDoc
 
     mScene->setExterior(true);
 
-    CSVWidget::SceneToolbar* toolbar = new CSVWidget::SceneToolbar(48 + 6, this);
+    auto* toolbar = new CSVWidget::SceneToolbar(48 + 6, this);
 
     CSVWidget::SceneToolMode* lightingTool = mScene->makeLightingSelector(toolbar);
     toolbar->addTool(lightingTool);
@@ -48,7 +45,7 @@ CSVWorld::PreviewSubView::PreviewSubView(const CSMWorld::UniversalId& id, CSMDoc
 
     layout->addWidget(mScene, 1);
 
-    QWidget* widget = new QWidget;
+    auto* widget = new QWidget;
 
     widget->setLayout(layout);
 

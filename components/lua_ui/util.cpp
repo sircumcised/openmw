@@ -1,5 +1,6 @@
 #include "util.hpp"
 
+#include <format>
 #include <ranges>
 #include <unordered_set>
 
@@ -7,14 +8,13 @@
 
 #include "adapter.hpp"
 #include "container.hpp"
+#include "element.hpp"
 #include "flex.hpp"
 #include "image.hpp"
 #include "text.hpp"
 #include "textedit.hpp"
 #include "widget.hpp"
 #include "window.hpp"
-
-#include "element.hpp"
 
 namespace LuaUi
 {
@@ -71,11 +71,13 @@ namespace LuaUi
         };
         Element::forEach(false, collectRoot);
         Element::forEach(true, collectRoot);
+        // Each root updates its own tree, in any order.
+        // NOLINTNEXTLINE(bugprone-nondeterministic-pointer-iteration-order)
         for (WidgetExtension* root : roots)
             root->updateCoord();
     }
 
-    bool warnUnused(std::vector<std::string>& warnings, sol::object object, const std::string& tableName,
+    bool warnUnused(std::vector<std::string>& warnings, const sol::object& object, const std::string& tableName,
         const std::vector<std::string_view>& usedKeys, bool generateWarningStrings)
     {
         auto beginningSize = warnings.size();
@@ -92,7 +94,7 @@ namespace LuaUi
             {
                 if (!generateWarningStrings)
                     return true;
-                warnings.push_back("unused key '" + keyStr + "' in " + tableName);
+                warnings.push_back(std::format("unused key '{}' in {}", keyStr, tableName));
             }
         }
         return beginningSize != warnings.size();

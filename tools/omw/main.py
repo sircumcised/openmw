@@ -7,11 +7,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from omw import (
+    benchab,
+    caches,
     crash,
     deps,
+    depsset,
     formatting,
     game,
     gate,
+    heap,
+    inert,
     integration,
     kernels,
     lint,
@@ -19,12 +24,15 @@ from omw import (
     noise,
     package,
     perf,
+    recordtable,
     remote,
     repeat,
     testing,
+    tidy,
+    tour,
 )
 from omw.build import FLAVOURS, Build
-from omw.system import CI, Refusal, refuse_unsupported, status
+from omw.system import CI, ROOT, Refusal, refuse_unsupported, status
 
 USAGE = """\
 omw [flavour] <verb> [args]: one grammar for every build, on the desk and in CI, on Linux and Windows.
@@ -45,57 +53,96 @@ omw [flavour] <verb> [args]: one grammar for every build, on the desk and in CI,
                                two runs of one binary walk one place and must agree
   kernels [--against=<file>]   one digest per shader and tuple of its constants; against an earlier
                                listing, which tuples moved
+  kernels --liveness=<dir> [--kernel=<name>]
+                               over the listings a run's --pipeline-code=<dir> wrote under Mesa's AMD
+                               driver: each kernel's peak of vector registers and the loop that carries
+                               the most untouched, or one kernel whole
+  tidy [--fix] [--changed] [file...]
+                               the set's clang-tidy under `.clang-tidy` over the sources of apps/ and
+                               components/ the build compiles, those the working tree changed and their
+                               includers, or those the files named are or are included by; --fix
+                               applies the fixes, then formats the changed files as build does; a
+                               source whose last run was clean and read nothing since changed is not
+                               linted again
   integration [script args]    upstream's integration tests, which drive the game, on the example
                                suite at the revision its GitLab pipeline pins
   gate                         {gate}
   exec <command> [args]        a command in the build directory, under the flavour's environment
-  archive [name]               the release archive into dist/, with its symbols: the package flavour,
-                               on Linux in an Ubuntu 24.04 container where the system is another
+  archive [name]               the release archive into out/dist/, with its symbols: the release flavour,
+                               on Linux in an AlmaLinux 8 container where the system is another
   profile [args]               the harness's CPU side under perf: the release flavour
-  remote <host> <verb> [args]  openmw-rtxtool's verb on another Linux machine over SSH: built where
-                               a release is, copied to this tree's path there with the libraries it
-                               lacks, run headless, and the files the line names brought back; a
-                               bench or noise run holds a SteamOS GPU clock at its top
-  info, scene, shot, view, bench, check, film, noise [args]
+  heap [args]                  the harness's heap under heaptrack, over a tour's first leg, in a cgroup
+                               with a memory cap and with the hang watch off: the release flavour
+  remote <host> [--env NAME=VALUE]... <verb> [args]
+                               openmw-rtxtool's verb on another machine over SSH, under the environment
+                               named, and the files the line names brought back. Linux: built where a
+                               release is, copied to this tree's path there with the libraries it
+                               lacks, run headless; a bench or noise run holds a SteamOS GPU clock at its
+                               top. Windows: this commit built in the host's own clone, run in its
+                               logged-on session by an interactive scheduled task
+  info, scene, shot, view, bench, check, film, noise, tour [args]
                                openmw-rtxtool's own verbs, from the build directory
   noise --ab=<switch>[=<a>,<b>] [--still] [--cut=N] [noise args]
                                one switch's A/B: the strafe and the walk legs, both sides in one
                                run a leg, the still leg with `--still`, a leg N frames after a cut
                                for each `--cut=N`, a distance of 0 leaving its leg out, and the
                                figures side by side
+  tour --each=<label>:<args> [--each=...] [--out=<dir>] [tour args]
+                               a tour of each content one after another, a folder a content
+                               under --out, and one table with the worst status
+  bench --ab=<switch>[=<a>,<b>] [--legs=N] [bench args]
+                               one switch's timing A/B: a warm-up leg, then N legs a side in turn
+                               (5 unless named), each zone's and host row's median and p99 over
+                               the legs beside the spread of their medians
 
+  record <record> [--against=<record>]
+                               what a run's record says of memory, of what crossed to the device and
+                               of storage, a place a line and the run under them; against another
+                               record, each figure's difference a place; no flavour
   crash <dump> [symbols]       a player's crash dump or package, every thread named and lined,
                                against the symbols of the build that wrote it: a -symbols.zip, the
-                               build folder, or the newest in dist/ that holds them; no flavour
-  format [--check]             clang-format 14 over the working tree: rewrites it, or with --check
-                               changes nothing and says what it would; no flavour
+                               build folder, or the newest in out/dist/ that holds them; no flavour
+  format [--check] [file...]   the pinned clang-format over the tree's C++ and gersemi over its CMake,
+                               or the files named: rewrites them, or with --check changes nothing and
+                               says what it would; no flavour
+  merge-file %O %A %B %L %P    git's merge driver for C++, which upstream.yml sets: the three sides
+                               formatted, then merged; no flavour
   lint [check...]              the checks CI's checks job runs besides the formatting, every one or
-                               those named: cmake, names, translations, driver, workflows; no flavour
-  bootstrap                    the pinned Vulkan SDK into deps/; no flavour
+                               those named: names, pragmas, translations, driver, driver-tests,
+                               workflows; no flavour
+  translations [--purge]       the Qt programs' .ts files regenerated from their sources, as the lint
+                               checks them; --purge drops the strings no source has; no flavour
+  inert <file>                 a text an agent wrote, made safe to post, as upstream.yml posts a
+                               merge's reports; no flavour
+  bootstrap [--cached-tools]   the pinned dependency set, Windows' Vulkan loader and CMake into out/deps/;
+                               with --cached-tools, the folders of the tools CI caches, one a line; no flavour
+  deps-set [--digest]          the libraries vcpkg.json names, built static for this system and packed
+                               under out/deps/sets/, Linux's in AlmaLinux 8; with --digest, the set's name
+  caches --ref=<ref> --keep=<n> <prefix>...
+                               the GitHub Actions caches on a ref whose keys begin with a prefix, each
+                               family's newest n kept and the rest deleted, as CI holds them; no flavour
   help                         this page; no flavour
 
   flavour   directory       what it is
-  debug     build-debug     -O2 -g1 with every assert and the tests: the everyday build, and the default
-  release   build-release   -O3 -DNDEBUG, line tables and frame pointers: the build a number is quoted from
-  asan      build-asan      debug under AddressSanitizer and UndefinedBehaviorSanitizer; Linux only
-  tsan      build-tsan      debug under ThreadSanitizer; Linux only
-  package   build-package   release with the launcher, the wizard and the importers, portable
-  full      build-full      debug with every program the tree has, the CS, the launcher and the wizard among them:
-                            what CI's Linux leg builds, and the gate's
+  debug     out/debug       -O2 -g1 with every assert: the everyday build, the default, CI's and the gate's
+  release   out/release     -O3 -DNDEBUG, ThinLTO, line tables and frame pointers: the build a number is
+                            quoted from and the archive is installed from
+  asan      out/asan        debug under AddressSanitizer and UndefinedBehaviorSanitizer; Linux only
+  tsan      out/tsan        debug under ThreadSanitizer; Linux only
 """
 # The gate's steps, from the one place they are stated, wrapped to the column the verbs' words stand in.
 USAGE = USAGE.replace("{gate}", textwrap.fill(gate.SUMMARY + " — stops at the first failure", width=100,
-                                              initial_indent=" " * 31, subsequent_indent=" " * 31).lstrip())
+                                              initial_indent=" " * 31, subsequent_indent=" " * 31,
+                                              break_on_hyphens=False).lstrip())
 
 
 # The harness's own verbs, `sNames` in `apps/rtxtool/verbs.cpp`, which a test holds this to: a word
 # that is none of these and none of the driver's is refused before anything is configured or built.
-HARNESS_VERBS = ("info", "scene", "shot", "view", "bench", "check", "film", "noise")
+HARNESS_VERBS = ("info", "scene", "shot", "view", "bench", "check", "film", "noise", "tour")
 
 
 def _harness(build: Build, verb: str, args: list[str]) -> int:
-    """**No `--validation` of the driver's own.** Each build's binary already defaults to its
-    flavour's layers, and a level on the line reads as asked for."""
+    """No `--validation` of the driver's own: each build's binary defaults to its flavour's layers."""
     return status(build.harness(verb, *args).returncode)
 
 
@@ -110,9 +157,10 @@ def _remote(build: Build, args: list[str]) -> int:
 
 
 def _build(build: Build, args: list[str]) -> int:
-    """The tree formatted first, except on CI, whose checks job runs `omw format --check` once for
-    every build job; after the build, `listing.check`."""
-    if not CI and formatting.format_tree([]) != 0:
+    """The files changed against `HEAD` formatted first, and not the whole tree, whose 4.6 s came to every build;
+    not on CI, whose checks job checks the whole tree once. After the build, `listing.check`."""
+    changed = [] if CI else formatting.changed_files()
+    if changed and formatting.format_tree(changed) != 0:
         return 1
     targets = [arg for arg in args if arg != "--without-device"]
     if targets:
@@ -137,17 +185,23 @@ BUILD_VERBS = {
     "repeat": Verb(repeat.repeat),
     "kernels": Verb(kernels.kernels),
     "integration": Verb(integration.integration),
-    "gate": Verb(gate.gate, flavour="full"),
+    "tidy": Verb(tidy.tidy),
+    "gate": Verb(gate.gate, flavour="debug"),
     "exec": Verb(_exec),
-    "archive": Verb(package.archive, flavour="package"),
+    "archive": Verb(package.archive, flavour="release"),
     "profile": Verb(perf.profile, flavour="release"),
+    "heap": Verb(heap.heap, flavour="release"),
     "remote": Verb(_remote),
 }
 
 
 def _bootstrap(args: list[str]) -> int:
+    if args == ["--cached-tools"]:
+        for folder in deps.cached_tools():
+            print(folder.relative_to(ROOT).as_posix())
+        return 0
     if args:
-        raise Refusal("bootstrap takes no arguments")
+        raise Refusal("bootstrap takes no arguments but --cached-tools")
     deps.bootstrap()
     return 0
 
@@ -158,14 +212,19 @@ def _help(args: list[str]) -> int:
     return 0
 
 
-# Verbs no build is configured for: reading a dump or formatting the tree needs none, and a verb
-# that configured one first fetched a dependency set and started MSVC to read a file.
+# Verbs no build is configured for, so reading a dump fetches no dependency set and starts no MSVC.
 BUILDLESS_VERBS: dict[str, Callable[[list[str]], int]] = {
     "help": _help,
+    "record": recordtable.record,
     "crash": crash.read_crash,
     "format": formatting.format_tree,
+    "merge-file": formatting.merge_file,
     "lint": lint.lint,
+    "translations": lint.translations,
+    "inert": inert.inert,
     "bootstrap": _bootstrap,
+    "deps-set": depsset.deps_set,
+    "caches": caches.caches,
 }
 
 
@@ -178,12 +237,9 @@ class Line:
 
 
 def parse(argv: list[str]) -> Line:
-    """**The flavour is a closed set of words**, so a first word that is one is the flavour and any
-    other is the verb, and the flavour can be left out: debug, or the one flavour a verb is made of.
-    **The verb stays before the switches.** The harness reads its verb off its first argument and
-    takes a leading dash to mean nobody named one, so a switch put first once ran `view` instead.
-    **The flavour stays before the verb.** No verb takes a flavour's name for its first argument, and
-    `omw build release` once built a target called `release` in the debug tree."""
+    """**The flavour is a closed set of words**, so a first word that is one is the flavour, and left out it is
+    debug or the one flavour a verb is made of. **The verb comes before the switches**, as the harness takes a
+    leading dash for no verb, and **the flavour before the verb**, or `omw build release` builds a target."""
     flavour = argv[0] if argv and argv[0] in FLAVOURS else None
     rest = argv[1:] if flavour else argv
     if not rest:
@@ -218,6 +274,10 @@ def dispatch(line: Line) -> int:
         return BUILD_VERBS[line.verb].run(build, line.args)
     if line.verb == "noise" and noise.wants_ab(line.args):
         return noise.ab(build, line.args)
+    if line.verb == "bench" and noise.wants_ab(line.args):
+        return benchab.ab(build, line.args)
+    if line.verb == "tour" and tour.wants_each(line.args):
+        return tour.run(build, line.args)
     return _harness(build, line.verb, line.args)
 
 

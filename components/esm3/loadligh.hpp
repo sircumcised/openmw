@@ -1,6 +1,6 @@
-#ifndef OPENMW_ESM_LIGH_H
-#define OPENMW_ESM_LIGH_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 
 #include <components/esm/defs.hpp>
@@ -32,8 +32,8 @@ namespace ESM
             Negative = 0x004, // Negative light - i.e. darkness
             Flicker = 0x008,
             Fire = 0x010,
-            OffDefault
-            = 0x020, // Off by default - does not burn while placed in a cell, but can burn when equipped by an NPC
+            OffDefault = 0x020, // Off by default - does not burn while placed in a cell, but can burn when equipped by
+                                // an NPC
             FlickerSlow = 0x040,
             Pulse = 0x080,
             PulseSlow = 0x100
@@ -42,16 +42,16 @@ namespace ESM
         struct LHDTstruct
         {
             float mWeight;
-            int32_t mValue;
-            int32_t mTime; // Duration
-            int32_t mRadius;
-            uint32_t mColor; // 4-byte rgba value
-            int32_t mFlags;
+            std::int32_t mValue;
+            std::int32_t mTime; // Duration
+            std::int32_t mRadius;
+            std::uint32_t mColor; // 4-byte rgba value
+            std::int32_t mFlags;
         }; // Size = 24 bytes
 
-        LHDTstruct mData;
+        LHDTstruct mData{};
 
-        uint32_t mRecordFlags;
+        std::uint32_t mRecordFlags{};
         ESM::RefId mId, mSound, mScript;
         std::string mName;
         Path mModel;
@@ -64,4 +64,3 @@ namespace ESM
         ///< Set record to default state (does not touch the ID).
     };
 }
-#endif

@@ -1,6 +1,7 @@
-#ifndef COMPONENTS_TERRAIN_STORAGE_H
-#define COMPONENTS_TERRAIN_STORAGE_H
+#pragma once
 
+#include <cmath>
+#include <cstdint>
 #include <vector>
 
 #include <osg/Array>
@@ -35,8 +36,9 @@ namespace Terrain
         /// May be overriden for a faster implementation
         virtual bool hasData(ESM::ExteriorCellLocation cellLocation)
         {
-            float dummy;
-            return getMinMaxHeights(1.f, osg::Vec2f(cellLocation.mX + 0.5f, cellLocation.mY + 0.5f),
+            float dummy = NAN;
+            return getMinMaxHeights(1.f,
+                osg::Vec2f(static_cast<float>(cellLocation.mX) + 0.5f, static_cast<float>(cellLocation.mY) + 0.5f),
                 cellLocation.mWorldspace, dummy, dummy);
         }
 
@@ -49,8 +51,7 @@ namespace Terrain
         /// @param max max height will be stored here
         /// @return true if there was data available for this terrain chunk
         virtual bool getMinMaxHeights(
-            float size, const osg::Vec2f& center, ESM::RefId worldspace, float& min, float& max)
-            = 0;
+            float size, const osg::Vec2f& center, ESM::RefId worldspace, float& min, float& max) = 0;
 
         /// Fill vertex buffers for a terrain chunk.
         /// @note May be called from background threads. Make sure to only call thread-safe functions from here!
@@ -63,9 +64,8 @@ namespace Terrain
         /// @param positions buffer to write vertices
         /// @param normals buffer to write vertex normals
         /// @param colours buffer to write vertex colours
-        virtual void fillVertexBuffers(int lodLevel, float size, const osg::Vec2f& center, ESM::RefId worldspace,
-            osg::Vec3Array& positions, osg::Vec3Array& normals, osg::Vec4ubArray& colours)
-            = 0;
+        virtual void fillVertexBuffers(std::int32_t lodLevel, float size, const osg::Vec2f& center,
+            ESM::RefId worldspace, osg::Vec3Array& positions, osg::Vec3Array& normals, osg::Vec4ubArray& colours) = 0;
 
         typedef std::vector<osg::ref_ptr<osg::Image>> ImageVector;
         /// Create textures holding layer blend values for a terrain chunk.
@@ -77,8 +77,7 @@ namespace Terrain
         /// @param blendmaps created blendmaps will be written here
         /// @param layerList names of the layer textures used will be written here
         virtual void getBlendmaps(float chunkSize, const osg::Vec2f& chunkCenter, ImageVector& blendmaps,
-            std::vector<LayerInfo>& layerList, ESM::RefId worldspace)
-            = 0;
+            std::vector<LayerInfo>& layerList, ESM::RefId worldspace) = 0;
 
         virtual float getHeightAt(const osg::Vec3f& worldPos, ESM::RefId worldspace) = 0;
 
@@ -86,12 +85,10 @@ namespace Terrain
         virtual float getCellWorldSize(ESM::RefId worldspace) = 0;
 
         /// Get the number of vertices on one side for each cell. Should be (power of two)+1
-        virtual int getCellVertices(ESM::RefId worldspace) = 0;
+        virtual std::int32_t getCellVertices(ESM::RefId worldspace) = 0;
 
         /// Get the number of texture tiles on one side per chunk (chunkSize 1.0 = 1 cell).
-        virtual int getTextureTileCount(float chunkSize, ESM::RefId worldspace) = 0;
+        virtual std::int32_t getTextureTileCount(float chunkSize, ESM::RefId worldspace) = 0;
     };
 
 }
-
-#endif

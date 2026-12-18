@@ -25,7 +25,7 @@ namespace Crash
     /// could not be read, a file of 4 GiB or more, which a zip without Zip64 cannot hold, or a folder
     /// that refused the write. The archive appears whole or not at all: it is written beside `zip`
     /// and renamed into place.
-    Misc::Result<void, std::string> writePackage(
+    Result<void, std::string> writePackage(
         const std::filesystem::path& zip, std::span<const PackageFile> files, const std::tm& local);
 
     /// What `writeSessionPackage` did.
@@ -45,13 +45,13 @@ namespace Crash
     /// nothing else deletes them.
     inline constexpr std::size_t sKeptPackages = 10;
 
-    /// **The one file a player sends**, once the game is gone and its log is whole: `log`, where the
-    /// game had one, and every dump of `dumps`, in a new package in `folder` named after
-    /// `application` and `local`. Nothing where `dumps` is empty, since then nothing was reported.
-    /// **And the oldest of `application`'s packages in `folder` past `sKeptPackages` go**, by the
-    /// time and the number their names carry (`freePackagePath`); no other file is touched.
-    /// Throws nothing: the monitor that packages a crash must not become one, so whatever goes
-    /// wrong, a bug in this code included, is a failure it reports.
+    /// **The one file a player sends**, once the game is gone and its log is whole: `log`, where the game had
+    /// one, and every dump of `dumps`, in a new package in `folder` named after `application` and `local`.
+    /// The log alone where `dumps` is empty: a crash whose dump could not be written.
+    /// **And the oldest of `application`'s packages in `folder` past `sKeptPackages` go**, by the time and
+    /// the number their names carry (`freePackagePath`); no other file is touched.
+    /// Throws nothing: the monitor that packages a crash must not become one, so whatever goes wrong is a
+    /// failure it reports.
     SessionPackage writeSessionPackage(const std::filesystem::path& folder, std::string_view application,
         const std::filesystem::path& log, std::span<const std::filesystem::path> dumps, const std::tm& local);
 

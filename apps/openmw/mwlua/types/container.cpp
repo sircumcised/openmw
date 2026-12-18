@@ -1,15 +1,11 @@
-#include "types.hpp"
-
-#include "modelproperty.hpp"
-
+#include <apps/openmw/mwworld/class.hpp>
 #include <components/esm3/loadcont.hpp>
 #include <components/lua/luastate.hpp>
-#include <components/lua/util.hpp>
 #include <components/misc/finitevalues.hpp>
 #include <components/misc/resourcehelpers.hpp>
-#include <components/resource/resourcesystem.hpp>
 
-#include "apps/openmw/mwworld/class.hpp"
+#include "modelproperty.hpp"
+#include "types.hpp"
 
 namespace sol
 {
@@ -67,9 +63,12 @@ namespace
 namespace MWLua
 {
 
-    static const MWWorld::Ptr& containerPtr(const Object& o)
+    namespace
     {
-        return verifyType(ESM::REC_CONT, o.ptr());
+        const MWWorld::Ptr& containerPtr(const Object& o)
+        {
+            return verifyType(ESM::REC_CONT, o.ptr());
+        }
     }
 
     void addContainerBindings(sol::table container, const Context& context)

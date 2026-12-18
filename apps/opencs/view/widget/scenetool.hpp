@@ -1,5 +1,4 @@
-#ifndef CSV_WIDGET_SCENETOOL_H
-#define CSV_WIDGET_SCENETOOL_H
+#pragma once
 
 #include "pushbutton.hpp"
 
@@ -17,7 +16,7 @@ namespace CSVWidget
         Q_OBJECT
 
     public:
-        SceneTool(SceneToolbar* parent, Type type = Type_TopMode);
+        explicit SceneTool(SceneToolbar* parent, Type type = Type_TopMode);
 
         virtual void showPanel(const QPoint& position) = 0;
 
@@ -33,5 +32,3 @@ namespace CSVWidget
         void openRequest();
     };
 }
-
-#endif

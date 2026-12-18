@@ -10,8 +10,10 @@
 
 #include <vulkan/vulkan_core.h>
 
-#include <apps/components_tests/rtx/support/device/harness.hpp>
+#include <apps/components_tests/rtx/support/death.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
 #include <components/rtx/common/error.hpp>
+#include <components/rtxvulkan/createrenderer.hpp>
 #include <components/rtxvulkan/device/device.hpp>
 #include <components/rtxvulkan/device/handles.hpp>
 #include <components/rtxvulkan/device/instance.hpp>
@@ -21,8 +23,6 @@
 #include <components/rtxvulkan/pipeline/computepipeline.hpp>
 #include <components/rtxvulkan/pipeline/dispatch.hpp>
 #include <components/rtxvulkan/pipeline/pipeline.hpp>
-
-#include "../../rtx/support/death.hpp"
 
 namespace Rtx
 {
@@ -39,36 +39,36 @@ namespace Rtx
         static_assert(pushRangeOf<float>(VK_SHADER_STAGE_COMPUTE_BIT).offset == 0);
         static_assert(pushRangeOf<float>(VK_SHADER_STAGE_RAYGEN_BIT_KHR).stageFlags == VK_SHADER_STAGE_RAYGEN_BIT_KHR);
 
-        /// A pipeline whose shader cannot be opened gives back everything it had already made.
+        /// A pipeline whose shader cannot be opened leaves nothing behind, and its layout is its maker's to give
+        /// back.
         ///
-        /// **The failure comes third.** The set layout and the pipeline layout are live by the time
-        /// the module is looked for, and a constructor that throws gets no destructor — so without
-        /// the unwind inside `ComputePipeline` both outlive the device. What proves they did not is
-        /// the device closing with the layers watching and saying nothing: a live child is what
-        /// `vkDestroyDevice` reports.
+        /// The set layout and the pipeline layout are live by the time the module is looked for, in a layout the
+        /// pass owns ahead of its pipelines, so a build that throws leaves them to the pass's unwind. What proves
+        /// nothing outlived the device is the device closing with the layers watching and saying nothing: a live
+        /// child is what `vkDestroyDevice` reports.
         ///
-        /// A device of its own, closed inside the test, because the suite's is closed after the last
-        /// test has run and could not be asked.
-        ///
-        /// **On the suite's instance, and with no pipeline cache.** A second instance loads the
-        /// layers again for an answer this already has, and a cache is a quarter of a gigabyte read
-        /// and written for a test whose one pipeline never compiles.
+        /// A device of its own, closed inside the test, because the suite's is closed after the last test has run.
+        /// **On the suite's instance, and with no pipeline cache**: a second instance loads the layers again for an
+        /// answer this already has, and a cache is a quarter of a gigabyte read and written for a test whose one
+        /// pipeline never compiles.
         TEST_F(RtxComputePipelineTest, aMissingShaderLeavesNothingBehindOnTheDevice)
         {
             const Instance& instance = *mHarness.mInstance;
             auto device = std::make_unique<Device>(instance, PhysicalDevice::select(instance.getHandle(), {}),
-                ShaderSet{ .mDirectory = Testing::getShaderDirectory() }, PipelineCacheSpec{},
-                DeviceReport{ .mStatistics = PipelineStatistics::Captured });
+                shippedVulkanShaders(), PipelineCacheSpec{}, DeviceReport{});
 
             ValidationLog* log = instance.getValidationLog();
             ASSERT_NE(log, nullptr) << "the layers are what this test reads its answer from";
 
-            constexpr std::array<VkDescriptorSetLayoutBinding, 1> bindings{
-                VkDescriptorSetLayoutBinding{
-                    0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
-            };
-            // Pushed a float, so the layout the unwind has to give back holds a push range too.
-            EXPECT_THROW(ComputePipeline<float>(*device, bindings, {}, "no-such.comp.spv", "scratch"), InputError);
+            constexpr std::array<VkDescriptorSetLayoutBinding, 1> bindings{ VkDescriptorSetLayoutBinding{
+                0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr } };
+            {
+                // Pushed a float, so the layout holds a push range too.
+                const PipelineLayout layout = computeLayout<float>(*device, bindings);
+                EXPECT_THROW(ComputePipeline<float>(
+                                 *device, { .mLayout = layout, .mModule = "no-such.comp.spv", .mName = "scratch" }),
+                    InputError);
+            }
 
             // What the failed build raised, taken away, so what is left to read is the teardown's.
             std::vector<std::string> raised;
@@ -87,14 +87,13 @@ namespace Rtx
         /// left unwritten dies, and so does an array given one image of its two.
         TEST_F(RtxComputePipelineTest, descriptorWritesTakeTheTableTheyAreMadeAgainst)
         {
-            constexpr std::array<VkDescriptorSetLayoutBinding, 3> bindings{
-                VkDescriptorSetLayoutBinding{
-                    0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
+            constexpr std::array<VkDescriptorSetLayoutBinding, 3> bindings{ VkDescriptorSetLayoutBinding{ 0,
+                                                                                VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1,
+                                                                                VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
                 VkDescriptorSetLayoutBinding{
                     1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
                 VkDescriptorSetLayoutBinding{
-                    2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
-            };
+                    2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2, VK_SHADER_STAGE_COMPUTE_BIT, nullptr } };
             const SetLayout layout = makeSetLayout(getDevice(), bindings);
 
             // Never handed to Vulkan: a handle to compare against, not a set.

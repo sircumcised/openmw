@@ -1,9 +1,9 @@
-#ifndef CSV_DOC_GLOBALDEBUGPROFILEMENU_H
-#define CSV_DOC_GLOBALDEBUGPROFILEMENU_H
+#pragma once
+
+#include <cstdint>
+#include <string>
 
 #include <QMenu>
-
-#include <string>
 
 class QAction;
 class QActionGroup;
@@ -24,20 +24,21 @@ namespace CSVDoc
 
         CSMWorld::IdTable* mDebugProfiles;
         QActionGroup* mActions;
+        bool mRunning;
 
     private:
         void rebuild();
 
     public:
-        GlobalDebugProfileMenu(CSMWorld::IdTable* debugProfiles, QWidget* parent = nullptr);
+        explicit GlobalDebugProfileMenu(CSMWorld::IdTable* debugProfiles, QWidget* parent = nullptr);
 
         void updateActions(bool running);
 
     private slots:
 
-        void profileAboutToBeRemoved(const QModelIndex& parent, int start, int end);
+        void profileRemoved(const QModelIndex& parent, std::int32_t start, std::int32_t end);
 
-        void profileInserted(const QModelIndex& parent, int start, int end);
+        void profileInserted(const QModelIndex& parent, std::int32_t start, std::int32_t end);
 
         void profileChanged(const QModelIndex& topLeft, const QModelIndex& bottomRight);
 
@@ -48,5 +49,3 @@ namespace CSVDoc
         void triggered(const std::string& profile);
     };
 }
-
-#endif

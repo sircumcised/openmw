@@ -8,20 +8,24 @@
 #include <vulkan/vulkan_core.h>
 
 #include <components/rtx/common/index.hpp>
+#include <components/rtx/common/rowvector.hpp>
+#include <components/rtx/common/slotledger.hpp>
 #include <components/rtx/common/slots.hpp>
-#include <components/rtx/scene/refusal.hpp>
+#include <components/rtx/renderer/residencydevice.hpp>
+#include <components/rtx/renderer/residencyop.hpp>
+#include <components/rtx/renderer/slot.hpp>
+#include <components/rtx/renderer/structuretightness.hpp>
 #include <components/rtxvulkan/device/handles.hpp>
 #include <components/rtxvulkan/device/memory/accelerationstructure.hpp>
-#include <components/rtxvulkan/device/memory/blockedbuffer.hpp>
-#include <components/rtxvulkan/device/memory/bufferusage.hpp>
+#include <components/rtxvulkan/device/memory/blockrun.hpp>
 #include <components/rtxvulkan/device/memory/growablebuffer.hpp>
-#include <components/rtxvulkan/device/memory/structurestorage.hpp>
 
 #include "structurebuild.hpp"
 
 namespace Rtx
 {
     class Batch;
+    class ContentArena;
     class Device;
     class GpuTimer;
     class SceneDesc;
@@ -30,17 +34,22 @@ namespace Rtx
     /// each `settle`. **Bounded by what is outstanding**: emptied only once drained, a backlog that
     /// was asked something every frame never drained, and grew by every structure built, with a
     /// reallocation on whichever frame crossed its capacity.
-    template <class T>
-    struct Backlog
+    template <std::copyable T>
+    class Backlog
     {
-        std::vector<T> mItems;
-        std::size_t mRead = 0;
-
+    public:
         std::size_t size() const { return mItems.size() - mRead; }
+
+        /// How many it holds, the consumed front included until the next `settle`: what its bound is stated of.
+        std::size_t getHeld() const { return mItems.size(); }
         bool empty() const { return size() == 0; }
         const T& at(std::size_t offset) const { return mItems[mRead + offset]; }
         void push(const T& item) { mItems.push_back(item); }
-        void pop(std::size_t count) { mRead += count; }
+        void pop(const std::size_t count)
+        {
+            assert(count <= size() && "more popped off a backlog than is outstanding");
+            mRead += count;
+        }
 
         /// Lets go of what was consumed, moving what is left to the front: between two passes, so
         /// nothing reads a place across it.
@@ -49,126 +58,148 @@ namespace Rtx
             mItems.erase(mItems.begin(), mItems.begin() + static_cast<std::ptrdiff_t>(mRead));
             mRead = 0;
         }
+
+    private:
+        std::vector<T> mItems;
+
+        /// How many of `mItems`' front are consumed: no more than it holds.
+        std::size_t mRead = 0;
     };
 
-    /// One bottom-level acceleration structure per mesh, all inside a single storage buffer at
-    /// offsets, and the compaction that keeps them tight: a structure is built loose, the driver is
-    /// asked what a tight copy would come to, and the copy takes room out of the same storage.
-    /// How much scratch one run of builds works in, and how many positions it stages, past what one
-    /// mesh needs alone: a storage block's worth, which takes a cell's meshes in a run or two.
+    /// How much scratch one run of builds works in, past what one mesh needs alone: a cell's meshes in a run or two.
     inline constexpr VkDeviceSize sStructureBuildRoom = 64 * 1024 * 1024;
 
+    /// Whether a bottom level is built once or refit as its mesh deforms, which its build flags say.
+    enum class StructureMotion : std::uint8_t
+    {
+        Still,
+        Refit,
+    };
+
+    /// **One bottom-level acceleration structure per mesh, in the slot residency hands it** (`BuildStructure`,
+    /// `CopyStructure`, `DropStructure`): a structure is built loose into its slot, the driver is asked what a tight
+    /// copy would come to, which residency is told as an event (`TightSize`), and the copy residency then asks for is
+    /// made into the slot it names. What stands where, and when, is residency's; this records the commands and keeps
+    /// the handles. A structure built to be refitted keeps its slack, so it is built where it stays.
     class BottomLevelStore
     {
     public:
-        /// @param buildRoom what one run of `build` may work in: `sStructureBuildRoom`, and less for
-        ///        a test that splits a few meshes into runs.
+        /// What a bottom level of `motion` is built with, its first build and every refit or rebuild alike: an
+        /// update is asked of the flags of the build that allowed one.
+        static VkBuildAccelerationStructureFlagsKHR buildFlagsOf(StructureMotion motion);
+
+        /// What a structure of `shape` takes as built, the driver's answer for its counts, at the offset alignment
+        /// a structure's range starts at (`ResidencyDevice::priceStructure`).
+        static ContentPrice price(const Device& device, const StructureShape& shape);
+
+        /// @param buildRoom what one run of builds may work in: `sStructureBuildRoom`, and less for a test that
+        ///        splits a few meshes into runs.
         explicit BottomLevelStore(const Device& device, VkDeviceSize buildRoom = sStructureBuildRoom);
 
-        /// Creates and records the build of a structure for each of `meshes`, taking storage for it.
-        /// A slot that already holds one has it destroyed first: a slot the scene handed out again
-        /// arrives carrying different geometry. A mesh the device has no room for is left out and
-        /// appended to `refused`: its slot holds no structure, so every placement of it names none,
-        /// which is an instance the top level skips — `stands` says which.
-        ///
-        /// @param poses the first copy of the deforming vertices, which is what a deforming mesh's
-        ///        structure is built over — `SkinPass` has written the pose into it.
-        /// @param positions the static vertices `SceneBuffers` keeps for every hit, which a static
-        ///        mesh's structure is built over: the very numbers a hit reads its corners from, and
-        ///        no copy of them staged for the build alone.
-        /// @param indices the shared index blocks, which every structure is built through.
-        /// @param placement which posed placement brings these, on the clock the rebuild rota reads:
-        ///        what `getRebuiltAt` answers for each of `meshes` until the rota comes round.
-        void build(Batch& batch, const SceneDesc& scene, std::span<const Index> meshes, const BlockedBuffer& poses,
-            const BlockedBuffer& positions, const BlockedBuffer& indices, std::uint64_t placement,
-            std::vector<Refusal>& refused);
+        /// What `execute` records into and reads from.
+        struct Executing
+        {
+            Batch& mBatch;
+            const ContentArena& mArena;
 
-        /// Destroys the structures of `meshes` and gives their storage back. Idempotent, because
-        /// both the frame that places and the one that appends run it. The last frame's top level
-        /// still names them, which their burial covers.
-        void release(std::span<const Index> meshes);
+            /// The first copy of the deforming vertices, which a deforming mesh's structure is built over; the static
+            /// vertices `SceneBuffers` keeps for every hit, which a static mesh's structure is built over; and the
+            /// shared index blocks, which every structure is built through.
+            const BlockRun& mPoses;
+            const BlockRun& mPositions;
+            const BlockRun& mIndices;
+
+            /// Which posed placement brings these, on the clock the rebuild rota reads.
+            std::uint64_t mPlacement = 0;
+            GpuTimer* mTimer = nullptr;
+        };
+
+        /// **Does what `ops` name of structures**, in their slots: drops, then copies, then builds, each built loose
+        /// structure asked what it would come to tight. The meshes whose structures were made, moved or dropped join
+        /// `getChanged`, whose placements the caller writes again.
+        void execute(const Executing& executing, const SceneDesc& scene, std::span<const ResidencyOp> ops);
+
+        /// **Appends the tight size of every structure whose question has run**, as `scene`'s, and forgets each: what
+        /// residency copies a structure tight by. Read once the host has waited past the submit that carried the
+        /// question, so which frame answers is a function of the frames and not of the clock.
+        void readAnswers(SceneSlot scene, std::vector<TightSize>& into);
+
+        /// The meshes `execute` made, moved or dropped a structure of since the last `clearChanged`.
+        std::span<const MeshIndex> getChanged() const { return mChanged.getSlots(); }
+        void clearChanged() { mChanged.clear(); }
+
+        /// A row for every mesh slot of a scene of `meshes`, which never shrinks: a smaller table would drop the
+        /// handles above its end and leak their structures.
+        void grow(std::size_t meshes);
 
         std::size_t size() const { return mRows.size(); }
 
-        /// Whether the device had no room for a structure since the store was made, which a store
-        /// made against more room might have built. Kept past the mesh that went without, which
-        /// may since have gone: an answer that asks for a build too often and never too seldom.
-        bool wasRefusedRoom() const { return mRefusedRoom; }
+        /// Whether `mesh` is a row this has been handed, built or not.
+        bool holds(const MeshIndex mesh) const { return mRows.holds(mesh); }
 
-        /// Whether `mesh` has a structure: not where its slot is free, where it holds no triangle,
-        /// or where the device had no room for it.
-        bool stands(const Index mesh) const { return !mRows[mesh].mStructure.isEmpty(); }
-        VkAccelerationStructureKHR getStructure(const Index mesh) const { return mRows[mesh].mStructure.getHandle(); }
-        VkDeviceAddress getAddress(const Index mesh) const { return mRows[mesh].mStructure.getAddress(); }
+        /// Whether `mesh` has a structure: not where its slot is free, where it holds no triangle, or where
+        /// residency stands none of it.
+        bool stands(const MeshIndex mesh) const { return mRows.holds(mesh) && !mRows[mesh].mStructure.isEmpty(); }
+        VkAccelerationStructureKHR getStructure(const MeshIndex mesh) const
+        {
+            return mRows[mesh].mStructure.getHandle();
+        }
+        /// Nought where none stands.
+        VkDeviceAddress getAddress(const MeshIndex mesh) const { return mRows[mesh].mStructure.getAddress(); }
 
-        /// Whether `mesh`'s structure was built with `ALLOW_UPDATE`, which is whether the scene's
-        /// mesh deformed at the time it was built — `MeshRange::deforms`. Whether a mesh deforms is
-        /// fixed when it arrives, so this is also whether the mesh can ever be refitted.
-        bool isUpdatable(const Index mesh) const { return mRows[mesh].mUpdatable; }
+        /// Whether `mesh`'s structure was built with `ALLOW_UPDATE`, which is whether the scene's mesh deformed at
+        /// the time it was built — `MeshRange::deforms`. False where no structure stands.
+        bool isUpdatable(const MeshIndex mesh) const { return mRows[mesh].mUpdatable; }
 
-        /// Every mesh that `stands` and `isUpdatable`: a few dozen bodies among thousands of
-        /// statics, which is what sizing the refit's scratch reads rather than every slot.
-        std::span<const Index> getRefittable() const { return mRefittable.getSlots(); }
+        /// What a refit of every structure that can be refit works in at once, each at the aligned end of the one
+        /// before, and the rota's pick in a whole build's room where an update's was: what the refit's scratch is
+        /// grown to as the refittable arrive, so no frame grows it.
+        VkDeviceSize getRefitScratchBytes() const;
 
-        /// What a refit of `mesh` asks for, so a frame does not have to ask the driver again.
-        /// Nought for a mesh that was not built to be refitted.
-        VkDeviceSize getUpdateScratch(const Index mesh) const { return mRows[mesh].mUpdateScratch; }
+        /// What `mesh`'s place in a refit works in: a whole build's scratch for a rebuild from nothing, an update's
+        /// for the rest, as the store asked the driver when it was built.
+        VkDeviceSize getScratchFor(const MeshIndex mesh, const VkBuildAccelerationStructureModeKHR mode) const
+        {
+            return mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR ? mRows[mesh].mBuildScratch
+                                                                          : mRows[mesh].mUpdateScratch;
+        }
 
-        /// What a build of `mesh` from nothing asks for, which a rebuild into the same room reads.
-        VkDeviceSize getBuildScratch(const Index mesh) const { return mRows[mesh].mBuildScratch; }
+        /// **The rota**: of the posed meshes, the one built whole longest ago, which `placement` builds whole
+        /// again, or nothing where each was built whole on `placement` itself. A refit keeps the tree the first pose
+        /// was built over and moves its boxes, which fit a body met crouched badly once it stands, so every ray
+        /// through it pays for as long as the body lives; one a placement, so no frame carries two and every frame
+        /// carries the same (a threshold made frames alternate between one and none). Noted as built at
+        /// `placement`.
+        MeshIndex pickRebuild(std::span<const MeshIndex> posed, std::uint64_t placement);
 
-        /// Which placement last built `mesh` whole rather than refitting it — its arrival's, until
-        /// the rota comes round — and the rota's own note of a rebuild.
-        std::uint64_t getRebuiltAt(const Index mesh) const { return mRows[mesh].mRebuiltAt; }
-        void noteRebuilt(const Index mesh, const std::uint64_t placement) { mRows[mesh].mRebuiltAt = placement; }
-
-        /// Reads every compaction answer whose placement has certainly run, and makes a tight
-        /// structure for as many of the answered as this placement's budget takes. The set it
-        /// returns names the meshes whose structures moved, whose rows the caller writes again.
-        /// Counts the placement, which is what the readiness rule below reads; one call per
-        /// placement.
-        const SlotSet& prepareCompaction();
-
-        /// Copies each structure `prepareCompaction` made room for into it.
-        void recordCompaction(VkCommandBuffer commands, GpuTimer* timer);
-
-        /// The room the structures were given, and what they occupy in it. Neither counts the
-        /// geometry they were built from.
-        VkDeviceSize getBytes() const { return mStorage.getBytes(); }
-        VkDeviceSize getLiveBytes() const { return mStorage.getLiveBytes(); }
+        /// What the standing structures take, each at what it was built or copied at.
+        VkDeviceSize getLiveBytes() const { return mLiveBytes; }
 
         // Read by the tests and by nothing else.
         VkDeviceSize getScratchBytes() const { return mScratch.get().getSize(); }
 
-        /// What the structures still to be copied tight would come to, or nought where there are
-        /// none and where the device would not say — what is left to save, falling to nothing over
-        /// the placements after an arrival. The answers already read, and not a question of its
-        /// own: `VK_QUERY_RESULT_WAIT_BIT` would stand the CPU still on the frame a cell arrives in.
+        /// What the structures answered and not yet copied tight would come to, and what they occupy now: the pair
+        /// says what compaction has left to give back. The answers already read, and not a question of its own:
+        /// `VK_QUERY_RESULT_WAIT_BIT` would stand the CPU still on the frame a cell arrives in.
         VkDeviceSize getCompactableBytes() const { return mCompactableTight; }
-
-        /// What those same structures occupy now. The pair says what compaction has left to give
-        /// back.
         VkDeviceSize getCompactableNowBytes() const { return mCompactableNow; }
 
+        /// What every structure answered so far came to tight against as first built, by its triangles.
+        const StructureTightness& getTightness() const { return mTightness; }
+
+        /// What the structures cloned out of a draining slab came to, since the store was made.
+        VkDeviceSize getMovedOutBytes() const { return mMovedOut; }
+
     private:
-        /// What the compaction knows about the structure in a slot — a state per slot and a
-        /// question per structure, asked once, because asking about every loose structure at every
-        /// build never read an answer while cells kept arriving.
-        enum class Tightness : std::uint8_t
+        /// Where a structure stands in its compaction: built to be refitted, slack and all; built loose and not yet
+        /// asked about; its question in a batch the queue may not have reached; answered, residency told; copied
+        /// tight.
+        enum class Compaction : std::uint8_t
         {
-            /// No structure, or one that refits and so keeps its slack.
-            None,
-
-            /// Built loose and not yet asked about.
+            Kept,
             Loose,
-
-            /// Its question is in a batch the queue may not have reached.
             Asked,
-
-            /// The driver's answer is in `mTightSize`, and the copy is owed.
             Answered,
-
-            /// Copied tight, or no smaller tight: nothing more to do.
             Tight,
         };
 
@@ -176,73 +207,71 @@ namespace Rtx
         /// `mAt` is the timeline value the batch it was recorded into rides.
         struct Ask
         {
-            Index mSlot = sNoIndex;
+            MeshIndex mSlot = sNoRow;
             std::uint64_t mAt = 0;
         };
 
-        /// What the compaction knows about the structure in one slot: where it stands, the timeline
-        /// value its question rides — what `readAnswers` reads it against — what it was created at,
-        /// and what the driver said a tight copy would come to, once answered.
-        struct Compaction
+        /// One mesh slot: its structure in the slot residency named, and what the refit and the compaction know about
+        /// it. One row and not six lists, so a slot cannot be half updated.
+        struct Row
         {
-            Tightness mTightness = Tightness::None;
-            std::uint64_t mAskedAt = 0;
-            VkDeviceSize mBuiltSize = 0;
+            AccelerationStructure mStructure;
+
+            /// The slot it stands in and the tenant it was built for, which an operation names.
+            Slot mSlot{};
+            std::uint32_t mGeneration = 0;
+
+            /// What it was built or copied at, what its question answered, and its triangles.
+            VkDeviceSize mSize = 0;
             VkDeviceSize mTightSize = 0;
+            std::uint32_t mTriangles = 0;
+
+            /// What a refit asks for, and what a build from nothing asks for, kept so a frame does not ask the driver
+            /// again. The first is nought for a mesh not built to be refitted.
+            VkDeviceSize mUpdateScratch = 0;
+            VkDeviceSize mBuildScratch = 0;
+
+            /// The placement that last built the structure whole: its arrival's, and then the rota's.
+            std::uint64_t mRebuiltAt = 0;
+
+            /// Whether the structure was built with `ALLOW_UPDATE`.
+            bool mUpdatable = false;
+
+            Compaction mCompaction = Compaction::Kept;
+            std::uint64_t mAskedAt = 0;
         };
 
-        /// Records the compaction question for every loose structure not yet asked about — `mLoose`,
-        /// and whoever a replaced pool loses the answer of.
+        void drop(const DropStructure& op);
+        void copy(VkCommandBuffer commands, const ContentArena& arena, const CopyStructure& op);
+        void build(const Executing& executing, const SceneDesc& scene);
+
+        /// Records the compaction question for every loose structure not yet asked about.
         void askWhatCompactionWouldSave(VkCommandBuffer commands);
 
         /// Records the question for the run of consecutive slots gathered in `mAskScratch`, which
         /// starts at `first`, and empties it. Nothing where nothing was gathered.
         void askRun(VkCommandBuffer commands, std::uint32_t first);
 
-        /// Reads every answer whose submit the timeline says has run.
-        void readAnswers();
+        /// Whether a tight copy of the structure is smaller than as built: what is counted as compaction's saving.
+        static bool shrinks(const Row& row) { return row.mTightSize > 0 && row.mTightSize < row.mSize; }
 
         /// Whether `ask` is still the question its slot is waiting on: a slot built again since is
         /// waiting on a later one.
         bool isOutstanding(const Ask& ask) const
         {
-            const Compaction& state = mRows[ask.mSlot].mCompaction;
-            return state.mTightness == Tightness::Asked && state.mAskedAt == ask.mAt;
+            const Row& row = mRows[ask.mSlot];
+            return row.mCompaction == Compaction::Asked && row.mAskedAt == ask.mAt;
         }
 
-        /// Buries `slot`'s structure and forgets what the compaction knew about it, ahead of the
-        /// slot being built again or given back. Idempotent: a slot holding nothing buries nothing.
-        void retire(Index slot);
-
-        /// One mesh slot: its structure, in its room, and what the refit and the compaction know
-        /// about it. One row and not six lists, so a slot cannot be half updated.
-        struct Row
-        {
-            AccelerationStructure mStructure;
-
-            /// What a refit asks for, and what a build from nothing asks for, kept so a frame does
-            /// not ask the driver again. The first is nought for a mesh not built to be refitted.
-            VkDeviceSize mUpdateScratch = 0;
-            VkDeviceSize mBuildScratch = 0;
-
-            /// The placement that last built the structure whole: its arrival's, and then the
-            /// rota's.
-            std::uint64_t mRebuiltAt = 0;
-
-            /// Whether the structure was built with `ALLOW_UPDATE`.
-            bool mUpdatable = false;
-
-            Compaction mCompaction;
-        };
+        /// Buries `slot`'s structure and forgets what the compaction knew about it, ahead of the slot being built
+        /// again or given back. Idempotent: a slot holding nothing buries nothing.
+        void retire(MeshIndex slot);
 
         const Device& mDevice;
         const VkDeviceSize mBuildRoom;
 
-        // Before the rows, which give their rooms back to it as they go.
-        StructureStorage mStorage{ sStructureStorageUsage, "bottom level structures" };
-
         /// One row per mesh slot, grown with the mesh table.
-        std::vector<Row> mRows;
+        RowVector<Row, MeshIndex> mRows;
 
         /// What a run of builds works in. Kept across builds rather than made per arrival, settling at
         /// the largest run — the build room, or one mesh past it — and grown by a replacement that
@@ -250,12 +279,11 @@ namespace Rtx
         /// after it by the barrier every command buffer opens with.
         GrowableBuffer mScratch;
 
-        /// What one run of `build` describes.
+        /// What one run of builds describes.
         StructureBuildBatch mBuild;
 
-        /// One mesh of the list `build` was handed: how big its structure comes out, how much scratch
-        /// its build works in, and where in its run's scratch that lands. Filled in passes over the
-        /// list and read in the last, so they are one row.
+        /// One build of a hand-over: how big its structure comes out, how much scratch its build works in, and where
+        /// in its run's scratch that lands. Filled in passes over the list and read in the last, so they are one row.
         struct BuildRow
         {
             VkDeviceSize mSize = 0;
@@ -263,15 +291,12 @@ namespace Rtx
             VkDeviceSize mScratchOffset = 0;
         };
 
-        /// Refilled per `build`, one row per mesh handed in, in that order.
+        /// Refilled per hand-over: the builds its operations name, and one row each in that order.
+        std::vector<BuildStructure> mBuilds;
         std::vector<BuildRow> mBuilding;
 
-        /// Where each run of `build` ends in `mBuilding`, the last at its end.
+        /// Where each run of builds ends in `mBuilding`, the last at its end.
         std::vector<std::size_t> mRunEnds;
-
-        /// The builds actually recorded, which is `mBuild.mBuilds` without the meshes that came out
-        /// at nought bytes — a mesh with no triangles is described by nobody and built by nobody.
-        std::vector<VkAccelerationStructureBuildGeometryInfoKHR> mLiveBuilds;
 
         /// One query per slot, grown with the mesh table. The pool it outgrows is buried and not
         /// destroyed — a batch in flight may still be writing into it — and whoever was asked
@@ -279,32 +304,26 @@ namespace Rtx
         QueryPool mCompactable;
         std::uint32_t mCompactablePool = 0;
 
-        /// What `getRefittable` answers, kept as each slot is built and retired.
-        SlotSet mRefittable;
+        /// The refittable meshes, kept as each slot is built and retired.
+        SlotSet<MeshIndex> mRefittable;
 
-        /// The slots built loose and not yet asked about, which is the whole of what the next
-        /// question names: a walk of every slot for them missed the cache a slot, on every arrival.
-        std::vector<Index> mLoose;
+        /// The slots built loose and not yet asked about, which is the whole of what the next question names.
+        std::vector<MeshIndex> mLoose;
 
-        /// The questions outstanding, oldest first, and the slots answered and not yet copied.
+        /// The questions outstanding, oldest first.
         Backlog<Ask> mAsked;
-        Backlog<Index> mAnswered;
 
         /// One run of consecutive slots' handles, and one run's answers. Refilled per run.
         std::vector<VkAccelerationStructureKHR> mAskScratch;
         std::vector<VkDeviceSize> mReadScratch;
 
-        /// What the answered structures occupy as they stand, and what they would come to tight,
-        /// so the pair the report prints is a saving rather than a number on its own.
+        /// The meshes whose structures were made, moved or dropped (`getChanged`).
+        SlotSet<MeshIndex> mChanged;
+
+        VkDeviceSize mLiveBytes = 0;
         VkDeviceSize mCompactableNow = 0;
         VkDeviceSize mCompactableTight = 0;
-
-        bool mRefusedRoom = false;
-
-        /// What this placement copies, refilled each time. Kept so a compaction allocates nothing.
-        std::vector<VkCopyAccelerationStructureInfoKHR> mCompactionCopies;
-
-        /// The meshes those copies moved, whose placements the caller writes again.
-        SlotSet mMovedMeshes;
+        StructureTightness mTightness;
+        VkDeviceSize mMovedOut = 0;
     };
 }

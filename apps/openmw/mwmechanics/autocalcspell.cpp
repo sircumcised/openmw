@@ -1,16 +1,16 @@
 #include "autocalcspell.hpp"
 
+#include <cmath>
+#include <cstdint>
 #include <limits>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/esm/attr.hpp>
 #include <components/esm/refid.hpp>
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadrace.hpp>
 #include <components/esm3/loadspel.hpp>
-
-#include "../mwworld/esmstore.hpp"
-
-#include "../mwbase/environment.hpp"
 
 #include "spellutil.hpp"
 
@@ -21,9 +21,9 @@ namespace MWMechanics
         struct SchoolCaps
         {
             const ESM::Spell* mWeakestSpell = nullptr;
-            int mCount = 0;
-            int mLimit = 0;
-            int mMinCost = std::numeric_limits<int>::max();
+            std::int32_t mCount = 0;
+            std::int32_t mLimit = 0;
+            std::int32_t mMinCost = std::numeric_limits<std::int32_t>::max();
             bool mReachedLimit = false;
         };
     }
@@ -59,9 +59,9 @@ namespace MWMechanics
                 continue;
             if (!(spell.mData.mFlags & ESM::Spell::F_Autocalc))
                 continue;
-            static const int iAutoSpellTimesCanCast = gmst.find("iAutoSpellTimesCanCast")->mValue.getInteger();
-            int spellCost = MWMechanics::calcSpellCost(spell);
-            if (baseMagicka < iAutoSpellTimesCanCast * spellCost)
+            static const std::int32_t iAutoSpellTimesCanCast = gmst.find("iAutoSpellTimesCanCast")->mValue.getInteger();
+            std::int32_t spellCost = MWMechanics::calcSpellCost(spell);
+            if (baseMagicka < static_cast<float>(iAutoSpellTimesCanCast * spellCost))
                 continue;
 
             if (race && race->mPowers.exists(spell.mId))
@@ -71,7 +71,7 @@ namespace MWMechanics
                 continue;
 
             ESM::RefId school;
-            float skillTerm;
+            float skillTerm = NAN;
             calcWeakestSchool(&spell, actorSkills, school, skillTerm);
             if (school.empty())
                 continue;
@@ -92,10 +92,10 @@ namespace MWMechanics
                 if (found != selectedSpells.end())
                     selectedSpells.erase(found);
 
-                cap.mMinCost = std::numeric_limits<int>::max();
+                cap.mMinCost = std::numeric_limits<std::int32_t>::max();
                 for (const ESM::Spell* testSpell : selectedSpells)
                 {
-                    int testSpellCost = MWMechanics::calcSpellCost(*testSpell);
+                    std::int32_t testSpellCost = MWMechanics::calcSpellCost(*testSpell);
 
                     // int testSchool;
                     // float dummySkillTerm;
@@ -145,7 +145,7 @@ namespace MWMechanics
         float baseMagicka = fPCbaseMagickaMult * actorAttributes.at(ESM::Attribute::Intelligence).getBase();
         bool reachedLimit = false;
         const ESM::Spell* weakestSpell = nullptr;
-        int minCost = std::numeric_limits<int>::max();
+        std::int32_t minCost = std::numeric_limits<std::int32_t>::max();
 
         std::vector<ESM::RefId> selectedSpells;
 
@@ -157,14 +157,14 @@ namespace MWMechanics
             if (!(spell.mData.mFlags & ESM::Spell::F_PCStart))
                 continue;
 
-            int spellCost = MWMechanics::calcSpellCost(spell);
+            std::int32_t spellCost = MWMechanics::calcSpellCost(spell);
             if (reachedLimit && spellCost <= minCost)
                 continue;
             if (race
                 && std::find(race->mPowers.mList.begin(), race->mPowers.mList.end(), spell.mId)
                     != race->mPowers.mList.end())
                 continue;
-            if (baseMagicka < spellCost)
+            if (baseMagicka < static_cast<float>(spellCost))
                 continue;
 
             static const float fAutoPCSpellChance
@@ -179,16 +179,15 @@ namespace MWMechanics
 
             if (reachedLimit)
             {
-                std::vector<ESM::RefId>::iterator it
-                    = std::find(selectedSpells.begin(), selectedSpells.end(), weakestSpell->mId);
+                auto it = std::find(selectedSpells.begin(), selectedSpells.end(), weakestSpell->mId);
                 if (it != selectedSpells.end())
                     selectedSpells.erase(it);
 
-                minCost = std::numeric_limits<int>::max();
+                minCost = std::numeric_limits<std::int32_t>::max();
                 for (const ESM::RefId& testSpellName : selectedSpells)
                 {
                     const ESM::Spell* testSpell = esmStore.get<ESM::Spell>().find(testSpellName);
-                    int testSpellCost = MWMechanics::calcSpellCost(*testSpell);
+                    std::int32_t testSpellCost = MWMechanics::calcSpellCost(*testSpell);
                     if (testSpellCost < minCost)
                     {
                         minCost = testSpellCost;
@@ -203,8 +202,8 @@ namespace MWMechanics
                     weakestSpell = &spell;
                     minCost = MWMechanics::calcSpellCost(*weakestSpell);
                 }
-                static const unsigned int iAutoPCSpellMax
-                    = esmStore.get<ESM::GameSetting>().find("iAutoPCSpellMax")->mValue.getInteger();
+                static const auto iAutoPCSpellMax = static_cast<std::uint32_t>(
+                    esmStore.get<ESM::GameSetting>().find("iAutoPCSpellMax")->mValue.getInteger());
                 if (selectedSpells.size() == iAutoPCSpellMax)
                     reachedLimit = true;
             }
@@ -220,23 +219,24 @@ namespace MWMechanics
         {
             const ESM::MagicEffect* magicEffect
                 = MWBase::Environment::get().getESMStore()->get<ESM::MagicEffect>().find(spellEffect.mData.mEffectID);
-            static const int iAutoSpellAttSkillMin = MWBase::Environment::get()
-                                                         .getESMStore()
-                                                         ->get<ESM::GameSetting>()
-                                                         .find("iAutoSpellAttSkillMin")
-                                                         ->mValue.getInteger();
+            static const std::int32_t iAutoSpellAttSkillMin = MWBase::Environment::get()
+                                                                  .getESMStore()
+                                                                  ->get<ESM::GameSetting>()
+                                                                  .find("iAutoSpellAttSkillMin")
+                                                                  ->mValue.getInteger();
 
             if ((magicEffect->mData.mFlags & ESM::MagicEffect::TargetSkill))
             {
                 auto found = actorSkills.find(spellEffect.mData.mSkill);
-                if (found == actorSkills.end() || found->second.getBase() < iAutoSpellAttSkillMin)
+                if (found == actorSkills.end() || found->second.getBase() < static_cast<float>(iAutoSpellAttSkillMin))
                     return false;
             }
 
             if ((magicEffect->mData.mFlags & ESM::MagicEffect::TargetAttribute))
             {
                 auto found = actorAttributes.find(spellEffect.mData.mAttribute);
-                if (found == actorAttributes.end() || found->second.getBase() < iAutoSpellAttSkillMin)
+                if (found == actorAttributes.end()
+                    || found->second.getBase() < static_cast<float>(iAutoSpellAttSkillMin))
                     return false;
             }
         }
@@ -254,15 +254,15 @@ namespace MWMechanics
             const ESM::MagicEffect* magicEffect
                 = MWBase::Environment::get().getESMStore()->get<ESM::MagicEffect>().find(effect.mData.mEffectID);
 
-            int minMagn = 1;
-            int maxMagn = 1;
+            std::int32_t minMagn = 1;
+            std::int32_t maxMagn = 1;
             if (!(magicEffect->mData.mFlags & ESM::MagicEffect::NoMagnitude))
             {
                 minMagn = effect.mData.mMagnMin;
                 maxMagn = effect.mData.mMagnMax;
             }
 
-            int duration = 0;
+            std::int32_t duration = 0;
             if (!(magicEffect->mData.mFlags & ESM::MagicEffect::NoDuration))
                 duration = effect.mData.mDuration;
             if (!(magicEffect->mData.mFlags & ESM::MagicEffect::AppliedOnce))
@@ -274,10 +274,10 @@ namespace MWMechanics
                                                      .find("fEffectCostMult")
                                                      ->mValue.getFloat();
 
-            float x = 0.5f * (std::max(1, minMagn) + std::max(1, maxMagn));
+            float x = 0.5f * static_cast<float>((std::max(1, minMagn) + std::max(1, maxMagn)));
             x *= 0.1f * magicEffect->mData.mBaseCost;
-            x *= 1 + duration;
-            x += 0.05f * std::max(1, effect.mData.mArea) * magicEffect->mData.mBaseCost;
+            x *= static_cast<float>(1 + duration);
+            x += 0.05f * static_cast<float>(std::max(1, effect.mData.mArea)) * magicEffect->mData.mBaseCost;
             x *= fEffectCostMult;
 
             if (effect.mData.mRange == ESM::RT_Target)
@@ -316,7 +316,7 @@ namespace MWMechanics
             calcWeakestSchool(
                 spell, actorSkills, effectiveSchool, skillTerm); // Note effectiveSchool is unused after this
 
-        float castChance = skillTerm - MWMechanics::calcSpellCost(*spell)
+        float castChance = skillTerm - static_cast<float>(MWMechanics::calcSpellCost(*spell))
             + 0.2f * actorAttributes.at(ESM::Attribute::Willpower).getBase()
             + 0.1f * actorAttributes.at(ESM::Attribute::Luck).getBase();
         return castChance;

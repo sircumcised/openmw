@@ -1,11 +1,12 @@
 #include "cellselection.hpp"
 
-#include "cellcoordinates.hpp"
-
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <utility>
+
+#include "cellcoordinates.hpp"
 
 CSMWorld::CellSelection::Iterator CSMWorld::CellSelection::begin() const
 {
@@ -32,9 +33,9 @@ bool CSMWorld::CellSelection::has(const CellCoordinates& coordinates) const
     return mCells.find(coordinates) != end();
 }
 
-int CSMWorld::CellSelection::getSize() const
+std::int32_t CSMWorld::CellSelection::getSize() const
 {
-    return static_cast<int>(mCells.size());
+    return static_cast<std::int32_t>(mCells.size());
 }
 
 CSMWorld::CellCoordinates CSMWorld::CellSelection::getCentre() const
@@ -45,19 +46,19 @@ CSMWorld::CellCoordinates CSMWorld::CellSelection::getCentre() const
     double x = 0;
     double y = 0;
 
-    for (Iterator iter = begin(); iter != end(); ++iter)
+    for (auto entry : *this)
     {
-        x += iter->getX();
-        y += iter->getY();
+        x += entry.getX();
+        y += entry.getY();
     }
 
-    x /= mCells.size();
-    y /= mCells.size();
+    x /= static_cast<double>(mCells.size());
+    y /= static_cast<double>(mCells.size());
 
-    Iterator closest = begin();
+    auto closest = begin();
     double distance = std::numeric_limits<double>::max();
 
-    for (Iterator iter(begin()); iter != end(); ++iter)
+    for (auto iter(begin()); iter != end(); ++iter)
     {
         double deltaX = x - iter->getX();
         double deltaY = y - iter->getY();
@@ -74,12 +75,12 @@ CSMWorld::CellCoordinates CSMWorld::CellSelection::getCentre() const
     return *closest;
 }
 
-void CSMWorld::CellSelection::move(int x, int y)
+void CSMWorld::CellSelection::move(std::int32_t x, std::int32_t y)
 {
     Container moved;
 
-    for (Iterator iter = begin(); iter != end(); ++iter)
-        moved.insert(iter->move(x, y));
+    for (auto entry : *this)
+        moved.insert(entry.move(x, y));
 
     mCells.swap(moved);
 }

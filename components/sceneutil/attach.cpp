@@ -1,90 +1,94 @@
 #include "attach.hpp"
 
+#include <algorithm>
+#include <cstdint>
 #include <stdexcept>
+#include <vector>
 
 #include <osg/FrontFace>
-#include <osg/Geometry>
 #include <osg/Group>
 #include <osg/MatrixTransform>
 #include <osg/NodeVisitor>
 #include <osg/PositionAttitudeTransform>
 
 #include <components/resource/scenemanager.hpp>
-#include <components/sceneutil/riggeometry.hpp>
-#include <components/sceneutil/riggeometryosgaextension.hpp>
-#include <components/sceneutil/skeleton.hpp>
 
+#include "riggeometry.hpp"
+#include "riggeometryosgaextension.hpp"
+#include "skeleton.hpp"
 #include "templateref.hpp"
 #include "visitor.hpp"
 
 namespace SceneUtil
 {
 
-    class CopyRigVisitor : public osg::NodeVisitor
-    {
-    public:
-        CopyRigVisitor(osg::ref_ptr<osg::Group> parent, std::string_view filter)
-            : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
-            , mParent(std::move(parent))
-            , mFilter(filter)
-        {
-        }
-
-        void apply(osg::MatrixTransform& node) override { traverse(node); }
-        void apply(osg::Node& node) override { traverse(node); }
-        void apply(osg::Group& node) override { traverse(node); }
-
-        void apply(osg::Drawable& drawable) override
-        {
-            if (!filterMatches(drawable.getName()))
-                return;
-
-            const osg::Node* node = &drawable;
-            bool isRig = dynamic_cast<const SceneUtil::RigGeometry*>(node) != nullptr;
-            if (!isRig)
-                isRig = dynamic_cast<const SceneUtil::RigGeometryHolder*>(node) != nullptr;
-            if (!isRig)
-                return;
-
-            for (auto it = getNodePath().rbegin() + 1; it != getNodePath().rend(); ++it)
-            {
-                const osg::Node* parent = *it;
-                if (!filterMatches(parent->getName()))
-                    break;
-                node = parent;
-            }
-            mToCopy.emplace(node);
-        }
-
-        void doCopy(Resource::SceneManager* sceneManager)
-        {
-            for (const osg::ref_ptr<const osg::Node>& node : mToCopy)
-            {
-                mParent->addChild(sceneManager->getInstance(node));
-            }
-            mToCopy.clear();
-        }
-
-    private:
-        bool filterMatches(std::string_view name) const
-        {
-            if (Misc::StringUtils::ciStartsWith(name, mFilter))
-                return true;
-            constexpr std::string_view prefix = "tri ";
-            if (Misc::StringUtils::ciStartsWith(name, prefix))
-                return Misc::StringUtils::ciStartsWith(name.substr(prefix.size()), mFilter);
-            return false;
-        }
-
-        using NodeSet = std::set<osg::ref_ptr<const osg::Node>>;
-        NodeSet mToCopy;
-
-        osg::ref_ptr<osg::Group> mParent;
-        std::string_view mFilter;
-    };
-
     namespace
     {
+        class CopyRigVisitor : public osg::NodeVisitor
+        {
+        public:
+            CopyRigVisitor(osg::ref_ptr<osg::Group> parent, std::string_view filter)
+                : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+                , mParent(std::move(parent))
+                , mFilter(filter)
+            {
+            }
+
+            void apply(osg::MatrixTransform& node) override { traverse(node); }
+            void apply(osg::Node& node) override { traverse(node); }
+            void apply(osg::Group& node) override { traverse(node); }
+
+            void apply(osg::Drawable& drawable) override
+            {
+                if (!filterMatches(drawable.getName()))
+                    return;
+
+                const osg::Node* node = &drawable;
+                bool isRig = dynamic_cast<const SceneUtil::RigGeometry*>(node) != nullptr;
+                if (!isRig)
+                    isRig = dynamic_cast<const SceneUtil::RigGeometryHolder*>(node) != nullptr;
+                if (!isRig)
+                    return;
+
+                for (auto it = getNodePath().rbegin() + 1; it != getNodePath().rend(); ++it)
+                {
+                    const osg::Node* parent = *it;
+                    if (!filterMatches(parent->getName()))
+                        break;
+                    node = parent;
+                }
+                if (std::find(mToCopy.begin(), mToCopy.end(), node) == mToCopy.end())
+                    mToCopy.emplace_back(node);
+            }
+
+            void doCopy(Resource::SceneManager* sceneManager)
+            {
+                for (const osg::ref_ptr<const osg::Node>& node : mToCopy)
+                {
+                    mParent->addChild(sceneManager->getInstance(node));
+                }
+                mToCopy.clear();
+            }
+
+        private:
+            bool filterMatches(std::string_view name) const
+            {
+                if (Misc::StringUtils::ciStartsWith(name, mFilter))
+                    return true;
+                constexpr std::string_view prefix = "tri ";
+                if (Misc::StringUtils::ciStartsWith(name, prefix))
+                    return Misc::StringUtils::ciStartsWith(name.substr(prefix.size()), mFilter);
+                return false;
+            }
+
+            // In the order the visitor met them, so a part's pieces join the skeleton in one order every run, where a
+            // set of pointers added them in the order of their addresses.
+            using NodeSet = std::vector<osg::ref_ptr<const osg::Node>>;
+            NodeSet mToCopy;
+
+            osg::ref_ptr<osg::Group> mParent;
+            std::string_view mFilter;
+        };
 
         void mergeUserData(const osg::UserDataContainer* source, osg::Object* target)
         {
@@ -95,7 +99,7 @@ namespace SceneUtil
                 target->setUserDataContainer(osg::clone(source, osg::CopyOp::SHALLOW_COPY));
             else
             {
-                for (unsigned int i = 0; i < source->getNumUserObjects(); ++i)
+                for (std::uint32_t i = 0; i < source->getNumUserObjects(); ++i)
                     target->getUserDataContainer()->addUserObject(
                         osg::clone(source->getUserObject(i), osg::CopyOp::SHALLOW_COPY));
             }
@@ -112,8 +116,9 @@ namespace SceneUtil
         }
     }
 
-    osg::ref_ptr<osg::Node> attach(osg::ref_ptr<const osg::Node> toAttach, osg::Node* master, std::string_view filter,
-        osg::Group* attachNode, Resource::SceneManager* sceneManager, const osg::Quat* attitude)
+    osg::ref_ptr<osg::Node> attach(const osg::ref_ptr<const osg::Node>& toAttach, osg::Node* master,
+        std::string_view filter, osg::Group* attachNode, Resource::SceneManager* sceneManager,
+        const osg::Quat* attitude)
     {
         if (dynamic_cast<const SceneUtil::Skeleton*>(toAttach.get()))
         {
@@ -152,7 +157,7 @@ namespace SceneUtil
 
             if (findBoneOffset.mFoundNode)
             {
-                osg::MatrixTransform* boneOffset = dynamic_cast<osg::MatrixTransform*>(findBoneOffset.mFoundNode);
+                auto* boneOffset = dynamic_cast<osg::MatrixTransform*>(findBoneOffset.mFoundNode);
                 if (!boneOffset)
                     throw std::runtime_error("BoneOffset must be a MatrixTransform");
 

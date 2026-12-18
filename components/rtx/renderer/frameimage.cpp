@@ -1,10 +1,13 @@
 #include "frameimage.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
+#include <utility>
 #include <vector>
 
 #include <osg/GL>
@@ -20,22 +23,36 @@ namespace Rtx
         /// share of `at` it covers: the pixel's span of the source, `[at, at + 1) * source / target`,
         /// cut at the source's pixel edges. The shares of one pixel sum to one.
         template <class Visit>
-        void forEachCover(const int source, const int target, const int at, Visit visit)
+        void forEachCover(const std::int32_t source, const std::int32_t target, const std::int32_t at, Visit visit)
         {
-            const double scale = double(source) / double(target);
+            const double scale = static_cast<double>(source) / static_cast<double>(target);
             const double from = at * scale;
             const double to = (at + 1) * scale;
-            for (int pixel = static_cast<int>(from); pixel < source && pixel < to; ++pixel)
+            for (auto pixel = static_cast<std::int32_t>(from); pixel < source && pixel < to; ++pixel)
             {
-                const double covered = std::min(to, double(pixel + 1)) - std::max(from, double(pixel));
+                const double covered
+                    = std::min(to, static_cast<double>(pixel + 1)) - std::max(from, static_cast<double>(pixel));
                 if (covered > 0.0)
                     visit(pixel, covered / scale);
             }
         }
     }
 
-    osg::ref_ptr<osg::Image> frameImage(
-        const TracedFrame& frame, const int width, const int height, const RowOrder order, const Channels channels)
+    void copyFrame(const TracedFrame& frame, const RowOrder order, const std::span<std::uint8_t> into)
+    {
+        const std::size_t rowBytes = std::size_t{ frame.mWidth } * 4;
+        assert(into.size() == rowBytes * frame.mHeight && "a frame copied into room of another size");
+        assert(frame.mPixels.size() >= into.size() && "a frame shorter than it claims to be");
+
+        for (std::size_t y = 0; y < frame.mHeight; ++y)
+        {
+            const std::size_t row = order == RowOrder::BottomFirst ? frame.mHeight - 1 - y : y;
+            std::memcpy(into.data() + y * rowBytes, frame.mPixels.data() + row * rowBytes, rowBytes);
+        }
+    }
+
+    osg::ref_ptr<osg::Image> frameImage(const TracedFrame& frame, const std::int32_t width, const std::int32_t height,
+        const RowOrder order, const Channels channels)
     {
         if (width <= 0 || height <= 0 || frame.mWidth == 0 || frame.mHeight == 0)
             return nullptr;
@@ -43,9 +60,9 @@ namespace Rtx
         if (frame.mPixels.size() < std::size_t{ frame.mWidth } * frame.mHeight * 4)
             return nullptr;
 
-        const int wide = static_cast<int>(frame.mWidth);
-        const int tall = static_cast<int>(frame.mHeight);
-        const std::size_t bytes = static_cast<std::size_t>(channels);
+        const auto wide = static_cast<std::int32_t>(frame.mWidth);
+        const auto tall = static_cast<std::int32_t>(frame.mHeight);
+        const auto bytes = static_cast<std::size_t>(channels);
 
         osg::ref_ptr<osg::Image> image = new osg::Image;
         image->allocateImage(width, height, 1, channels == Channels::Rgb ? GL_RGB : GL_RGBA, GL_UNSIGNED_BYTE);
@@ -56,16 +73,21 @@ namespace Rtx
         // copy.
         if (width == wide && height == tall)
         {
-            for (int y = 0; y < height; ++y)
+            if (channels == Channels::Rgba)
             {
-                const int row = order == RowOrder::BottomFirst ? height - 1 - y : y;
-                const std::uint8_t* const from = frame.mPixels.data() + static_cast<std::size_t>(row) * wide * 4;
-                std::uint8_t* const into = image->data(0, y);
-                if (channels == Channels::Rgba)
-                    std::memcpy(into, from, static_cast<std::size_t>(wide) * 4);
-                else
-                    for (std::size_t x = 0; x < static_cast<std::size_t>(wide); ++x)
-                        std::memcpy(into + x * bytes, from + x * 4, bytes);
+                assert(image->getRowSizeInBytes() == frame.mWidth * 4 && "an image whose rows are padded");
+                copyFrame(frame, order, std::span(image->data(), image->getTotalSizeInBytes()));
+                return image;
+            }
+
+            for (std::int32_t y = 0; y < height; ++y)
+            {
+                const std::int32_t row = order == RowOrder::BottomFirst ? height - 1 - y : y;
+                const std::uint8_t* const from
+                    = frame.mPixels.data() + static_cast<std::size_t>(row) * static_cast<std::size_t>(wide) * 4;
+                std::uint8_t* const into = image->data(0, static_cast<std::uint32_t>(y));
+                for (std::size_t x = 0; std::cmp_less(x, wide); ++x)
+                    std::memcpy(into + x * bytes, from + x * 4, bytes);
             }
 
             return image;
@@ -74,38 +96,33 @@ namespace Rtx
         // **The middle of the frame at the asked aspect, averaged over the area each pixel covers**:
         // cut by the rule `MWRender::ScreenshotManager` cuts the rasterizer's thumbnail by
         // (`Misc::cropToAspect`, in whole numbers where it works in double), and scaled. A pixel nearest
-        // its centre was a sample of one texel in sixty of a 4K frame, and the whole frame squashed
-        // into a thumbnail of another aspect was a picture of no place.
+        // its centre sampled one texel in sixty of a 4K frame.
         const Misc::Crop crop = Misc::cropToAspect(osg::Vec2i(wide, tall), osg::Vec2i(width, height));
 
-        // Across first, into a row of sums a crop row tall, then down.
-        std::vector<double> across(static_cast<std::size_t>(width) * crop.mSize.y() * bytes, 0.0);
-        for (int x = 0; x < width; ++x)
-            forEachCover(crop.mSize.x(), width, x, [&](int column, double weight) {
-                for (int row = 0; row < crop.mSize.y(); ++row)
-                {
-                    const std::uint8_t* const texel = frame.mPixels.data()
-                        + (static_cast<std::size_t>(crop.mOrigin.y() + row) * wide + crop.mOrigin.x() + column) * 4;
-                    double* const sum = &across[(static_cast<std::size_t>(row) * width + x) * bytes];
-                    for (std::size_t channel = 0; channel < bytes; ++channel)
-                        sum[channel] += weight * texel[channel];
-                }
+        // **A row at a time, in the order the frame lies in memory**: each row of the image sums the crop's rows that
+        // row covers, each read along its length, into one row of sums the width of the image.
+        std::vector<double> sums(static_cast<std::size_t>(width) * bytes);
+        for (std::int32_t y = 0; y < height; ++y)
+        {
+            std::fill(sums.begin(), sums.end(), 0.0);
+            forEachCover(crop.mSize.y(), height, y, [&](std::int32_t row, double down) {
+                const std::uint8_t* const line = frame.mPixels.data()
+                    + (static_cast<std::size_t>(crop.mOrigin.y() + row) * static_cast<std::size_t>(wide)
+                          + static_cast<std::size_t>(crop.mOrigin.x()))
+                        * 4;
+                for (std::int32_t x = 0; x < width; ++x)
+                    forEachCover(crop.mSize.x(), width, x, [&](std::int32_t column, double across) {
+                        const std::uint8_t* const texel = line + static_cast<std::size_t>(column) * 4;
+                        double* const sum = &sums[static_cast<std::size_t>(x) * bytes];
+                        for (std::size_t channel = 0; channel < bytes; ++channel)
+                            sum[channel] += down * across * texel[channel];
+                    });
             });
 
-        for (int y = 0; y < height; ++y)
-        {
-            const int to = order == RowOrder::BottomFirst ? height - 1 - y : y;
-            std::uint8_t* const into = image->data(0, to);
-            for (int x = 0; x < width; ++x)
-                for (std::size_t channel = 0; channel < bytes; ++channel)
-                {
-                    double value = 0.0;
-                    forEachCover(crop.mSize.y(), height, y, [&](int row, double weight) {
-                        value += weight * across[(static_cast<std::size_t>(row) * width + x) * bytes + channel];
-                    });
-                    into[static_cast<std::size_t>(x) * bytes + channel]
-                        = static_cast<std::uint8_t>(std::clamp(std::lround(value), 0L, 255L));
-                }
+            const std::int32_t to = order == RowOrder::BottomFirst ? height - 1 - y : y;
+            std::uint8_t* const into = image->data(0, static_cast<std::uint32_t>(to));
+            for (std::size_t at = 0; at < sums.size(); ++at)
+                into[at] = static_cast<std::uint8_t>(std::clamp(std::lround(sums[at]), 0L, 255L));
         }
 
         return image;

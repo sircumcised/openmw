@@ -1,23 +1,24 @@
 #include "keyframemanager.hpp"
 
 #include <array>
-
-#include <components/vfs/manager.hpp>
+#include <cstddef>
+#include <cstdint>
 
 #include <osgAnimation/Animation>
 #include <osgAnimation/BasicAnimationManager>
 #include <osgAnimation/Channel>
 
 #include <components/debug/debuglog.hpp>
-#include <components/misc/pathhelpers.hpp>
-#include <components/misc/strings/algorithm.hpp>
+#include <components/files/istreamptr.hpp>
 #include <components/misc/strings/conversion.hpp>
 #include <components/nifosg/nifloader.hpp>
 #include <components/sceneutil/keyframe.hpp>
 #include <components/sceneutil/osgacontroller.hpp>
+#include <components/vfs/manager.hpp>
 #include <components/vfs/pathutil.hpp>
 
 #include "animation.hpp"
+#include "entrybytes.hpp"
 #include "objectcache.hpp"
 #include "scenemanager.hpp"
 
@@ -143,10 +144,10 @@ namespace Resource
                     mergedAnimationTrack->addChannel(channel.get()->clone());
                 }
 
-                callback->addMergedAnimationTrack(std::move(mergedAnimationTrack));
+                callback->addMergedAnimationTrack(mergedAnimationTrack);
 
-                float startTime = static_cast<float>(animation->getStartTime());
-                float stopTime = static_cast<float>(static_cast<double>(startTime) + animation->getDuration());
+                auto startTime = static_cast<float>(animation->getStartTime());
+                auto stopTime = static_cast<float>(startTime + animation->getDuration());
 
                 SceneUtil::EmulatedAnimation emulatedAnimation;
                 emulatedAnimation.mStartTime = startTime;
@@ -199,9 +200,9 @@ namespace Resource
         traverse(node);
     }
 
-    KeyframeManager::KeyframeManager(const VFS::Manager* vfs, SceneManager* sceneManager, double expiryDelay,
+    KeyframeManager::KeyframeManager(const VFS::Manager* vfs, SceneManager* sceneManager, CacheBudget& budget,
         const ToUTF8::StatelessUtf8Encoder* encoder)
-        : ResourceManager(vfs, expiryDelay)
+        : ResourceManager(vfs, budget)
         , mSceneManager(sceneManager)
         , mEncoder(encoder)
     {
@@ -209,9 +210,11 @@ namespace Resource
 
     std::shared_ptr<const SceneUtil::KeyframeHolder> KeyframeManager::get(VFS::Path::NormalizedView name)
     {
-        if (std::shared_ptr<const SceneUtil::KeyframeHolder> cached = mCache->getRefFromObjectCache(name))
-            return cached;
+        return mCache->getOrLoad(name.value(), [&] { return load(name); });
+    }
 
+    Loaded<std::shared_ptr<const SceneUtil::KeyframeHolder>> KeyframeManager::load(VFS::Path::NormalizedView name)
+    {
         auto loaded = std::make_shared<SceneUtil::KeyframeHolder>();
         constexpr VFS::Path::ExtensionView kf("kf");
         if (name.extension() == kf)
@@ -232,11 +235,11 @@ namespace Resource
                 scene->accept(rav);
             }
         }
-        mCache->addEntryToObjectCache(name.value(), loaded);
-        return loaded;
+        const std::uint64_t bytes = keyframeBytes(*loaded);
+        return { .mValue = std::move(loaded), .mBytes = bytes };
     }
 
-    void KeyframeManager::reportStats(unsigned int frameNumber, osg::Stats* stats) const
+    void KeyframeManager::reportStats(std::uint32_t frameNumber, osg::Stats* stats) const
     {
         Resource::reportStats("Keyframe", frameNumber, mCache->getStats(), *stats);
     }

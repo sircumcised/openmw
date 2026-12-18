@@ -1,36 +1,32 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_RECASTMESH_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_RECASTMESH_H
+#pragma once
 
-#include "areatype.hpp"
-#include "objecttransform.hpp"
-#include "version.hpp"
-#include <memory>
-
-#include <components/resource/bulletshape.hpp>
-
-#include <osg/Vec2i>
-#include <osg/Vec3f>
-
+#include <cstddef>
 #include <cstdint>
 #include <numeric>
 #include <tuple>
 #include <vector>
+
+#include <osg/Vec2i>
+#include <osg/Vec3f>
+
+#include "areatype.hpp"
+#include "version.hpp"
 
 namespace DetourNavigator
 {
     class Mesh
     {
     public:
-        Mesh(std::vector<int>&& indices, std::vector<float>&& vertices, std::vector<AreaType>&& areaTypes);
+        Mesh(std::vector<std::int32_t>&& indices, std::vector<float>&& vertices, std::vector<AreaType>&& areaTypes);
 
-        const std::vector<int>& getIndices() const noexcept { return mIndices; }
+        const std::vector<std::int32_t>& getIndices() const noexcept { return mIndices; }
         const std::vector<float>& getVertices() const noexcept { return mVertices; }
         const std::vector<AreaType>& getAreaTypes() const noexcept { return mAreaTypes; }
         std::size_t getVerticesCount() const noexcept { return mVertices.size() / 3; }
         std::size_t getTrianglesCount() const noexcept { return mAreaTypes.size(); }
 
     private:
-        std::vector<int> mIndices;
+        std::vector<std::int32_t> mIndices;
         std::vector<float> mVertices;
         std::vector<AreaType> mAreaTypes;
 
@@ -42,14 +38,14 @@ namespace DetourNavigator
 
         friend inline std::size_t getSize(const Mesh& value) noexcept
         {
-            return value.mIndices.size() * sizeof(int) + value.mVertices.size() * sizeof(float)
+            return value.mIndices.size() * sizeof(std::int32_t) + value.mVertices.size() * sizeof(float)
                 + value.mAreaTypes.size() * sizeof(AreaType);
         }
     };
 
     struct Water
     {
-        int mCellSize;
+        std::int32_t mCellSize;
         float mLevel;
     };
 
@@ -71,12 +67,13 @@ namespace DetourNavigator
         return tie(lhs) < tie(rhs);
     }
 
-    inline osg::Vec2f getWaterShift2d(const osg::Vec2i& cellPosition, int cellSize)
+    inline osg::Vec2f getWaterShift2d(const osg::Vec2i& cellPosition, std::int32_t cellSize)
     {
-        return osg::Vec2f((cellPosition.x() + 0.5f) * cellSize, (cellPosition.y() + 0.5f) * cellSize);
+        return osg::Vec2f((static_cast<float>(cellPosition.x()) + 0.5f) * static_cast<float>(cellSize),
+            (static_cast<float>(cellPosition.y()) + 0.5f) * static_cast<float>(cellSize));
     }
 
-    inline osg::Vec3f getWaterShift3d(const osg::Vec2i& cellPosition, int cellSize, float level)
+    inline osg::Vec3f getWaterShift3d(const osg::Vec2i& cellPosition, std::int32_t cellSize, float level)
     {
         return osg::Vec3f(getWaterShift2d(cellPosition, cellSize), level);
     }
@@ -84,14 +81,14 @@ namespace DetourNavigator
     struct Heightfield
     {
         osg::Vec2i mCellPosition;
-        int mCellSize;
-        std::uint8_t mLength;
-        float mMinHeight;
-        float mMaxHeight;
+        std::int32_t mCellSize{};
+        std::uint8_t mLength{};
+        float mMinHeight{};
+        float mMaxHeight{};
         std::vector<float> mHeights;
-        std::size_t mOriginalSize;
-        std::uint8_t mMinX;
-        std::uint8_t mMinY;
+        std::size_t mOriginalSize{};
+        std::uint8_t mMinX{};
+        std::uint8_t mMinY{};
     };
 
     inline auto makeTuple(const Heightfield& v) noexcept
@@ -108,8 +105,8 @@ namespace DetourNavigator
     struct FlatHeightfield
     {
         osg::Vec2i mCellPosition;
-        int mCellSize;
-        float mHeight;
+        std::int32_t mCellSize{};
+        float mHeight{};
     };
 
     inline bool operator<(const FlatHeightfield& lhs, const FlatHeightfield& rhs) noexcept
@@ -118,19 +115,11 @@ namespace DetourNavigator
         return tie(lhs) < tie(rhs);
     }
 
-    struct MeshSource
-    {
-        std::shared_ptr<const Resource::BulletShape> mShape;
-        ObjectTransform mObjectTransform;
-        AreaType mAreaType;
-    };
-
     class RecastMesh
     {
     public:
         explicit RecastMesh(const Version& version, Mesh mesh, std::vector<CellWater> water,
-            std::vector<Heightfield> heightfields, std::vector<FlatHeightfield> flatHeightfields,
-            std::vector<MeshSource> sources);
+            std::vector<Heightfield> heightfields, std::vector<FlatHeightfield> flatHeightfields, bool holdsMoved);
 
         const Version& getVersion() const noexcept { return mVersion; }
 
@@ -142,7 +131,9 @@ namespace DetourNavigator
 
         const std::vector<FlatHeightfield>& getFlatHeightfields() const noexcept { return mFlatHeightfields; }
 
-        const std::vector<MeshSource>& getMeshSources() const noexcept { return mMeshSources; }
+        /// Whether an object in it was told to the navigator again, elsewhere, after it was added: a mesh of one
+        /// moment (`docs/architecture.md`, "A tile that holds what moved is never kept").
+        bool holdsMoved() const noexcept { return mHoldsMoved; }
 
     private:
         Version mVersion;
@@ -150,7 +141,7 @@ namespace DetourNavigator
         std::vector<CellWater> mWater;
         std::vector<Heightfield> mHeightfields;
         std::vector<FlatHeightfield> mFlatHeightfields;
-        std::vector<MeshSource> mMeshSources;
+        bool mHoldsMoved;
 
         friend inline std::size_t getSize(const RecastMesh& value) noexcept
         {
@@ -162,5 +153,3 @@ namespace DetourNavigator
         }
     };
 }
-
-#endif

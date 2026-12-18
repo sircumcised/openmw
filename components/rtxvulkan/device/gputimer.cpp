@@ -10,8 +10,10 @@
 #include <volk.h>
 
 #include <components/crashcatcher/crash.hpp>
-#include <components/rtx/renderer/renderer.hpp>
+#include <components/rtx/common/asserts.hpp>
+#include <components/rtx/renderer/framereport.hpp>
 
+#include "faultreport.hpp"
 #include "physicaldevice.hpp"
 #include "result.hpp"
 #include "zonecounters.hpp"
@@ -28,8 +30,8 @@ namespace Rtx
         // cannot timestamp at all — asked of the device once, when it was chosen.
         const std::uint32_t bits = device.getPhysicalDevice().getTimestampBits();
 
-        // Before anything can return: `open` files a zone whether or not the queue times it, and
-        // hands its checkpoint's address to the queue, which a vector that grew would move.
+        // Before anything can return: `open` files a zone whether or not the queue times it, and a
+        // frame's zones are to grow nothing, so the room is the pool's own bound, which `open` asserts.
         mZones.reserve(sMaxGpuZones);
 
         // A period of zero is the driver saying its clock does not advance, which no amount of
@@ -82,12 +84,15 @@ namespace Rtx
     void GpuTimer::beginFrame(const std::uint64_t frame)
     {
         mZones.clear();
+        mOpens.fill(0);
         mOpen = 0;
         mFrame = frame;
 
-        // **From the host, because a command buffer that begins a performance query may not also
-        // reset it**, as the timestamps are reset at each open. The slot's last frame was waited for
-        // before this one began, so no query here is still the device's.
+        // **Reset from the host, once a frame, and not by a command a zone**: the slot's last frame was waited
+        // for before this one began, so no query here is still the device's, and a command buffer that begins a
+        // performance query may not also reset it.
+        if (mTimes)
+            vkResetQueryPool(mDevice.getHandle(), mHandle.get(), 0, 2 * sMaxGpuZones);
         if (mCounters != nullptr)
             vkResetQueryPool(mDevice.getHandle(), mCounterQueries.get(), 0, sMaxGpuZones);
     }
@@ -95,30 +100,35 @@ namespace Rtx
     void GpuTimer::open(VkCommandBuffer commands, const FrameZone zone)
     {
         const std::string_view name = sFrameZoneNames.name(zone);
+        assert(name.data()[name.size()] == '\0' && "a zone's name is a literal, so the label reads it whole");
+        // A zone's name is a literal, as the assert above holds.
+        // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
         mDevice.beginLabel(commands, name.data());
 
         assert(mOpen == mZones.size() && "a zone was opened while another was still open");
 
-        // **A frame that wants more zones than the pool holds broke `sMaxGpuZones`**, which counts
-        // what one frame opens, and a report short of its last zones would say nothing of it. Left
-        // out past the assert rather than written past the pool; the label above still names it for
-        // a capture.
-        assert(mZones.size() < sMaxGpuZones && "a frame opened more zones than `sMaxGpuZones` counts");
-        if (mZones.size() >= sMaxGpuZones)
+        // **A zone opened more often than it states is other work filed under its name** (`frameOpensMax`), and
+        // each zone held to its count holds the frame to the pool, which is their sum (`sMaxGpuZones`). An assert
+        // that names the zone, which `assert` cannot; where asserts are off the zone is left out rather than
+        // written past the pool, and the label above still names it for a capture.
+        std::uint8_t& opens = mOpens[static_cast<std::size_t>(zone)];
+        if (opens >= frameOpensMax(zone))
+        {
+            if constexpr (sAssertsOn)
+                Crash::fatal(
+                    std::format("the GPU timer's {} zone was opened more often in a frame than the zone states", name));
             return;
+        }
+        ++opens;
+        assert(mZones.size() < sMaxGpuZones && "the zones' counts come to more than the pool they are summed into");
 
         const auto first = static_cast<std::uint32_t>(mZones.size()) * 2;
-        const Zone& opened = mZones.emplace_back(
-            Zone{ .mCheckpoint = Checkpoint{ .mName = name, .mFrame = mFrame }, .mZone = zone, .mFirstQuery = first });
-        mDevice.checkpoint(commands, &opened.mCheckpoint);
+        mZones.push_back(Zone{ .mZone = zone, .mFirstQuery = first });
+        mDevice.getFaults().checkpoint(commands, Checkpoint{ .mName = name, .mFrame = mFrame });
 
         if (!mTimes)
             return;
 
-        // Reset here rather than once per command buffer. The zones of one frame are spread over
-        // three submits and this class is not told where the boundaries are; resetting the pair
-        // about to be written, in the buffer about to write it, is correct wherever it lands.
-        vkCmdResetQueryPool(commands, mHandle.get(), first, 2);
         vkCmdWriteTimestamp2(commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, mHandle.get(), first);
         if (mCounters != nullptr)
             vkCmdBeginQuery(commands, mCounterQueries.get(), first / 2, 0);
@@ -148,16 +158,15 @@ namespace Rtx
             return;
 
         // A tick and its availability for each query.
-        std::array<std::uint64_t, sMaxGpuZones * 2 * 2> results{};
+        std::array<std::uint64_t, static_cast<std::size_t>(sMaxGpuZones * 2) * 2> results{};
         const auto count = static_cast<std::uint32_t>(mZones.size()) * 2;
 
-        // **No wait for availability.** Every submit these were written into has already been
-        // waited for, so every query a zone wrote is there; a wait could only be for a query no
-        // submit will ever write — a zone in a batch that was discarded — and would last for ever,
-        // outside every patience the device keeps. So an unwritten query is read as one, and it is
-        // this code's broken contract and not a fault of the device's.
+        // **No wait for availability.** Every submit these were written into has been waited for, so every
+        // query is there; a wait could only be for a query no submit will ever write (a zone in a discarded
+        // batch) and would outlast every patience the device keeps. An unwritten query is this code's
+        // broken contract and not a fault of the device's.
         const VkResult read = vkGetQueryPoolResults(mDevice.getHandle(), mHandle.get(), 0, count,
-            count * 2 * sizeof(std::uint64_t), results.data(), 2 * sizeof(std::uint64_t),
+            static_cast<std::size_t>(count) * 2 * sizeof(std::uint64_t), results.data(), 2 * sizeof(std::uint64_t),
             VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
         if (read != VK_NOT_READY)
             checkVk(mDevice, read, "vkGetQueryPoolResults");

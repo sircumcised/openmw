@@ -24,9 +24,10 @@
  */
 #include "compressedbsafile.hpp"
 
-#include <algorithm>
 #include <cassert>
 #include <cerrno>
+#include <cstddef>
+#include <cstdint>
 #include <format>
 #include <istream>
 #include <system_error>
@@ -34,8 +35,8 @@
 #include <lz4frame.h>
 #include <zlib.h>
 
-#include <components/files/constrainedfilestream.hpp>
 #include <components/files/conversion.hpp>
+#include <components/files/streamwithbuffer.hpp>
 #include <components/files/utils.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/vfs/pathutil.hpp>
@@ -62,7 +63,7 @@ namespace Bsa
             fail("Unrecognized compressed BSA version");
 
         if (mHeader.mVersion == Version_TES4)
-            mHeader.mFlags &= (~ArchiveFlag_EmbeddedNames);
+            mHeader.mFlags &= (static_cast<std::uint32_t>(~ArchiveFlag_EmbeddedNames));
 
         input.seekg(mHeader.mFoldersOffset);
         if (input.fail())
@@ -70,10 +71,10 @@ namespace Bsa
 
         struct FlatFolderRecord
         {
-            std::uint64_t mHash;
+            std::uint64_t mHash{};
             std::string mName;
-            std::uint32_t mCount;
-            std::int64_t mOffset;
+            std::uint32_t mCount{};
+            std::int64_t mOffset{};
         };
 
         std::vector<std::pair<FlatFolderRecord, std::vector<FileRecord>>> folders;
@@ -111,7 +112,7 @@ namespace Bsa
         {
             if ((mHeader.mFlags & ArchiveFlag_FolderNames) != 0)
             {
-                uint8_t size = 0;
+                std::uint8_t size = 0;
                 input.read(reinterpret_cast<char*>(&size), 1);
                 if (size > 0)
                 {
@@ -166,12 +167,12 @@ namespace Bsa
                     if (mHeader.mFileNamesLength < input.gcount())
                         fail("Failed to read file names: " + std::to_string(mHeader.mFileNamesLength) + " < "
                             + std::to_string(input.gcount()));
-                    name.resize(input.gcount());
+                    name.resize(static_cast<std::size_t>(input.gcount()));
                     if (name.back() != '\0')
                         fail("Failed to read a filename: filename is too long");
                     mHeader.mFileNamesLength -= static_cast<std::uint32_t>(input.gcount());
                     file.mName.insert(file.mName.begin(), folder.mName.begin(), folder.mName.end());
-                    file.mName.insert(file.mName.begin() + folder.mName.size(), '\\');
+                    file.mName.insert(file.mName.begin() + static_cast<std::ptrdiff_t>(folder.mName.size()), '\\');
                 }
             }
         }
@@ -197,11 +198,11 @@ namespace Bsa
             for (auto& [fileHash, fileRecord] : folderRecord.mFiles)
             {
                 FileStruct fileStruct{};
-                fileStruct.mFileSize = fileRecord.mSize & (~FileSizeFlag_Compression);
+                fileStruct.mFileSize = fileRecord.mSize & (static_cast<std::uint32_t>(~FileSizeFlag_Compression));
                 fileStruct.mOffset = fileRecord.mOffset;
                 fileStruct.mNameOffset = 0;
                 fileStruct.mNameSize
-                    = fileRecord.mName.empty() ? 0 : static_cast<uint32_t>(fileRecord.mName.size() - 1);
+                    = fileRecord.mName.empty() ? 0 : static_cast<std::uint32_t>(fileRecord.mName.size() - 1);
                 fileStruct.mNamesBuffer = &fileRecord.mName;
                 mFiles.push_back(fileStruct);
             }
@@ -212,7 +213,7 @@ namespace Bsa
     {
         for (const auto c : str)
         {
-            if (((static_cast<unsigned>(c) >> 7U) & 1U) != 0U)
+            if (((static_cast<std::uint32_t>(c) >> 7U) & 1U) != 0U)
             {
                 fail(std::format("File record {} contains unicode characters, refusing to load.", str));
             }
@@ -249,7 +250,7 @@ namespace Bsa
     Files::IStreamPtr CompressedBSAFile::getFile(const FileStruct* file)
     {
         FileRecord fileRec = getFileRecord(file->name());
-        if (fileRec.mOffset == std::numeric_limits<uint32_t>::max())
+        if (fileRec.mOffset == std::numeric_limits<std::uint32_t>::max())
         {
             fail("File not found: " + std::string(file->name()));
         }
@@ -264,34 +265,34 @@ namespace Bsa
 
     Files::IStreamPtr CompressedBSAFile::getFile(const FileRecord& fileRecord)
     {
-        size_t size = fileRecord.mSize & (~FileSizeFlag_Compression);
-        size_t resultSize = size;
-        Files::IStreamPtr streamPtr = Files::openConstrainedFileStream(mFilepath, fileRecord.mOffset, size);
+        std::size_t size = fileRecord.mSize & (static_cast<std::uint32_t>(~FileSizeFlag_Compression));
+        std::size_t resultSize = size;
+        Files::IStreamPtr streamPtr = openRange(fileRecord.mOffset, size);
         bool compressed = (fileRecord.mSize != size) == ((mHeader.mFlags & ArchiveFlag_Compress) == 0);
         if ((mHeader.mFlags & ArchiveFlag_EmbeddedNames) != 0)
         {
             // Skip over the embedded file name
-            uint8_t length = 0;
+            std::uint8_t length = 0;
             streamPtr->read(reinterpret_cast<char*>(&length), 1);
             streamPtr->ignore(length);
-            size -= length + sizeof(uint8_t);
+            size -= length + sizeof(std::uint8_t);
         }
         if (compressed)
         {
-            streamPtr->read(reinterpret_cast<char*>(&resultSize), sizeof(uint32_t));
-            size -= sizeof(uint32_t);
+            streamPtr->read(reinterpret_cast<char*>(&resultSize), sizeof(std::uint32_t));
+            size -= sizeof(std::uint32_t);
         }
         auto memoryStreamPtr = std::make_unique<MemoryInputStream>(resultSize);
 
         if (compressed)
         {
             std::vector<char> buffer(size);
-            streamPtr->read(buffer.data(), size);
+            streamPtr->read(buffer.data(), static_cast<std::streamsize>(size));
 
             if (mHeader.mVersion != Version_SSE)
             {
-                uLongf destSize = static_cast<uLongf>(resultSize);
-                int ec = ::uncompress(reinterpret_cast<Bytef*>(memoryStreamPtr->getRawData()), &destSize,
+                auto destSize = static_cast<uLongf>(resultSize);
+                std::int32_t ec = ::uncompress(reinterpret_cast<Bytef*>(memoryStreamPtr->getRawData()), &destSize,
                     reinterpret_cast<Bytef*>(buffer.data()), static_cast<uLong>(buffer.size()));
 
                 if (ec != Z_OK)
@@ -321,7 +322,7 @@ namespace Bsa
         }
         else
         {
-            streamPtr->read(memoryStreamPtr->getRawData(), size);
+            streamPtr->read(memoryStreamPtr->getRawData(), static_cast<std::streamsize>(size));
         }
 
         return std::make_unique<Files::StreamWithBuffer<MemoryInputStream>>(std::move(memoryStreamPtr));
@@ -331,24 +332,24 @@ namespace Bsa
     {
         if (str.empty())
             return 0;
-        const auto at = [&](std::size_t i) -> unsigned char {
+        const auto at = [&](std::size_t i) -> std::uint8_t {
             const char c = str[i];
             if (c == '/')
                 return '\\';
-            return c;
+            return static_cast<std::uint8_t>(c);
         };
-        const size_t len = str.length();
-        uint64_t result = at(len - 1);
+        const std::size_t len = str.length();
+        std::uint64_t result = at(len - 1);
         if (len >= 3)
-            result |= at(len - 2) << 8;
+            result |= static_cast<std::uint64_t>(at(len - 2) << 8);
         result |= len << 16;
-        result |= static_cast<uint32_t>(at(0) << 24);
+        result |= static_cast<std::uint32_t>(at(0) << 24);
         if (len >= 4)
         {
-            uint32_t hash = 0;
-            for (size_t i = 1; i <= len - 3; ++i)
+            std::uint32_t hash = 0;
+            for (std::size_t i = 1; i <= len - 3; ++i)
                 hash = hash * 0x1003f + at(i);
-            result += static_cast<uint64_t>(hash) << 32;
+            result += static_cast<std::uint64_t>(hash) << 32;
         }
         if (extension.empty())
             return result;
@@ -360,10 +361,10 @@ namespace Bsa
             result |= 0x8080;
         else if (extension == ".wav")
             result |= 0x80000000;
-        uint32_t hash = 0;
-        for (unsigned char c : extension)
-            hash = hash * 0x1003f + c;
-        result += static_cast<uint64_t>(hash) << 32;
+        std::uint32_t hash = 0;
+        for (const char c : extension)
+            hash = hash * 0x1003f + static_cast<std::uint8_t>(c);
+        result += static_cast<std::uint64_t>(hash) << 32;
         return result;
     }
 

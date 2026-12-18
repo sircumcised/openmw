@@ -1,7 +1,11 @@
 #include "collections.hpp"
-#include "conversion.hpp"
+
+#include <ranges>
+#include <utility>
 
 #include <components/misc/strings/algorithm.hpp>
+
+#include "conversion.hpp"
 
 namespace Files
 {
@@ -11,8 +15,8 @@ namespace Files
     {
     }
 
-    Collections::Collections(const Files::PathContainer& directories)
-        : mDirectories(directories)
+    Collections::Collections(Files::PathContainer directories)
+        : mDirectories(std::move(directories))
         , mCollections()
     {
     }
@@ -32,9 +36,9 @@ namespace Files
 
     std::filesystem::path Collections::getPath(std::string_view file) const
     {
-        for (auto iter = mDirectories.rbegin(); iter != mDirectories.rend(); iter++)
+        for (const auto& directory : std::views::reverse(mDirectories))
         {
-            for (const auto& iter2 : std::filesystem::directory_iterator(*iter))
+            for (const auto& iter2 : std::filesystem::directory_iterator(directory))
             {
                 const auto& path = iter2.path();
                 const auto str = Files::pathToUnicodeString(path.filename());
@@ -49,9 +53,9 @@ namespace Files
 
     bool Collections::doesExist(std::string_view file) const
     {
-        for (auto iter = mDirectories.rbegin(); iter != mDirectories.rend(); iter++)
+        for (const auto& directory : std::views::reverse(mDirectories))
         {
-            for (const auto& iter2 : std::filesystem::directory_iterator(*iter))
+            for (const auto& iter2 : std::filesystem::directory_iterator(directory))
             {
                 const auto& path = iter2.path();
                 const auto str = Files::pathToUnicodeString(path.filename());

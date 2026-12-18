@@ -1,22 +1,24 @@
-#include "../nif/node.hpp"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <type_traits>
+
+#include <gtest/gtest.h>
+
+#include <BulletCollision/CollisionShapes/btBoxShape.h>
+#include <BulletCollision/CollisionShapes/btCompoundShape.h>
+#include <BulletCollision/CollisionShapes/btTriangleMesh.h>
+
+#include <apps/components_tests/nif/node.hpp>
 #include <components/bullethelpers/processtrianglecallback.hpp>
 #include <components/misc/convert.hpp>
 #include <components/nif/data.hpp>
 #include <components/nif/extra.hpp>
 #include <components/nif/node.hpp>
 #include <components/nifbullet/bulletnifloader.hpp>
-
-#include <BulletCollision/CollisionShapes/btBoxShape.h>
-#include <BulletCollision/CollisionShapes/btCompoundShape.h>
-#include <BulletCollision/CollisionShapes/btTriangleMesh.h>
-
-#include <gmock/gmock.h>
-#include <gtest/gtest.h>
-
-#include <algorithm>
-#include <span>
-#include <type_traits>
 
 namespace
 {
@@ -29,10 +31,11 @@ namespace
     std::vector<btVector3> getTriangles(const btBvhTriangleMeshShape& shape)
     {
         std::vector<btVector3> result;
-        auto callback = BulletHelpers::makeProcessTriangleCallback([&](btVector3* triangle, int, int) {
-            for (std::size_t i = 0; i < 3; ++i)
-                result.push_back(triangle[i]);
-        });
+        auto callback
+            = BulletHelpers::makeProcessTriangleCallback([&](btVector3* triangle, std::int32_t, std::int32_t) {
+                  for (std::size_t i = 0; i < 3; ++i)
+                      result.push_back(triangle[i]);
+              });
         btVector3 aabbMin;
         btVector3 aabbMax;
         shape.getAabb(btTransform::getIdentity(), aabbMin, aabbMax);
@@ -53,7 +56,7 @@ namespace
 
     bool isNear(const btMatrix3x3& lhs, const btMatrix3x3& rhs)
     {
-        for (int i = 0; i < 3; ++i)
+        for (std::int32_t i = 0; i < 3; ++i)
             if (!isNear(lhs[i], rhs[i]))
                 return false;
         return true;
@@ -86,6 +89,8 @@ namespace
     };
 }
 
+// Found by argument-dependent lookup, which an unnamed namespace would hide.
+// NOLINTBEGIN(misc-use-anonymous-namespace)
 static std::ostream& operator<<(std::ostream& stream, const btVector3& value)
 {
     return stream << "btVector3 {" << std::setprecision(std::numeric_limits<float>::max_exponent10) << value.getX()
@@ -96,7 +101,7 @@ static std::ostream& operator<<(std::ostream& stream, const btVector3& value)
 static std::ostream& operator<<(std::ostream& stream, const btMatrix3x3& value)
 {
     stream << "btMatrix3x3 {";
-    for (int i = 0; i < 3; ++i)
+    for (std::int32_t i = 0; i < 3; ++i)
         stream << value.getRow(i) << ", ";
     return stream << "}";
 }
@@ -112,11 +117,11 @@ static std::ostream& operator<<(std::ostream& stream, const btCompoundShape& val
 {
     stream << "btCompoundShape {" << value.getLocalScaling() << ", ";
     stream << "{";
-    for (int i = 0; i < value.getNumChildShapes(); ++i)
+    for (std::int32_t i = 0; i < value.getNumChildShapes(); ++i)
         stream << value.getChildShape(i) << ", ";
     stream << "},";
     stream << "{";
-    for (int i = 0; i < value.getNumChildShapes(); ++i)
+    for (std::int32_t i = 0; i < value.getNumChildShapes(); ++i)
         stream << value.getChildTransform(i) << ", ";
     stream << "}";
     return stream << "}";
@@ -134,10 +139,11 @@ namespace Resource
     {
         stream << "Resource::TriangleMeshShape {" << value.getLocalScaling() << ", "
                << value.usesQuantizedAabbCompression() << ", " << value.getOwnsBvh() << ", {";
-        auto callback = BulletHelpers::makeProcessTriangleCallback([&](btVector3* triangle, int, int) {
-            for (std::size_t i = 0; i < 3; ++i)
-                stream << triangle[i] << ", ";
-        });
+        auto callback
+            = BulletHelpers::makeProcessTriangleCallback([&](btVector3* triangle, std::int32_t, std::int32_t) {
+                  for (std::size_t i = 0; i < 3; ++i)
+                      stream << triangle[i] << ", ";
+              });
         btVector3 aabbMin;
         btVector3 aabbMax;
         value.getAabb(btTransform::getIdentity(), aabbMin, aabbMax);
@@ -180,6 +186,8 @@ static std::ostream& operator<<(std::ostream& stream, const btCollisionShape& va
             if (const auto casted = dynamic_cast<const Resource::ScaledTriangleMeshShape*>(&value))
                 return stream << *casted;
             break;
+        default:
+            break;
     }
     return stream << "btCollisionShape {" << value.getShapeType() << "}";
 }
@@ -191,7 +199,9 @@ static std::ostream& operator<<(std::ostream& stream, const btCollisionShape* va
 
 namespace std
 {
-    static std::ostream& operator<<(std::ostream& stream, const map<int, int>& value)
+    // gtest prints a standard type through an operator argument-dependent lookup finds in std.
+    // NOLINTNEXTLINE(bugprone-std-namespace-modification)
+    static std::ostream& operator<<(std::ostream& stream, const map<std::int32_t, std::int32_t>& value)
     {
         stream << "std::map<int, int> {";
         for (const auto& v : value)
@@ -238,7 +248,7 @@ static bool operator==(const btCompoundShape& lhs, const btCompoundShape& rhs)
 {
     if (lhs.getNumChildShapes() != rhs.getNumChildShapes() || lhs.getLocalScaling() != rhs.getLocalScaling())
         return false;
-    for (int i = 0; i < lhs.getNumChildShapes(); ++i)
+    for (std::int32_t i = 0; i < lhs.getNumChildShapes(); ++i)
     {
         if (!compareObjects(lhs.getChildShape(i), rhs.getChildShape(i))
             || !isNear(lhs.getChildTransform(i), rhs.getChildTransform(i)))
@@ -286,9 +296,12 @@ static bool operator==(const btCollisionShape& lhs, const btCollisionShape& rhs)
                 if (const auto rhsCasted = dynamic_cast<const Resource::ScaledTriangleMeshShape*>(&rhs))
                     return *lhsCasted == *rhsCasted;
             return false;
+        default:
+            break;
     }
     return false;
 }
+// NOLINTEND(misc-use-anonymous-namespace)
 
 namespace
 {
@@ -302,8 +315,8 @@ namespace
     void copy(const btTransform& src, Nif::NiTransform& dst)
     {
         dst.mTranslation = Misc::Convert::makeOsgVec3f(src.getOrigin());
-        for (int row = 0; row < 3; ++row)
-            for (int column = 0; column < 3; ++column)
+        for (std::int32_t row = 0; row < 3; ++row)
+            for (std::int32_t column = 0; column < 3; ++column)
                 dst.mRotation.mValues[row][column] = static_cast<float>(src.getBasis().getRow(row)[column]);
     }
 
@@ -593,10 +606,10 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
 
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         auto triShape = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(triShape.release(), btVector3(1, 1, 1)));
@@ -619,10 +632,10 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
 
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         auto triShape = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(triShape.release(), btVector3(1, 1, 1)));
@@ -644,10 +657,10 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
 
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         auto triShape = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(triShape.release(), btVector3(1, 1, 1)));
@@ -671,10 +684,10 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
 
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         auto triShape = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(triShape.release(), btVector3(1, 1, 1)));
@@ -697,11 +710,11 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<btTriangleMesh> triangles2(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles2 = std::make_unique<btTriangleMesh>(false);
         triangles2->addTriangle(btVector3(0, 0, 1), btVector3(1, 0, 1), btVector3(1, 1, 1));
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         auto triShape = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
         auto triShape2 = std::make_unique<Resource::TriangleMeshShape>(triangles2.release(), true);
 
@@ -729,9 +742,9 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         auto triShape = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(triShape.release(), btVector3(1, 1, 1)));
@@ -753,10 +766,11 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
-        std::unique_ptr<btCompoundShape> shape(new btCompoundShape);
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
+        std::unique_ptr<btCompoundShape> shape = std::make_unique<btCompoundShape>();
         shape->addChildShape(mTransform, new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(3, 3, 3)));
         Resource::BulletShape expected;
         expected.mCollisionShape.reset(shape.release());
@@ -779,10 +793,11 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
-        std::unique_ptr<btCompoundShape> shape(new btCompoundShape);
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
+        std::unique_ptr<btCompoundShape> shape = std::make_unique<btCompoundShape>();
         shape->addChildShape(
             mTransformScale4, new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(12, 12, 12)));
         Resource::BulletShape expected;
@@ -811,15 +826,17 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
 
-        std::unique_ptr<btTriangleMesh> triangles2(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles2 = std::make_unique<btTriangleMesh>(false);
         triangles2->addTriangle(btVector3(0, 0, 1), btVector3(1, 0, 1), btVector3(1, 1, 1));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh2(new Resource::TriangleMeshShape(triangles2.release(), true));
+        std::unique_ptr<Resource::TriangleMeshShape> mesh2
+            = std::make_unique<Resource::TriangleMeshShape>(triangles2.release(), true);
 
-        std::unique_ptr<btCompoundShape> shape(new btCompoundShape);
+        std::unique_ptr<btCompoundShape> shape = std::make_unique<btCompoundShape>();
         shape->addChildShape(mTransform, new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(3, 3, 3)));
         shape->addChildShape(mTransform, new Resource::ScaledTriangleMeshShape(mesh2.release(), btVector3(3, 3, 3)));
         Resource::BulletShape expected;
@@ -846,10 +863,11 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
-        std::unique_ptr<btCompoundShape> shape(new btCompoundShape);
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
+        std::unique_ptr<btCompoundShape> shape = std::make_unique<btCompoundShape>();
         shape->addChildShape(
             mTransformScale4, new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(12, 12, 12)));
         Resource::BulletShape expected;
@@ -882,15 +900,17 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
 
-        std::unique_ptr<btTriangleMesh> triangles2(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles2 = std::make_unique<btTriangleMesh>(false);
         triangles2->addTriangle(btVector3(0, 0, 1), btVector3(1, 0, 1), btVector3(1, 1, 1));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh2(new Resource::TriangleMeshShape(triangles2.release(), true));
+        std::unique_ptr<Resource::TriangleMeshShape> mesh2
+            = std::make_unique<Resource::TriangleMeshShape>(triangles2.release(), true);
 
-        std::unique_ptr<btCompoundShape> shape(new btCompoundShape);
+        std::unique_ptr<btCompoundShape> shape = std::make_unique<btCompoundShape>();
         shape->addChildShape(
             mTransformScale4, new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(12, 12, 12)));
         shape->addChildShape(
@@ -914,15 +934,17 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
 
-        std::unique_ptr<btTriangleMesh> triangles2(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles2 = std::make_unique<btTriangleMesh>(false);
         triangles2->addTriangle(btVector3(0, 0, 1), btVector3(1, 0, 1), btVector3(1, 1, 1));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh2(new Resource::TriangleMeshShape(triangles2.release(), true));
+        std::unique_ptr<Resource::TriangleMeshShape> mesh2
+            = std::make_unique<Resource::TriangleMeshShape>(triangles2.release(), true);
 
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(1, 1, 1)));
         compound->addChildShape(
@@ -948,11 +970,12 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
 
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(1, 1, 1)));
         Resource::BulletShape expected;
@@ -1012,10 +1035,11 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(1, 1, 1)));
 
@@ -1043,10 +1067,11 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(1, 1, 1)));
 
@@ -1072,10 +1097,11 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(1, 1, 1)));
 
@@ -1102,10 +1128,11 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(1, 1, 1)));
 
@@ -1130,10 +1157,11 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(1, 1, 1)));
 
@@ -1165,10 +1193,11 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(1, 1, 1)));
 
@@ -1228,11 +1257,12 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
         triangles->addTriangle(btVector3(1, 0, 0), btVector3(0, 1, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(1, 1, 1)));
 
@@ -1320,10 +1350,11 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(1, 1, 1)));
 
@@ -1351,13 +1382,15 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles1(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles1 = std::make_unique<btTriangleMesh>(false);
         triangles1->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh1(new Resource::TriangleMeshShape(triangles1.release(), true));
-        std::unique_ptr<btTriangleMesh> triangles2(new btTriangleMesh(false));
+        std::unique_ptr<Resource::TriangleMeshShape> mesh1
+            = std::make_unique<Resource::TriangleMeshShape>(triangles1.release(), true);
+        std::unique_ptr<btTriangleMesh> triangles2 = std::make_unique<btTriangleMesh>(false);
         triangles2->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh2(new Resource::TriangleMeshShape(triangles2.release(), true));
-        std::unique_ptr<btCompoundShape> shape(new btCompoundShape);
+        std::unique_ptr<Resource::TriangleMeshShape> mesh2
+            = std::make_unique<Resource::TriangleMeshShape>(triangles2.release(), true);
+        std::unique_ptr<btCompoundShape> shape = std::make_unique<btCompoundShape>();
         shape->addChildShape(
             mTransformScale2, new Resource::ScaledTriangleMeshShape(mesh1.release(), btVector3(8, 8, 8)));
         shape->addChildShape(
@@ -1412,10 +1445,11 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 1), btVector3(1, 0, 1), btVector3(1, 1, 1));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(1, 1, 1)));
 
@@ -1446,15 +1480,17 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles1(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles1 = std::make_unique<btTriangleMesh>(false);
         triangles1->addTriangle(btVector3(0, 0, 0), btVector3(1, 0, 0), btVector3(1, 1, 0));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh1(new Resource::TriangleMeshShape(triangles1.release(), true));
+        std::unique_ptr<Resource::TriangleMeshShape> mesh1
+            = std::make_unique<Resource::TriangleMeshShape>(triangles1.release(), true);
 
-        std::unique_ptr<btTriangleMesh> triangles2(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles2 = std::make_unique<btTriangleMesh>(false);
         triangles2->addTriangle(btVector3(0, 0, 1), btVector3(1, 0, 1), btVector3(1, 1, 1));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh2(new Resource::TriangleMeshShape(triangles2.release(), true));
+        std::unique_ptr<Resource::TriangleMeshShape> mesh2
+            = std::make_unique<Resource::TriangleMeshShape>(triangles2.release(), true);
 
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(mesh1.release(), btVector3(1, 1, 1)));
         compound->addChildShape(
@@ -1491,10 +1527,11 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 1), btVector3(1, 0, 1), btVector3(1, 1, 1));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(1, 1, 1)));
 
@@ -1539,10 +1576,11 @@ namespace
 
         const auto result = mLoader.load(file);
 
-        std::unique_ptr<btTriangleMesh> triangles(new btTriangleMesh(false));
+        std::unique_ptr<btTriangleMesh> triangles = std::make_unique<btTriangleMesh>(false);
         triangles->addTriangle(btVector3(0, 0, 1), btVector3(1, 0, 1), btVector3(1, 1, 1));
-        std::unique_ptr<Resource::TriangleMeshShape> mesh(new Resource::TriangleMeshShape(triangles.release(), true));
-        std::unique_ptr<btCompoundShape> compound(new btCompoundShape);
+        std::unique_ptr<Resource::TriangleMeshShape> mesh
+            = std::make_unique<Resource::TriangleMeshShape>(triangles.release(), true);
+        std::unique_ptr<btCompoundShape> compound = std::make_unique<btCompoundShape>();
         compound->addChildShape(
             btTransform::getIdentity(), new Resource::ScaledTriangleMeshShape(mesh.release(), btVector3(1, 1, 1)));
 

@@ -1,16 +1,15 @@
 #include "refdata.hpp"
 
+#include <cstdint>
+
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwlua/localscripts.hpp>
 #include <components/esm3/objectstate.hpp>
 #include <components/esm4/loadachr.hpp>
 #include <components/esm4/loadrefr.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 
 #include "customdata.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwlua/localscripts.hpp"
 
 namespace
 {
@@ -40,6 +39,7 @@ namespace MWWorld
         mLocals = refData.mLocals;
         mEnabled = refData.mEnabled;
         mPosition = refData.mPosition;
+        mWorldPosition = refData.mWorldPosition;
         mChanged = refData.mChanged;
         mDeletedByContentFile = refData.mDeletedByContentFile;
         mFlags = refData.mFlags;
@@ -67,7 +67,7 @@ namespace MWWorld
         , mPhysicsPostponed(false)
         , mChanged(false)
     {
-        for (int i = 0; i < 3; ++i)
+        for (std::int32_t i = 0; i < 3; ++i)
         {
             mPosition.pos[i] = 0;
             mPosition.rot[i] = 0;
@@ -77,6 +77,7 @@ namespace MWWorld
     RefData::RefData(const ESM::CellRef& cellRef)
         : mBaseNode(nullptr)
         , mPosition(cellRef.mPos)
+        , mWorldPosition(mPosition.asVec3())
         , mCustomData(nullptr)
         , mFlags(0) // Loading from ESM/ESP files -> assume unchanged
         , mDeletedByContentFile(false)
@@ -89,6 +90,7 @@ namespace MWWorld
     RefData::RefData(const ESM4::Reference& ref)
         : mBaseNode(nullptr)
         , mPosition(ref.mPos)
+        , mWorldPosition(mPosition.asVec3())
         , mCustomData(nullptr)
         , mFlags(0)
         , mDeletedByContentFile(ref.mFlags & ESM4::Rec_Deleted)
@@ -101,6 +103,7 @@ namespace MWWorld
     RefData::RefData(const ESM4::ActorCharacter& ref)
         : mBaseNode(nullptr)
         , mPosition(ref.mPos)
+        , mWorldPosition(mPosition.asVec3())
         , mCustomData(nullptr)
         , mFlags(0)
         , mDeletedByContentFile(ref.mFlags & ESM4::Rec_Deleted)
@@ -113,6 +116,7 @@ namespace MWWorld
     RefData::RefData(const ESM::ObjectState& objectState, bool deletedByContentFile)
         : mBaseNode(nullptr)
         , mPosition(objectState.mPosition)
+        , mWorldPosition(mPosition.asVec3())
         , mAnimationState(objectState.mAnimationState)
         , mCustomData(nullptr)
         , mFlags(objectState.mFlags) // Loading from a savegame -> assume changed
@@ -125,7 +129,7 @@ namespace MWWorld
         // which will result in permanently suppressed activation if the reference script is removed.
         // This occurred when removing the animated containers mod, and the fix in MCP is to reset UseEnabled to true on
         // loading a game."
-        mFlags &= (~Flag_SuppressActivate);
+        mFlags &= (static_cast<std::uint32_t>(~Flag_SuppressActivate));
     }
 
     RefData::RefData(const RefData& refData)
@@ -135,7 +139,7 @@ namespace MWWorld
         try
         {
             copy(refData);
-            mFlags &= ~(Flag_SuppressActivate | Flag_OnActivate | Flag_ActivationBuffered);
+            mFlags &= static_cast<std::uint32_t>(~(Flag_SuppressActivate | Flag_OnActivate | Flag_ActivationBuffered));
         }
         catch (...)
         {
@@ -157,6 +161,9 @@ namespace MWWorld
 
     RefData& RefData::operator=(const RefData& refData)
     {
+        if (this == &refData)
+            return *this;
+
         try
         {
             cleanup();
@@ -177,13 +184,15 @@ namespace MWWorld
         {
             cleanup();
         }
+        // A destructor lets nothing out, and cleanup has nothing left to report.
+        // NOLINTNEXTLINE(bugprone-empty-catch)
         catch (...)
         {
         }
     }
 
-    RefData::RefData(RefData&& other) = default;
-    RefData& RefData::operator=(RefData&& other) = default;
+    RefData::RefData(RefData&& other) noexcept = default;
+    RefData& RefData::operator=(RefData&& other) noexcept = default;
 
     void RefData::setBaseNode(osg::ref_ptr<SceneUtil::PositionAttitudeTransform> base)
     {
@@ -232,7 +241,7 @@ namespace MWWorld
             return;
         mChanged = true;
         if (enabled)
-            mFlags &= ~Flag_LocalScriptDisabled;
+            mFlags &= static_cast<std::uint32_t>(~Flag_LocalScriptDisabled);
         else
             mFlags |= Flag_LocalScriptDisabled;
     }
@@ -264,6 +273,25 @@ namespace MWWorld
     {
         mChanged = true;
         mPosition = pos;
+        mWorldPosition = Misc::WorldPosition(pos.asVec3());
+    }
+
+    void RefData::setWorldPosition(const Misc::WorldPosition& position)
+    {
+        mChanged = true;
+        mWorldPosition = position;
+        const osg::Vec3f narrowed = position.narrowed();
+        mPosition.pos[0] = narrowed.x();
+        mPosition.pos[1] = narrowed.y();
+        mPosition.pos[2] = narrowed.z();
+    }
+
+    void RefData::setRotation(const osg::Vec3f& rotation)
+    {
+        mChanged = true;
+        mPosition.rot[0] = rotation.x();
+        mPosition.rot[1] = rotation.y();
+        mPosition.rot[2] = rotation.z();
     }
 
     const ESM::Position& RefData::getPosition() const
@@ -300,7 +328,7 @@ namespace MWWorld
     bool RefData::activateByScript()
     {
         bool ret = (mFlags & Flag_ActivationBuffered);
-        mFlags &= ~(Flag_SuppressActivate | Flag_OnActivate);
+        mFlags &= static_cast<std::uint32_t>(~(Flag_SuppressActivate | Flag_OnActivate));
         return ret;
     }
 
@@ -321,7 +349,7 @@ namespace MWWorld
     {
         bool ret = mFlags & Flag_OnActivate;
         mFlags |= Flag_SuppressActivate;
-        mFlags &= (~Flag_OnActivate);
+        mFlags &= (static_cast<std::uint32_t>(~Flag_OnActivate));
         return ret;
     }
 

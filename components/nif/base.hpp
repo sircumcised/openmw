@@ -1,21 +1,20 @@
 /// This file holds the main classes of NIF Records used by everything else.
-#ifndef OPENMW_COMPONENTS_NIF_BASE_HPP
-#define OPENMW_COMPONENTS_NIF_BASE_HPP
+#pragma once
+
+#include <cstdint>
 
 #include "recordptr.hpp"
 
 namespace Nif
 {
-    struct File;
     struct Record;
-    struct Stream;
 
     // An extra data record. All the extra data connected to an object form a linked list.
     struct Extra : public Record
     {
         std::string mName;
         ExtraPtr mNext; // Next extra data record in the list
-        uint32_t mRecordSize{ 0u };
+        std::uint32_t mRecordSize{ 0u };
 
         void read(NIFStream* nif) override;
         void post(Reader& nif) override { mNext.post(nif); }
@@ -37,9 +36,9 @@ namespace Nif
         };
 
         NiTimeControllerPtr mNext;
-        uint16_t mFlags;
-        float mFrequency, mPhase;
-        float mTimeStart, mTimeStop;
+        std::uint16_t mFlags{};
+        float mFrequency{}, mPhase{};
+        float mTimeStart{}, mTimeStop{};
         NiObjectNETPtr mTarget;
 
         void read(NIFStream* nif) override;
@@ -65,4 +64,3 @@ namespace Nif
     };
 
 }
-#endif

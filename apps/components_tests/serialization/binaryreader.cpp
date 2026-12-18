@@ -1,13 +1,13 @@
-#include "format.hpp"
-
-#include <components/serialization/binaryreader.hpp>
+#include <cstdint>
+#include <cstring>
+#include <vector>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
-#include <cstdint>
-#include <cstring>
-#include <vector>
+#include <components/serialization/binaryreader.hpp>
+
+#include "format.hpp"
 
 namespace
 {
@@ -43,6 +43,8 @@ namespace
         const TestFormat<Mode::Read> format;
         binaryReader(format, resultCount);
         std::vector<std::uint32_t> result(resultCount);
+        // An array of nothing has no array to take it: read first, it reads nothing and moves nothing.
+        binaryReader(format, static_cast<std::uint32_t*>(nullptr), std::size_t{ 0 });
         binaryReader(format, result.data(), result.size());
         EXPECT_THAT(result, ElementsAre(value1, value2, value3));
     }

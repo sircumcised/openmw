@@ -9,6 +9,7 @@
 #include <components/rtx/frame/frameoptions.hpp>
 #include <components/rtx/frame/framesampling.hpp>
 #include <components/rtx/frame/reconstruction.hpp>
+#include <components/rtx/frame/renderprofile.hpp>
 #include <components/rtx/frame/surfaceview.hpp>
 #include <components/rtx/scene/mesh.hpp>
 #include <components/rtx/shaders/gbuffer.h>
@@ -33,16 +34,15 @@ namespace Rtx
             return frame;
         }
 
-        /// **The profile answers what the frame did not ask**, the delight and the surface view
-        /// among them, rather than the host reading them back off the renderer to hand in again —
-        /// where a frame that forgot would trace with a delight of nought.
+        /// **The profile answers what the frame did not ask**, the surface view among them, rather than
+        /// the host reading it back off the renderer to hand in again — where a frame that forgot would
+        /// trace what nobody asked.
         TEST(RtxFrameSamplingTest, theProfileAnswersWhatTheFrameDidNotAsk)
         {
-            const RenderProfile profile{ .mDelight = 0.75f, .mLitEnvironmentMaps = true, .mShow = SurfaceView::Albedo };
+            const RenderProfile profile{ .mLitEnvironmentMaps = true, .mShow = SurfaceView::Albedo };
 
             const Shaders::VisibilityConstants played
                 = sampleFrame(stated(), FrameOptions{}, profile, Reconstruction{}, InstanceCounts{}, nullptr);
-            EXPECT_EQ(played.mDelight, 0.75f);
             EXPECT_EQ(played.mShow, static_cast<std::uint32_t>(SurfaceView::Albedo));
             EXPECT_EQ(played.mLitEnvironmentMaps, 1u);
             EXPECT_EQ(
@@ -52,10 +52,8 @@ namespace Rtx
                 << "the setting's default";
 
             // And the frame's own ask stands over it, which is how a test of one input asks for it.
-            const Shaders::VisibilityConstants asked
-                = sampleFrame(stated(), FrameOptions{ .mDelight = 0.0f, .mShow = SurfaceView::Shaded }, profile,
-                    Reconstruction{}, InstanceCounts{}, nullptr);
-            EXPECT_EQ(asked.mDelight, 0.0f);
+            const Shaders::VisibilityConstants asked = sampleFrame(stated(),
+                FrameOptions{ .mShow = SurfaceView::Shaded }, profile, Reconstruction{}, InstanceCounts{}, nullptr);
             EXPECT_EQ(asked.mShow, static_cast<std::uint32_t>(SurfaceView::Shaded));
         }
 
@@ -65,20 +63,22 @@ namespace Rtx
         /// By hand: the reconstruction's jitter is Halton's at the frame's index plus one, bases two
         /// and three, centred — index five is (1/2 + 1/8, 2/3 + 1/9) less a half, (0.125, 0.27778). The
         /// arms' plane is three wide against the eye's two, so the spread is 1.5 across and one up.
-        /// The eye moved from (7, 20, 30) to (10, 20, 30), three along x.
+        /// The eye moved three along x since the frame before, which its teller says and no block does: two
+        /// blocks may be laid about two origins.
         TEST(RtxFrameSamplingTest, everySampledFieldComesFromWhatDecidesIt)
         {
             const Reconstruction jittering{
                 .mJitter = true,
                 .mLevelBias = -0.5f,
-                .mSampling = { .mNoise = NoiseSource::WhiteHash, .mShadowFloor = 0.125f, .mLampCandidates = 3u },
-                .mAveraged = true,
+                .mNoise = NoiseSource::WhiteHash,
+                .mSampling = { .mShadowFloor = 0.125f, .mLampCandidates = 3u },
+                .mSoftEdgeDither = true,
             };
             const InstanceCounts counts{ .mFirstPerson = 1 };
-            Shaders::VisibilityConstants previous = stated();
-            previous.mOrigin = osg::Vec3f(7.0f, 20.0f, 30.0f);
-            previous.mEyes.mWorld.mBasis.mForward = osg::Vec3f(0.0f, 1.0f, 0.0f);
-            previous.mEyes.mWorld.mJitter = osg::Vec2f(0.375f, -0.125f);
+            Shaders::VisibilityConstants before = stated();
+            before.mEyes.mWorld.mBasis.mForward = osg::Vec3f(0.0f, 1.0f, 0.0f);
+            before.mEyes.mWorld.mJitter = osg::Vec2f(0.375f, -0.125f);
+            const FrameBefore previous{ .mBlock = before, .mEyeMotion = osg::Vec3f(3.0f, 0.0f, 0.0f) };
 
             const Shaders::VisibilityConstants sampled
                 = sampleFrame(stated(), FrameOptions{}, RenderProfile{}, jittering, counts, &previous);
@@ -101,6 +101,19 @@ namespace Rtx
             EXPECT_EQ(sampled.mNoise, Shaders::NOISE_WHITE_HASH);
             EXPECT_EQ(sampled.mLevelBias, -0.5f);
             EXPECT_EQ(sampled.mSoftEdgeDither, 1u) << "a world's frames are averaged";
+            EXPECT_EQ(sampled.mPaneTracks, 1u)
+                << "nothing filters, so nothing keeps the pane filter's tracks a texel wide";
+            Reconstruction upscalerFilters = jittering;
+            upscalerFilters.mFilter = LightFilter::Upscaler;
+            EXPECT_EQ(
+                sampleFrame(stated(), FrameOptions{}, RenderProfile{}, upscalerFilters, counts, &previous).mPaneTracks,
+                0u)
+                << "the upscaler filters, and no pane filter reads the tracks";
+            Reconstruction cut = jittering;
+            cut.mSoftEdgeDither = false;
+            EXPECT_EQ(
+                sampleFrame(stated(), FrameOptions{}, RenderProfile{}, cut, counts, &previous).mSoftEdgeDither, 0u)
+                << "a run that names the dither off cuts a world's soft edges as a picture's";
             EXPECT_EQ(sampled.mShadowFloor, 0.125f) << "the run's floor";
             EXPECT_EQ(sampled.mLampCandidates, 3u) << "the run's candidates";
             EXPECT_EQ(sampled.mArmsSpread, osg::Vec2f(1.5f, 1.0f));
@@ -119,7 +132,9 @@ namespace Rtx
             EXPECT_EQ(kept.mEyes.mWorld.mBasis.mForward, stated().mEyes.mWorld.mBasis.mForward);
             Shaders::VisibilityConstants next = stated();
             next.mFrame = 5;
-            EXPECT_EQ(sampleFrame(next, FrameOptions{}, RenderProfile{}, jittering, counts, &kept).mPreviousJitter,
+            const FrameBefore keptBefore{ .mBlock = kept, .mEyeMotion = osg::Vec3f() };
+            EXPECT_EQ(
+                sampleFrame(next, FrameOptions{}, RenderProfile{}, jittering, counts, &keptBefore).mPreviousJitter,
                 haltonJitter(4))
                 << "the next frame's previous jitter is this frame's";
 
@@ -136,21 +151,25 @@ namespace Rtx
             EXPECT_EQ(picture.mPreviousJitter, picture.mEyes.mWorld.mJitter) << "no frame before it but itself";
             EXPECT_EQ(picture.mNoise, Shaders::NOISE_BLUE_TILE);
             EXPECT_EQ(picture.mSoftEdgeDither, 0u) << "a picture stands alone, so the eye cuts its soft edges";
+            EXPECT_EQ(picture.mPaneTracks, 1u);
             EXPECT_EQ(picture.mShadowFloor, Shaders::SHADOW_DRAW_FLOOR) << "and draws its bits by the default floor";
             EXPECT_EQ(picture.mLampCandidates, Shaders::LAMP_CANDIDATES) << "and its lamps by the default count";
 
             EXPECT_EQ(picture.mBounceRays, 1u) << "and traces one bounce ray";
+            EXPECT_EQ(picture.mBounceShare, 1.0f) << "worth the whole of the pixel's bounce";
 
             Reconstruction several;
             several.mSampling.mBounceRays = 3;
             const Shaders::VisibilityConstants traced
                 = sampleFrame(stated(), FrameOptions{}, RenderProfile{}, several, counts, nullptr);
             EXPECT_EQ(traced.mBounceRays, 3u);
+            EXPECT_EQ(traced.mBounceShare, 1.0f / 3.0f) << "each ray a third of the pixel's bounce";
 
             several.mSampling.mIndirect = false;
             const Shaders::VisibilityConstants unbounced
                 = sampleFrame(stated(), FrameOptions{}, RenderProfile{}, several, counts, nullptr);
             EXPECT_EQ(unbounced.mBounceRays, 0u) << "off traces no bounce ray, whatever the slider holds";
+            EXPECT_EQ(unbounced.mBounceShare, 0.0f) << "and no ray is worth anything";
 
             const Shaders::VisibilityConstants offset = sampleFrame(stated(),
                 FrameOptions{ .mJitter = osg::Vec2f(0.25f, 0.0f) }, RenderProfile{}, Reconstruction{}, counts, nullptr);

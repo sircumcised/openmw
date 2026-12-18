@@ -1,13 +1,10 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_SHAREDNAVMESHCACHEITEM_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_SHAREDNAVMESHCACHEITEM_H
-
-#include "guardednavmeshcacheitem.hpp"
+#pragma once
 
 #include <memory>
+
+#include "guardednavmeshcacheitem.hpp"
 
 namespace DetourNavigator
 {
     using SharedNavMeshCacheItem = std::shared_ptr<GuardedNavMeshCacheItem>;
 }
-
-#endif

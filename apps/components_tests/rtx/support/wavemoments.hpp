@@ -3,11 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 
 #include <osg/Vec2f>
 
-#include <components/rtx/environment/wavecascade.hpp>
 #include <components/rtx/shaders/scene.h>
+#include <components/rtx/world/wavecascade.hpp>
 
 namespace Rtx::Testing
 {
@@ -18,9 +19,9 @@ namespace Rtx::Testing
     inline osg::Vec2f waveVectorAt(const WaveCascade& cascade, std::size_t at)
     {
         const float step = Shaders::TAU / cascade.mTile.mExtent;
-        const int half = static_cast<int>(cascade.mTile.mGrid) / 2;
-        const int row = static_cast<int>(at / cascade.mTile.mGrid) - half;
-        const int column = static_cast<int>(at % cascade.mTile.mGrid) - half;
+        const std::int32_t half = static_cast<std::int32_t>(cascade.mTile.mGrid) / 2;
+        const std::int32_t row = static_cast<std::int32_t>(at / cascade.mTile.mGrid) - half;
+        const std::int32_t column = static_cast<std::int32_t>(at % cascade.mTile.mGrid) - half;
 
         return osg::Vec2f(step * static_cast<float>(column), step * static_cast<float>(row));
     }
@@ -34,7 +35,7 @@ namespace Rtx::Testing
     ///
     /// **Summed in double**, as the code it checks sums: a quarter of a million terms in float lose
     /// the last of each to the total's rounding.
-    inline float momentOf(const WaveCascade& cascade, int power)
+    inline float momentOf(const WaveCascade& cascade, std::int32_t power)
     {
         double total = 0.0;
         for (std::size_t at = 0; at < cascade.mAmplitudes.size(); ++at)
@@ -49,18 +50,12 @@ namespace Rtx::Testing
 
     /// How much of the slope a mip chain read at `footprint` has averaged away.
     ///
-    /// **What `WaterSurface::mLostSlope` is, written out on this side.** A level of the chain is the
-    /// mean of a square of texels, and a mean of `n` *samples* a texel apart is Dirichlet's kernel
-    /// rather than a `sinc`: the field was point-sampled onto the grid before any of it was
-    /// averaged, so what a level passes is `sin(n p) / (n sin p)` with `p` half a wavevector's phase
-    /// across one texel. Reading it as the box of a continuous field over-states the loss by a fifth.
-    /// What survives is the field through that, what is lost is the rest, and the shader takes the
-    /// difference of a mean square and a squared mean to get it.
-    ///
-    /// **The blend of two levels, because `textureLod` reads at a fraction.** `waveLevel` asks for
-    /// `log2(footprint / texel)`, and the sampler mixes the levels either side of it — so the field
-    /// the shader sees is the mix of two boxes and its transfer is the mix of their two, not the box
-    /// of any single width.
+    /// **What `WaterSurface::mLostSlope` is, written out on this side.** A level is the mean of a square
+    /// of texels, and a mean of `n` *samples* a texel apart is Dirichlet's kernel rather than a `sinc`:
+    /// the field was point-sampled onto the grid first, so a level passes `sin(n p) / (n sin p)` with
+    /// `p` half a wavevector's phase across one texel (the box of a continuous field over-states the loss
+    /// by a fifth). **Two levels blend, because `textureLod` reads at a fraction** of
+    /// `log2(footprint / texel)`: the transfer is the mix of their two, not the box of any one width.
     ///
     /// **Never below the finest level**, which is where `waveLevel` clamps: a cone narrower than a
     /// texel has nothing further to be shown, and the chain has nothing finer to show it.

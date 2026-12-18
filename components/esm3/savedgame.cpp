@@ -1,18 +1,27 @@
 #include "savedgame.hpp"
 
+#include <algorithm>
+#include <string_view>
+#include <vector>
+
+#include <components/esm/defs.hpp>
+#include <components/misc/concepts.hpp>
+#include <components/misc/strings/algorithm.hpp>
+
 #include "esmreader.hpp"
 #include "esmwriter.hpp"
-
-#include <components/misc/algorithm.hpp>
-#include <components/misc/concepts.hpp>
+#include "formatversion.hpp"
 
 namespace ESM
 {
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
     template <Misc::SameAsWithoutCvref<EpochTimeStamp> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         f(v.mGameHour, v.mDay, v.mMonth, v.mYear);
     }
+    // NOLINTEND(misc-use-anonymous-namespace)
 
     void SavedGame::load(ESMReader& esm)
     {

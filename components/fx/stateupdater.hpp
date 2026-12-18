@@ -1,5 +1,6 @@
-#ifndef OPENMW_COMPONENTS_FX_STATEUPDATER_H
-#define OPENMW_COMPONENTS_FX_STATEUPDATER_H
+#pragma once
+
+#include <cstdint>
 
 #include <osg/BufferTemplate>
 
@@ -12,7 +13,7 @@ namespace Fx
     class StateUpdater : public SceneUtil::StateSetUpdater
     {
     public:
-        StateUpdater(bool useUBO);
+        explicit StateUpdater(bool useUBO);
 
         void setProjectionMatrix(const osg::Matrixf& matrix)
         {
@@ -83,9 +84,9 @@ namespace Fx
 
         void setGameHour(float hour) { mData.get<GameHour>() = hour; }
 
-        void setWeatherId(int id) { mData.get<WeatherID>() = id; }
+        void setWeatherId(std::int32_t id) { mData.get<WeatherID>() = id; }
 
-        void setNextWeatherId(int id) { mData.get<NextWeatherID>() = id; }
+        void setNextWeatherId(std::int32_t id) { mData.get<NextWeatherID>() = id; }
 
         void setWaterHeight(float height) { mData.get<WaterHeight>() = height; }
 
@@ -95,7 +96,7 @@ namespace Fx
 
         void setDeltaSimulationTime(float time) { mData.get<DeltaSimulationTime>() = time; }
 
-        void setFrameNumber(int frame) { mData.get<FrameNumber>() = frame; }
+        void setFrameNumber(std::int32_t frame) { mData.get<FrameNumber>() = frame; }
 
         void setWindSpeed(float speed) { mData.get<WindSpeed>() = speed; }
 
@@ -295,5 +296,3 @@ namespace Fx
         std::shared_ptr<SceneUtil::PPLightBuffer> mPointLightBuffer;
     };
 }
-
-#endif

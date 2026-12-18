@@ -1,5 +1,6 @@
-#ifndef IMPORTPAGE_HPP
-#define IMPORTPAGE_HPP
+#pragma once
+
+#include <cstdint>
 
 #include "ui_importpage.h"
 
@@ -11,14 +12,12 @@ namespace Wizard
     {
         Q_OBJECT
     public:
-        ImportPage(QWidget* parent);
+        explicit ImportPage(QWidget* parent);
 
-        int nextId() const override;
+        std::int32_t nextId() const override;
 
     private:
         MainWizard* mWizard;
     };
 
 }
-
-#endif // IMPORTPAGE_HPP

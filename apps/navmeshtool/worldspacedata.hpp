@@ -1,5 +1,12 @@
-﻿#ifndef OPENMW_NAVMESHTOOL_WORLDSPACEDATA_H
-#define OPENMW_NAVMESHTOOL_WORLDSPACEDATA_H
+#pragma once
+
+#include <memory>
+#include <regex>
+#include <span>
+#include <vector>
+
+#include <BulletCollision/CollisionDispatch/btCollisionObject.h>
+#include <LinearMath/btVector3.h>
 
 #include <components/bullethelpers/collisionobject.hpp>
 #include <components/detournavigator/settings.hpp>
@@ -7,15 +14,6 @@
 #include <components/esm3/loadland.hpp>
 #include <components/misc/convert.hpp>
 #include <components/resource/bulletshape.hpp>
-
-#include <BulletCollision/CollisionDispatch/btCollisionObject.h>
-#include <BulletCollision/Gimpact/btBoxCollision.h>
-#include <LinearMath/btVector3.h>
-
-#include <memory>
-#include <regex>
-#include <span>
-#include <vector>
 
 namespace ESM
 {
@@ -40,7 +38,6 @@ namespace EsmLoader
 
 namespace NavMeshTool
 {
-    using DetourNavigator::ObjectTransform;
     using DetourNavigator::RecastSettings;
     using DetourNavigator::TileCachedRecastMeshManager;
 
@@ -50,7 +47,6 @@ namespace NavMeshTool
         BulletObject(std::shared_ptr<Resource::BulletShapeInstance>&& shapeInstance, const ESM::Position& position,
             float localScaling)
             : mShapeInstance(std::move(shapeInstance))
-            , mObjectTransform{ position, localScaling }
             , mCollisionObject(BulletHelpers::makeCollisionObject(mShapeInstance->mCollisionShape.get(),
                   Misc::Convert::toBullet(position.asVec3()),
                   Misc::Convert::toBullet(Misc::Convert::makeOsgQuat(position))))
@@ -62,12 +58,10 @@ namespace NavMeshTool
         {
             return mShapeInstance;
         }
-        const DetourNavigator::ObjectTransform& getObjectTransform() const noexcept { return mObjectTransform; }
         btCollisionObject& getCollisionObject() const noexcept { return *mCollisionObject; }
 
     private:
         std::shared_ptr<Resource::BulletShapeInstance> mShapeInstance;
-        DetourNavigator::ObjectTransform mObjectTransform;
         std::unique_ptr<btCollisionObject> mCollisionObject;
     };
 
@@ -89,8 +83,6 @@ namespace NavMeshTool
     struct WorldspaceData
     {
         ESM::RefId mWorldspace;
-        btAABB mAabb;
-        bool mAabbInitialized = false;
         std::vector<DetourNavigator::TilePosition> mTiles;
         std::shared_ptr<TilesData> mTilesData;
 
@@ -104,5 +96,3 @@ namespace NavMeshTool
         const VFS::Manager& vfs, Resource::BulletShapeManager& bulletShapeManager, const EsmLoader::EsmData& esmData,
         bool writeBinaryLog, ESM::RefId worldspace, std::span<const std::size_t> cells);
 }
-
-#endif

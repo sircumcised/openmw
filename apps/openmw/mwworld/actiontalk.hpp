@@ -1,5 +1,4 @@
-#ifndef GAME_MWWORLD_ACTIONTALK_H
-#define GAME_MWWORLD_ACTIONTALK_H
+#pragma once
 
 #include "action.hpp"
 
@@ -10,9 +9,7 @@ namespace MWWorld
         void executeImp(const Ptr& actor) override;
 
     public:
-        ActionTalk(const Ptr& actor);
+        explicit ActionTalk(const Ptr& actor);
         ///< \param actor The actor the player is talking to
     };
 }
-
-#endif

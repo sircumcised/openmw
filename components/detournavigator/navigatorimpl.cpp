@@ -1,17 +1,22 @@
 #include "navigatorimpl.hpp"
-#include "makenavmesh.hpp"
-#include "settingsutils.hpp"
-#include "stats.hpp"
+
+#include <cstdint>
+#include <utility>
 
 #include <components/esm3/loadpgrd.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/coordinateconverter.hpp>
 
+#include "makenavmesh.hpp"
+#include "settingsutils.hpp"
+#include "stats.hpp"
+
 namespace DetourNavigator
 {
-    NavigatorImpl::NavigatorImpl(const Settings& settings, std::unique_ptr<NavMeshDb>&& db)
-        : mSettings(settings)
-        , mNavMeshManager(mSettings, std::move(db))
+    NavigatorImpl::NavigatorImpl(
+        Settings settings, std::unique_ptr<NavMeshTileStore>&& store, Resource::CacheBudget& budget)
+        : mSettings(std::move(settings))
+        , mNavMeshManager(mSettings, std::move(store), budget)
     {
     }
 
@@ -39,23 +44,22 @@ namespace DetourNavigator
         mNavMeshManager.updateBounds(worldspace, cellGridBounds, playerPosition, guard);
     }
 
-    void NavigatorImpl::addObject(
-        const ObjectId id, const ObjectShapes& shapes, const btTransform& transform, const UpdateGuard* guard)
+    void NavigatorImpl::addObject(const ObjectId id, const ObjectShapes& shapes, const btTransform& transform,
+        const ObjectPlacement placement, const UpdateGuard* guard)
     {
-        addObjectImpl(id, shapes, transform, guard);
+        addObjectImpl(id, shapes, transform, placement, guard);
     }
 
-    bool NavigatorImpl::addObjectImpl(
-        const ObjectId id, const ObjectShapes& shapes, const btTransform& transform, const UpdateGuard* guard)
+    bool NavigatorImpl::addObjectImpl(const ObjectId id, const ObjectShapes& shapes, const btTransform& transform,
+        const ObjectPlacement placement, const UpdateGuard* guard)
     {
-        const CollisionShape collisionShape(
-            shapes.mShapeInstance, *shapes.mShapeInstance->mCollisionShape, shapes.mTransform);
-        bool result = mNavMeshManager.addObject(id, collisionShape, transform, AreaType_ground, guard);
+        const CollisionShape collisionShape(shapes.mShapeInstance, *shapes.mShapeInstance->mCollisionShape);
+        bool result = mNavMeshManager.addObject(id, collisionShape, transform, AreaType_ground, placement, guard);
         if (const btCollisionShape* const avoidShape = shapes.mShapeInstance->mAvoidCollisionShape.get())
         {
             const ObjectId avoidId(avoidShape);
-            const CollisionShape avoidCollisionShape(shapes.mShapeInstance, *avoidShape, shapes.mTransform);
-            if (mNavMeshManager.addObject(avoidId, avoidCollisionShape, transform, AreaType_null, guard))
+            const CollisionShape avoidCollisionShape(shapes.mShapeInstance, *avoidShape);
+            if (mNavMeshManager.addObject(avoidId, avoidCollisionShape, transform, AreaType_null, placement, guard))
             {
                 updateAvoidShapeId(id, avoidId, guard);
                 result = true;
@@ -64,10 +68,10 @@ namespace DetourNavigator
         return result;
     }
 
-    void NavigatorImpl::addObject(
-        const ObjectId id, const DoorShapes& shapes, const btTransform& transform, const UpdateGuard* guard)
+    void NavigatorImpl::addObject(const ObjectId id, const DoorShapes& shapes, const btTransform& transform,
+        const ObjectPlacement placement, const UpdateGuard* guard)
     {
-        if (addObjectImpl(id, static_cast<const ObjectShapes&>(shapes), transform, guard))
+        if (addObjectImpl(id, static_cast<const ObjectShapes&>(shapes), transform, placement, guard))
         {
             const osg::Vec3f start = toNavMeshCoordinates(mSettings.mRecast, shapes.mConnectionStart);
             const osg::Vec3f end = toNavMeshCoordinates(mSettings.mRecast, shapes.mConnectionEnd);
@@ -94,6 +98,11 @@ namespace DetourNavigator
         return updateObject(id, static_cast<const ObjectShapes&>(shapes), transform, guard);
     }
 
+    void NavigatorImpl::settle(const std::chrono::nanoseconds elapsed, const UpdateGuard* guard)
+    {
+        mNavMeshManager.settle(elapsed, guard);
+    }
+
     void NavigatorImpl::removeObject(const ObjectId id, const UpdateGuard* guard)
     {
         mNavMeshManager.removeObject(id, guard);
@@ -106,7 +115,8 @@ namespace DetourNavigator
         mNavMeshManager.removeOffMeshConnections(id);
     }
 
-    void NavigatorImpl::addWater(const osg::Vec2i& cellPosition, int cellSize, float level, const UpdateGuard* guard)
+    void NavigatorImpl::addWater(
+        const osg::Vec2i& cellPosition, std::int32_t cellSize, float level, const UpdateGuard* guard)
     {
         mNavMeshManager.addWater(cellPosition, cellSize, level, guard);
     }
@@ -117,7 +127,7 @@ namespace DetourNavigator
     }
 
     void NavigatorImpl::addHeightfield(
-        const osg::Vec2i& cellPosition, int cellSize, const HeightfieldShape& shape, const UpdateGuard* guard)
+        const osg::Vec2i& cellPosition, std::int32_t cellSize, const HeightfieldShape& shape, const UpdateGuard* guard)
     {
         mNavMeshManager.addHeightfield(cellPosition, cellSize, shape, guard);
     }

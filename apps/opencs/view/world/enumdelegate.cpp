@@ -1,25 +1,26 @@
 #include "enumdelegate.hpp"
 
 #include <cassert>
-#include <memory>
+#include <cstddef>
+#include <cstdint>
 
 #include <QApplication>
 #include <QComboBox>
 
-#include "../../model/world/commands.hpp"
+#include <apps/opencs/model/world/commands.hpp>
 
-#include <apps/opencs/view/world/util.hpp>
+#include "util.hpp"
 
-int CSVWorld::EnumDelegate::getValueIndex(const QModelIndex& index, int role) const
+std::int32_t CSVWorld::EnumDelegate::getValueIndex(const QModelIndex& index, std::int32_t role) const
 {
     if (index.isValid() && index.data(role).isValid())
     {
-        int value = index.data(role).toInt();
+        std::int32_t value = index.data(role).toInt();
 
-        int size = static_cast<int>(mValues.size());
-        for (int i = 0; i < size; ++i)
+        auto size = static_cast<std::int32_t>(mValues.size());
+        for (std::int32_t i = 0; i < size; ++i)
         {
-            if (value == mValues.at(i).first)
+            if (value == mValues.at(static_cast<std::size_t>(i)).first)
             {
                 return i;
             }
@@ -30,27 +31,27 @@ int CSVWorld::EnumDelegate::getValueIndex(const QModelIndex& index, int role) co
 
 void CSVWorld::EnumDelegate::setModelDataImp(QWidget* editor, QAbstractItemModel* model, const QModelIndex& index) const
 {
-    if (QComboBox* comboBox = dynamic_cast<QComboBox*>(editor))
+    if (auto* comboBox = dynamic_cast<QComboBox*>(editor))
     {
         QString value = comboBox->currentText();
 
-        for (std::vector<std::pair<int, QString>>::const_iterator iter(mValues.begin()); iter != mValues.end(); ++iter)
-            if (iter->second == value)
+        for (const auto& [id, name] : mValues)
+            if (name == value)
             {
                 // do nothing if the value has not changed
-                if (model->data(index).toInt() != iter->first)
-                    addCommands(model, index, iter->first);
+                if (model->data(index).toInt() != id)
+                    addCommands(model, index, id);
                 break;
             }
     }
 }
 
-void CSVWorld::EnumDelegate::addCommands(QAbstractItemModel* model, const QModelIndex& index, int type) const
+void CSVWorld::EnumDelegate::addCommands(QAbstractItemModel* model, const QModelIndex& index, std::int32_t type) const
 {
     getUndoStack().push(new CSMWorld::ModifyCommand(*model, index, type));
 }
 
-CSVWorld::EnumDelegate::EnumDelegate(const std::vector<std::pair<int, QString>>& values,
+CSVWorld::EnumDelegate::EnumDelegate(const std::vector<std::pair<std::int32_t, QString>>& values,
     CSMWorld::CommandDispatcher* dispatcher, CSMDoc::Document& document, QObject* parent)
     : CommandDelegate(dispatcher, document, parent)
     , mValues(values)
@@ -69,10 +70,10 @@ QWidget* CSVWorld::EnumDelegate::createEditor(QWidget* parent, const QStyleOptio
     if (!index.data(Qt::EditRole).isValid() && !index.data(Qt::DisplayRole).isValid())
         return nullptr;
 
-    QComboBox* comboBox = new QComboBox(parent);
+    auto* comboBox = new QComboBox(parent);
 
-    for (std::vector<std::pair<int, QString>>::const_iterator iter(mValues.begin()); iter != mValues.end(); ++iter)
-        comboBox->addItem(iter->second);
+    for (const auto& [_, name] : mValues)
+        comboBox->addItem(name);
 
     comboBox->setMaxVisibleItems(20);
 
@@ -81,9 +82,9 @@ QWidget* CSVWorld::EnumDelegate::createEditor(QWidget* parent, const QStyleOptio
 
 void CSVWorld::EnumDelegate::setEditorData(QWidget* editor, const QModelIndex& index, bool tryDisplay) const
 {
-    if (QComboBox* comboBox = dynamic_cast<QComboBox*>(editor))
+    if (auto* comboBox = dynamic_cast<QComboBox*>(editor))
     {
-        int role = Qt::EditRole;
+        std::int32_t role = Qt::EditRole;
         if (tryDisplay && !index.data(role).isValid())
         {
             role = Qt::DisplayRole;
@@ -93,7 +94,7 @@ void CSVWorld::EnumDelegate::setEditorData(QWidget* editor, const QModelIndex& i
             }
         }
 
-        int valueIndex = getValueIndex(index, role);
+        std::int32_t valueIndex = getValueIndex(index, role);
         if (valueIndex != -1)
         {
             comboBox->setCurrentIndex(valueIndex);
@@ -104,18 +105,18 @@ void CSVWorld::EnumDelegate::setEditorData(QWidget* editor, const QModelIndex& i
 void CSVWorld::EnumDelegate::paint(
     QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const
 {
-    int valueIndex = getValueIndex(index);
+    std::int32_t valueIndex = getValueIndex(index);
     if (valueIndex != -1)
     {
         QStyleOptionViewItem itemOption(option);
-        itemOption.text = mValues.at(valueIndex).second;
+        itemOption.text = mValues.at(static_cast<std::size_t>(valueIndex)).second;
         QApplication::style()->drawControl(QStyle::CE_ItemViewItem, &itemOption, painter);
     }
 }
 
 QSize CSVWorld::EnumDelegate::sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const
 {
-    int valueIndex = getValueIndex(index);
+    std::int32_t valueIndex = getValueIndex(index);
     if (valueIndex != -1)
     {
         // Calculate the size hint as for a combobox.
@@ -126,7 +127,7 @@ QSize CSVWorld::EnumDelegate::sizeHint(const QStyleOptionViewItem& option, const
         itemOption.rect = option.rect;
         itemOption.state = option.state;
 
-        const QString& valueText = mValues.at(valueIndex).second;
+        const QString& valueText = mValues.at(static_cast<std::size_t>(valueIndex)).second;
         QSize valueSize = QSize(itemOption.fontMetrics.horizontalAdvance(valueText), itemOption.fontMetrics.height());
         itemOption.currentText = valueText;
         return QApplication::style()->sizeFromContents(QStyle::CT_ComboBox, &itemOption, valueSize);
@@ -141,20 +142,20 @@ CSVWorld::EnumDelegateFactory::EnumDelegateFactory(const char** names, bool allo
     if (allowNone)
         add(-1, "");
 
-    for (int i = 0; names[i]; ++i)
+    for (std::int32_t i = 0; names[i]; ++i)
         add(i, names[i]);
 }
 
 CSVWorld::EnumDelegateFactory::EnumDelegateFactory(
-    const std::vector<std::pair<int, std::string>>& names, bool allowNone)
+    const std::vector<std::pair<std::int32_t, std::string>>& names, bool allowNone)
 {
     if (allowNone)
         add(-1, "");
 
-    int size = static_cast<int>(names.size());
+    auto size = static_cast<std::int32_t>(names.size());
 
-    for (int i = 0; i < size; ++i)
-        add(names[i].first, names[i].second.c_str());
+    for (std::int32_t i = 0; i < size; ++i)
+        add(names[static_cast<std::size_t>(i)].first, names[static_cast<std::size_t>(i)].second.c_str());
 }
 
 CSVWorld::CommandDelegate* CSVWorld::EnumDelegateFactory::makeDelegate(
@@ -163,7 +164,7 @@ CSVWorld::CommandDelegate* CSVWorld::EnumDelegateFactory::makeDelegate(
     return new EnumDelegate(mValues, dispatcher, document, parent);
 }
 
-void CSVWorld::EnumDelegateFactory::add(int value, const QString& name)
+void CSVWorld::EnumDelegateFactory::add(std::int32_t value, const QString& name)
 {
     auto pair = std::make_pair(value, name);
 

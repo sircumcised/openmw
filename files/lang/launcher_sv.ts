@@ -84,10 +84,6 @@
         <translation>Avbryt</translation>
     </message>
     <message>
-        <source> MiB</source>
-        <translation> MiB</translation>
-    </message>
-    <message>
         <source>Content List</source>
         <translation>Innehållslista</translation>
     </message>
@@ -151,28 +147,12 @@
         <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Note: archives that are not part of current Content List are &lt;span style=&quot; font-style:italic;font-weight: bold&quot;&gt;highlighted&lt;/span&gt;&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
         <translation>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Notera: arkiv som inte är del av aktuell innehållslista är &lt;span style=&quot; font-style:italic;font-weight: bold&quot;&gt;markerade&lt;/span&gt;&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</translation>
     </message>
-    <message>
-        <source>Remove Unused Tiles</source>
-        <translation>Ta bort oanvända celler</translation>
-    </message>
-    <message>
-        <source>Max Size</source>
-        <translation>Maximal storlek</translation>
-    </message>
 </context>
 <context>
     <name>GraphicsPage</name>
     <message>
-        <source>The resolution the game renders at, the world and the interface together, shown scaled to fit the window. Native renders at the window&apos;s own size. In Windowed mode the window keeps the size you last dragged it to.</source>
-        <translation>Upplösningen spelet renderar i, världen och gränssnittet tillsammans, skalad för att fylla fönstret. Nativ renderar i fönstrets egen storlek. I fönsterläge behåller fönstret storleken du senast drog det till.</translation>
-    </message>
-    <message>
-        <source>Upscaling</source>
-        <translation>Uppskalning</translation>
-    </message>
-    <message>
-        <source>How far below the frame&apos;s size the ray tracer traces. Off traces every pixel with no upscaler; every other mode runs the upscaler, which reconstructs the frame across frames, and every mode but Off and Native traces fewer pixels than it shows.</source>
-        <translation>Hur långt under bildens upplösning strålspårningen sker. Av spårar varje pixel utan uppskalare; varje annat läge kör uppskalaren, som rekonstruerar bilden över flera bilder, och varje läge utom Av och Nativ spårar färre pixlar än det visar.</translation>
+        <source>Upscaling Quality</source>
+        <translation>Uppskalningskvalitet</translation>
     </message>
     <message>
         <source>Off</source>
@@ -185,6 +165,14 @@
     <message>
         <source>Native</source>
         <translation>Nativ</translation>
+    </message>
+    <message>
+        <source>AMD FSR 3.1</source>
+        <translation>AMD FSR 3.1</translation>
+    </message>
+    <message>
+        <source>NVIDIA DLSS</source>
+        <translation>NVIDIA DLSS</translation>
     </message>
     <message>
         <source>Performance</source>
@@ -200,27 +188,15 @@
     </message>
     <message>
         <source>Ray Tracing Distant Land</source>
-        <translation>Avlägsen terräng vid strålspårning</translation>
+        <translation>Avlägsen terräng (strålspårning)</translation>
+    </message>
+    <message>
+        <source>How many cells around the player the ray tracer builds. This is separate from the view distance.</source>
+        <translation>Hur många celler runt spelaren strålspårningen bygger. Oberoende av siktavståndet.</translation>
     </message>
     <message>
         <source> cells</source>
         <translation> celler</translation>
-    </message>
-    <message>
-        <source>Specular Maps</source>
-        <translation>Spekulärkartor</translation>
-    </message>
-    <message>
-        <source>What the content&apos;s _spec maps hold, which the files cannot say. Classic is OpenMW&apos;s own layout, a highlight colour and a glossiness. PBR is the PBR packs&apos; layout, a metalness and a roughness. Content with no _spec maps, vanilla&apos;s, looks the same under either. A change takes effect the next time OpenMW starts.</source>
-        <translation>Vad innehållets _spec-kartor innehåller, vilket filerna själva inte kan säga. Klassisk är OpenMW:s eget format: en glansfärg och en glans. PBR är PBR-paketens format: metallighet och grovhet. Innehåll utan _spec-kartor, som grundspelet, ser likadant ut med båda. En ändring gäller från nästa gång OpenMW startar.</translation>
-    </message>
-    <message>
-        <source>Classic (Highlight Colour and Glossiness)</source>
-        <translation>Klassisk (glansfärg och glans)</translation>
-    </message>
-    <message>
-        <source>PBR (Metalness and Roughness)</source>
-        <translation>PBR (metallighet och grovhet)</translation>
     </message>
     <message>
         <source>Custom:</source>
@@ -243,8 +219,28 @@
         <translation>Fönster</translation>
     </message>
     <message>
-        <source>How far out from the eye the world is built, in cells. The ray tracer builds what rays can reach, which is a different question from how far the camera sees.</source>
-        <translation type="unfinished"></translation>
+        <source>The resolution the game renders at, scaled to fit the window. Native uses the window&apos;s size. In windowed mode, the window keeps the size you last gave it.</source>
+        <translation>Upplösningen spelet renderas i, skalad till fönstret. Nativ använder fönstrets storlek. I fönsterläge behåller fönstret sin senaste storlek.</translation>
+    </message>
+    <message>
+        <source>How many pixels the ray tracer traces. Native traces every pixel and uses the upscaler as anti-aliasing; the other modes trace fewer pixels and upscale the frame. Waits while the upscaler is off.</source>
+        <translation>Hur många pixlar strålspårningen beräknar. Nativ beräknar varje pixel och använder uppskalaren som kantutjämning; övriga lägen beräknar färre pixlar och skalar upp bilden. Verkar inte när uppskalaren är av.</translation>
+    </message>
+    <message>
+        <source>Upscaler</source>
+        <translation>Uppskalare</translation>
+    </message>
+    <message>
+        <source>Off traces every pixel with no upscaler and no anti-aliasing. NVIDIA DLSS needs an NVIDIA card with DLSS installed; if it is selected and cannot run, OpenMW does not start. Takes effect after a restart.</source>
+        <translation>Av beräknar varje pixel utan uppskalare och utan kantutjämning. NVIDIA DLSS kräver ett NVIDIA-kort med DLSS installerat; om det är valt men inte kan köras startar inte OpenMW. Gäller efter omstart.</translation>
+    </message>
+    <message>
+        <source>Downloads the DLSS library from NVIDIA&apos;s GitHub. NVIDIA&apos;s licence applies.</source>
+        <translation>Laddar ner DLSS-biblioteket från NVIDIAs GitHub. NVIDIAs licens gäller.</translation>
+    </message>
+    <message>
+        <source>Download DLSS</source>
+        <translation>Ladda ner DLSS</translation>
     </message>
     <message>
         <source>Disabled</source>
@@ -445,6 +441,38 @@ de ordinarie fonterna i Morrowind. Bocka denna ruta om du ändå föredrar ordin
 <context>
     <name>Launcher::GraphicsPage</name>
     <message>
+        <source>DLSS is installed.</source>
+        <translation>DLSS är installerat.</translation>
+    </message>
+    <message>
+        <source>Download DLSS</source>
+        <translation>Ladda ner DLSS</translation>
+    </message>
+    <message>
+        <source>Could not find a folder for DLSS.</source>
+        <translation>Ingen mapp för DLSS hittades.</translation>
+    </message>
+    <message>
+        <source>Could not create the DLSS folder: %1</source>
+        <translation>Det gick inte att skapa DLSS-mappen: %1</translation>
+    </message>
+    <message>
+        <source>Could not save DLSS: %1</source>
+        <translation>Det gick inte att spara DLSS: %1</translation>
+    </message>
+    <message>
+        <source>Downloading DLSS...</source>
+        <translation>Laddar ner DLSS...</translation>
+    </message>
+    <message>
+        <source>The downloaded file is larger than expected.</source>
+        <translation>Den nedladdade filen är större än väntat.</translation>
+    </message>
+    <message>
+        <source>The downloaded file has the wrong checksum.</source>
+        <translation>Den nedladdade filen har fel kontrollsumma.</translation>
+    </message>
+    <message>
         <source>Error receiving number of screens</source>
         <translation>Det gick inte att ta emot antalet skärmar</translation>
     </message>
@@ -455,6 +483,18 @@ de ordinarie fonterna i Morrowind. Bocka denna ruta om du ändå föredrar ordin
     <message>
         <source>Screen </source>
         <translation>Skärm </translation>
+    </message>
+    <message>
+        <source>DLSS is not installed. &lt;a href=&quot;%1&quot;&gt;NVIDIA&apos;s licence&lt;/a&gt; applies.</source>
+        <translation>DLSS är inte installerat. &lt;a href=&quot;%1&quot;&gt;NVIDIAs licens&lt;/a&gt; gäller.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Avbryt</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>Nedladdningen misslyckades: %1</translation>
     </message>
     <message>
         <source>&lt;br&gt;&lt;b&gt;SDL_GetDisplays failed:&lt;/b&gt;&lt;br&gt;&lt;br&gt;</source>
@@ -517,14 +557,6 @@ de ordinarie fonterna i Morrowind. Bocka denna ruta om du ändå föredrar ordin
     <message>
         <source>Skip</source>
         <translation>Hoppa över</translation>
-    </message>
-    <message>
-        <source>OpenMW %1 release</source>
-        <translation>OpenMW version %1</translation>
-    </message>
-    <message>
-        <source>OpenMW development (%1)</source>
-        <translation>OpenMW utvecklarversion (%1)</translation>
     </message>
     <message>
         <source>Compiled on %1 %2</source>
@@ -661,8 +693,8 @@ Loggar och inställningar som ändras genom startaren och inne i spelet kommer s
 <context>
     <name>MainWindow</name>
     <message>
-        <source>OpenMW Launcher</source>
-        <translation>OpenMW Startare</translation>
+        <source>OpenMW RTX Launcher</source>
+        <translation>OpenMW RTX Startare</translation>
     </message>
     <message>
         <source>OpenMW version</source>
@@ -1139,6 +1171,10 @@ Loggar och inställningar som ändras genom startaren och inne i spelet kommer s
         <translation>Minsta storlek för objektpaging</translation>
     </message>
     <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Shows objects in distant cells, not only terrain. Takes effect after a restart.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Visar objekt i avlägsna celler, inte bara terräng. Gäller efter omstart.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</translation>
+    </message>
+    <message>
         <source>Audio Device</source>
         <translation>Ljudenhet</translation>
     </message>
@@ -1147,12 +1183,8 @@ Loggar och inställningar som ändras genom startaren och inne i spelet kommer s
         <translation>HRTF-profil</translation>
     </message>
     <message>
-        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;If true, the objects of the cells past the loaded ones stand in the world the ray tracer builds. If false, only the ground stands there. A change takes effect the next time OpenMW starts.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Distant Objects</source>
-        <translation type="unfinished"></translation>
+        <translation>Avlägsna objekt</translation>
     </message>
     <message>
         <source>Tooltip and Crosshair</source>

@@ -1,13 +1,12 @@
-#ifndef GAMESETTINGS_HPP
-#define GAMESETTINGS_HPP
+#pragma once
+
+#include <filesystem>
 
 #include <QFile>
 #include <QMultiMap>
 #include <QString>
 #include <QStringList>
 #include <QTextStream>
-
-#include <filesystem>
 
 namespace Files
 {
@@ -128,5 +127,3 @@ namespace Config
 }
 
 Q_DECLARE_METATYPE(Config::SettingValue)
-
-#endif // GAMESETTINGS_HPP

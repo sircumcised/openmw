@@ -1,6 +1,22 @@
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <iomanip>
+#include <ios>
+#include <limits>
+#include <map>
+#include <ostream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <boost/program_options/parsers.hpp>
+#include <boost/program_options/value_semantic.hpp>
+#include <boost/program_options/variables_map.hpp>
+
 #include <components/debug/debugging.hpp>
 #include <components/debug/debuglog.hpp>
-#include <components/esm/defs.hpp>
 #include <components/esm3/loadcell.hpp>
 #include <components/esm3/readerscache.hpp>
 #include <components/esmloader/esmdata.hpp>
@@ -13,35 +29,18 @@
 #include <components/misc/strings/conversion.hpp>
 #include <components/platform/platform.hpp>
 #include <components/resource/bgsmfilemanager.hpp>
-#include <components/resource/bulletshape.hpp>
 #include <components/resource/bulletshapemanager.hpp>
 #include <components/resource/foreachbulletobject.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/niffilemanager.hpp>
 #include <components/resource/scenemanager.hpp>
+#include <components/resource/sptfilemanager.hpp>
 #include <components/settings/settings.hpp>
+#include <components/settings/values.hpp>
 #include <components/toutf8/toutf8.hpp>
 #include <components/version/version.hpp>
 #include <components/vfs/manager.hpp>
 #include <components/vfs/registerarchives.hpp>
-
-#include <boost/program_options.hpp>
-
-#include <charconv>
-#include <cstddef>
-#include <cstdint>
-#include <filesystem>
-#include <iomanip>
-#include <limits>
-#include <map>
-#include <memory>
-#include <ostream>
-#include <string>
-#include <string_view>
-#include <system_error>
-#include <type_traits>
-#include <utility>
-#include <vector>
 
 namespace
 {
@@ -106,7 +105,7 @@ namespace
         }
     };
 
-    int runBulletObjectTool(int argc, char* argv[])
+    std::int32_t runBulletObjectTool(std::int32_t argc, char* argv[])
     {
         Platform::init();
 
@@ -118,7 +117,7 @@ namespace
         bpo::store(options, variables);
         bpo::notify(variables);
 
-        if (variables.find("help") != variables.end())
+        if (variables.contains("help"))
         {
             Debug::getRawStdout() << desc << std::endl;
             return 0;
@@ -128,7 +127,7 @@ namespace
         config.processPaths(variables, std::filesystem::current_path());
         config.readConfiguration(variables, desc);
 
-        Debug::setupLogging(config.getLogPath(), applicationName);
+        Debug::setupLogging(config.getLogPath(), config.getUserDataPath(), applicationName);
 
         const std::string encoding(variables["encoding"].as<std::string>());
         Log(Debug::Info) << ToUTF8::encodingUsingMessage(encoding);
@@ -155,9 +154,10 @@ namespace
 
         VFS::Manager vfs;
 
-        VFS::registerArchives(&vfs, fileCollections, archives, true, &encoder.getStatelessEncoder());
-
         Settings::Manager::load(config);
+
+        VFS::registerArchives(&vfs, fileCollections, archives, true, Settings::general().mIgnoredDataNames,
+            &encoder.getStatelessEncoder());
 
         ESM::ReadersCache readers;
         EsmLoader::Query query;
@@ -172,11 +172,17 @@ namespace
             = EsmLoader::loadEsmData(query, contentFiles, fileCollections, readers, &encoder);
 
         constexpr double expiryDelay = 0;
-        Resource::ImageManager imageManager(&vfs, expiryDelay);
-        Resource::NifFileManager nifFileManager(&vfs, &encoder.getStatelessEncoder());
+        // Keeps everything, as the delay did, which nothing here ever applied: a budget of nought found
+        // everything in use at its first insertion and never looked again, and what it had evicted was
+        // destroyed by a look nothing here makes.
+        Resource::CacheBudget cacheBudget(Resource::CacheBudget::sUnbounded);
+        Resource::ImageManager imageManager(&vfs, cacheBudget);
+        Resource::NifFileManager nifFileManager(&vfs, cacheBudget, &encoder.getStatelessEncoder());
         Resource::BgsmFileManager bgsmFileManager(&vfs, expiryDelay);
-        Resource::SceneManager sceneManager(&vfs, &imageManager, &nifFileManager, &bgsmFileManager, expiryDelay);
-        Resource::BulletShapeManager bulletShapeManager(&vfs, &sceneManager, &nifFileManager, expiryDelay);
+        Resource::SptFileManager sptFileManager(&vfs, expiryDelay);
+        Resource::SceneManager sceneManager(
+            &vfs, &imageManager, &nifFileManager, &bgsmFileManager, &sptFileManager, cacheBudget);
+        Resource::BulletShapeManager bulletShapeManager(&vfs, &sceneManager, &nifFileManager, cacheBudget);
 
         Resource::forEachBulletObject(
             readers, vfs, bulletShapeManager, esmData, [](const ESM::Cell& cell, const Resource::BulletObject& object) {
@@ -200,7 +206,7 @@ namespace
     }
 }
 
-int main(int argc, char* argv[])
+int main(std::int32_t argc, char* argv[])
 {
     return Debug::wrapApplication(runBulletObjectTool, argc, argv, applicationName);
 }

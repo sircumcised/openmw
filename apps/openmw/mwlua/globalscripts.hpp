@@ -1,11 +1,10 @@
-#ifndef MWLUA_GLOBALSCRIPTS_H
-#define MWLUA_GLOBALSCRIPTS_H
+#pragma once
+
+#include <osg/Vec3f>
 
 #include <components/lua/luastate.hpp>
 #include <components/lua/scriptscontainer.hpp>
 #include <components/lua/utilpackage.hpp>
-
-#include <osg/Vec3f>
 
 #include "object.hpp"
 
@@ -15,7 +14,7 @@ namespace MWLua
     class GlobalScripts : public LuaUtil::ScriptsContainer
     {
     public:
-        GlobalScripts(LuaUtil::LuaState* lua)
+        explicit GlobalScripts(LuaUtil::LuaState* lua)
             : LuaUtil::ScriptsContainer(lua, "Global")
         {
             registerEngineHandlers({ &mObjectActiveHandlers, &mActorActiveHandlers, &mItemActiveHandlers,
@@ -33,12 +32,12 @@ namespace MWLua
             callEngineHandlers(mOnActivateHandlers, obj, actor);
         }
         void onPlaced(
-            const GObject& obj, const GObject& actor, const osg::Vec3f& position, const LuaUtil::TransformQ& rotation)
+            const GObject& obj, const GObject& actor, const glm::vec3& position, const LuaUtil::TransformQ& rotation)
         {
             callEngineHandlers(mOnPlacedHandlers, obj, actor, position, rotation);
         }
         void onDropped(
-            const GObject& obj, const GObject& actor, const osg::Vec3f& position, const LuaUtil::TransformQ& rotation)
+            const GObject& obj, const GObject& actor, const glm::vec3& position, const LuaUtil::TransformQ& rotation)
         {
             callEngineHandlers(mOnDroppedHandlers, obj, actor, position, rotation);
         }
@@ -67,5 +66,3 @@ namespace MWLua
     };
 
 }
-
-#endif // MWLUA_GLOBALSCRIPTS_H

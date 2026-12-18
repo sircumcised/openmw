@@ -1,5 +1,4 @@
-#ifndef OPENMW_MWPHYSICS_PROJECTILE_H
-#define OPENMW_MWPHYSICS_PROJECTILE_H
+#pragma once
 
 #include <atomic>
 #include <memory>
@@ -26,6 +25,8 @@ namespace MWPhysics
     class Projectile final : public PtrHolder
     {
     public:
+        Projectile(const Projectile&) = delete;
+        Projectile& operator=(const Projectile&) = delete;
         Projectile(const MWWorld::Ptr& caster, const osg::Vec3f& position, float radius,
             PhysicsTaskScheduler* scheduler, PhysicsSystem* physicssystem);
         ~Projectile() override;
@@ -61,7 +62,7 @@ namespace MWPhysics
         bool mHitWater;
         std::atomic<bool> mActive;
         MWWorld::Ptr mCaster;
-        const btCollisionObject* mCasterColObj;
+        const btCollisionObject* mCasterColObj{};
         const btCollisionObject* mHitTarget;
         btVector3 mHitPosition;
         btVector3 mHitNormal;
@@ -72,11 +73,6 @@ namespace MWPhysics
 
         PhysicsSystem* mPhysics;
         PhysicsTaskScheduler* mTaskScheduler;
-
-        Projectile(const Projectile&);
-        Projectile& operator=(const Projectile&);
     };
 
 }
-
-#endif

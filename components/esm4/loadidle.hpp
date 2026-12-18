@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_IDLE_H
-#define ESM4_IDLE_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -42,7 +41,7 @@ namespace ESM4
     struct IdleAnimation
     {
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
         std::string mCollision;
@@ -52,7 +51,7 @@ namespace ESM4
         ESM::FormId mParent; // IDLE or AACT
         ESM::FormId mPrevious;
 
-        float mBoundRadius;
+        float mBoundRadius{};
 
         void load(ESM4::Reader& reader);
         // void save(ESM4::Writer& writer) const;
@@ -61,5 +60,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_IDLE4;
     };
 }
-
-#endif // ESM4_IDLE_H

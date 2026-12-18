@@ -1,39 +1,43 @@
 #include "terraingrid.hpp"
 
+#include <cstdint>
 #include <memory>
 
 #include <osg/ComputeBoundsVisitor>
 #include <osg/Group>
+
+#include <components/esm/util.hpp>
+#include <components/sceneutil/positionattitudetransform.hpp>
 
 #include "chunkmanager.hpp"
 #include "heightcull.hpp"
 #include "storage.hpp"
 #include "view.hpp"
 
-#include <components/esm/util.hpp>
-#include <components/sceneutil/positionattitudetransform.hpp>
-
 namespace Terrain
 {
 
-    class MyView : public View
+    namespace
     {
-    public:
-        osg::ref_ptr<osg::Node> mLoaded;
+        class MyView : public View
+        {
+        public:
+            osg::ref_ptr<osg::Node> mLoaded;
 
-        void reset() override {}
-    };
+            void reset() override {}
+        };
+    }
 
     TerrainGrid::TerrainGrid(osg::Group* parent, osg::Group* compileRoot, Resource::ResourceSystem* resourceSystem,
-        Storage* storage, unsigned int nodeMask, ESM::RefId worldspace, double expiryDelay, unsigned int preCompileMask,
-        unsigned int borderMask)
-        : Terrain::World(
-            parent, compileRoot, resourceSystem, storage, nodeMask, preCompileMask, borderMask, worldspace, expiryDelay)
+        Storage* storage, std::uint32_t nodeMask, ESM::RefId worldspace, double expiryDelay,
+        std::uint32_t preCompileMask, std::uint32_t borderMask)
+        : Terrain::World(parent, compileRoot, resourceSystem, storage, nodeMask, preCompileMask, borderMask, worldspace,
+              expiryDelay)
         , mNumSplits(ESM::isEsm4Ext(worldspace) ? 2 : 4)
     {
     }
 
-    TerrainGrid::TerrainGrid(osg::Group* parent, Storage* storage, ESM::RefId worldspace, unsigned int nodeMask)
+    TerrainGrid::TerrainGrid(osg::Group* parent, Storage* storage, ESM::RefId worldspace, std::uint32_t nodeMask)
         : Terrain::World(parent, storage, nodeMask, worldspace)
         , mNumSplits(ESM::isEsm4Ext(worldspace) ? 2 : 4)
     {
@@ -47,16 +51,16 @@ namespace Terrain
         }
     }
 
-    void TerrainGrid::cacheCell(View* view, int x, int y)
+    void TerrainGrid::cacheCell(View* view, std::int32_t x, std::int32_t y)
     {
-        osg::Vec2f center(x + 0.5f, y + 0.5f);
+        osg::Vec2f center(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
         static_cast<MyView*>(view)->mLoaded = buildTerrain(nullptr, 1.f, center);
     }
 
     osg::ref_ptr<osg::Node> TerrainGrid::buildTerrain(
         osg::Group* parent, float chunkSize, const osg::Vec2f& chunkCenter)
     {
-        if (chunkSize * mNumSplits > 1.f)
+        if (chunkSize * static_cast<float>(mNumSplits) > 1.f)
         {
             // keep splitting
             osg::ref_ptr<osg::Group> group(new osg::Group);
@@ -87,12 +91,12 @@ namespace Terrain
         }
     }
 
-    void TerrainGrid::loadCell(int x, int y)
+    void TerrainGrid::loadCell(std::int32_t x, std::int32_t y)
     {
-        if (mGrid.find(std::make_pair(x, y)) != mGrid.end())
+        if (mGrid.contains(std::make_pair(x, y)))
             return; // already loaded
 
-        osg::Vec2f center(x + 0.5f, y + 0.5f);
+        osg::Vec2f center(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
         osg::ref_ptr<osg::Node> terrainNode = buildTerrain(nullptr, 1.f, center);
         if (!terrainNode)
             return; // no terrain defined
@@ -105,9 +109,9 @@ namespace Terrain
         updateWaterCulling();
     }
 
-    void TerrainGrid::unloadCell(int x, int y)
+    void TerrainGrid::unloadCell(std::int32_t x, std::int32_t y)
     {
-        CellBorder::CellGrid::iterator it = mGrid.find(std::make_pair(x, y));
+        auto it = mGrid.find(std::make_pair(x, y));
         if (it == mGrid.end())
             return;
 

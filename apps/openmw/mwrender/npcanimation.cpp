@@ -1,47 +1,41 @@
 #include "npcanimation.hpp"
 
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
 #include <osg/Depth>
 #include <osg/MatrixTransform>
-
 #include <osgUtil/CullVisitor>
 #include <osgUtil/RenderBin>
 
-#include <components/crashcatcher/crash.hpp>
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/soundmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwmechanics/npcstats.hpp>
+#include <apps/openmw/mwmechanics/weapontype.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/inventorystore.hpp>
 #include <components/debug/debuglog.hpp>
-
-#include <components/misc/rng.hpp>
-
-#include <components/misc/resourcehelpers.hpp>
-
 #include <components/esm3/loadbody.hpp>
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadrace.hpp>
+#include <components/misc/resourcehelpers.hpp>
+#include <components/misc/rng.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/clone.hpp>
 #include <components/sceneutil/skeleton.hpp>
 #include <components/sceneutil/depth.hpp>
-#include <components/sceneutil/keyframe.hpp>
 #include <components/sceneutil/lightcommon.hpp>
 #include <components/sceneutil/textkeymap.hpp>
 #include <components/sceneutil/userdata.hpp>
 #include <components/sceneutil/visitor.hpp>
 #include <components/settings/values.hpp>
-
 #include <components/vfs/manager.hpp>
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/inventorystore.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/npcstats.hpp"
-#include "../mwmechanics/weapontype.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/soundmanager.hpp"
-#include "../mwbase/world.hpp"
 
 #include "actorutil.hpp"
 #include "postprocessor.hpp"
@@ -52,7 +46,6 @@
 
 namespace
 {
-
     VFS::Path::Normalized getVampireHead(ESM::RefId race, bool female)
     {
         static std::map<std::pair<ESM::RefId, bool>, const ESM::BodyPart*> sVampireMapping;
@@ -92,7 +85,6 @@ namespace
 
         return Misc::ResourceHelpers::correctMeshPath(vampireHead->mModel.getNormalized());
     }
-
 }
 
 namespace MWRender
@@ -106,7 +98,7 @@ namespace MWRender
         float mBlinkStart;
         float mBlinkStop;
 
-        float mBlinkTimer;
+        float mBlinkTimer{};
 
         bool mEnabled;
 
@@ -116,7 +108,7 @@ namespace MWRender
         void resetBlinkTimer();
 
     public:
-        HeadAnimationTime(const MWWorld::Ptr& reference);
+        explicit HeadAnimationTime(const MWWorld::Ptr& reference);
 
         void updatePtr(const MWWorld::Ptr& updated);
 
@@ -159,7 +151,7 @@ namespace MWRender
     void HeadAnimationTime::resetBlinkTimer()
     {
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-        mBlinkTimer = -(2.0f + Misc::Rng::rollDice(6, prng));
+        mBlinkTimer = -(2.0f + static_cast<float>(Misc::Rng::rollDice(6, prng)));
     }
 
     void HeadAnimationTime::update(float dt)
@@ -245,22 +237,27 @@ namespace MWRender
         return curType;
     }
 
-    static const inline NpcAnimation::PartBoneMap createPartListMap()
+    namespace
     {
-        return { { ESM::PRT_Head, "Head" },
-            { ESM::PRT_Hair, "Head" }, // note it uses "Head" as attach bone, but "Hair" as filter
-            { ESM::PRT_Neck, "Neck" }, { ESM::PRT_Cuirass, "Chest" }, { ESM::PRT_Groin, "Groin" },
-            { ESM::PRT_Skirt, "Groin" }, { ESM::PRT_RHand, "Right Hand" }, { ESM::PRT_LHand, "Left Hand" },
-            { ESM::PRT_RWrist, "Right Wrist" }, { ESM::PRT_LWrist, "Left Wrist" }, { ESM::PRT_Shield, "Shield Bone" },
-            { ESM::PRT_RForearm, "Right Forearm" }, { ESM::PRT_LForearm, "Left Forearm" },
-            { ESM::PRT_RUpperarm, "Right Upper Arm" }, { ESM::PRT_LUpperarm, "Left Upper Arm" },
-            { ESM::PRT_RFoot, "Right Foot" }, { ESM::PRT_LFoot, "Left Foot" }, { ESM::PRT_RAnkle, "Right Ankle" },
-            { ESM::PRT_LAnkle, "Left Ankle" }, { ESM::PRT_RKnee, "Right Knee" }, { ESM::PRT_LKnee, "Left Knee" },
-            { ESM::PRT_RLeg, "Right Upper Leg" }, { ESM::PRT_LLeg, "Left Upper Leg" },
-            { ESM::PRT_RPauldron, "Right Clavicle" }, { ESM::PRT_LPauldron, "Left Clavicle" },
-            { ESM::PRT_Weapon, "Weapon Bone" }, // Fallback. The real node name depends on the current weapon type.
-            { ESM::PRT_Tail, "Tail" } };
+        NpcAnimation::PartBoneMap createPartListMap()
+        {
+            return { { ESM::PRT_Head, "Head" },
+                { ESM::PRT_Hair, "Head" }, // note it uses "Head" as attach bone, but "Hair" as filter
+                { ESM::PRT_Neck, "Neck" }, { ESM::PRT_Cuirass, "Chest" }, { ESM::PRT_Groin, "Groin" },
+                { ESM::PRT_Skirt, "Groin" }, { ESM::PRT_RHand, "Right Hand" }, { ESM::PRT_LHand, "Left Hand" },
+                { ESM::PRT_RWrist, "Right Wrist" }, { ESM::PRT_LWrist, "Left Wrist" },
+                { ESM::PRT_Shield, "Shield Bone" }, { ESM::PRT_RForearm, "Right Forearm" },
+                { ESM::PRT_LForearm, "Left Forearm" }, { ESM::PRT_RUpperarm, "Right Upper Arm" },
+                { ESM::PRT_LUpperarm, "Left Upper Arm" }, { ESM::PRT_RFoot, "Right Foot" },
+                { ESM::PRT_LFoot, "Left Foot" }, { ESM::PRT_RAnkle, "Right Ankle" }, { ESM::PRT_LAnkle, "Left Ankle" },
+                { ESM::PRT_RKnee, "Right Knee" }, { ESM::PRT_LKnee, "Left Knee" }, { ESM::PRT_RLeg, "Right Upper Leg" },
+                { ESM::PRT_LLeg, "Left Upper Leg" }, { ESM::PRT_RPauldron, "Right Clavicle" },
+                { ESM::PRT_LPauldron, "Left Clavicle" },
+                { ESM::PRT_Weapon, "Weapon Bone" }, // Fallback. The real node name depends on the current weapon type.
+                { ESM::PRT_Tail, "Tail" } };
+        }
     }
+
     const NpcAnimation::PartBoneMap NpcAnimation::sPartList = createPartListMap();
 
     NpcAnimation::~NpcAnimation()
@@ -285,7 +282,7 @@ namespace MWRender
         mHeadAnimationTime = std::make_shared<HeadAnimationTime>(mPtr);
         mWeaponAnimationTime = std::make_shared<WeaponAnimationTime>(this);
 
-        for (size_t i = 0; i < ESM::PRT_Count; i++)
+        for (std::size_t i = 0; i < ESM::PRT_Count; i++)
         {
             mPartslots[i] = -1; // each slot is empty
             mPartPriorities[i] = 0;
@@ -323,106 +320,109 @@ namespace MWRender
         }
     }
 
-    /// @brief A RenderBin callback to clear the depth buffer before rendering.
-    /// Switches depth attachments to a proxy renderbuffer, reattaches original depth then redraws first person root.
-    /// This gives a complete depth buffer which can be used for postprocessing, buffer resolves as if depth was never
-    /// cleared.
-    class DepthClearCallback : public osgUtil::RenderBin::DrawCallback
+    namespace
     {
-    public:
-        DepthClearCallback()
+        /// @brief A RenderBin callback to clear the depth buffer before rendering.
+        /// Switches depth attachments to a proxy renderbuffer, reattaches original depth then redraws first person
+        /// root. This gives a complete depth buffer which can be used for postprocessing, buffer resolves as if depth
+        /// was never cleared.
+        class DepthClearCallback : public osgUtil::RenderBin::DrawCallback
         {
-            mDepth = new SceneUtil::AutoDepth;
-            mDepth->setWriteMask(true);
-
-            mStateSet = new osg::StateSet;
-            mStateSet->setAttributeAndModes(new osg::ColorMask(false, false, false, false), osg::StateAttribute::ON);
-        }
-
-        void drawImplementation(
-            osgUtil::RenderBin* bin, osg::RenderInfo& renderInfo, osgUtil::RenderLeaf*& previous) override
-        {
-            osg::State* state = renderInfo.getState();
-
-            PostProcessor* postProcessor = static_cast<PostProcessor*>(
-                Crash::notNull(renderInfo.getCurrentCamera(), "a draw with no camera")->getUserData());
-
-            state->applyAttribute(mDepth);
-
-            unsigned int frameId = state->getFrameStamp()->getFrameNumber() % 2;
-
-            postProcessor->getFbo(PostProcessor::FBO_FirstPerson, frameId)->apply(*state);
-            glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-            // color accumulation pass
-            bin->drawImplementation(renderInfo, previous);
-
-            auto primaryFBO = postProcessor->getPrimaryFbo(frameId);
-            primaryFBO->apply(*state);
-
-            postProcessor->getFbo(PostProcessor::FBO_OpaqueDepth, frameId)->apply(*state);
-
-            // depth accumulation pass
-            osg::ref_ptr<osg::StateSet> restore = bin->getStateSet();
-            bin->setStateSet(mStateSet);
-            bin->drawImplementation(renderInfo, previous);
-            bin->setStateSet(restore);
-
-            primaryFBO->apply(*state);
-
-            state->checkGLErrors("after DepthClearCallback::drawImplementation");
-        }
-
-        osg::ref_ptr<osg::Depth> mDepth;
-        osg::ref_ptr<osg::StateSet> mStateSet;
-    };
-
-    /// Overrides Field of View to given value for rendering the subgraph.
-    /// Must be added as cull callback.
-    class OverrideFieldOfViewCallback : public osg::NodeCallback
-    {
-    public:
-        OverrideFieldOfViewCallback(float fov, RenderingManager* renderingManager)
-            : mFov(fov)
-            , mRenderingManager(renderingManager)
-        {
-        }
-
-        void operator()(osg::Node* node, osg::NodeVisitor* nv) override
-        {
-            osgUtil::CullVisitor* cv = static_cast<osgUtil::CullVisitor*>(nv);
-            float fov, aspect, zNear, zFar;
-            if (cv->getProjectionMatrix()->getPerspective(fov, aspect, zNear, zFar)
-                && static_cast<double>(std::abs(fov - mFov)) > 0.001)
+        public:
+            DepthClearCallback()
             {
-                fov = mFov;
-                osg::ref_ptr<osg::RefMatrix> newProjectionMatrix = new osg::RefMatrix();
-                newProjectionMatrix->makePerspective(fov, aspect, zNear, zFar);
+                mDepth = new SceneUtil::AutoDepth;
+                mDepth->setWriteMask(true);
 
-                osg::Vec2f offset = mRenderingManager->getProjectionOffset();
-
-                double offsetX = (static_cast<double>(offset.x()) / cv->getViewport()->width()) * 2.0;
-                double offsetY = (static_cast<double>(offset.y()) / cv->getViewport()->height()) * 2.0;
-
-                const osg::Matrix translation = osg::Matrix::translate(offsetX, offsetY, 0.0);
-                newProjectionMatrix->postMult(translation);
-
-                osg::ref_ptr<osg::RefMatrix> invertedOldMatrix = cv->getProjectionMatrix();
-                invertedOldMatrix = new osg::RefMatrix(osg::RefMatrix::inverse(*invertedOldMatrix));
-                osg::ref_ptr<osg::RefMatrix> viewMatrix = new osg::RefMatrix(*cv->getModelViewMatrix());
-                viewMatrix->postMult(*newProjectionMatrix);
-                viewMatrix->postMult(*invertedOldMatrix);
-                cv->pushModelViewMatrix(viewMatrix, osg::Transform::ReferenceFrame::ABSOLUTE_RF);
-                traverse(node, nv);
-                cv->popModelViewMatrix();
+                mStateSet = new osg::StateSet;
+                mStateSet->setAttributeAndModes(
+                    new osg::ColorMask(false, false, false, false), osg::StateAttribute::ON);
             }
-            else
-                traverse(node, nv);
-        }
 
-    private:
-        float mFov;
-        RenderingManager* mRenderingManager;
-    };
+            void drawImplementation(
+                osgUtil::RenderBin* bin, osg::RenderInfo& renderInfo, osgUtil::RenderLeaf*& previous) override
+            {
+                osg::State* state = renderInfo.getState();
+
+                auto* postProcessor = static_cast<PostProcessor*>(renderInfo.getCurrentCamera()->getUserData());
+
+                state->applyAttribute(mDepth);
+
+                std::uint32_t frameId = state->getFrameStamp()->getFrameNumber() % 2;
+
+                postProcessor->getFbo(PostProcessor::FBO_FirstPerson, frameId)->apply(*state);
+                glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+                // color accumulation pass
+                bin->drawImplementation(renderInfo, previous);
+
+                auto primaryFBO = postProcessor->getPrimaryFbo(frameId);
+                primaryFBO->apply(*state);
+
+                postProcessor->getFbo(PostProcessor::FBO_OpaqueDepth, frameId)->apply(*state);
+
+                // depth accumulation pass
+                osg::ref_ptr<osg::StateSet> restore = bin->getStateSet();
+                bin->setStateSet(mStateSet);
+                bin->drawImplementation(renderInfo, previous);
+                bin->setStateSet(restore);
+
+                primaryFBO->apply(*state);
+
+                state->checkGLErrors("after DepthClearCallback::drawImplementation");
+            }
+
+            osg::ref_ptr<osg::Depth> mDepth;
+            osg::ref_ptr<osg::StateSet> mStateSet;
+        };
+
+        /// Overrides Field of View to given value for rendering the subgraph.
+        /// Must be added as cull callback.
+        class OverrideFieldOfViewCallback : public osg::NodeCallback
+        {
+        public:
+            OverrideFieldOfViewCallback(float fov, RenderingManager* renderingManager)
+                : mFov(fov)
+                , mRenderingManager(renderingManager)
+            {
+            }
+
+            void operator()(osg::Node* node, osg::NodeVisitor* nv) override
+            {
+                auto* cv = static_cast<osgUtil::CullVisitor*>(nv);
+                float fov = NAN, aspect = NAN, zNear = NAN, zFar = NAN;
+                if (cv->getProjectionMatrix()->getPerspective(fov, aspect, zNear, zFar)
+                    && static_cast<double>(std::abs(fov - mFov)) > 0.001)
+                {
+                    fov = mFov;
+                    osg::ref_ptr<osg::RefMatrix> newProjectionMatrix = new osg::RefMatrix();
+                    newProjectionMatrix->makePerspective(fov, aspect, zNear, zFar);
+
+                    osg::Vec2f offset = mRenderingManager->getProjectionOffset();
+
+                    double offsetX = (static_cast<double>(offset.x()) / cv->getViewport()->width()) * 2.0;
+                    double offsetY = (static_cast<double>(offset.y()) / cv->getViewport()->height()) * 2.0;
+
+                    const osg::Matrix translation = osg::Matrix::translate(offsetX, offsetY, 0.0);
+                    newProjectionMatrix->postMult(translation);
+
+                    osg::ref_ptr<osg::RefMatrix> invertedOldMatrix = cv->getProjectionMatrix();
+                    invertedOldMatrix = new osg::RefMatrix(osg::RefMatrix::inverse(*invertedOldMatrix));
+                    osg::ref_ptr<osg::RefMatrix> viewMatrix = new osg::RefMatrix(*cv->getModelViewMatrix());
+                    viewMatrix->postMult(*newProjectionMatrix);
+                    viewMatrix->postMult(*invertedOldMatrix);
+                    cv->pushModelViewMatrix(viewMatrix, osg::Transform::ReferenceFrame::ABSOLUTE_RF);
+                    traverse(node, nv);
+                    cv->popModelViewMatrix();
+                }
+                else
+                    traverse(node, nv);
+            }
+
+        private:
+            float mFov;
+            RenderingManager* mRenderingManager;
+        };
+    }
 
     void NpcAnimation::setRenderBin()
     {
@@ -601,9 +601,9 @@ namespace MWRender
         return clone;
     }
 
-    int NpcAnimation::getSlot(const osg::NodePath& path) const
+    std::int32_t NpcAnimation::getSlot(const osg::NodePath& path) const
     {
-        for (int i = 0; i < ESM::PRT_Count; ++i)
+        for (std::int32_t i = 0; i < ESM::PRT_Count; ++i)
         {
             const PartHolder* const part = mObjectParts[i].get();
             if (part == nullptr)
@@ -619,8 +619,8 @@ namespace MWRender
     void NpcAnimation::updateNpcBase()
     {
         clearAnimSources();
-        for (size_t i = 0; i < ESM::PRT_Count; i++)
-            removeIndividualPart((ESM::PartReferenceType)i);
+        for (std::size_t i = 0; i < ESM::PRT_Count; i++)
+            removeIndividualPart(static_cast<ESM::PartReferenceType>(i));
 
         const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
         const ESM::Race* race = store.get<ESM::Race>().find(mNpc->mRace);
@@ -745,8 +745,8 @@ namespace MWRender
 
         static const struct
         {
-            int mSlot;
-            int mBasePriority;
+            std::int32_t mSlot;
+            std::int32_t mBasePriority;
         } slotlist[] = { // FIXME: Priority is based on the number of reserved slots. There should be a better way.
             { MWWorld::InventoryStore::Slot_Robe, 11 }, { MWWorld::InventoryStore::Slot_Skirt, 3 },
             { MWWorld::InventoryStore::Slot_Helmet, 0 }, { MWWorld::InventoryStore::Slot_Cuirass, 0 },
@@ -756,13 +756,13 @@ namespace MWRender
             { MWWorld::InventoryStore::Slot_Shirt, 0 }, { MWWorld::InventoryStore::Slot_Pants, 0 },
             { MWWorld::InventoryStore::Slot_CarriedLeft, 0 }, { MWWorld::InventoryStore::Slot_CarriedRight, 0 }
         };
-        static const size_t slotlistsize = sizeof(slotlist) / sizeof(slotlist[0]);
+        static const std::size_t slotlistsize = sizeof(slotlist) / sizeof(slotlist[0]);
 
         bool wasArrowAttached = isArrowAttached();
         mAmmunition.reset();
 
         const MWWorld::InventoryStore& inv = mPtr.getClass().getInventoryStore(mPtr);
-        for (size_t i = 0; i < slotlistsize && mViewMode != VM_HeadOnly; i++)
+        for (std::size_t i = 0; i < slotlistsize && mViewMode != VM_HeadOnly; i++)
         {
             MWWorld::ConstContainerStoreIterator store = inv.getSlot(slotlist[i].mSlot);
 
@@ -774,7 +774,7 @@ namespace MWRender
             if (slotlist[i].mSlot == MWWorld::InventoryStore::Slot_Helmet)
                 removeIndividualPart(ESM::PRT_Hair);
 
-            int prio = 1;
+            std::int32_t prio = 1;
             bool enchantedGlow = !store->getClass().getEnchantment(*store).empty();
             osg::Vec4f glowColor = store->getClass().getEnchantmentColor(*store);
             if (store->getType() == ESM::Clothing::sRecordId)
@@ -795,9 +795,8 @@ namespace MWRender
                 ESM::PartReferenceType parts[] = { ESM::PRT_Groin, ESM::PRT_Skirt, ESM::PRT_RLeg, ESM::PRT_LLeg,
                     ESM::PRT_RUpperarm, ESM::PRT_LUpperarm, ESM::PRT_RKnee, ESM::PRT_LKnee, ESM::PRT_RForearm,
                     ESM::PRT_LForearm, ESM::PRT_Cuirass };
-                const size_t partsSize = sizeof(parts) / sizeof(parts[0]);
-                for (size_t p = 0; p < partsSize; ++p)
-                    reserveIndividualPart(parts[p], slotlist[i].mSlot, prio);
+                for (auto& part : parts)
+                    reserveIndividualPart(part, slotlist[i].mSlot, prio);
             }
             else if (slotlist[i].mSlot == MWWorld::InventoryStore::Slot_Skirt)
             {
@@ -820,9 +819,9 @@ namespace MWRender
         if (mPartPriorities[ESM::PRT_Shield] < 1)
         {
             MWWorld::ConstContainerStoreIterator store = inv.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
-            MWWorld::ConstPtr part;
-            if (store != inv.end() && (part = *store).getType() == ESM::Light::sRecordId)
+            if (store != inv.end() && store->getType() == ESM::Light::sRecordId)
             {
+                const MWWorld::ConstPtr part = *store;
                 const ESM::Light* light = part.get<ESM::Light>()->mBase;
                 addOrReplaceIndividualPart(ESM::PRT_Shield, MWWorld::InventoryStore::Slot_CarriedLeft, 1,
                     Misc::ResourceHelpers::correctMeshPath(light->mModel.getNormalized()), false, nullptr, true);
@@ -839,11 +838,11 @@ namespace MWRender
 
         const std::vector<const ESM::BodyPart*>& parts
             = getBodyParts(race, !mNpc->isMale(), mViewMode == VM_FirstPerson, isWerewolf);
-        for (int part = ESM::PRT_Neck; part < ESM::PRT_Count; ++part)
+        for (std::int32_t part = ESM::PRT_Neck; part < ESM::PRT_Count; ++part)
         {
             if (mPartPriorities[part] < 1)
             {
-                if (const ESM::BodyPart* bodypart = parts[part])
+                if (const ESM::BodyPart* bodypart = parts[static_cast<std::size_t>(part)])
                     addOrReplaceIndividualPart(static_cast<ESM::PartReferenceType>(part), -1, 1,
                         Misc::ResourceHelpers::correctMeshPath(bodypart->mModel.getNormalized()));
             }
@@ -901,7 +900,7 @@ namespace MWRender
         }
     }
 
-    void NpcAnimation::reserveIndividualPart(ESM::PartReferenceType type, int group, int priority)
+    void NpcAnimation::reserveIndividualPart(ESM::PartReferenceType type, std::int32_t group, std::int32_t priority)
     {
         if (priority > mPartPriorities[type])
         {
@@ -911,12 +910,12 @@ namespace MWRender
         }
     }
 
-    void NpcAnimation::removePartGroup(int group)
+    void NpcAnimation::removePartGroup(std::int32_t group)
     {
-        for (int i = 0; i < ESM::PRT_Count; i++)
+        for (std::int32_t i = 0; i < ESM::PRT_Count; i++)
         {
             if (mPartslots[i] == group)
-                removeIndividualPart((ESM::PartReferenceType)i);
+                removeIndividualPart(static_cast<ESM::PartReferenceType>(i));
         }
     }
 
@@ -925,8 +924,8 @@ namespace MWRender
         return bodypart->mData.mFlags & ESM::BodyPart::BPF_Female;
     }
 
-    bool NpcAnimation::addOrReplaceIndividualPart(ESM::PartReferenceType type, int group, int priority,
-        VFS::Path::NormalizedView mesh, bool enchantedGlow, osg::Vec4f* glowColor, bool isLight)
+    bool NpcAnimation::addOrReplaceIndividualPart(ESM::PartReferenceType type, std::int32_t group,
+        std::int32_t priority, VFS::Path::NormalizedView mesh, bool enchantedGlow, osg::Vec4f* glowColor, bool isLight)
     {
         if (priority <= mPartPriorities[type])
             return false;
@@ -949,7 +948,7 @@ namespace MWRender
                     if (weaponBonename != bonename)
                     {
                         const NodeMap& nodeMap = getNodeMap();
-                        NodeMap::const_iterator found = nodeMap.find(weaponBonename);
+                        auto found = nodeMap.find(weaponBonename);
                         if (found != nodeMap.end())
                             bonename = weaponBonename;
                     }
@@ -1026,8 +1025,8 @@ namespace MWRender
         return true;
     }
 
-    void NpcAnimation::addPartGroup(int group, int priority, const std::vector<ESM::PartReference>& parts,
-        bool enchantedGlow, osg::Vec4f* glowColor)
+    void NpcAnimation::addPartGroup(std::int32_t group, std::int32_t priority,
+        const std::vector<ESM::PartReference>& parts, bool enchantedGlow, osg::Vec4f* glowColor)
     {
         const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
         const MWWorld::Store<ESM::BodyPart>& partStore = store.get<ESM::BodyPart>();
@@ -1073,7 +1072,7 @@ namespace MWRender
                 addOrReplaceIndividualPart(static_cast<ESM::PartReferenceType>(part.mPart), group, priority,
                     Misc::ResourceHelpers::correctMeshPath(bodypart->mModel.getNormalized()), enchantedGlow, glowColor);
             else
-                reserveIndividualPart((ESM::PartReferenceType)part.mPart, group, priority);
+                reserveIndividualPart(static_cast<ESM::PartReferenceType>(part.mPart), group, priority);
         }
     }
 
@@ -1088,9 +1087,9 @@ namespace MWRender
         {
             // If there is no active animation, then the bip01 neck node will not be updated each frame, and the
             // RotateController will accumulate rotations.
-            if (mStates.size() > 0)
+            if (!mStates.empty())
             {
-                NodeMap::iterator found = mNodeMap.find("bip01 neck");
+                auto found = mNodeMap.find("bip01 neck");
                 if (found != mNodeMap.end())
                 {
                     osg::MatrixTransform* node = found->second.get();
@@ -1318,22 +1317,25 @@ namespace MWRender
     }
 
     // Remember body parts so we only have to search through the store once for each race/gender/viewmode combination
-    typedef std::map<std::pair<ESM::RefId, int>, std::vector<const ESM::BodyPart*>> RaceMapping;
-    static RaceMapping sRaceMapping;
+    typedef std::map<std::pair<ESM::RefId, std::int32_t>, std::vector<const ESM::BodyPart*>> RaceMapping;
+    namespace
+    {
+        RaceMapping sRaceMapping;
+    }
 
     const std::vector<const ESM::BodyPart*>& NpcAnimation::getBodyParts(
         const ESM::RefId& race, bool female, bool firstPerson, bool werewolf)
     {
-        constexpr int flagFirstPerson = 1 << 1;
-        constexpr int flagFemale = 1 << 0;
+        constexpr std::int32_t flagFirstPerson = 1 << 1;
+        constexpr std::int32_t flagFemale = 1 << 0;
 
-        int flags = (werewolf ? -1 : 0);
+        std::int32_t flags = (werewolf ? -1 : 0);
         if (female)
             flags |= flagFemale;
         if (firstPerson)
             flags |= flagFirstPerson;
 
-        RaceMapping::iterator found = sRaceMapping.find(std::make_pair(race, flags));
+        auto found = sRaceMapping.find(std::make_pair(race, flags));
         if (found != sRaceMapping.end())
             return found->second;
         else
@@ -1389,11 +1391,12 @@ namespace MWRender
                 if (firstPerson && isHand && !partFirstPerson)
                 {
                     // Allow 3rd person skins as a fallback for the arms if 1st person is missing
-                    BodyPartMapType::const_iterator bIt
-                        = sBodyPartMap.lower_bound(BodyPartMapType::key_type(bodypart.mData.mPart));
+                    auto bIt = sBodyPartMap.lower_bound(BodyPartMapType::key_type(bodypart.mData.mPart));
                     while (bIt != sBodyPartMap.end() && bIt->first == bodypart.mData.mPart)
                     {
                         // If we have no fallback bodypart now and bodypart is for same gender (1)
+                        // Each branch states its own case, kept apart to be read and changed as its own.
+                        // NOLINTBEGIN(bugprone-branch-clone)
                         if (!parts[bIt->second] && isSameGender)
                             parts[bIt->second] = &bodypart;
 
@@ -1404,6 +1407,7 @@ namespace MWRender
                         // If we have no fallback bodypart and searching for female bodyparts (3)
                         else if (!parts[bIt->second] && female)
                             parts[bIt->second] = &bodypart;
+                        // NOLINTEND(bugprone-branch-clone)
 
                         ++bIt;
                     }
@@ -1418,17 +1422,19 @@ namespace MWRender
                 if (female && !isFemalePart(&bodypart))
                 {
                     // Allow male parts as fallback for females if female parts are missing
-                    BodyPartMapType::const_iterator bIt
-                        = sBodyPartMap.lower_bound(BodyPartMapType::key_type(bodypart.mData.mPart));
+                    auto bIt = sBodyPartMap.lower_bound(BodyPartMapType::key_type(bodypart.mData.mPart));
                     while (bIt != sBodyPartMap.end() && bIt->first == bodypart.mData.mPart)
                     {
                         // If we have no fallback bodypart now
+                        // Each branch states its own case, kept apart to be read and changed as its own.
+                        // NOLINTBEGIN(bugprone-branch-clone)
                         if (!parts[bIt->second])
                             parts[bIt->second] = &bodypart;
 
                         // If we have 3d person fallback bodypart for hand and 1st person fallback found (2)
                         else if (isHand && !ESM::isFirstPersonBodyPart(*parts[bIt->second]) && partFirstPerson)
                             parts[bIt->second] = &bodypart;
+                        // NOLINTEND(bugprone-branch-clone)
 
                         ++bIt;
                     }
@@ -1441,8 +1447,7 @@ namespace MWRender
                     continue;
 
                 // Use properly found bodypart, replacing fallbacks
-                BodyPartMapType::const_iterator bIt
-                    = sBodyPartMap.lower_bound(BodyPartMapType::key_type(bodypart.mData.mPart));
+                auto bIt = sBodyPartMap.lower_bound(BodyPartMapType::key_type(bodypart.mData.mPart));
                 while (bIt != sBodyPartMap.end() && bIt->first == bodypart.mData.mPart)
                 {
                     parts[bIt->second] = &bodypart;

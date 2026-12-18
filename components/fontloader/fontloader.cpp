@@ -4,6 +4,8 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <format>
 #include <iterator>
 #include <memory>
@@ -13,10 +15,6 @@
 #include <utility>
 #include <vector>
 
-#include <osg/Image>
-
-#include <osgDB/WriteFile>
-
 #include <MyGUI_FactoryManager.h>
 #include <MyGUI_FontData.h>
 #include <MyGUI_RenderManager.h>
@@ -25,16 +23,14 @@
 #include <MyGUI_ResourceTrueTypeFont.h>
 #include <MyGUI_Version.h>
 #include <MyGUI_XmlDocument.h>
+#include <osg/Image>
+#include <osgDB/WriteFile>
 
 #include <components/debug/debuglog.hpp>
-
 #include <components/fallback/fallback.hpp>
-
-#include <components/vfs/manager.hpp>
-
 #include <components/misc/strings/algorithm.hpp>
-
 #include <components/myguiplatform/scalinglayer.hpp>
+#include <components/vfs/manager.hpp>
 
 namespace
 {
@@ -77,19 +73,21 @@ namespace
         return {};
     }
 
-    unsigned long utf8ToUnicode(std::string_view utf8)
+    std::uint32_t utf8ToUnicode(std::string_view utf8)
     {
         if (utf8.empty())
             return 0;
-        size_t i = 0;
-        unsigned long unicode;
-        size_t numbytes;
-        unsigned char ch = utf8[i++];
+        std::size_t i = 0;
+        std::uint32_t unicode = 0;
+        std::size_t numbytes = 0;
+        auto ch = static_cast<std::uint8_t>(utf8[i++]);
         if (ch <= 0x7F)
         {
             unicode = ch;
             numbytes = 0;
         }
+        // Each branch states its own case, kept apart to be read and changed as its own.
+        // NOLINTBEGIN(bugprone-branch-clone)
         else if (ch <= 0xBF)
         {
             throw std::logic_error("not a UTF-8 string");
@@ -113,9 +111,10 @@ namespace
         {
             throw std::logic_error("not a UTF-8 string");
         }
-        for (size_t j = 0; j < numbytes; ++j)
+        // NOLINTEND(bugprone-branch-clone)
+        for (std::size_t j = 0; j < numbytes; ++j)
         {
-            ch = utf8[i++];
+            ch = static_cast<std::uint8_t>(utf8[i++]);
             if (ch < 0x80 || ch > 0xBF)
                 throw std::logic_error("not a UTF-8 string");
             unicode <<= 6;
@@ -130,7 +129,7 @@ namespace
     }
 
     /// This is a hack for Polish font
-    unsigned char mapUtf8Char(unsigned char c)
+    std::uint8_t mapUtf8Char(std::uint8_t c)
     {
         switch (c)
         {
@@ -151,11 +150,9 @@ namespace
             case 0x87:
                 return 0x9f;
             case 0x88:
-                return 0xea;
             case 0x89:
                 return 0xea;
             case 0x8a:
-                return 0x00; // not contained in win1250
             case 0x8b:
                 return 0x00; // not contained in win1250
             case 0x8c:
@@ -197,7 +194,6 @@ namespace
             case 0xe1:
                 return 0x8c;
             case 0xe3:
-                return 0x00; // not contained in win1250
             case 0xf5:
                 return 0x00; // not contained in win1250
             default:
@@ -208,7 +204,7 @@ namespace
     // getUnicode includes various hacks for dealing with Morrowind's .fnt files that are *mostly*
     // in the expected win12XX encoding, but also have randomly swapped characters sometimes.
     // Looks like the Morrowind developers found standard encodings too boring and threw in some twists for fun.
-    unsigned long getUnicode(unsigned char c, ToUTF8::Utf8Encoder& encoder, ToUTF8::FromType encoding)
+    std::uint32_t getUnicode(std::uint8_t c, ToUTF8::Utf8Encoder& encoder, ToUTF8::FromType encoding)
     {
         if (encoding == ToUTF8::WINDOWS_1250) // Hack for polish font
         {
@@ -353,7 +349,7 @@ namespace Gui
         }
         sourceNode->setAttribute("value", source.value());
 
-        int resolution = 70;
+        std::int32_t resolution = 70;
         MyGUI::xml::ElementPtr resolutionNode = getProperty(resourceNode.current(), "Resolution");
         if (resolutionNode == nullptr)
         {
@@ -373,7 +369,7 @@ namespace Gui
         sizeNode->addAttribute("key", "Size");
         sizeNode->addAttribute("value", std::to_string(mFit.mFontSize));
 
-        MyGUI::ResourceTrueTypeFont* font = static_cast<MyGUI::ResourceTrueTypeFont*>(
+        auto* font = static_cast<MyGUI::ResourceTrueTypeFont*>(
             MyGUI::FactoryManager::getInstance().createObject("Resource", "ResourceTrueTypeFont"));
         font->deserialization(resourceNode.current(), MyGUI::Version(3, 2, 0));
         font->setResourceName(fontId.mValue);
@@ -387,7 +383,7 @@ namespace Gui
         };
         resolutionNode->setAttribute("value", std::to_string(resolutionOf(bookFace, mFit)));
 
-        MyGUI::ResourceTrueTypeFont* bookFont = static_cast<MyGUI::ResourceTrueTypeFont*>(
+        auto* bookFont = static_cast<MyGUI::ResourceTrueTypeFont*>(
             MyGUI::FactoryManager::getInstance().createObject("Resource", "ResourceTrueTypeFont"));
         bookFont->deserialization(resourceNode.current(), MyGUI::Version(3, 2, 0));
         bookFont->setResourceName(std::format("Journalbook {}", fontId.mValue));
@@ -401,36 +397,39 @@ namespace Gui
                                 << " contains multiple Resource entries, only first one will be used.";
     }
 
-    typedef struct
+    namespace
     {
-        float x;
-        float y;
-    } Point;
+        typedef struct
+        {
+            float x;
+            float y;
+        } Point;
 
-    typedef struct
-    {
-        float mUnknown; // appears unused, always 0
-        Point mTopLeft;
-        Point mTopRight;
-        Point mBottomLeft;
-        Point mBottomRight;
-        float mWidth;
-        float mHeight;
-        float mKerningLeft;
-        float mKerningRight;
-        float mAscent;
-    } GlyphInfo;
+        typedef struct
+        {
+            float mUnknown; // appears unused, always 0
+            Point mTopLeft;
+            Point mTopRight;
+            Point mBottomLeft;
+            Point mBottomRight;
+            float mWidth;
+            float mHeight;
+            float mKerningLeft;
+            float mKerningRight;
+            float mAscent;
+        } GlyphInfo;
+    }
 
     void FontLoader::loadBitmapFont(FontId fontId, const VFS::Path::Normalized& path, std::istream& stream)
     {
         Log(Debug::Info) << "Loading bitmap font file " << path;
 
-        float fontSize;
+        float fontSize = NAN;
         stream.read(reinterpret_cast<char*>(&fontSize), sizeof(fontSize));
         if (!stream.good())
             fail(stream, path, "File too small to be a valid font");
 
-        int one;
+        std::int32_t one = 0;
         stream.read(reinterpret_cast<char*>(&one), sizeof(one));
         if (!stream.good())
             fail(stream, path, "File too small to be a valid font");
@@ -451,7 +450,7 @@ namespace Gui
             fail(stream, path, "File too small to be a valid font");
 
         GlyphInfo data[256];
-        stream.read((char*)data, sizeof(data));
+        stream.read(reinterpret_cast<char*>(data), sizeof(data));
         if (!stream.good())
             fail(stream, path, "File too small to be a valid font");
 
@@ -464,11 +463,11 @@ namespace Gui
 
         Files::IStreamPtr bitmapFile = mVFS->get(bitmapPath);
 
-        int width;
-        bitmapFile->read(reinterpret_cast<char*>(&width), sizeof(int));
+        std::int32_t width = 0;
+        bitmapFile->read(reinterpret_cast<char*>(&width), sizeof(std::int32_t));
 
-        int height;
-        bitmapFile->read(reinterpret_cast<char*>(&height), sizeof(int));
+        std::int32_t height = 0;
+        bitmapFile->read(reinterpret_cast<char*>(&height), sizeof(std::int32_t));
 
         if (!bitmapFile->good())
             fail(*bitmapFile, bitmapPath, "File too small to be a valid bitmap");
@@ -477,8 +476,8 @@ namespace Gui
             fail(*bitmapFile, bitmapPath, "Width and height must be positive");
 
         std::vector<char> textureData;
-        textureData.resize(width * height * 4);
-        bitmapFile->read(textureData.data(), width * height * 4);
+        textureData.resize(static_cast<std::size_t>(width * height) * 4);
+        bitmapFile->read(textureData.data(), static_cast<std::streamsize>(width * height) * 4);
         if (!bitmapFile->good())
             Log(Debug::Warning) << "Font bitmap " << bitmapPath << " ended prematurely, using partial data ("
                                 << bitmapFile->gcount() << "/" << (width * height * 4) << " bytes)";
@@ -499,7 +498,7 @@ namespace Gui
 
         MyGUI::ITexture* texture = MyGUI::RenderManager::getInstance().createTexture(bitmapPath);
         texture->createManual(width, height, MyGUI::TextureUsage::Write, MyGUI::PixelFormat::R8G8B8A8);
-        unsigned char* texData = reinterpret_cast<unsigned char*>(texture->lock(MyGUI::TextureUsage::Write));
+        auto* texData = reinterpret_cast<std::uint8_t*>(texture->lock(MyGUI::TextureUsage::Write));
         memcpy(texData, textureData.data(), textureData.size());
         texture->unlock();
 
@@ -520,8 +519,8 @@ namespace Gui
         // Fall back from unavailable Win-1252 encoding symbols to similar characters available in CP-437 game fonts
         // Generally, that is, as this tries to follow Morrowind's interesting substitution logic
 
-        using FallbackIndex = unsigned int;
-        using UnicodeIndex = unsigned int;
+        using FallbackIndex = std::uint32_t;
+        using UnicodeIndex = std::uint32_t;
         std::multimap<FallbackIndex, UnicodeIndex> additional;
 
         // Some symbols must not be shown altogether
@@ -644,15 +643,15 @@ namespace Gui
         // Underscore, use for NotDefined marker (used for glyphs not existing in the font)
         additional.emplace(95, MyGUI::FontCodeType::NotDefined);
 
-        for (unsigned i = 0; i < 256; i++)
+        for (std::uint32_t i = 0; i < 256; i++)
         {
-            float x1 = data[i].mTopLeft.x * width;
-            float y1 = data[i].mTopLeft.y * height;
-            float w = data[i].mTopRight.x * width - x1;
-            float h = data[i].mBottomLeft.y * height - y1;
+            float x1 = data[i].mTopLeft.x * static_cast<float>(width);
+            float y1 = data[i].mTopLeft.y * static_cast<float>(height);
+            float w = data[i].mTopRight.x * static_cast<float>(width) - x1;
+            float h = data[i].mBottomLeft.y * static_cast<float>(height) - y1;
 
             ToUTF8::Utf8Encoder encoder(mEncoding);
-            unsigned long unicodeVal = getUnicode(static_cast<unsigned char>(i), encoder, mEncoding);
+            std::uint32_t unicodeVal = getUnicode(static_cast<std::uint8_t>(i), encoder, mEncoding);
             const std::string coord = MyGUI::utility::toString(x1) + " " + MyGUI::utility::toString(y1) + " "
                 + MyGUI::utility::toString(w) + " " + MyGUI::utility::toString(h);
             float advance = data[i].mWidth + data[i].mKerningRight;
@@ -661,7 +660,8 @@ namespace Gui
                 advance = std::numeric_limits<float>::min();
             const std::string bearing = MyGUI::utility::toString(data[i].mKerningLeft) + ' '
                 + MyGUI::utility::toString((fontSize - data[i].mAscent));
-            const MyGUI::IntSize size(static_cast<int>(data[i].mWidth), static_cast<int>(data[i].mHeight));
+            const MyGUI::IntSize size(
+                static_cast<std::int32_t>(data[i].mWidth), static_cast<std::int32_t>(data[i].mHeight));
 
             MyGUI::xml::ElementPtr code = codes->createChild("Code");
             code->addAttribute("index", unicodeVal);
@@ -702,11 +702,11 @@ namespace Gui
         }
 
         // Register the font with MyGUI
-        MyGUI::ResourceManualFont* font = static_cast<MyGUI::ResourceManualFont*>(
+        auto* font = static_cast<MyGUI::ResourceManualFont*>(
             MyGUI::FactoryManager::getInstance().createObject("Resource", "ResourceManualFont"));
         font->deserialization(root, MyGUI::Version(3, 2, 0));
 
-        MyGUI::ResourceManualFont* bookFont = static_cast<MyGUI::ResourceManualFont*>(
+        auto* bookFont = static_cast<MyGUI::ResourceManualFont*>(
             MyGUI::FactoryManager::getInstance().createObject("Resource", "ResourceManualFont"));
         bookFont->deserialization(root, MyGUI::Version(3, 2, 0));
         bookFont->setResourceName(std::format("Journalbook {}", fontId.mValue));
@@ -724,7 +724,7 @@ namespace Gui
         bool rasterized = false;
         for (const TrueTypeFace& face : mFaces)
         {
-            const unsigned int resolution = resolutionOf(face, mFit);
+            const std::uint32_t resolution = resolutionOf(face, mFit);
             if (mFit.mFontSize == was.mFontSize && resolution == resolutionOf(face, was))
                 continue;
 
@@ -734,7 +734,7 @@ namespace Gui
         return rasterized;
     }
 
-    void FontLoader::rasterize(const TrueTypeFace& face, const int size, const unsigned int resolution)
+    void FontLoader::rasterize(const TrueTypeFace& face, const std::int32_t size, const std::uint32_t resolution)
     {
         face.mFont->setSize(static_cast<float>(size));
         face.mFont->setResolution(resolution);
@@ -758,7 +758,7 @@ namespace Gui
         face.mFont->textureInvalidate(face.mFont->getTextureFont());
     }
 
-    unsigned int FontLoader::resolutionOf(const TrueTypeFace& face, const FontFit& fit) const
+    std::uint32_t FontLoader::resolutionOf(const TrueTypeFace& face, const FontFit& fit) const
     {
         assert(fit.mRaster > 0.0f && "an interface no pixel draws");
 
@@ -775,8 +775,8 @@ namespace Gui
         // **At least a pixel an em, however small a view is**: FreeType refuses a face sized under
         // one, and MyGUI throws where it is refused. A point is a 72nd of an inch.
         assert(fit.mFontSize > 0 && "a font sized at nothing");
-        const auto fewest = static_cast<unsigned int>((72 + fit.mFontSize - 1) / fit.mFontSize);
-        return std::max(fewest, static_cast<unsigned int>(wanted));
+        const auto fewest = static_cast<std::uint32_t>((72 + fit.mFontSize - 1) / fit.mFontSize);
+        return std::max(fewest, static_cast<std::uint32_t>(wanted));
     }
 
     std::string_view FontLoader::getFontForFace(std::string_view face)

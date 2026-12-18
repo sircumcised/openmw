@@ -1,9 +1,9 @@
-#ifndef CSM_TOOLS_CLASSCHECK_H
-#define CSM_TOOLS_CLASSCHECK_H
+#pragma once
 
-#include "../world/idcollection.hpp"
+#include <cstdint>
 
-#include "../doc/stage.hpp"
+#include <apps/opencs/model/doc/stage.hpp>
+#include <apps/opencs/model/world/idcollection.hpp>
 
 namespace CSMDoc
 {
@@ -24,14 +24,12 @@ namespace CSMTools
         bool mIgnoreBaseRecords;
 
     public:
-        ClassCheckStage(const CSMWorld::IdCollection<ESM::Class>& classes);
+        explicit ClassCheckStage(const CSMWorld::IdCollection<ESM::Class>& classes);
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int stage, CSMDoc::Messages& messages) override;
+        void perform(std::int32_t stage, CSMDoc::Messages& messages) override;
         ///< Messages resulting from this tage will be appended to \a messages.
     };
 }
-
-#endif

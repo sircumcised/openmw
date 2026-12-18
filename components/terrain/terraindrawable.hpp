@@ -1,9 +1,8 @@
-#ifndef OPENMW_COMPONENTS_TERRAIN_DRAWABLE_H
-#define OPENMW_COMPONENTS_TERRAIN_DRAWABLE_H
-
-#include <osg/Geometry>
+#pragma once
 
 #include <memory>
+
+#include <osg/Geometry>
 
 namespace osg
 {
@@ -42,7 +41,7 @@ namespace Terrain
         const char* libraryName() const override { return "Terrain"; }
 
         TerrainDrawable();
-        ~TerrainDrawable(); // has to be defined in the cpp file because we only forward declared some members.
+        ~TerrainDrawable() override; // has to be defined in the cpp file because we only forward declared some members.
         TerrainDrawable(const TerrainDrawable& copy, const osg::CopyOp& copyop);
 
         void accept(osg::NodeVisitor& nv) override;
@@ -77,5 +76,3 @@ namespace Terrain
     };
 
 }
-
-#endif

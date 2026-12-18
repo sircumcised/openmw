@@ -1,19 +1,21 @@
 #include "lightmanager.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 
 #include <osgUtil/CullVisitor>
 
-#include <components/crashcatcher/crash.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/misc/constants.hpp>
 #include <components/resource/scenemanager.hpp>
-#include <components/sceneutil/glextensions.hpp>
-#include <components/sceneutil/util.hpp>
 #include <components/shader/shadermanager.hpp>
 
+#include "glextensions.hpp"
 #include "memorybarrier.hpp"
+#include "util.hpp"
 
 namespace
 {
@@ -57,14 +59,21 @@ namespace
 
 namespace SceneUtil
 {
-    static int sLightId = 0;
-
-    void configureStateSetSunOverride(const Light* light, osg::StateSet* stateset, int mode)
+    namespace
     {
-        stateset->addUniform(new osg::Uniform("sun.position", light->getPosition()), mode);
-        stateset->addUniform(new osg::Uniform("sun.diffuse", light->getDiffuse()), mode);
-        stateset->addUniform(new osg::Uniform("sun.ambient", light->getAmbient()), mode);
-        stateset->addUniform(new osg::Uniform("sun.specular", light->getSpecular()), mode);
+        std::int32_t sLightId = 0;
+    }
+
+    void configureStateSetSunOverride(const Light* light, osg::StateSet* stateset, std::int32_t mode)
+    {
+        stateset->addUniform(new osg::Uniform("sun.position", light->getPosition()),
+            static_cast<osg::StateAttribute::OverrideValue>(mode));
+        stateset->addUniform(new osg::Uniform("sun.diffuse", light->getDiffuse()),
+            static_cast<osg::StateAttribute::OverrideValue>(mode));
+        stateset->addUniform(new osg::Uniform("sun.ambient", light->getAmbient()),
+            static_cast<osg::StateAttribute::OverrideValue>(mode));
+        stateset->addUniform(new osg::Uniform("sun.specular", light->getSpecular()),
+            static_cast<osg::StateAttribute::OverrideValue>(mode));
     }
 
     void configureSunAmbientOverride(const osg::Vec4f& ambient, osg::StateSet* stateset)
@@ -72,67 +81,70 @@ namespace SceneUtil
         stateset->getOrCreateUniform("sun.ambient", osg::Uniform::FLOAT_VEC4)->set(ambient);
     }
 
-    LightManager* findLightManager(const osg::NodePath& path)
+    namespace
     {
-        for (size_t i = 0; i < path.size(); ++i)
+        LightManager* findLightManager(const osg::NodePath& path)
         {
-            if (LightManager* lightManager = dynamic_cast<LightManager*>(path[i]))
-                return lightManager;
-        }
-        return nullptr;
-    }
-
-    // Set on a LightSource. Adds the light source to its light manager for the current frame.
-    // This allows us to keep track of the current lights in the scene graph without tying creation & destruction to the
-    // manager.
-    class CollectLightCallback : public NodeCallback<CollectLightCallback>
-    {
-    public:
-        CollectLightCallback()
-            : mLightManager(nullptr)
-        {
-        }
-
-        CollectLightCallback(const CollectLightCallback& copy, const osg::CopyOp& copyop)
-            : NodeCallback<CollectLightCallback>(copy, copyop)
-            , mLightManager(nullptr)
-        {
-        }
-
-        META_Object(SceneUtil, CollectLightCallback)
-
-        void operator()(osg::Node* node, osg::NodeVisitor* nv)
-        {
-            if (!mLightManager)
+            for (auto entry : path)
             {
-                mLightManager = findLightManager(nv->getNodePath());
+                if (auto* lightManager = dynamic_cast<LightManager*>(entry))
+                    return lightManager;
+            }
+            return nullptr;
+        }
 
-                if (!mLightManager)
-                    throw std::runtime_error("can't find parent LightManager");
+        // Set on a LightSource. Adds the light source to its light manager for the current frame.
+        // This allows us to keep track of the current lights in the scene graph without tying creation & destruction to
+        // the manager.
+        class CollectLightCallback : public NodeCallback<CollectLightCallback>
+        {
+        public:
+            CollectLightCallback()
+                : mLightManager(nullptr)
+            {
             }
 
-            mLightManager->addLight(
-                static_cast<LightSource*>(node), osg::computeLocalToWorld(nv->getNodePath()), nv->getTraversalNumber());
+            CollectLightCallback(const CollectLightCallback& copy, const osg::CopyOp& copyop)
+                : NodeCallback<CollectLightCallback>(copy, copyop)
+                , mLightManager(nullptr)
+            {
+            }
 
-            traverse(node, nv);
-        }
+            META_Object(SceneUtil, CollectLightCallback)
 
-    private:
-        LightManager* mLightManager;
-    };
+            void operator()(osg::Node* node, osg::NodeVisitor* nv)
+            {
+                if (!mLightManager)
+                {
+                    mLightManager = findLightManager(nv->getNodePath());
 
-    // Set on a LightManager. Clears the data from the previous frame.
-    class LightManagerUpdateCallback : public SceneUtil::NodeCallback<LightManagerUpdateCallback>
-    {
-    public:
-        void operator()(osg::Node* node, osg::NodeVisitor* nv)
+                    if (!mLightManager)
+                        throw std::runtime_error("can't find parent LightManager");
+                }
+
+                mLightManager->addLight(static_cast<LightSource*>(node), osg::computeLocalToWorld(nv->getNodePath()),
+                    nv->getTraversalNumber());
+
+                traverse(node, nv);
+            }
+
+        private:
+            LightManager* mLightManager;
+        };
+
+        // Set on a LightManager. Clears the data from the previous frame.
+        class LightManagerUpdateCallback : public SceneUtil::NodeCallback<LightManagerUpdateCallback>
         {
-            LightManager* lightManager = static_cast<LightManager*>(node);
-            lightManager->update(nv->getTraversalNumber());
+        public:
+            void operator()(osg::Node* node, osg::NodeVisitor* nv)
+            {
+                auto* lightManager = static_cast<LightManager*>(node);
+                lightManager->update(nv->getTraversalNumber());
 
-            traverse(node, nv);
-        }
-    };
+                traverse(node, nv);
+            }
+        };
+    }
 
     LightManagerCullCallback::LightManagerCullCallback(const LightSettings& settings)
         : mGridSizeX(settings.mClusteredGridSize.x())
@@ -151,8 +163,8 @@ namespace SceneUtil
             return;
         }
 
-        const size_t frame = cv->getTraversalNumber();
-        const size_t frameId = frame % 2;
+        const std::size_t frame = cv->getTraversalNumber();
+        const std::size_t frameId = frame % 2;
 
         auto& cache = mCache[cv->getCurrentCamera()];
 
@@ -214,7 +226,7 @@ namespace SceneUtil
                 // When reverse-z is enabled ensure we pass in the "unreversed" projection matrix.
                 // This just makes all the maths constant and easier to deal with in general.
                 // We also work with a projection matrix with a far plane detached from the current camera.
-                double fovy, aspectRatio, near, _;
+                double fovy = NAN, aspectRatio = NAN, near = NAN, _ = NAN;
                 cache.mProjection[frameId].getPerspective(fovy, aspectRatio, near, _);
 
                 const osg::Matrixd projection = osg::Matrixd::perspective(fovy, aspectRatio, near, clusterFar);
@@ -243,14 +255,15 @@ namespace SceneUtil
                     osg::Vec3f(static_cast<float>(mGridSizeX), static_cast<float>(mGridSizeY),
                         static_cast<float>(mGridSizeZ))));
 
-                const int maxLightIndices = mMaxLightsPerCluster * mNumClusters;
+                const std::int32_t maxLightIndices = mMaxLightsPerCluster * mNumClusters;
 
-                osg::ref_ptr<osg::UByteArray> clusterData = new osg::UByteArray(sizeof(Cluster) * mNumClusters);
+                osg::ref_ptr<osg::UByteArray> clusterData = new osg::UByteArray(
+                    static_cast<std::uint32_t>(sizeof(Cluster) * static_cast<std::size_t>(mNumClusters)));
                 clusterData->setBufferObject(new osg::ShaderStorageBufferObject);
                 cache.mClusterSSBB
                     = new osg::ShaderStorageBufferBinding(1, clusterData, 0, clusterData->getTotalDataSize());
 
-                for (size_t i = 0; i < cache.mPointLightSSBB.size(); ++i)
+                for (std::size_t i = 0; i < cache.mPointLightSSBB.size(); ++i)
                 {
                     cache.mGPULights[i] = new osg::BufferTemplate<std::vector<PointLight>>();
                     cache.mGPULights[i]->setBufferObject(new osg::ShaderStorageBufferObject);
@@ -258,12 +271,14 @@ namespace SceneUtil
                     cache.mPointLightSSBB[i] = new osg::ShaderStorageBufferBinding(
                         2, cache.mGPULights[i], 0, cache.mGPULights[i]->getTotalDataSize());
 
-                    osg::ref_ptr<osg::UIntArray> gridData = new osg::UIntArray(mNumClusters * 2);
+                    osg::ref_ptr<osg::UIntArray> gridData
+                        = new osg::UIntArray(static_cast<std::uint32_t>(mNumClusters * 2));
                     gridData->setBufferObject(new osg::ShaderStorageBufferObject);
                     cache.mLightGridSSBB[i]
                         = new osg::ShaderStorageBufferBinding(3, gridData, 0, gridData->getTotalDataSize());
 
-                    osg::ref_ptr<osg::UIntArray> indexData = new osg::UIntArray(maxLightIndices);
+                    osg::ref_ptr<osg::UIntArray> indexData
+                        = new osg::UIntArray(static_cast<std::uint32_t>(maxLightIndices));
                     indexData->setBufferObject(new osg::ShaderStorageBufferObject);
                     cache.mLightIndexListSSBB[i]
                         = new osg::ShaderStorageBufferBinding(4, indexData, 0, indexData->getTotalDataSize());
@@ -349,8 +364,7 @@ namespace SceneUtil
         traverse(node, cv);
         cv->popStateSet();
 
-        if (node->getPPLightsBuffer()
-            && Crash::notNull(cv->getCurrentCamera(), "a cull with no camera")->getName() == Constants::SceneCamera)
+        if (node->getPPLightsBuffer() && cv->getCurrentCamera()->getName() == Constants::SceneCamera)
             node->getPPLightsBuffer()->updateCount(frame);
     }
 
@@ -367,7 +381,7 @@ namespace SceneUtil
         //  1. GL_ARB_shader_storage_buffer_object
         //  2. GL_ARB_shading_language_420pack
         // However, this is not the case in practice and is known to be broken on at least Mesa drivers.
-        bool supportsSSBO = exts && static_cast<int>(exts->glslLanguageVersion * 100) >= 430;
+        bool supportsSSBO = exts && static_cast<std::int32_t>(exts->glslLanguageVersion * 100) >= 430;
 
         mSupportsClustered = supportsSSBO;
 
@@ -415,12 +429,12 @@ namespace SceneUtil
         return mClusteredLighting;
     }
 
-    int LightManager::getMaxLights() const
+    std::int32_t LightManager::getMaxLights() const
     {
         return mMaxLights;
     }
 
-    void LightManager::setMaxLights(int value)
+    void LightManager::setMaxLights(std::int32_t value)
     {
         mMaxLights = value;
     }
@@ -443,7 +457,7 @@ namespace SceneUtil
         updateSettings(lightRadiusMultiplier, maximumLightDistance, lightFadeStart);
     }
 
-    void LightManager::updateMaxLights(int maxLights)
+    void LightManager::updateMaxLights(std::int32_t maxLights)
     {
         setMaxLights(maxLights);
 
@@ -472,7 +486,7 @@ namespace SceneUtil
         }
     }
 
-    void LightManager::initPerObjectUniform(int targetLights)
+    void LightManager::initPerObjectUniform(std::int32_t targetLights)
     {
         mClusteredLighting = false;
         setMaxLights(targetLights);
@@ -488,17 +502,17 @@ namespace SceneUtil
         mCullCallback->reset();
     }
 
-    void LightManager::setLightingMask(size_t mask)
+    void LightManager::setLightingMask(std::size_t mask)
     {
         mLightingMask = mask;
     }
 
-    size_t LightManager::getLightingMask() const
+    std::size_t LightManager::getLightingMask() const
     {
         return mLightingMask;
     }
 
-    void LightManager::update(size_t frameNum)
+    void LightManager::update(std::size_t frameNum)
     {
         if (mPPLightBuffer)
             mPPLightBuffer->clear(frameNum);
@@ -508,7 +522,7 @@ namespace SceneUtil
         mLightListStateSets.clear();
     }
 
-    void LightManager::addLight(LightSource* lightSource, const osg::Matrixf& worldMat, size_t frameNum)
+    void LightManager::addLight(LightSource* lightSource, const osg::Matrixf& worldMat, std::size_t frameNum)
     {
         LightSourceTransform l;
         l.mLightSource = lightSource;
@@ -530,9 +544,9 @@ namespace SceneUtil
     }
 
     osg::ref_ptr<osg::StateSet> LightManager::getLightListStateSet(
-        const LightList& lightList, size_t frameNum, const osg::RefMatrix* viewMatrix)
+        const LightList& lightList, std::size_t frameNum, const osg::RefMatrix* viewMatrix)
     {
-        std::vector<int> lightIds;
+        std::vector<std::int32_t> lightIds;
         lightIds.reserve(lightList.size());
         for (const LightSourceViewBound* light : lightList)
             lightIds.push_back(light->mLightSource->getId());
@@ -544,7 +558,7 @@ namespace SceneUtil
         osg::ref_ptr<osg::StateSet> stateset = new osg::StateSet;
         osg::ref_ptr<osg::Uniform> data = generateLightBufferUniform();
 
-        for (size_t i = 0; i < lightList.size(); ++i)
+        for (std::size_t i = 0; i < lightList.size(); ++i)
         {
             auto* light = lightList[i]->mLightSource->getLight(frameNum);
             osg::Matrixf lightMat;
@@ -556,18 +570,18 @@ namespace SceneUtil
                 light->getQuadraticAttenuation(),
                 lightList[i]->mLightSource->getRadius() * mPointLightRadiusMultiplier);
 
-            data->setElement(static_cast<unsigned int>(i), lightMat);
+            data->setElement(static_cast<std::uint32_t>(i), lightMat);
         }
 
         stateset->addUniform(data);
-        stateset->addUniform(new osg::Uniform("PointLightCount", static_cast<int>(lightList.size())));
+        stateset->addUniform(new osg::Uniform("PointLightCount", static_cast<std::int32_t>(lightList.size())));
 
         found->second = stateset;
         return stateset;
     }
 
     const std::vector<LightManager::LightSourceViewBound>& LightManager::getLightsInViewSpace(
-        osgUtil::CullVisitor* cv, const osg::RefMatrix* viewMatrix, size_t frameNum)
+        osgUtil::CullVisitor* cv, const osg::RefMatrix* viewMatrix, std::size_t frameNum)
     {
         osg::Camera* camera = cv->getCurrentCamera();
 
@@ -680,7 +694,7 @@ namespace SceneUtil
         // where the clone is no controller, as OSG clones a class that declares no clone of its own.
         const osg::Callback* theirs = copy.getUpdateCallback();
         for (osg::Callback* mine = getUpdateCallback(); mine != nullptr && theirs != nullptr;
-             mine = mine->getNestedCallback(), theirs = theirs->getNestedCallback())
+            mine = mine->getNestedCallback(), theirs = theirs->getNestedCallback())
             if (theirs == copy.mController)
                 mController = dynamic_cast<LightController*>(mine);
     }
@@ -727,7 +741,7 @@ namespace SceneUtil
             const osg::Transform* transform = node->asTransform();
             if (transform)
             {
-                for (unsigned int i = 0; i < transform->getNumChildren(); ++i)
+                for (std::uint32_t i = 0; i < transform->getNumChildren(); ++i)
                     nodeBound.expandBy(transform->getChild(i)->getBound());
             }
             else
@@ -748,7 +762,7 @@ namespace SceneUtil
                     mLightList.push_back(&light);
             }
 
-            const size_t maxLights = mLightManager->getMaxLights();
+            const auto maxLights = static_cast<std::size_t>(mLightManager->getMaxLights());
 
             if (mLightList.size() > maxLights)
             {

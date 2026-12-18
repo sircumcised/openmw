@@ -1,30 +1,34 @@
 #include "importcellref.hpp"
 
+#include <cmath>
+#include <cstdint>
+
 #include <components/esm3/esmreader.hpp>
 #include <components/misc/concepts.hpp>
 
-#include <cstdint>
-
 namespace ESSImport
 {
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
     template <Misc::SameAsWithoutCvref<ACDT> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         f(v.mUnknown, v.mFlags, v.mBreathMeter, v.mUnknown2, v.mDynamic, v.mUnknown3, v.mAttributes, v.mMagicEffects,
             v.mUnknown4, v.mGoldPool, v.mCountDown, v.mUnknown5);
     }
 
     template <Misc::SameAsWithoutCvref<ACSC> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         f(v.mUnknown1, v.mFlags, v.mUnknown2, v.mCorpseClearCountdown, v.mUnknown3);
     }
 
     template <Misc::SameAsWithoutCvref<ANIS> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         f(v.mGroupIndex, v.mUnknown, v.mTime);
     }
+    // NOLINTEND(misc-use-anonymous-namespace)
 
     void CellRef::load(ESM::ESMReader& esm)
     {
@@ -33,7 +37,7 @@ namespace ESSImport
         esm.getHNT(mRefNum.mIndex, "FRMR");
 
         // this is required since openmw supports more than 255 content files
-        int pluginIndex = (mRefNum.mIndex & 0xff000000) >> 24;
+        auto pluginIndex = static_cast<std::int32_t>((mRefNum.mIndex & 0xff000000) >> 24);
         mRefNum.mContentFile = pluginIndex - 1;
         mRefNum.mIndex &= 0x00ffffff;
 
@@ -114,7 +118,7 @@ namespace ESSImport
             if (esm.isNextSub("XNAM"))
                 mActorData.mSelectedEnchantItem = esm.getRefId();
             else
-                mActorData.mSelectedSpell = std::move(spellRefId);
+                mActorData.mSelectedSpell = spellRefId;
 
             if (esm.isNextSub("YNAM"))
                 esm.skipHSub(); // 4 byte, 0
@@ -130,7 +134,7 @@ namespace ESSImport
             // timestamp = 24 * (365 * year + cumulativeDays[month] + day)
             // unfortunately cumulativeDays[month] is not clearly defined,
             // in the (non-MCP) vanilla version the first month was missing, but MCP added it.
-            double timestamp;
+            double timestamp = NAN;
             esm.getT(timestamp);
         }
 
@@ -150,7 +154,7 @@ namespace ESSImport
         {
             // occurs on levelled creature spawner references
             // probably some identifier for the creature that has been spawned?
-            unsigned char lvcr;
+            std::uint8_t lvcr = 0;
             esm.getHT(lvcr);
             // std::cout << "LVCR: " << (int)lvcr << std::endl;
         }
@@ -161,13 +165,13 @@ namespace ESSImport
         // DATA should occur for all references, except levelled creature spawners
         // I've seen DATA *twice* on a creature record, and with the exact same content too! weird
         // alarmvoi0000.ess
-        for (int i = 0; i < 2; ++i)
+        for (std::int32_t i = 0; i < 2; ++i)
             esm.getOptionalComposite("DATA", mPos);
 
         mDeleted = 0;
         if (esm.isNextSub("DELE"))
         {
-            uint32_t deleted;
+            std::uint32_t deleted = 0;
             esm.getHT(deleted);
             mDeleted = ((deleted >> 24) & 0x2) != 0; // the other 3 bytes seem to be uninitialized garbage
         }

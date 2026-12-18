@@ -7,8 +7,10 @@
 #include <string>
 #include <vector>
 
-#include <components/rtx/common/monitor.hpp>
-#include <components/rtx/common/worker.hpp>
+#include <components/misc/monitor.hpp>
+#include <components/platform/thread.hpp>
+
+#include "keyedge.hpp"
 
 namespace MWRender
 {
@@ -22,23 +24,19 @@ namespace Rtx
 
 namespace RtxTool
 {
-    struct Stop;
+    struct Place;
 
-    /// What Home does in a window: keeps the frame it went down on. The note of that frame is
-    /// printed, the frame's picture is written with the note inside it as the PNG's `Description`,
-    /// and the note is appended to a film's keys where the run names a file for them — so the note
-    /// and the picture a person shares are of one frame, however long they looked around first.
+    /// What Home does in a window: keeps the frame it went down on. The note of that frame is printed, the
+    /// picture is written with the note inside as the PNG's `Description`, and the note is appended to a
+    /// film's keys where the run names a file, so the note and the picture are of one frame.
     ///
-    /// **The picture is the device's copy of the frame, a frame or two behind it.** Home asks for
-    /// the copy before the frame is traced, and the note is kept until the copy comes back under
-    /// that frame's number.
+    /// The picture is the device's copy of the frame, a frame or two behind it: Home asks for the copy before
+    /// the frame is traced, and the note is kept until the copy comes back under that frame's number.
     ///
-    /// **Written off the frame**, as the engine's own screenshot key writes its file: a PNG of a
-    /// shown frame is tens of milliseconds, and a window somebody is looking through does not stall
-    /// for a key. The frame copies the picture into a room this owns and a thread of its own writes
-    /// it, in the order the presses came; the frame prints where each went, because the stream is
-    /// the frame thread's. A room is used again once it is printed, so presses allocate only while
-    /// they come faster than pictures are written.
+    /// Written off the frame, as the engine's own screenshot key writes its file, since a PNG is tens of
+    /// milliseconds: the frame copies the picture into a room this owns and a thread of its own writes it in
+    /// press order; the frame prints where each went, because the stream is the frame thread's. A room is
+    /// reused once printed, so presses allocate only while they come faster than pictures are written.
     class HomeKey
     {
     public:
@@ -65,7 +63,7 @@ namespace RtxTool
         /// pictures written since the last frame, keeps the note where Home asked for this frame,
         /// and hands the picture over, at `extents`, where the device's copy of that frame is in
         /// `report`.
-        void answer(const Stop* left, const MWRender::FrameReport& report, const Rtx::FrameExtents& extents);
+        void answer(const Place* left, const MWRender::FrameReport& report, const Rtx::FrameExtents& extents);
 
     private:
         /// Who may touch a room: the frame while it is `Empty` or `Developed`, the writer while it is
@@ -108,7 +106,7 @@ namespace RtxTool
         const std::filesystem::path mKeys;
         const std::filesystem::path mPictures;
 
-        bool mHeld = false;
+        KeyEdge mHome;
         bool mAsked = false;
 
         /// The note of the frame Home asked for, whole, and the backend's number of that frame,
@@ -123,9 +121,9 @@ namespace RtxTool
         std::uint64_t mPresses = 0;
         /// The room the writer picked up, from its `take` to the end of its turn: the writer's alone.
         Darkroom* mDeveloping = nullptr;
-        Rtx::Monitor mMonitor;
+        Misc::Monitor mMonitor;
 
-        /// Last, for the reason `Rtx::Worker` gives.
-        Rtx::Worker mWriter;
+        /// Last, so the thread is joined before the members it reads go.
+        std::jthread mWriter;
     };
 }

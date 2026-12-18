@@ -1,11 +1,8 @@
-#ifndef CSV_WIDGET_DROPLINEEDIT_HPP
-#define CSV_WIDGET_DROPLINEEDIT_HPP
+#pragma once
 
 #include <QLineEdit>
 
-#include "../../model/world/columnbase.hpp"
-
-Q_MOC_INCLUDE("apps/opencs/model/doc/document.hpp")
+#include <apps/opencs/model/world/columnbase.hpp>
 
 namespace CSMDoc
 {
@@ -27,7 +24,7 @@ namespace CSVWidget
         ///< The accepted Display type for this LineEdit.
 
     public:
-        DropLineEdit(CSMWorld::ColumnBase::Display type, QWidget* parent = nullptr);
+        explicit DropLineEdit(CSMWorld::ColumnBase::Display type, QWidget* parent = nullptr);
 
     protected:
         void dragEnterEvent(QDragEnterEvent* event) override;
@@ -38,5 +35,3 @@ namespace CSVWidget
         void tableMimeDataDropped(const CSMWorld::UniversalId& id, const CSMDoc::Document* document);
     };
 }
-
-#endif

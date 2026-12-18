@@ -1,11 +1,10 @@
-#ifndef GAME_MWWORLD_LIVECELLREF_H
-#define GAME_MWWORLD_LIVECELLREF_H
+#pragma once
+
+#include <cstdint>
+#include <stdexcept>
 
 #include "cellref.hpp"
-
 #include "refdata.hpp"
-
-#include <stdexcept>
 
 namespace ESM
 {
@@ -37,9 +36,9 @@ namespace MWWorld
 
         WorldModel* mWorldModel = nullptr;
 
-        LiveCellRefBase(unsigned int type, const ESM::CellRef& cref);
-        LiveCellRefBase(unsigned int type, const ESM4::Reference& cref);
-        LiveCellRefBase(unsigned int type, const ESM4::ActorCharacter& cref);
+        LiveCellRefBase(std::uint32_t type, const ESM::CellRef& cref);
+        LiveCellRefBase(std::uint32_t type, const ESM4::Reference& cref);
+        LiveCellRefBase(std::uint32_t type, const ESM4::ActorCharacter& cref);
 
         LiveCellRefBase(const LiveCellRefBase& other) = default;
 
@@ -62,7 +61,7 @@ namespace MWWorld
 
         virtual std::string_view getTypeDescription() const = 0;
 
-        unsigned int getType() const;
+        std::uint32_t getType() const;
         ///< @see MWWorld::Class::getType
 
         template <class T>
@@ -102,7 +101,7 @@ namespace MWWorld
     template <class T>
     const LiveCellRef<T>* LiveCellRefBase::dynamicCast(const LiveCellRefBase* value)
     {
-        if (const LiveCellRef<T>* ref = dynamic_cast<const LiveCellRef<T>*>(value))
+        if (const auto* ref = dynamic_cast<const LiveCellRef<T>*>(value))
             return ref;
         throw std::runtime_error(
             makeDynamicCastErrorMessage(value, ESM::getRecNameString(T::sRecordId).toStringView()));
@@ -111,7 +110,7 @@ namespace MWWorld
     template <class T>
     LiveCellRef<T>* LiveCellRefBase::dynamicCast(LiveCellRefBase* value)
     {
-        if (LiveCellRef<T>* ref = dynamic_cast<LiveCellRef<T>*>(value))
+        if (auto* ref = dynamic_cast<LiveCellRef<T>*>(value))
             return ref;
         throw std::runtime_error(
             makeDynamicCastErrorMessage(value, ESM::getRecNameString(T::sRecordId).toStringView()));
@@ -126,19 +125,19 @@ namespace MWWorld
     template <typename X>
     struct LiveCellRef : public LiveCellRefBase
     {
-        LiveCellRef(const ESM::CellRef& cref, const X* b = nullptr)
+        explicit LiveCellRef(const ESM::CellRef& cref, const X* b = nullptr)
             : LiveCellRefBase(X::sRecordId, cref)
             , mBase(b)
         {
         }
 
-        LiveCellRef(const ESM4::Reference& cref, const X* b = nullptr)
+        explicit LiveCellRef(const ESM4::Reference& cref, const X* b = nullptr)
             : LiveCellRefBase(X::sRecordId, cref)
             , mBase(b)
         {
         }
 
-        LiveCellRef(const ESM4::ActorCharacter& cref, const X* b = nullptr)
+        explicit LiveCellRef(const ESM4::ActorCharacter& cref, const X* b = nullptr)
             : LiveCellRefBase(X::sRecordId, cref)
             , mBase(b)
         {
@@ -192,5 +191,3 @@ namespace MWWorld
         return checkStateImp(state);
     }
 }
-
-#endif

@@ -1,16 +1,17 @@
-#include "operators.hpp"
-
-#include <components/bsa/compressedbsafile.hpp>
-#include <components/testing/util.hpp>
-
-#include <gmock/gmock.h>
-#include <gtest/gtest.h>
 
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <string>
+
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
+
+#include <components/bsa/compressedbsafile.hpp>
+#include <components/testing/util.hpp>
+
+#include "operators.hpp" // IWYU pragma: keep: the operators a test's matchers and messages call
 
 namespace Bsa
 {
@@ -54,10 +55,11 @@ namespace Bsa
 
             for (const NonSSEFolderRecord& folder : value.mFolders)
             {
-                const std::uint8_t folderNameSize = static_cast<std::uint8_t>(folder.mName.size() + 1);
+                const auto folderNameSize = static_cast<std::uint8_t>(folder.mName.size() + 1);
 
                 stream.write(reinterpret_cast<const char*>(&folderNameSize), sizeof(folderNameSize));
-                stream.write(reinterpret_cast<const char*>(folder.mName.data()), folder.mName.size());
+                stream.write(reinterpret_cast<const char*>(folder.mName.data()),
+                    static_cast<std::streamsize>(folder.mName.size()));
                 stream.put('\0');
 
                 for (const FileRecord& file : folder.mFiles)
@@ -72,7 +74,8 @@ namespace Bsa
             {
                 for (const FileRecord& file : folder.mFiles)
                 {
-                    stream.write(reinterpret_cast<const char*>(file.mName.data()), file.mName.size());
+                    stream.write(reinterpret_cast<const char*>(file.mName.data()),
+                        static_cast<std::streamsize>(file.mName.size()));
                     stream.put('\0');
                 }
             }

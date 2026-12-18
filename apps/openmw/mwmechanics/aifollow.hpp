@@ -1,15 +1,14 @@
-#ifndef GAME_MWMECHANICS_AIFOLLOW_H
-#define GAME_MWMECHANICS_AIFOLLOW_H
+#pragma once
 
-#include "aitemporarybase.hpp"
-#include "typedaipackage.hpp"
-
+#include <cstdint>
 #include <string>
 #include <string_view>
 
+#include <apps/openmw/mwworld/ptr.hpp>
 #include <components/esm/defs.hpp>
 
-#include "../mwworld/ptr.hpp"
+#include "aitemporarybase.hpp"
+#include "typedaipackage.hpp"
 
 namespace ESM::AiSequence
 {
@@ -45,9 +44,9 @@ namespace MWMechanics
         AiFollow(
             const ESM::RefId& actorId, std::string_view cellId, float duration, float x, float y, float z, bool repeat);
         /// Follow Actor indefinitely
-        AiFollow(const MWWorld::Ptr& actor, bool commanded = false);
+        explicit AiFollow(const MWWorld::Ptr& actor, bool commanded = false);
 
-        AiFollow(const ESM::AiSequence::AiFollow* follow);
+        explicit AiFollow(const ESM::AiSequence::AiFollow* follow);
 
         bool execute(const MWWorld::Ptr& actor, CharacterController& characterController, AiState& state,
             float duration) override;
@@ -70,7 +69,7 @@ namespace MWMechanics
 
         bool isCommanded() const;
 
-        int getFollowIndex() const;
+        std::int32_t getFollowIndex() const;
 
         void fastForward(const MWWorld::Ptr& actor, AiState& state) override;
 
@@ -94,9 +93,8 @@ namespace MWMechanics
         const float mZ;
         const std::string mCellId;
         bool mActive; // have we spotted the target?
-        const int mFollowIndex;
+        const std::int32_t mFollowIndex;
 
-        static int mFollowIndexCounter;
+        static std::int32_t mFollowIndexCounter;
     };
 }
-#endif

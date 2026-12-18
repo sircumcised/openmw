@@ -1,17 +1,19 @@
 #include "selectwrapper.hpp"
 
-#include <iterator>
-#include <sstream>
+#include <cstdint>
 #include <stdexcept>
+#include <type_traits>
 
-#include <components/misc/strings/conversion.hpp>
 #include <components/misc/strings/lower.hpp>
 
 namespace
 {
     template <typename T1, typename T2>
-    bool selectCompareImp(ESM::DialogueCondition::Comparison comp, T1 value1, T2 value2)
+    bool selectCompareImp(ESM::DialogueCondition::Comparison comp, T1 first, T2 second)
     {
+        using Common = std::common_type_t<T1, T2>;
+        const auto value1 = static_cast<Common>(first);
+        const auto value2 = static_cast<Common>(second);
         switch (comp)
         {
             case ESM::DialogueCondition::Comp_Eq:
@@ -49,7 +51,7 @@ ESM::DialogueCondition::Function MWDialogue::SelectWrapper::getFunction() const
     return mSelect.mFunction;
 }
 
-int MWDialogue::SelectWrapper::getArgument() const
+std::int32_t MWDialogue::SelectWrapper::getArgument() const
 {
     switch (mSelect.mFunction)
     {
@@ -143,7 +145,6 @@ int MWDialogue::SelectWrapper::getArgument() const
         case ESM::DialogueCondition::Function_PcFatigue:
             return 2;
         case ESM::DialogueCondition::Function_PcHealth:
-            return 0;
         default:
             return 0;
     }
@@ -247,7 +248,7 @@ MWDialogue::SelectWrapper::Type MWDialogue::SelectWrapper::getType() const
     };
 }
 
-bool MWDialogue::SelectWrapper::selectCompare(int value) const
+bool MWDialogue::SelectWrapper::selectCompare(std::int32_t value) const
 {
     return selectCompareImp(mSelect, value);
 }
@@ -259,7 +260,7 @@ bool MWDialogue::SelectWrapper::selectCompare(float value) const
 
 bool MWDialogue::SelectWrapper::selectCompare(bool value) const
 {
-    return selectCompareImp(mSelect, static_cast<int>(value));
+    return selectCompareImp(mSelect, static_cast<std::int32_t>(value));
 }
 
 std::string MWDialogue::SelectWrapper::getName() const

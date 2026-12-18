@@ -9,12 +9,12 @@
 
 namespace Rtx
 {
-    /// A tree over a shape's triangles, for the two questions `ShapeFold` asks of a pocket: what a
+    /// A tree over a shape's triangles, for the questions `ShapeFold` asks of a pocket: what a
     /// short ray leaving a triangle meets first among the triangles turned to face it, through the
     /// boxes, and the generalized winding number at a point, through the dipole each node stands
     /// for when it is far enough off (Barill, Dickson, Schmidt, Levin and Jacobson, "Fast Winding
-    /// Numbers for Soups and Clouds", 2018). Built again for every shape, into buffers kept between
-    /// them.
+    /// Numbers for Soups and Clouds", 2018); and which triangles stand near one, for `SlabCover` to
+    /// ask whether they cover it. Built again for every shape, into buffers kept between them.
     class PocketTree
     {
     public:
@@ -45,6 +45,9 @@ namespace Rtx
         /// far node's dipole beyond.
         double windingAt(const osg::Vec3f& point);
 
+        /// Fills `into` with the triangles with an area whose boxes touch `box`, in no set order.
+        void touching(const osg::BoundingBoxf& box, std::vector<std::uint32_t>& into);
+
     private:
         struct Node
         {
@@ -64,7 +67,10 @@ namespace Rtx
             std::uint32_t mCount = 0;
         };
 
-        const osg::Vec3f& corner(std::uint32_t t, int which) const { return mPositions[mIndices[3 * t + which]]; }
+        const osg::Vec3f& corner(std::uint32_t t, std::int32_t which) const
+        {
+            return mPositions[mIndices[3 * t + static_cast<std::uint32_t>(which)]];
+        }
 
         std::span<const osg::Vec3f> mPositions;
         std::span<const std::uint32_t> mIndices;

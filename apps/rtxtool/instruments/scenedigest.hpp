@@ -8,7 +8,10 @@
 #include <utility>
 #include <vector>
 
+#include <components/misc/digestwords.hpp>
+#include <components/rtx/common/index.hpp>
 #include <components/rtx/common/namedenum.hpp>
+#include <components/rtx/common/rowvector.hpp>
 #include <components/rtx/renderer/framedigest.hpp>
 #include <components/rtx/shaders/visibility.h>
 
@@ -19,9 +22,8 @@ namespace Rtx
 
 namespace RtxTool
 {
-    /// One thing a scene holds, and one column of a hashes file: a digest each rather than one for
-    /// the lot, because a run whose layout differs has to say which table moved. In the order the
-    /// tables are laid out.
+    /// One thing a scene holds, and one column of a hashes file, in the order the tables are laid out: a digest each,
+    /// so a run whose layout differs can say which table moved.
     enum class ScenePart : std::size_t
     {
         Positions,
@@ -39,8 +41,7 @@ namespace RtxTool
         /// One row per placement slot: where it stands, what it is and what it wears.
         Instances,
 
-        /// Where each placement stood last frame, which is what a motion vector is the difference
-        /// of.
+        /// Where each placement stood last frame, which a motion vector is the difference of.
         Previous,
 
         Materials,
@@ -61,21 +62,21 @@ namespace RtxTool
         /// The poses themselves, in the words both kinds are laid in.
         Poses,
 
-        /// What the frame was traced with beside the scene: the camera, the sky, the air, the sea
-        /// and the sample, as `Shaders::VisibilityConstants` — the one input to a trace the scene
-        /// does not hold. A picture that moved while every column before this stood is a frame
-        /// column that moved, a history's, or the code the launches compiled to —
-        /// `PipelineCacheSpec::mDirectory` says how one build compiles to two. Nought where no
-        /// frame was traced, which is what `scene` reports.
+        /// What the scene holds, by what each thing is and not by the slot it stands in (`digestScene`): the one
+        /// part a comparison judges by, with `Frame`. Every part before it is the layout, which follows the order the
+        /// content arrived in from the threads that prepare it, and says where a difference landed.
+        Content,
+
+        /// What the frame was traced with beside the scene, as `Shaders::VisibilityConstants`: the one input to a
+        /// trace the scene does not hold. A picture that moved while every other column stood is a frame column, a
+        /// history's, or the compiled code (`PipelineCacheSpec::mDirectory`). Nought where no frame was traced.
         Frame,
 
         Count,
     };
 
-    /// What a hashes file's header spells for each part, in the order the tables are laid out,
-    /// which is the order of the columns: the header is written from this table and a column is
-    /// indexed by the enumerator, so the two must agree, which `Rtx::NamedEnum` checks of an enum with
-    /// a `Count`.
+    /// What a hashes file's header spells for each part, in column order: the header is written from this table and
+    /// a column is indexed by the enumerator, so the two must agree, which `Rtx::NamedEnum` checks.
     inline constexpr Rtx::NamedEnum sSceneParts{ std::array{
         std::pair{ ScenePart::Positions, std::string_view("positions") },
         std::pair{ ScenePart::Normals, std::string_view("normals") },
@@ -95,6 +96,7 @@ namespace RtxTool
         std::pair{ ScenePart::Ripples, std::string_view("ripples") },
         std::pair{ ScenePart::Deformers, std::string_view("deformers") },
         std::pair{ ScenePart::Poses, std::string_view("poses") },
+        std::pair{ ScenePart::Content, std::string_view("scene") },
         std::pair{ ScenePart::Frame, std::string_view("frame") },
     } };
 
@@ -105,20 +107,16 @@ namespace RtxTool
     }
 
     /// A digest of every part, indexed by `ScenePart`.
-    using ScenePartDigests = std::array<Rtx::DigestWords, static_cast<std::size_t>(ScenePart::Count)>;
+    using ScenePartDigests = std::array<Misc::DigestWords, static_cast<std::size_t>(ScenePart::Count)>;
 
-    /// Digests each part of a scene on its own: the scene as the renderer will read it, every
-    /// table in order and the shared geometry buffers included. Answers "is this the same
-    /// buffer", which is what a repeat wants because the acceleration structures are built over
-    /// it, where `digestScene` answers "is this the same cell". Fields and not records wherever a
-    /// record has padding, because the bytes between are whatever the allocator left.
+    /// Digests each part of a scene on its own, as the renderer reads it: every table in order and the shared
+    /// geometry buffers included, which answers "is this the same buffer", and beside them the content, which
+    /// answers "is this the same scene" (`ScenePart::Content`). Fields, not records, wherever a record has padding.
     ///
-    /// **Kept across frames, so a frame pays for what moved.** The four vertex tables are tens
-    /// of megabytes and change only where a mesh appears: a release leaves a hole and the bytes
-    /// in it, and the next mesh to land there is an appearance. They are hashed again where
-    /// `MeshTable::getRevision` or their lengths say so and read from the cache otherwise. A
-    /// column of rows is laid end to end and hashed once, not once per field: twenty-five
-    /// thousand placements six fields each was a hundred and fifty thousand hashes a frame.
+    /// The geometry's parts are each mesh's digests, made as it arrived where the scene keeps them
+    /// (`Rtx::MeshTable::keepDigests`): a scene digested asks for them before its first mesh. Each mesh's shape is kept
+    /// across frames and made again only where `MeshTable::getRevision` says so. A column of rows is hashed once, not
+    /// once per field.
     class SceneDigester
     {
     public:
@@ -127,46 +125,41 @@ namespace RtxTool
         const ScenePartDigests& digest(
             const Rtx::SceneDesc& scene, const Rtx::Shaders::VisibilityConstants* frame = nullptr);
 
-        /// How many times the vertex tables were hashed, which is once per change to them. Read
-        /// by the tests and by nothing else.
-        std::uint32_t getVertexHashes() const { return mVertexHashes; }
-
     private:
-        /// What the four vertex columns were last hashed from. A mesh appears through the
-        /// revision, and the lengths are what a table grown past its blocks says; nothing else
-        /// writes them.
-        struct Vertices
-        {
-            std::uint64_t mRevision = 0;
-            std::array<std::size_t, 6> mLengths{};
-
-            bool operator==(const Vertices&) const = default;
-        };
-
         void digestVertices(const Rtx::SceneDesc& scene);
 
-        void take(ScenePart part, const Rtx::DigestWords& words) { mParts[static_cast<std::size_t>(part)] = words; }
+        /// `ScenePart::Content`, each placement's mesh by its shape in `mShapes`.
+        void digestContent(const Rtx::SceneDesc& scene);
 
-        /// Empty until the first digest.
-        std::optional<Vertices> mVertices;
-        std::uint32_t mVertexHashes = 0;
+        void take(ScenePart part, const Misc::DigestWords& words) { mParts[static_cast<std::size_t>(part)] = words; }
+
         ScenePartDigests mParts{};
 
-        /// A column's rows laid end to end, hashed once. Cleared and refilled, never freed.
+        /// Each mesh slot's shape, its triangles as a multiset and what poses it, as `MeshTable::getRevision` stood
+        /// at `mShapesRevision`: what every placement of the mesh is made of, made once a mesh and not once a
+        /// placement a frame.
+        Rtx::RowVector<Misc::DigestWords, Rtx::MeshIndex> mShapes;
+        std::optional<std::uint64_t> mShapesRevision;
+
+        /// A column's rows laid end to end, hashed once, and the standing masks' offsets in order. Cleared and
+        /// refilled, never freed.
         std::vector<std::byte> mScratch;
+        std::vector<std::uint32_t> mMaskOffsets;
     };
 
     /// The one-off form `scene` and `shot` report with: a digester made and used once.
     ScenePartDigests digestParts(const Rtx::SceneDesc& scene);
 
-    /// One number for what a scene is made of, the same for two stagings of one cell. Per
-    /// placement and summed, because `SceneUtil::Optimizer` merges sibling shapes in heap order and
-    /// the vertex runs and slot numbers follow: each placement is digested from where it stands,
-    /// what it wears and the multiset of its triangles, and no order can tell the sum. Blind to
-    /// the layout, which is what `digestLayout` stands beside it for. Textures by their paths.
-    Rtx::DigestWords digestScene(const Rtx::SceneDesc& scene);
+    /// One number for what a scene is made of, the same for two stagings of one cell and for two runs whose content
+    /// arrived in other orders. Per thing and summed, because `SceneUtil::Optimizer` merges sibling shapes in heap
+    /// order and the threads that prepare content finish in no fixed one, and the vertex runs and slot numbers
+    /// follow: each placement is digested from where it stands and stood the frame before, what it wears, the
+    /// multiset of its triangles and its pose; each lamp, emitter with its sprites and ripple from what it is.
+    /// Blind to the layout, which `digestLayout` stands beside it for. Textures by their paths.
+    /// `ScenePart::Content` of `parts`.
+    Misc::DigestWords digestScene(const ScenePartDigests& parts);
 
-    /// One number for the whole layout, for a caller with one line to print; a report with room
-    /// for the columns names them instead.
-    Rtx::DigestWords digestLayout(const ScenePartDigests& parts);
+    /// One number for the whole layout, every part but the content, for a caller with one line to print; a report
+    /// with room for the columns names them instead.
+    Misc::DigestWords digestLayout(const ScenePartDigests& parts);
 }

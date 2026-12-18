@@ -1,5 +1,4 @@
-#ifndef OPENMW_MWRENDER_EFFECTMANAGER_H
-#define OPENMW_MWRENDER_EFFECTMANAGER_H
+#pragma once
 
 #include <memory>
 #include <vector>
@@ -32,6 +31,7 @@ namespace MWRender
         EffectManager(osg::ref_ptr<osg::Group> parent, Resource::ResourceSystem* resourceSystem);
         EffectManager(const EffectManager&) = delete;
         ~EffectManager();
+        EffectManager& operator=(const EffectManager&) = delete;
 
         /// Add an effect. When it's finished playing, it will be removed automatically.
         void addEffect(VFS::Path::NormalizedView model, std::string_view textureOverride,
@@ -49,8 +49,8 @@ namespace MWRender
         struct Effect
         {
             std::string mEffectId;
-            float mMaxControllerLength;
-            bool mLoop;
+            float mMaxControllerLength{};
+            bool mLoop{};
             std::shared_ptr<EffectAnimationTime> mAnimTime;
             osg::ref_ptr<osg::PositionAttitudeTransform> mTransform;
         };
@@ -62,5 +62,3 @@ namespace MWRender
     };
 
 }
-
-#endif

@@ -1,12 +1,13 @@
-#ifndef ENGINE_H
-#define ENGINE_H
+#pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
 
 #include <osg/ref_ptr>
 
+#include <apps/openmw/mwbase/environment.hpp>
 #include <components/compiler/extensions.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/esm/refid.hpp>
@@ -14,8 +15,6 @@
 #include <components/misc/frameclock.hpp>
 #include <components/settings/settings.hpp>
 #include <components/translation/translation.hpp>
-
-#include "mwbase/environment.hpp"
 
 namespace Resource
 {
@@ -74,6 +73,7 @@ namespace MWRender
 namespace MWInput
 {
     class InputManager;
+    class RendererKeys;
 }
 
 namespace MWSound
@@ -169,6 +169,8 @@ namespace OMW
         std::unique_ptr<MWMechanics::MechanicsManager> mMechanicsManager;
         std::unique_ptr<MWDialogue::DialogueManager> mDialogueManager;
         std::unique_ptr<MWDialogue::Journal> mJournal;
+        // Before the input manager, whose wrapper hands it the window's own keys.
+        std::unique_ptr<MWInput::RendererKeys> mRendererKeys;
         std::unique_ptr<MWInput::InputManager> mInputManager;
         std::unique_ptr<MWState::StateManager> mStateManager;
         std::unique_ptr<MWLua::LuaManager> mLuaManager;
@@ -192,11 +194,11 @@ namespace OMW
         bool mUseSound;
         bool mCompileAll;
         bool mCompileAllDialogue;
-        int mWarningsMode;
+        std::int32_t mWarningsMode;
         std::string mFocusName;
         bool mScriptConsoleMode;
         std::filesystem::path mStartupScript;
-        int mActivationDistanceOverride;
+        std::int32_t mActivationDistanceOverride;
         std::filesystem::path mSaveGameFile;
         // Grab mouse?
         bool mGrab;
@@ -204,7 +206,7 @@ namespace OMW
         Misc::LoopClock mClock;
 
         bool mExportFonts;
-        unsigned int mRandomSeed;
+        std::uint32_t mRandomSeed;
         Debug::Level mMaxRecastLogLevel = Debug::Error;
 
         Compiler::Extensions mExtensions;
@@ -217,12 +219,10 @@ namespace OMW
         Files::ConfigurationManager& mCfgMgr;
 
         // not implemented
-        Engine(const Engine&);
-        Engine& operator=(const Engine&);
 
         void executeLocalScripts();
 
-        bool frame(unsigned frameNumber, float dt);
+        bool frame(std::uint32_t frameNumber, float frametime);
 
         /// Prepare engine for game play
         void prepareEngine();
@@ -230,7 +230,9 @@ namespace OMW
         void setWindowIcon();
 
     public:
-        Engine(Files::ConfigurationManager& configurationManager);
+        Engine(const Engine&) = delete;
+        Engine& operator=(const Engine&) = delete;
+        explicit Engine(Files::ConfigurationManager& configurationManager);
         virtual ~Engine();
 
         /// Set data dirs
@@ -286,19 +288,17 @@ namespace OMW
         void setStartupScript(const std::filesystem::path& path);
 
         /// Override the game setting specified activation distance.
-        void setActivationDistanceOverride(int distance);
+        void setActivationDistanceOverride(std::int32_t distance);
 
-        void setWarningsMode(int mode);
+        void setWarningsMode(std::int32_t mode);
 
         void enableFontExport(bool exportFonts);
 
         /// Set the save game file to load after initialising the engine.
         void setSaveGameFile(const std::filesystem::path& savegame);
 
-        void setRandomSeed(unsigned int seed);
+        void setRandomSeed(std::uint32_t seed);
 
         void setRecastMaxLogLevel(Debug::Level value) { mMaxRecastLogLevel = value; }
     };
 }
-
-#endif /* ENGINE_H */

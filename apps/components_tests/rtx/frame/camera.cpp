@@ -1,4 +1,5 @@
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -15,7 +16,6 @@
 #include <apps/components_tests/rtx/support/testcamera.hpp>
 #include <components/rtx/frame/camera.hpp>
 #include <components/rtx/shaders/camera.h>
-#include <components/rtx/shaders/look.h>
 #include <components/rtx/shaders/scene.h>
 #include <components/rtx/shaders/visibility.h>
 
@@ -44,30 +44,47 @@ namespace Rtx
             EXPECT_NEAR(wide.mEyes.mWorld.mBasis.mUp.z(), 1.0f, 1e-5f);
         }
 
-        /// **A turn of the head moves no camera**, however far out the eye stands. A view matrix's
-        /// translation is `-R t`, and at `|t|` near 10^5 a float ulp is about 0.008: an inverse
-        /// taken in float puts the eye back with an error that changes with `R` alone, which the
-        /// motion between two frames reads as a step. Taken in double, every turn of one eye
-        /// stands the camera at the float nearest that eye — and the float inverse of the same
-        /// views does not, which is what makes this a test of the precision and not of the turns.
+        /// **A turn of the head moves no camera**, however far out the eye stands. A view matrix's translation is
+        /// `-R t`, and at `|t|` near 10^5 a float ulp is about 0.008: an inverse taken in float puts the eye back
+        /// with an error that changes with `R` alone, which the motion between two frames reads as a step. Taken
+        /// in double, every turn of one eye stands the camera at the float nearest that eye.
         TEST(RtxCameraTest, aTurnOfTheHeadMovesNoCamera)
         {
-            const osg::Vec3d eye(98765.4321, -87654.321, 1234.5);
-            const osg::Vec3f nearest(eye);
+            const Misc::WorldPosition eye(98765.4321, -87654.321, 1234.5);
+            const osg::Vec3f nearest = eye.narrowed();
+
+            // An inverse in doubles gives the eye back to a few of a double's steps, 1.5e-11 apiece at 98,765.
+            const auto expectEye = [&](const Viewpoint& camera, const char* whose, const std::int32_t step) {
+                EXPECT_NEAR(camera.mEye.x(), eye.x(), 1e-9) << whose << " moved at turn " << step;
+                EXPECT_NEAR(camera.mEye.y(), eye.y(), 1e-9) << whose << " moved at turn " << step;
+                EXPECT_NEAR(camera.mEye.z(), eye.z(), 1e-9) << whose << " moved at turn " << step;
+            };
+
+            // **And its block is laid about the scene's origin**: the corner at 12 and -11 tiles, 98,304 and
+            // -90,112, which leaves 461.4321, 2,457.679 and the height.
+            const SceneOrigin origin = SceneOrigin::nearest(eye);
+            ASSERT_EQ(origin.getWorld(), Misc::WorldPosition(98304.0, -90112.0, 0.0));
 
             bool floatMoved = false;
-            for (int step = 0; step < 16; ++step)
+            for (std::int32_t step = 0; step < 16; ++step)
             {
                 const double heading = step * 0.37;
                 const double pitch = (step % 5 - 2) * 0.3;
                 const osg::Vec3d look(
                     std::cos(pitch) * std::sin(heading), std::cos(pitch) * std::cos(heading), std::sin(pitch));
-                const osg::Matrixd view = osg::Matrixd::lookAt(eye, eye + look, osg::Vec3d(0.0, 0.0, 1.0));
+                const osg::Matrixd view
+                    = osg::Matrixd::lookAt(eye.fromOrigin(), (eye + look).fromOrigin(), osg::Vec3d(0.0, 0.0, 1.0));
 
                 const Viewpoint camera = makeCameraFromView(view, 60.0f, 64, 64, sNearPlane, 1000.0f).value();
-                EXPECT_EQ(camera.mOrigin, nearest) << "the eye moved at turn " << step;
-                EXPECT_EQ(makeOrthographicCameraFromView(view, 200.0f, 200.0f, 64, 64, 1.0f, 1000.0f)->mOrigin, nearest)
-                    << "the box's eye moved at turn " << step;
+                expectEye(camera, "the eye", step);
+                expectEye(*makeOrthographicCameraFromView(view, 200.0f, 200.0f, 64, 64, 1.0f, 1000.0f), "the box's eye",
+                    step);
+
+                const Shaders::VisibilityConstants block = constantsFor(camera, origin);
+                EXPECT_FLOAT_EQ(block.mOrigin.x(), 461.4321f) << "at turn " << step;
+                EXPECT_FLOAT_EQ(block.mOrigin.y(), 2457.679f) << "at turn " << step;
+                EXPECT_FLOAT_EQ(block.mOrigin.z(), 1234.5f) << "at turn " << step;
+                EXPECT_EQ(constantsFor(camera, SceneOrigin()).mOrigin, nearest) << "at turn " << step;
 
                 floatMoved = floatMoved || osg::Vec3f(osg::Matrixf::inverse(osg::Matrixf(view)).getTrans()) != nearest;
             }
@@ -119,7 +136,7 @@ namespace Rtx
 
             EXPECT_EQ(camera.mEyes.mWorld.mOrthographic, 1u);
 
-            EXPECT_NEAR(camera.mOrigin.z(), 100.0f, 1e-4f);
+            EXPECT_NEAR(camera.mEye.z(), 100.0, 1e-4);
             EXPECT_NEAR(camera.mEyes.mWorld.mBasis.mForward.z(), -1.0f, 1e-5f);
             EXPECT_NEAR(camera.mEyes.mWorld.mBasis.mRight.x(), 100.0f, 1e-4f);
             EXPECT_NEAR(camera.mEyes.mWorld.mBasis.mUp.y(), 50.0f, 1e-4f);
@@ -206,15 +223,13 @@ namespace Rtx
             EXPECT_EQ(none.mDown, osg::Vec3f());
         }
 
-        /// **A viewpoint's block describes no world, whichever builder made the viewpoint.** What
-        /// `constantsFor` lays the viewpoint over, before anything has described the world, has to
-        /// be one answer for `describeWorld` to overwrite — a sea level of never, a heading the
-        /// tiles were drawn on, and a fog layer of the height `FOG_HEIGHT` names — and the viewpoint
-        /// itself has to arrive whole.
+        /// **A viewpoint's block describes no world, whichever builder made the viewpoint.** What `constantsFor`
+        /// lays the viewpoint over, before anything has described the world, has to be one answer for
+        /// `describeWorld` to overwrite (a sea level of never, a heading the tiles were drawn on, and a fog layer
+        /// of the height `FOG_HEIGHT` names), and the viewpoint itself has to arrive whole.
         ///
-        /// **The clip is the caller's and the reach is the world's.** A picture that clips at four
-        /// hundred units still sends its shadow and ambient rays to `sFarPlane`, because what
-        /// lights a point is the world around it and not how near a picture of it stops.
+        /// **The clip is the caller's and the reach is the world's**: a picture clipped at four hundred units still
+        /// sends its shadow and ambient rays to `sFarPlane`.
         TEST(RtxCameraTest, aViewpointsBlockDescribesNoWorldWhicheverBuilderMadeIt)
         {
             const osg::Vec3f eye(0.0f, 0.0f, 100.0f);
@@ -227,8 +242,8 @@ namespace Rtx
 
             for (const Viewpoint& viewpoint : cameras)
             {
-                const Shaders::VisibilityConstants camera = constantsFor(viewpoint);
-                EXPECT_EQ(camera.mOrigin, viewpoint.mOrigin);
+                const Shaders::VisibilityConstants camera = constantsFor(viewpoint, SceneOrigin());
+                EXPECT_EQ(camera.mOrigin, viewpoint.mEye.narrowed());
                 EXPECT_EQ(camera.mEyes.mWorld.mBasis.mRight, viewpoint.mEyes.mWorld.mBasis.mRight);
                 EXPECT_EQ(camera.mEyes.mArms.mWidth, viewpoint.mEyes.mArms.mWidth);
                 EXPECT_EQ(camera.mWaterLevel, -std::numeric_limits<float>::infinity());
@@ -292,7 +307,7 @@ namespace Rtx
             EXPECT_EQ(wide.mHeight, 100u);
 
             // The same axes, only longer.
-            for (int axis = 0; axis < 3; ++axis)
+            for (std::int32_t axis = 0; axis < 3; ++axis)
             {
                 EXPECT_NEAR(wide.mBasis.mRight[axis] / wide.mBasis.mRight.length(),
                     narrow.mEyes.mWorld.mBasis.mRight[axis] / narrow.mEyes.mWorld.mBasis.mRight.length(), 1e-6f)
@@ -301,15 +316,30 @@ namespace Rtx
                     narrow.mEyes.mWorld.mBasis.mUp[axis] / narrow.mEyes.mWorld.mBasis.mUp.length(), 1e-6f)
                     << "up " << axis;
             }
+
+            // **And nothing else of the camera**, which is what lets a filter take the arms' eye as the world's
+            // with those three selected into it (`eyeOfPixel`): a shifted centre and a jitter come through as
+            // they stood, and the widened camera with the three put back is the camera it was made of.
+            Shaders::Camera shifted = narrow.mEyes.mWorld;
+            shiftPicture(shifted, osg::Vec2f(0.25f, -0.125f));
+            shifted.mJitter = osg::Vec2f(0.125f, -0.375f);
+
+            Shaders::Camera back = cameraAtFieldOfView(shifted, 90.0f).value();
+            EXPECT_NE(back.mBasis.mRight, shifted.mBasis.mRight);
+            EXPECT_NE(back.mBasis.mUp, shifted.mBasis.mUp);
+            EXPECT_NE(back.mSpreadAngle, shifted.mSpreadAngle);
+            back.mBasis.mRight = shifted.mBasis.mRight;
+            back.mBasis.mUp = shifted.mBasis.mUp;
+            back.mSpreadAngle = shifted.mSpreadAngle;
+            // By its words and not field by field, so a field the camera gains is held to this too.
+            using Words = std::array<std::uint32_t, sizeof(Shaders::Camera) / sizeof(std::uint32_t)>;
+            EXPECT_EQ(std::bit_cast<Words>(back), std::bit_cast<Words>(shifted));
         }
 
-        /// Halton, against its own definition worked out by hand.
-        ///
-        /// The radical inverse writes an index in a base and reflects its digits about the point, so
-        /// term one in base two is 0.1 binary and term two is 0.01 — a half and a quarter. Base
-        /// three's first three are a third, two thirds and a ninth. Centring subtracts a half from
-        /// each, and the sequence is counted from one because term zero is the origin: a frame that
-        /// sampled the pixel's corner would tell an upscaler nothing an unjittered one did not.
+        /// Halton, against its own definition worked out by hand: term one in base two is 0.1 binary and term two
+        /// is 0.01, a half and a quarter; base three's first three are a third, two thirds and a ninth. Centring
+        /// subtracts a half, and the sequence is counted from one because term zero is the origin, which would tell
+        /// an upscaler nothing an unjittered frame did not.
         TEST(RtxJitterTest, theSequenceIsHaltonInTwoAndThreeAndStraddlesTheCentre)
         {
             EXPECT_NEAR(haltonJitter(0).x(), 0.0f, 1e-6f) << "1/2 - 1/2";

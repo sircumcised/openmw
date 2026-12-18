@@ -1,5 +1,9 @@
+#include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <limits>
 
 #include <gtest/gtest.h>
 
@@ -15,12 +19,9 @@ namespace Rtx
 {
     namespace
     {
-        /// The byte overload is the float curve at that byte, and not an approximation of it.
-        ///
-        /// **Every one of the two hundred and fifty-six, bit for bit.** A texel arrives as a byte, so
-        /// the only arguments the curve is ever given by a decoder are `k / 255` — which is what
-        /// makes a table over `k` the same answer rather than a faster one. A `NEAR` here would say
-        /// the pictures may differ by a rounding, and they may not.
+        /// The byte overload is the float curve at that byte, and not an approximation of it: every one of the
+        /// 256, bit for bit. A decoder only ever gives the curve `k / 255`, which is what makes a table over `k`
+        /// the same answer rather than a faster one, so a `NEAR` here would let the pictures differ by a rounding.
         TEST(RtxSrgbTest, theByteCurveIsTheFloatCurveAtEveryStoredValue)
         {
             for (std::uint32_t stored = 0; stored < 256; ++stored)
@@ -30,12 +31,9 @@ namespace Rtx
             }
         }
 
-        /// A value that is not one of the 256 is not answered as though it were.
-        ///
-        /// **What the float overload's recovery has to refuse.** It finds the byte a value would
-        /// round to and divides it back before it believes the table, so a value one place off a
-        /// stored byte — and a value halfway between two — must come out of the curve instead.
-        /// Snapping either to the nearest byte would be a guess, and it would move the picture.
+        /// A value that is not one of the 256 is not answered as though it were. The float overload finds the
+        /// byte a value would round to and divides it back before it believes the table, so a value one place off
+        /// a stored byte, or halfway between two, must come out of the curve: snapping would move the picture.
         TEST(RtxSrgbTest, aValueThatIsNotAStoredByteTakesTheCurve)
         {
             // One representable step above 127 / 255, which is as close to a stored byte as a value
@@ -68,6 +66,72 @@ namespace Rtx
             EXPECT_EQ(toLinear(std::uint8_t{ 10 }), 10.0f / 255.0f / 12.92f);
             EXPECT_GT(toLinear(std::uint8_t{ 11 }), 11.0f / 255.0f / 12.92f);
         }
+
+        /// The byte `std::lround` held to the bytes gives, as a chain wrote it before: the same over every
+        /// 257th float from −3 to 3 of either sign; a half rounded away from nought, `0.5 * 255 = 127.5`
+        /// to 128; the ends; and the values no texel holds, a NaN nought and the infinities held. And
+        /// every byte over 255 is that byte again, which a normal map's height is laid by.
+        TEST(RtxSrgbTest, aUnitIsTheByteLroundGives)
+        {
+            const auto lrounded
+                = [](float value) { return static_cast<std::byte>(std::clamp(std::lround(value * 255.0f), 0L, 255L)); };
+            const auto most = std::bit_cast<std::uint32_t>(3.0f);
+            std::uint32_t differ = 0;
+            for (std::uint32_t bits = 0; bits <= most; bits += 257)
+                for (const std::uint32_t sign : { 0u, 0x80000000u })
+                {
+                    const auto value = std::bit_cast<float>(bits | sign);
+                    differ += unitByte(value) != lrounded(value) ? 1 : 0;
+                }
+            EXPECT_EQ(differ, 0u);
+
+            for (std::uint32_t byte = 0; byte < 256; ++byte)
+                EXPECT_EQ(unitByte(static_cast<float>(byte) / 255.0f), static_cast<std::byte>(byte));
+
+            EXPECT_EQ(unitByte(0.5f), std::byte{ 128 });
+            EXPECT_EQ(unitByte(0.0f), std::byte{ 0 });
+            EXPECT_EQ(unitByte(1.0f), std::byte{ 255 });
+            EXPECT_EQ(unitByte(std::numeric_limits<float>::quiet_NaN()), std::byte{ 0 });
+            EXPECT_EQ(unitByte(std::numeric_limits<float>::infinity()), std::byte{ 255 });
+            EXPECT_EQ(unitByte(-std::numeric_limits<float>::infinity()), std::byte{ 0 });
+        }
+
+        /// **The encoded byte off its table is the curve's**, `unitByte(toEncoded(x))`: on both sides of
+        /// every byte's first float, each found here by bisection on the bits; over every 1021st float
+        /// from nought to one and a half; below nought and past one, held; and a NaN nought.
+        TEST(RtxSrgbTest, anEncodedByteIsTheCurvesByte)
+        {
+            const auto curve = [](float linear) { return unitByte(toEncoded(linear)); };
+            for (std::uint32_t byte = 1; byte < 256; ++byte)
+            {
+                std::uint32_t low = 0;
+                auto high = std::bit_cast<std::uint32_t>(1.0f);
+                while (low < high)
+                {
+                    const std::uint32_t middle = low + (high - low) / 2;
+                    if (std::to_integer<std::uint32_t>(curve(std::bit_cast<float>(middle))) >= byte)
+                        high = middle;
+                    else
+                        low = middle + 1;
+                }
+                const auto first = std::bit_cast<float>(low);
+                const auto before = std::bit_cast<float>(low - 1);
+                EXPECT_EQ(encodedByte(first), static_cast<std::byte>(byte)) << byte;
+                EXPECT_EQ(encodedByte(before), curve(before)) << byte;
+            }
+
+            std::uint32_t differ = 0;
+            for (std::uint32_t bits = 0; bits <= std::bit_cast<std::uint32_t>(1.5f); bits += 1021)
+            {
+                const auto linear = std::bit_cast<float>(bits);
+                differ += encodedByte(linear) != curve(linear) ? 1 : 0;
+            }
+            EXPECT_EQ(differ, 0u);
+
+            EXPECT_EQ(encodedByte(-0.25f), std::byte{ 0 });
+            EXPECT_EQ(encodedByte(2.0f), std::byte{ 255 });
+            EXPECT_EQ(encodedByte(std::numeric_limits<float>::quiet_NaN()), std::byte{ 0 });
+        }
     }
 
     namespace
@@ -94,11 +158,9 @@ namespace Rtx
 
         /// The colour the game hands over is the same colour, and takes the same decode.
         ///
-        /// **OpenMW's own comment calls its pipeline linear and it is not the numbers it is talking
-        /// about.** `SceneUtil::colourFromRGB` divides a record's bytes by 255 and stops, so what
-        /// settles on a light, a fog or the sky is display-encoded exactly as the record was — which
-        /// is why the game path decodes rather than passing it through, and why the two must land on
-        /// the same value for the same record or a screenshot and the game are two different worlds.
+        /// **OpenMW's own comment calls its pipeline linear and it is not**: `SceneUtil::colourFromRGB` divides a
+        /// record's bytes by 255 and stops, so what settles on a light, a fog or the sky is display-encoded as
+        /// the record was. The game path decodes, and must land on the same value as a screenshot's.
         TEST(RtxDecodeColourTest, aColourTheGameHasAlreadyUnpackedDecodesToTheSameLight)
         {
             for (const std::uint32_t packed : { 0x00000000u, 0x00808080u, 0x000080FFu, 0x00FFFFFFu })
@@ -207,6 +269,33 @@ namespace Rtx
             EXPECT_FLOAT_EQ(Shaders::displayGamma(0.5f, 1.0f / 0.5f), 0.25f);
             EXPECT_GT(Shaders::displayGamma(0.25f, 1.0f / 2.0f), Shaders::displayGamma(0.25f, 1.0f / 1.5f))
                 << "a greater gamma did not lift the value further";
+        }
+
+        /// **A glow blended in display values, as a share of the linear blend**, `decode(a encode(g)) / (a g)`, by
+        /// hand in each of the curve's stretches. A glow card's texel of 145 at an alpha of two levels lands in the
+        /// curve's straight foot, 2 × 145 / 255² = 0.0045 under 0.04045, so it decodes as itself over 12.92 and the
+        /// share is `encode(g) / (12.92 g)`: 0.5686 / (12.92 × 0.2831), 0.155, the 1.1 levels over black the
+        /// rasterizer draws where a linear blend draws 7.3. At an alpha of a half over a glow that encodes to 0.8,
+        /// the share is `decode(0.4) / (0.5 g)`, past the foot. The ends hold: all there is the linear blend, and so
+        /// is a glow of nought, where the curve is a straight line through nought; at no coverage the share is the
+        /// limit. A glow past one is drawn as one.
+        TEST(RtxDisplayBlendTest, aGlowBlendedInDisplayValuesIsTheShareTheCurveLeavesIt)
+        {
+            const float card = Shaders::decodeSrgb(145.0f / 255.0f);
+            const float faint = 2.0f / 255.0f;
+            EXPECT_FLOAT_EQ(Shaders::displayBlendShare(card, faint), (145.0f / 255.0f) / (12.92f * card));
+            EXPECT_NEAR(Shaders::displayBlendShare(card, faint), 0.155f, 5.0e-4f);
+
+            const float bright = Shaders::decodeSrgb(0.8f);
+            EXPECT_FLOAT_EQ(Shaders::displayBlendShare(bright, 0.5f), Shaders::decodeSrgb(0.4f) / (0.5f * bright));
+            EXPECT_LT(Shaders::displayBlendShare(bright, 0.5f), 1.0f) << "a blend in display values draws less";
+
+            EXPECT_EQ(Shaders::displayBlendShare(card, 1.0f), 1.0f) << "all there is the linear blend";
+            EXPECT_EQ(Shaders::displayBlendShare(0.0f, faint), 1.0f) << "a glow of nought is nought either way";
+            EXPECT_FLOAT_EQ(Shaders::displayBlendShare(card, 0.0f), (145.0f / 255.0f) / (12.92f * card))
+                << "at no coverage, the share's limit";
+            EXPECT_EQ(Shaders::displayBlendShare(2.0f, 0.5f), Shaders::displayBlendShare(1.0f, 0.5f))
+                << "a glow past one is drawn as one";
         }
 
         /// **The curve's grey, by hand in each of its stretches**, the offset 0.04 and the

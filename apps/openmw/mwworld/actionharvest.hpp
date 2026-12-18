@@ -1,5 +1,4 @@
-#ifndef GAME_MWWORLD_ACTIONHARVEST_H
-#define GAME_MWWORLD_ACTIONHARVEST_H
+#pragma once
 
 #include "action.hpp"
 #include "ptr.hpp"
@@ -11,9 +10,7 @@ namespace MWWorld
         void executeImp(const MWWorld::Ptr& actor) override;
 
     public:
-        ActionHarvest(const Ptr& container);
+        explicit ActionHarvest(const Ptr& container);
         ///< \param container The Container the Player has activated.
     };
 }
-
-#endif // ACTIONOPEN_H

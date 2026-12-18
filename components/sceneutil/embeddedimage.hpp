@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <typeinfo>
@@ -13,14 +14,12 @@
 
 namespace SceneUtil
 {
-    /// What an image a model carries inside it is known by, where it has no file of its own: the
-    /// model's path and the record that holds its texels. Two references of one model then share
-    /// one image's texture, and two models never do. Vanilla has one such model,
-    /// `meshes\i\tx_crystal_02.nif`.
+    /// What an image a model carries inside it is known by, where it has no file of its own: the model's
+    /// path and the record that holds its texels, so two references of one model share one texture and
+    /// two models never do. Vanilla has one such model, `meshes\i\tx_crystal_02.nif`.
     ///
-    /// **A stamp and not a file name**, so nothing that loads images by name tries to open the key.
-    /// Kept in the image's user data slot, as `StableIdentity` is kept on a node, where the loader
-    /// writes nothing else.
+    /// **A stamp and not a file name**, so nothing that loads images by name tries to open the key. Kept
+    /// in the image's user data slot, where the loader writes nothing else.
     class EmbeddedImage final : public osg::Object
     {
     public:
@@ -36,6 +35,8 @@ namespace SceneUtil
             , mKey(copy.mKey)
         {
         }
+        ~EmbeddedImage() override = default;
+        EmbeddedImage& operator=(const EmbeddedImage&) = delete;
 
         META_Object(SceneUtil, EmbeddedImage)
 
@@ -43,7 +44,7 @@ namespace SceneUtil
         std::string_view getKey() const { return mKey; }
 
         /// Stamps `image`, which `model` carries as its record `record`.
-        static void stamp(osg::Image& image, std::string_view model, unsigned int record)
+        static void stamp(osg::Image& image, std::string_view model, std::uint32_t record)
         {
             image.setUserData(new EmbeddedImage(std::string(model) + "#" + std::to_string(record)));
         }

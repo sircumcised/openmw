@@ -1,8 +1,10 @@
 /// File to handle keys used by nif file records
 
-#ifndef OPENMW_COMPONENTS_NIF_NIFKEY_HPP
-#define OPENMW_COMPONENTS_NIF_NIFKEY_HPP
+#pragma once
 
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <utility>
 #include <vector>
 
@@ -34,14 +36,14 @@ namespace Nif
     template <typename T>
     struct TCBKey
     {
-        float mTime;
+        float mTime{};
         T mValue{};
         T mInTan{};
         T mOutTan{};
-        float mA; // Coefficients based on the TCB parameters
-        float mB; // Only used by tangent calculations
-        float mC;
-        float mD;
+        float mA{}; // Coefficients based on the TCB parameters
+        float mB{}; // Only used by tangent calculations
+        float mC{};
+        float mD{};
     };
 
     template <typename T, T (NIFStream::*getValue)()>
@@ -54,8 +56,8 @@ namespace Nif
         using KeyType = KeyT<T>;
 
         std::string mFrameName;
-        float mLegacyWeight;
-        uint32_t mInterpolationType = InterpolationType_Unknown;
+        float mLegacyWeight{};
+        std::uint32_t mInterpolationType = InterpolationType_Unknown;
         MapType mKeys;
 
         // Read in a KeyGroup (see http://niftools.sourceforge.net/doc/nif/NiKeyframeData.html)
@@ -77,7 +79,7 @@ namespace Nif
                 }
             }
 
-            const uint32_t count = nif->get<uint32_t>();
+            const auto count = nif->get<std::uint32_t>();
 
             if (count == 0 && !morph)
                 return;
@@ -152,9 +154,9 @@ namespace Nif
 
         static void readTCBKey(NIFStream& nif, TCBKey<T>& value)
         {
-            float tension;
-            float continuity;
-            float bias;
+            float tension = NAN;
+            float continuity = NAN;
+            float bias = NAN;
 
             nif.read(value.mTime);
             value.mValue = (nif.*getValue)();
@@ -221,7 +223,7 @@ namespace Nif
     inline void readKeyMapPair(NIFStream& stream, std::pair<float, KeyT<bool>>& value)
     {
         stream.read(value.first);
-        value.second.mValue = stream.get<uint8_t>() != 0;
+        value.second.mValue = stream.get<std::uint8_t>() != 0;
     }
 
     using FloatKeyMap = KeyMapT<float, &NIFStream::get<float>>;
@@ -237,4 +239,3 @@ namespace Nif
     using BoolKeyMapPtr = std::shared_ptr<BoolKeyMap>;
 
 } // Namespace
-#endif //#ifndef OPENMW_COMPONENTS_NIF_NIFKEY_HPP

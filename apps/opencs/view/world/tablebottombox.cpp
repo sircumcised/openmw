@@ -1,5 +1,6 @@
 #include "tablebottombox.hpp"
 
+#include <cstdint>
 #include <sstream>
 
 #include <QEvent>
@@ -10,9 +11,8 @@
 
 #include <components/debug/debuglog.hpp>
 
-#include <apps/opencs/view/world/extendedcommandconfigurator.hpp>
-
 #include "creator.hpp"
+#include "extendedcommandconfigurator.hpp"
 #include "infocreator.hpp"
 
 namespace
@@ -23,7 +23,7 @@ namespace
 void CSVWorld::TableBottomBox::updateSize()
 {
     // Make sure that the size of the bottom box is determined by the currently visible widget
-    for (int i = 0; i < mLayout->count(); ++i)
+    for (std::int32_t i = 0; i < mLayout->count(); ++i)
     {
         QSizePolicy::Policy verPolicy = QSizePolicy::Ignored;
         if (mLayout->widget(i) == mLayout->currentWidget())
@@ -36,14 +36,10 @@ void CSVWorld::TableBottomBox::updateSize()
 
 void CSVWorld::TableBottomBox::updateStatus()
 {
-    if (mShowStatusBar)
-    {
-        if (!mStatusMessage.isEmpty())
-        {
-            mStatus->setText(mStatusMessage);
-            return;
-        }
+    QString status = mStatusMessage;
 
+    if (status.isEmpty())
+    {
         static const char* sLabels[4] = { "record", "deleted", "touched", "selected" };
         static const char* sLabelsPlural[4] = { "records", "deleted", "touched", "selected" };
 
@@ -51,7 +47,7 @@ void CSVWorld::TableBottomBox::updateStatus()
 
         bool first = true;
 
-        for (int i = 0; i < 4; ++i)
+        for (std::int32_t i = 0; i < 4; ++i)
         {
             if (mStatusCount[i] > 0)
             {
@@ -72,8 +68,13 @@ void CSVWorld::TableBottomBox::updateStatus()
             stream << "(" << mRow << ", " << mColumn << ")";
         }
 
-        mStatus->setText(QString::fromUtf8(stream.str().c_str()));
+        status = QString::fromUtf8(stream.str().c_str());
     }
+
+    if (mShowStatusBar)
+        mStatus->setText(status);
+
+    emit statusChanged(status);
 }
 
 void CSVWorld::TableBottomBox::extendedConfigRequest(
@@ -95,8 +96,8 @@ CSVWorld::TableBottomBox::TableBottomBox(const CreatorFactoryBase& creatorFactor
     , mRow(0)
     , mColumn(0)
 {
-    for (int i = 0; i < 4; ++i)
-        mStatusCount[i] = 0;
+    for (std::int32_t& i : mStatusCount)
+        i = 0;
 
     setVisible(false);
 
@@ -164,7 +165,7 @@ bool CSVWorld::TableBottomBox::eventFilter(QObject* object, QEvent* event)
 {
     if (event->type() == QEvent::KeyPress)
     {
-        QKeyEvent* keyEvent = static_cast<QKeyEvent*>(event);
+        auto* keyEvent = static_cast<QKeyEvent*>(event);
         if (keyEvent->key() == Qt::Key_Escape)
         {
             requestDone();
@@ -203,7 +204,7 @@ void CSVWorld::TableBottomBox::requestDone()
     mEditMode = EditMode_None;
 }
 
-void CSVWorld::TableBottomBox::currentWidgetChanged(int /*index*/)
+void CSVWorld::TableBottomBox::currentWidgetChanged(std::int32_t /*index*/)
 {
     updateSize();
 }
@@ -214,7 +215,7 @@ void CSVWorld::TableBottomBox::setStatusMessage(const QString& message)
     updateStatus();
 }
 
-void CSVWorld::TableBottomBox::selectionSizeChanged(int size)
+void CSVWorld::TableBottomBox::selectionSizeChanged(std::int32_t size)
 {
     if (mStatusCount[3] != size)
     {
@@ -224,7 +225,7 @@ void CSVWorld::TableBottomBox::selectionSizeChanged(int size)
     }
 }
 
-void CSVWorld::TableBottomBox::tableSizeChanged(int size, int deleted, int modified)
+void CSVWorld::TableBottomBox::tableSizeChanged(std::int32_t size, std::int32_t deleted, std::int32_t modified)
 {
     bool changed = false;
 
@@ -253,7 +254,7 @@ void CSVWorld::TableBottomBox::tableSizeChanged(int size, int deleted, int modif
     }
 }
 
-void CSVWorld::TableBottomBox::positionChanged(int row, int column)
+void CSVWorld::TableBottomBox::positionChanged(std::int32_t row, std::int32_t column)
 {
     mRow = row;
     mColumn = column;
@@ -279,7 +280,7 @@ void CSVWorld::TableBottomBox::createRequest()
 
 void CSVWorld::TableBottomBox::createRecordsDirectlyRequest(const std::string& id)
 {
-    if (InfoCreator* creator = dynamic_cast<InfoCreator*>(mCreator))
+    if (auto* creator = dynamic_cast<InfoCreator*>(mCreator))
     {
         creator->reset();
         creator->setText(id);

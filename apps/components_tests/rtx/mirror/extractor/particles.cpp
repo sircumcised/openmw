@@ -18,7 +18,7 @@
 #include <osg/Image>
 #include <osg/Math>
 #include <osg/Matrix>
-#include <osg/Matrixf>
+#include <osg/Matrixd>
 #include <osg/Node>
 #include <osg/NodeVisitor>
 #include <osg/StateAttribute>
@@ -27,6 +27,7 @@
 #include <osg/Vec3d>
 #include <osg/Vec3f>
 #include <osg/Vec4f>
+#include <osg/observer_ptr>
 #include <osg/ref_ptr>
 #include <osgParticle/ConstantRateCounter>
 #include <osgParticle/ModularEmitter>
@@ -47,6 +48,8 @@
 #include <components/rtx/scene/refusal.hpp>
 #include <components/rtx/scene/refusals.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
+#include <components/rtx/scene/sceneidentities.hpp>
+#include <components/rtx/scene/sceneorigin.hpp>
 #include <components/rtx/scene/sprite.hpp>
 #include <components/rtx/scene/texturetable.hpp>
 #include <components/rtx/shaders/scene.h>
@@ -63,10 +66,8 @@ namespace Rtx::Testing
     {
         /// A particle system is not geometry, and what comes out of it is a run of discs.
         ///
-        /// Every number here is the file's own carried through one transform: the placement moves
-        /// each sprite and its uniform scale widens it, because `NifOsg` asks for particle sizes in
-        /// the emitter's own coordinates and the modelview is what the rasterizer would have scaled
-        /// them by.
+        /// Every number here is the file's own carried through one transform: the placement moves each sprite and
+        /// its uniform scale widens it, because `NifOsg` asks for particle sizes in the emitter's own coordinates.
         TEST_F(RtxSceneExtractorTest, aParticleSystemPlacesSpritesAndNoMesh)
         {
             // Scaled by two and moved a hundred along x, so the radius and the position each prove a
@@ -115,9 +116,10 @@ namespace Rtx::Testing
 
             // The texture, and beside it the bake of its alpha the sprites are lit by.
             ASSERT_EQ(mScene.textures().getRows().size(), 2u);
-            EXPECT_EQ(mScene.textures().getRows()[0].mPath, VFS::Path::NormalizedView("textures/tx_fire_00.dds"));
-            EXPECT_EQ(mScene.textures().getRows()[1].mKind, TextureKind::SpriteLight);
-            EXPECT_EQ(mScene.textures().getRows()[1].mPath, VFS::Path::NormalizedView("textures/tx_fire_00.dds"));
+            EXPECT_EQ(pathOf(mScene.textures().getRows()[TextureIndex(0)]), "textures/tx_fire_00.dds");
+            EXPECT_TRUE(
+                std::holds_alternative<SpriteLightTexture>(mScene.textures().getRows()[TextureIndex(1)].mSource));
+            EXPECT_EQ(pathOf(mScene.textures().getRows()[TextureIndex(1)]), "textures/tx_fire_00.dds");
             EXPECT_EQ(mScene.emitters().front().mTexture, 0u);
             EXPECT_EQ(mScene.emitters().front().mLighting, 1u);
 
@@ -132,16 +134,27 @@ namespace Rtx::Testing
             walk(*actor, 0, 1);
             ASSERT_EQ(mScene.sprites().size(), 2u);
             EXPECT_FLOAT_EQ(mScene.sprites()[0].mAlpha, 0.0625f);
+
+            // **And about the scene's origin, the sprites and their emitter's ball alike**: from the corner a tile
+            // east of the world's own, each stands 8,192 less along x and as wide as it was.
+            mScene.clearPlacement();
+            mScene.setOrigin(SceneOrigin::nearest(Misc::WorldPosition(8192.0, 0.0, 0.0)));
+            walk(*actor, 0, 2);
+            ASSERT_EQ(mScene.sprites().size(), 2u);
+            EXPECT_EQ(mScene.sprites()[0].mPosition, osg::Vec3f(-8092.0f, 0.0f, 10.0f));
+            EXPECT_EQ(mScene.sprites()[1].mPosition, osg::Vec3f(-8092.0f, 0.0f, 18.0f));
+            EXPECT_FLOAT_EQ(mScene.sprites()[0].mRadius, 6.0f);
+            ASSERT_EQ(mScene.emitters().size(), 1u);
+            EXPECT_EQ(mScene.emitters().front().mCentre, osg::Vec3f(-8092.0f, 0.0f, 12.0f));
+            EXPECT_FLOAT_EQ(mScene.emitters().front().mReach, 8.0f);
         }
 
-        /// A material that ignores the vertex is read for the colour and the alpha instead, and
-        /// the particle's own are not.
+        /// A material that ignores the vertex is read for the colour and the alpha instead, and the particle's own
+        /// are not.
         ///
-        /// **The mist in every ancestral tomb.** `furn_mist256.nif` puts a `NiVertexColorProperty`
-        /// at its root that says the vertex is ignored, and a material at half opacity under it,
-        /// over a particle whose colour says one — so the rasterizer's `getDiffuseColor` reads the
-        /// material, and each puff hides half of what its texture says. Read off the particle, the
-        /// puffs hid twice that, and a room of them was a stack of discs rather than a haze.
+        /// **The mist in every ancestral tomb.** `furn_mist256.nif` puts a `NiVertexColorProperty` that ignores the
+        /// vertex at its root, and a half-opaque material under it, over particles whose colour says one: the
+        /// rasterizer's `getDiffuseColor` reads the material, so each puff hides half of what its texture says.
         TEST_F(RtxSceneExtractorTest, aMaterialThatIgnoresTheVertexIsReadInsteadOfTheParticle)
         {
             const Plume plume = makePlume(osg::Matrix::identity(), /*additive=*/false);
@@ -168,14 +181,11 @@ namespace Rtx::Testing
         /// A quad that hangs in the world hangs on the axis its own particle carries.
         ///
         /// **`osgParticle` turns both of a quad's axes by the angle the particle holds**, and
-        /// `Weather::RainShooter` is what leans a raindrop into the wind that way — the shooter sets
-        /// an angle off the wind speed as it fires each drop. An axis read from the system alone is
-        /// the same for every drop, so a storm the rasterizer drew leaning fell straight down here,
-        /// and it leant further as the wind rose in one renderer and not in the other.
+        /// `Weather::RainShooter` leans a raindrop into the wind that way, setting the angle off the wind speed as
+        /// it fires each drop. An axis read from the system alone is the same for every drop.
         ///
-        /// **And the placement turns that axis without scaling it**, because the sprite's radius
-        /// already carries the scale: a quad reaches `mAxis * mRadius`, so an emitter that scaled
-        /// both squared the scale.
+        /// **And the placement turns that axis without scaling it**, because the sprite's radius already carries
+        /// the scale: a quad reaches `mAxis * mRadius`, so scaling both would square it.
         TEST_F(RtxSceneExtractorTest, aQuadHangsOnTheAxisItsOwnParticleCarries)
         {
             // Turned a quarter turn about z and doubled, so the axis proves the turn and the radius
@@ -233,30 +243,27 @@ namespace Rtx::Testing
             EXPECT_FLOAT_EQ(leaning.mRadius, straight.mRadius);
         }
 
-        /// `SRC_ALPHA, ONE` is a flame and anything else covers, and the difference is what decides
-        /// whether the sprite is light or an albedo to be lit.
+        /// `SRC_ALPHA, ONE` is a flame and anything else covers, which decides whether the sprite is light or an
+        /// albedo to be lit. The blend sits on the transform above the emitter, where `NifOsg` puts it, while the
+        /// emitter's own state set says nothing about blending, so an answer read off the drawable is "covers".
         ///
-        /// The blend sits on the transform above the emitter, where `NifOsg` puts it, and the
-        /// emitter carries a state set of its own that says nothing about blending — so an answer
-        /// read off the drawable is "covers" both times.
-        ///
-        /// **And `ONE, ONE` is a flame whose texels add whole**, which the emitter says beside its
-        /// being additive, as a surface's material says `MATERIAL_ADD_WHOLE`: the sprite walk then
-        /// reads no alpha of its texture, and the flame's sprites carry an alpha of one whatever
-        /// their ramps say — a particle whose two ramps stand at a quarter is a whole one.
+        /// **And `ONE, ONE` is a flame whose texels add whole**, which the emitter says beside its being additive
+        /// (as `MATERIAL_ADD_WHOLE` does for a surface): the sprite walk reads no alpha of its texture, so the
+        /// sprites carry an alpha of one whatever their ramps say.
         TEST_F(RtxSceneExtractorTest, theBlendTellsAFlameFromSmoke)
         {
+            Rtx::SceneIdentities identities;
             const auto extractOne
-                = [](osg::BlendFunc::BlendFuncMode source, osg::BlendFunc::BlendFuncMode destination) {
+                = [&identities](osg::BlendFunc::BlendFuncMode source, osg::BlendFunc::BlendFuncMode destination) {
                       const Plume plume = makePlume(osg::Matrix::identity(), false);
                       plume.mRoot->getOrCreateStateSet()->setAttributeAndModes(
                           new osg::BlendFunc(source, destination), osg::StateAttribute::ON);
                       emit(*plume.mParticles, osg::Vec3f(), 1.0f, osg::Vec4f(1.0f, 1.0f, 1.0f, 0.25f));
 
-                      Rtx::SceneDesc scene;
-                      WalkContext context{ .mSpecular = SpecularLayout::Classic };
-                      SceneExtractor extractor(scene, context, sSubjectExtractorRoom);
-                      extractor.extract(*plume.mRoot, osg::Matrixf::identity(), 0);
+                      Rtx::SceneDesc scene(identities);
+                      WalkContext context{};
+                      SceneExtractor extractor(scene, context, sSubjectExtractorRoom, HoldTier::Shown);
+                      extractor.extract(*plume.mRoot, osg::Matrixd::identity(), 0);
 
                       EXPECT_EQ(scene.emitters().size(), 1u);
                       EXPECT_EQ(scene.sprites().size(), 1u);
@@ -297,28 +304,28 @@ namespace Rtx::Testing
 
         /// A drop's own travel is its fall.
         ///
-        /// **The box of drops carries no translation of its own**, so its particles are placed about
-        /// the origin and the eye is what stands them in the world. Anchoring the walk anywhere else
-        /// makes every sprite's motion between two frames the eye's step as well as its fall, which
-        /// is a reprojection of the wrong thing — and the drops would slide with the camera.
+        /// **The box of drops carries no translation of its own**, so its particles are placed about the origin and
+        /// the eye stands them in the world; anchoring the walk elsewhere would add the eye's step to every sprite's
+        /// motion between two frames, a reprojection of the wrong thing.
         TEST(RtxSceneExtractorPrecipitationTest, dropsAreStoodAtTheEye)
         {
+            SceneIdentities identities;
             const osg::ref_ptr<osg::Group> falling = makeFalling();
             const osg::Vec3f eye(1000.0f, -2000.0f, 300.0f);
 
-            SceneDesc scene;
-            WalkContext context{ .mSpecular = SpecularLayout::Classic };
-            SceneExtractor extractor(scene, context, sSubjectExtractorRoom);
-            extractor.extractPrecipitation(falling, eye, 0);
+            SceneDesc scene(identities);
+            WalkContext context{};
+            SceneExtractor extractor(scene, context, sSubjectExtractorRoom, HoldTier::Shown);
+            extractor.extractPrecipitation(falling, Misc::WorldPosition(eye), 0);
 
             ASSERT_EQ(scene.placements().getCounts().mPlaced, 1u) << "the drop was not walked at all";
-            EXPECT_EQ(placedAt(scene, 0), eye) << "the drops were stood somewhere other than the eye";
+            EXPECT_EQ(placedAt(scene, PlacementIndex(0)), eye) << "the drops were stood somewhere other than the eye";
 
             // And a world with no weather over it, or a fall the game hides, is the other case the
             // one call answers.
-            SceneDesc dry;
-            SceneExtractor none(dry, context, sSubjectExtractorRoom);
-            none.extractPrecipitation(nullptr, eye, 0);
+            SceneDesc dry(identities);
+            SceneExtractor none(dry, context, sSubjectExtractorRoom, HoldTier::Shown);
+            none.extractPrecipitation(nullptr, Misc::WorldPosition(eye), 0);
 
             EXPECT_EQ(dry.placements().getCounts().mPlaced, 0u);
         }
@@ -328,30 +335,31 @@ namespace Rtx::Testing
         /// `extract`, and a walk after a falling one is not left falling.
         TEST_F(RtxSceneExtractorTest, theWalkSaysWhetherAnEmittersSpritesFall)
         {
+            Rtx::SceneIdentities identities;
             const Plume plume = makePlume(osg::Matrix::identity(), false);
             emit(*plume.mParticles, osg::Vec3f(), 1.0f, osg::Vec4f(1.0f, 1.0f, 1.0f, 1.0f));
 
-            Rtx::SceneDesc scene;
-            SceneExtractor extractor(scene, mContext, sSubjectExtractorRoom);
+            Rtx::SceneDesc scene(identities);
+            SceneExtractor extractor(scene, mContext, sSubjectExtractorRoom, HoldTier::Shown);
 
-            extractor.extractPrecipitation(plume.mRoot.get(), osg::Vec3f(), 0);
+            extractor.extractPrecipitation(plume.mRoot.get(), Misc::WorldPosition(), 0);
             ASSERT_EQ(scene.emitters().size(), 1u);
             EXPECT_TRUE(scene.emitters().front().falls());
 
             scene.clearPlacement();
-            extractor.extract(*plume.mRoot, osg::Matrixf::identity(), 0);
+            extractor.extract(*plume.mRoot, osg::Matrixd::identity(), 0);
             ASSERT_EQ(scene.emitters().size(), 1u);
             EXPECT_FALSE(scene.emitters().front().falls()) << "a walk after a falling one was left falling";
         }
 
-        /// A dead slot keeps the position its last particle expired at, and an emitter with nothing
-        /// alive places nothing at all — not a sphere with an empty run behind it, which every ray
-        /// crossing that part of the cell would then be rejected by one test later than it needs.
+        /// A dead slot keeps the position its last particle expired at, and an emitter with nothing alive places
+        /// nothing at all, not a sphere with an empty run that every ray crossing it would reject a test later.
         ///
-        /// **And a system with no texture draws untextured**, as the rasterizer draws it: the white
-        /// texel, each particle in its own colour, lit as a flat card, and no texture of its own.
+        /// **And a system with no texture draws untextured**, as the rasterizer draws it: the white texel, each
+        /// particle in its own colour, lit as a flat card.
         TEST_F(RtxSceneExtractorTest, deadParticlesPlaceNothingAndAnUntexturedSystemDrawsWhite)
         {
+            Rtx::SceneIdentities identities;
             const Plume spent = makePlume(osg::Matrix::identity(), true);
             osgParticle::Particle* particle
                 = emit(*spent.mParticles, osg::Vec3f(0.0f, 0.0f, 5.0f), 3.0f, osg::Vec4f(1.0f, 1.0f, 1.0f, 1.0f));
@@ -375,9 +383,9 @@ namespace Rtx::Testing
             bare->addChild(particles);
             emit(*particles, osg::Vec3f(), 1.0f, osg::Vec4f(0.25f, 0.5f, 1.0f, 1.0f));
 
-            Rtx::SceneDesc bareScene;
-            SceneExtractor bareExtractor(bareScene, mContext, sSubjectExtractorRoom);
-            EXPECT_EQ(bareExtractor.extract(*bare, osg::Matrixf::identity(), 0).mEmitters, 1u);
+            Rtx::SceneDesc bareScene(identities);
+            SceneExtractor bareExtractor(bareScene, mContext, sSubjectExtractorRoom, HoldTier::Shown);
+            EXPECT_EQ(bareExtractor.extract(*bare, osg::Matrixd::identity(), 0).mEmitters, 1u);
             EXPECT_TRUE(bareScene.textures().getRows().empty()) << "a slot taken for no image";
             ASSERT_EQ(bareScene.emitters().size(), 1u);
             EXPECT_EQ(bareScene.emitters().front().mTexture, Shaders::TEXTURE_NEUTRAL);
@@ -397,6 +405,7 @@ namespace Rtx::Testing
         /// the model and the record.
         TEST_F(RtxSceneExtractorTest, aModelsOwnSpriteIsDrawnUnderItsStampAndANamelessOneRefused)
         {
+            Rtx::SceneIdentities identities;
             const osg::ref_ptr<osg::Image> own = new osg::Image;
             SceneUtil::EmbeddedImage::stamp(*own, "meshes/e/magic_cast.nif", 3);
             const Plume stamped = makePlume(osg::Matrix::identity(), true, own);
@@ -405,8 +414,9 @@ namespace Rtx::Testing
 
             EXPECT_EQ(mScene.refusals().count(Refused::Emitter), 0u);
             ASSERT_EQ(mScene.textures().getRows().size(), 2u);
-            EXPECT_EQ(mScene.textures().getRows()[0].mPath, VFS::Path::NormalizedView("meshes/e/magic_cast.nif#3"));
-            EXPECT_EQ(mScene.textures().getRows()[1].mKind, TextureKind::SpriteLight);
+            EXPECT_EQ(pathOf(mScene.textures().getRows()[TextureIndex(0)]), "meshes/e/magic_cast.nif#3");
+            EXPECT_TRUE(
+                std::holds_alternative<SpriteLightTexture>(mScene.textures().getRows()[TextureIndex(1)].mSource));
             ASSERT_EQ(mScene.emitters().size(), 1u);
             EXPECT_EQ(mScene.emitters().front().mTexture, 0u);
 
@@ -414,9 +424,9 @@ namespace Rtx::Testing
             const Plume unnamed = makePlume(osg::Matrix::identity(), true, nameless);
             unnamed.mParticles->setName("nameless");
             emit(*unnamed.mParticles, osg::Vec3f(), 1.0f, osg::Vec4f(1.0f, 1.0f, 1.0f, 1.0f));
-            Rtx::SceneDesc namelessScene;
-            SceneExtractor namelessExtractor(namelessScene, mContext, sSubjectExtractorRoom);
-            namelessExtractor.extract(*unnamed.mRoot, osg::Matrixf::identity(), 0);
+            Rtx::SceneDesc namelessScene(identities);
+            SceneExtractor namelessExtractor(namelessScene, mContext, sSubjectExtractorRoom, HoldTier::Shown);
+            namelessExtractor.extract(*unnamed.mRoot, osg::Matrixd::identity(), 0);
 
             EXPECT_EQ(namelessScene.refusals().count(Refused::Emitter), 1u);
             EXPECT_TRUE(namelessScene.textures().getRows().empty()) << "a slot taken for an image with no name";
@@ -450,15 +460,14 @@ namespace Rtx::Testing
             EXPECT_EQ(went.mMeshes, 1u) << "the stone the second walk did not meet";
             EXPECT_EQ(went.mMaterials, 1u);
 
-            // No slot is reclaimed from the table — nothing is renumbered — so what this asserts is
-            // that the sprite's texture is still *named*, which is the thing the emitter map exists
-            // for: a sprite hangs off no material, so nothing else holds it. The stone's went with
-            // the stone's material, which is the other half of the same statement.
+            // No slot is reclaimed, so what this asserts is that the sprite's texture is still *named*, which is what
+            // the emitter map exists for: a sprite hangs off no material. The stone's went with its material.
             ASSERT_EQ(mScene.textures().getRows().size(), 3u);
-            EXPECT_TRUE(mScene.textures().getRows()[0].mPath.value().empty())
+            EXPECT_TRUE(pathOf(mScene.textures().getRows()[TextureIndex(0)]).empty())
                 << "the stone's texture outlived the stone";
-            EXPECT_EQ(mScene.textures().getRows()[1].mPath, VFS::Path::NormalizedView("textures/tx_fire_00.dds"));
-            EXPECT_EQ(mScene.textures().getRows()[2].mKind, TextureKind::SpriteLight)
+            EXPECT_EQ(pathOf(mScene.textures().getRows()[TextureIndex(1)]), "textures/tx_fire_00.dds");
+            EXPECT_TRUE(
+                std::holds_alternative<SpriteLightTexture>(mScene.textures().getRows()[TextureIndex(2)].mSource))
                 << "the sprite's bake went with the stone";
 
             // And the emitter still draws with it.
@@ -470,28 +479,27 @@ namespace Rtx::Testing
             EXPECT_EQ(mScene.emitters().front().mLighting, 2u) << "the bake lost the slot it was given";
             EXPECT_EQ(mScene.textures().getRows().size(), 3u) << "the sprite's path was added a second time";
 
-            // **And the other way round, on the frame the sweep does not look at.** The stone comes
-            // back and then the emitter goes, taking no mesh and no material with it — which is
-            // exactly the frame `SceneDesc::release` answers with two comparisons and returns from.
-            // The sprite's slot has to be given back by whatever was holding it.
+            // **And the other way round, on the frame the sweep does not look at.** The stone comes back and then the
+            // emitter goes, taking no mesh and no material with it, the frame `SceneDesc::release` answers with two
+            // comparisons; the sprite's slot has to be given back by whatever was holding it.
             mScene.clearPlacement();
             walk(*both);
             ASSERT_TRUE(mExtractor.retire().empty());
-            ASSERT_EQ(mScene.textures().getRows()[0].mPath, VFS::Path::NormalizedView("textures/tx_stone_01.dds"));
+            ASSERT_EQ(pathOf(mScene.textures().getRows()[TextureIndex(0)]), "textures/tx_stone_01.dds");
 
             mScene.clearPlacement();
             walk(*stone);
 
             EXPECT_TRUE(mExtractor.retire().empty()) << "an emitter is neither a mesh nor a material";
-            EXPECT_TRUE(mScene.textures().getRows()[1].mPath.value().empty()) << "the sprite outlived the emitter";
-            EXPECT_TRUE(mScene.textures().getRows()[2].mPath.value().empty()) << "the bake outlived the emitter";
+            EXPECT_TRUE(pathOf(mScene.textures().getRows()[TextureIndex(1)]).empty())
+                << "the sprite outlived the emitter";
+            EXPECT_TRUE(pathOf(mScene.textures().getRows()[TextureIndex(2)]).empty())
+                << "the bake outlived the emitter";
         }
 
-        /// **A sprite a full table refused draws once the table frees room, and is not asked again
-        /// before.** The rule a material's texture keeps (`RefusedTakes`): an emitter refused a slot
-        /// once stood unlit for as long as it stood. No bake is taken for a sprite with no slot,
-        /// because the bake is of the sprite's alpha; and a bake refused where the sprite found room
-        /// keeps the same rule, where once it was never asked for again.
+        /// **A sprite a full table refused draws once the table frees room, and is not asked again before.** The
+        /// rule a material's texture keeps (`RefusedTakes`). No bake is taken for a sprite with no slot, because the
+        /// bake is of the sprite's alpha; a bake refused where the sprite found room keeps the same rule.
         TEST_F(RtxSceneExtractorTest, aRefusedSpriteDrawsOnceTheTableFreesASlot)
         {
             TextureTable& textures = mScene.textures();
@@ -502,7 +510,7 @@ namespace Rtx::Testing
             const Plume plume = makePlume(osg::Matrix::identity(), /*additive=*/true);
             emit(*plume.mParticles, osg::Vec3f(), 1.0f, osg::Vec4f(1.0f, 1.0f, 1.0f, 1.0f));
 
-            for (unsigned int frame = 1; frame <= 2; ++frame)
+            for (std::uint32_t frame = 1; frame <= 2; ++frame)
             {
                 mScene.clearPlacement();
                 walk(*plume.mRoot, 0, frame);
@@ -513,19 +521,19 @@ namespace Rtx::Testing
 
             // **One slot, which the sprite takes, and the bake is refused on its own terms**: the
             // sprite draws lit flat, and the bake is not asked again until the table frees more.
-            holds.dropTexture(9);
-            for (unsigned int frame = 3; frame <= 4; ++frame)
+            holds.dropTexture(TextureIndex(9));
+            for (std::uint32_t frame = 3; frame <= 4; ++frame)
             {
                 mScene.clearPlacement();
                 walk(*plume.mRoot, 0, frame);
                 ASSERT_EQ(mScene.emitters().size(), 1u) << "the freed room was not asked for on frame " << frame;
                 EXPECT_EQ(mScene.emitters().front().mTexture, 9u);
-                EXPECT_EQ(mScene.emitters().front().mLighting, sNoIndex) << "on frame " << frame;
+                EXPECT_EQ(mScene.emitters().front().mLighting, Shaders::NO_TEXTURE) << "on frame " << frame;
                 EXPECT_EQ(textures.getRefused(), 2u) << "the bake asked again on frame " << frame;
             }
 
             // A second slot, which the bake takes on the walk after.
-            holds.dropTexture(10);
+            holds.dropTexture(TextureIndex(10));
             mScene.clearPlacement();
             walk(*plume.mRoot, 0, 5);
 
@@ -535,11 +543,9 @@ namespace Rtx::Testing
             EXPECT_EQ(mScene.emitters().front().mLighting, 10u) << "a refused bake was never asked for again";
         }
 
-        /// What a system draws with is read off its chain once and kept: a texture swapped on a
-        /// state set behind the walk's back is not seen, because nothing on the chain animates and
-        /// a chain that does not is read exactly once — and under a controller, which is the one
-        /// thing that can change what a system draws with, the swap is followed and the slots
-        /// change hands.
+        /// What a system draws with is read off its chain once and kept: a texture swapped on a state set behind
+        /// the walk's back is not seen, because nothing on the chain animates. Under a controller, the one thing
+        /// that can change it, the swap is followed and the slots change hands.
         TEST_F(RtxSceneExtractorTest, anEmittersSpriteIsReadOnceUnlessItsChainAnimates)
         {
             const Plume plume = makePlume(osg::Matrix::identity(), /*additive=*/true);
@@ -547,8 +553,8 @@ namespace Rtx::Testing
 
             walk(*plume.mRoot);
             ASSERT_EQ(mScene.emitters().size(), 1u);
-            const Index first = mScene.emitters().front().mTexture;
-            EXPECT_EQ(mScene.textures().getRows()[first].mPath, VFS::Path::NormalizedView("textures/tx_fire_00.dds"));
+            const std::uint32_t first = mScene.emitters().front().mTexture;
+            EXPECT_EQ(pathOf(mScene.textures().getRows()[TextureIndex(first)]), "textures/tx_fire_00.dds");
 
             // Unit nought rebound by hand, which no controller did.
             osg::ref_ptr<osg::Image> second = new osg::Image;
@@ -567,8 +573,8 @@ namespace Rtx::Testing
             mScene.clearPlacement();
             walk(*plume.mRoot);
             ASSERT_EQ(mScene.emitters().size(), 1u);
-            const Index reread = mScene.emitters().front().mTexture;
-            EXPECT_EQ(mScene.textures().getRows()[reread].mPath, VFS::Path::NormalizedView("textures/tx_fire_01.dds"))
+            const std::uint32_t reread = mScene.emitters().front().mTexture;
+            EXPECT_EQ(pathOf(mScene.textures().getRows()[TextureIndex(reread)]), "textures/tx_fire_01.dds")
                 << "a chain whose state set was swapped kept the sprite of the one it replaced";
 
             /// A controller on the root, which is what makes the chain one the walk reads again.
@@ -595,16 +601,15 @@ namespace Rtx::Testing
             mScene.clearPlacement();
             walk(*plume.mRoot);
             ASSERT_EQ(mScene.emitters().size(), 1u);
-            const Index swapped = mScene.emitters().front().mTexture;
-            EXPECT_EQ(mScene.textures().getRows()[swapped].mPath, VFS::Path::NormalizedView("textures/tx_fire_01.dds"))
+            const std::uint32_t swapped = mScene.emitters().front().mTexture;
+            EXPECT_EQ(pathOf(mScene.textures().getRows()[TextureIndex(swapped)]), "textures/tx_fire_01.dds")
                 << "an animated chain kept the sprite it no longer wears";
 
             // The old sheet and its bake went back with the first swap and the new pair took their
             // slots: nothing else named them, and the table is no longer than it was.
             EXPECT_EQ(mScene.textures().getRows().size(), 2u);
             for (const TextureRow& row : mScene.textures().getRows())
-                EXPECT_NE(row.mPath, VFS::Path::NormalizedView("textures/tx_fire_00.dds"))
-                    << "the sprite an emitter stopped wearing was kept";
+                EXPECT_NE(pathOf(row), "textures/tx_fire_00.dds") << "the sprite an emitter stopped wearing was kept";
 
             // And a chain that animates to an image with no file is a system that draws nothing:
             // its slots go back once, on the frame it lost them, and the sweep after gives back
@@ -613,20 +618,20 @@ namespace Rtx::Testing
             mScene.clearPlacement();
             walk(*plume.mRoot);
             EXPECT_TRUE(mScene.emitters().empty()) << "a system with no sprite drew";
-            for (Index slot = 0; slot < mScene.textures().getRows().size(); ++slot)
+            for (const TextureIndex slot : everyRow<TextureIndex>(mScene.textures().getRows().size()))
                 EXPECT_FALSE(mScene.textures().isLive(slot))
-                    << "slot " << slot << " the emitter stopped wearing was kept";
+                    << "slot " << slot.at() << " the emitter stopped wearing was kept";
 
             mScene.clearPlacement();
             walk(*plume.mRoot);
             EXPECT_TRUE(mScene.emitters().empty());
         }
 
-        /// **A chain whose key nothing but the keys' table holds keeps it while the walk meets it.**
-        /// An emitter's and a refused mesh's chains are two stating links each, keyed by a pair
-        /// nothing else holds; a painted quad's material goes on frame 2, which is what sweeps the
-        /// keys. Swept by whether anything held them, the two pairs went with it, and frame 3 made
-        /// a new state set for each: frame 3 must reach the heap not at all.
+        /// **A chain whose key nothing but the keys' table holds keeps it while the walk meets it.** An emitter's
+        /// and a refused mesh's chains are two stating links each, keyed by a pair nothing else holds; a painted
+        /// quad's material goes on frame 2, which sweeps the keys. Swept by whether anything held them, the pairs
+        /// would go and frame 3 would make a new state set for each: it must reach the heap not at all. A key the walk
+        /// meets no more goes on the sweep that takes what held it, an emitter as a material.
         TEST_F(RtxSceneExtractorTest, aKeyTheWalkMeetsIsKeptWhenASweepTakesAMaterial)
         {
             const Plume plume = makePlume(osg::Matrix::identity(), /*additive=*/true);
@@ -653,9 +658,7 @@ namespace Rtx::Testing
                     root->removeChild(painted);
 
                 mScene.clearPlacement();
-                const std::size_t before = Testing::getAllocationCount();
-                walk(*root, 0, frame);
-                const std::size_t spent = Testing::getAllocationCount() - before;
+                const std::size_t spent = Testing::allocationsIn([&] { walk(*root, 0, frame); });
                 const Retirement went = mExtractor.retire();
                 mExtractor.getReleased().clear();
 
@@ -668,18 +671,94 @@ namespace Rtx::Testing
                     EXPECT_EQ(spent, 0u) << spent << " allocations on the frame after the sweep";
                 }
             }
+
+            // **And an emitter's key goes with its emitter, on a sweep that frees no material**: the emitter held
+            // its key, so swept before the emitters, or only where a material went, the pair stayed with both of its
+            // state sets until some later sweep freed a material. Each is held by its node, by this test and, while
+            // the pair stands, by the pair.
+            const osg::ref_ptr<const osg::StateSet> above = plume.mRoot->getStateSet();
+            const osg::ref_ptr<const osg::StateSet> own = plume.mParticles->getStateSet();
+            EXPECT_EQ(above->referenceCount(), 3);
+            EXPECT_EQ(own->referenceCount(), 3);
+            root->removeChild(plume.mRoot);
+            mScene.clearPlacement();
+            walk(*root, 0, 4);
+            EXPECT_EQ(mExtractor.retire().mMaterials, 0u);
+            mExtractor.getReleased().clear();
+            EXPECT_EQ(above->referenceCount(), 2) << "the pair outlived its emitter";
+            EXPECT_EQ(own->referenceCount(), 2) << "the pair outlived its emitter";
         }
 
-        /// Gives a plume what makes it run: something emitting at a fixed rate, and the updater
-        /// that integrates what it emitted.
+        /// **An emitter described again under another key lets the old one go at the sweep, which takes the pair
+        /// made for it.** A state set swapped above a system with no controller is another chain
+        /// (`anEmittersSpriteIsReadOnceUnlessItsChainAnimates`). Where the key is the one link that states, the
+        /// emitter's hold is the last once its node let go: dropped where the walk stood, the state set ended on the
+        /// frame's thread, as the image it drew with did. Where it is a pair, the keys' table holds it with both of
+        /// its links: swept only for an emitter that went, the three stayed until some later sweep.
+        TEST_F(RtxSceneExtractorTest, anEmitterDescribedUnderAnotherKeyLetsTheOldOneGoAtTheSweep)
+        {
+            const Plume plume = makePlume(osg::Matrix::identity(), /*additive=*/true);
+            emit(*plume.mParticles, osg::Vec3f(), 1.0f, osg::Vec4f(1.0f, 1.0f, 1.0f, 1.0f));
+            const auto walkFrame = [&](const std::size_t frame) {
+                mScene.clearPlacement();
+                walk(*plume.mRoot, 0, frame);
+            };
+            const auto swapRootsStateSet = [&] {
+                plume.mRoot->setStateSet(new osg::StateSet(*plume.mRoot->getStateSet(), osg::CopyOp::SHALLOW_COPY));
+            };
+
+            walkFrame(1);
+            EXPECT_EQ(mExtractor.retire().mMaterials, 0u);
+            mExtractor.getReleased().clear();
+
+            // The one link that states is its own key, held by its node and by the emitter.
+            const osg::observer_ptr<osg::StateSet> alone = plume.mRoot->getStateSet();
+            swapRootsStateSet();
+            walkFrame(2);
+            EXPECT_TRUE(alone.valid()) << "the key an emitter let go of ended where the walk stood";
+            EXPECT_EQ(mExtractor.retire().mMaterials, 0u);
+            EXPECT_TRUE(alone.valid()) << "what the sweep let go of is the sink's until its owner hands it on";
+            mExtractor.getReleased().clear();
+            EXPECT_FALSE(alone.valid()) << "the key an emitter let go of is held past the sink";
+
+            // The image it drew with goes the same way: unit nought rebound by hand leaves the emitter the old image's
+            // one holder, and the chain keyed anew is read again.
+            const osg::observer_ptr<osg::Image> drawn = plume.mRoot->getStateSet()
+                                                            ->getTextureAttribute(0, osg::StateAttribute::TEXTURE)
+                                                            ->asTexture()
+                                                            ->getImage(0);
+            osg::ref_ptr<osg::Image> second = new osg::Image;
+            second->setFileName("textures/tx_fire_01.dds");
+            plume.mRoot->getStateSet()->setTextureAttribute(0, new osg::Texture2D(second), osg::StateAttribute::ON);
+            swapRootsStateSet();
+            walkFrame(3);
+            EXPECT_TRUE(drawn.valid()) << "the image an emitter stopped drawing with ended where the walk stood";
+            EXPECT_EQ(mExtractor.retire().mMaterials, 0u);
+            mExtractor.getReleased().clear();
+            EXPECT_FALSE(drawn.valid()) << "the image an emitter stopped drawing with is held past the sink";
+
+            // Two links that state are keyed by a pair, each link held by its node, by this test and by the pair.
+            plume.mParticles->getOrCreateStateSet()->setMode(GL_CULL_FACE, osg::StateAttribute::OFF);
+            walkFrame(4);
+            EXPECT_EQ(mExtractor.retire().mMaterials, 0u);
+            mExtractor.getReleased().clear();
+            const osg::ref_ptr<const osg::StateSet> above = plume.mRoot->getStateSet();
+            const osg::ref_ptr<const osg::StateSet> own = plume.mParticles->getStateSet();
+            EXPECT_EQ(above->referenceCount(), 3);
+            EXPECT_EQ(own->referenceCount(), 3);
+
+            swapRootsStateSet();
+            walkFrame(5);
+            EXPECT_EQ(mExtractor.retire().mMaterials, 0u) << "no material went: the sweep is the emitter's key's";
+            mExtractor.getReleased().clear();
+            EXPECT_EQ(above->referenceCount(), 1) << "the pair outlived the key its emitter let go of";
+            EXPECT_EQ(own->referenceCount(), 3) << "its node, this test and the pair of the chain it stands under";
+        }
+
+        /// Gives a plume what makes it run: something emitting at a fixed rate, and the updater that integrates it.
         ///
-        /// Both go in above the system they drive, which is where `NifOsg` puts them and where
-        /// `osgParticle` needs them — a walk that meets the updater first reads a system already
-        /// integrated this frame rather than one frame of staleness.
-        ///
-        /// Frozen on cull to start with, because that is how a system arrives from a file and how a
-        /// system that has never been drawn stays: `_last_frame` moves in `drawImplementation` and
-        /// nowhere else, so nothing here would ever advance it.
+        /// Both go in above the system they drive, where `NifOsg` puts them and `osgParticle` needs them. Frozen on
+        /// cull to start with, as a system arrives from a file: `_last_frame` moves in `drawImplementation` alone.
         void drive(Plume& plume, double perSecond, bool updaterAbove = true)
         {
             plume.mParticles->setFreezeOnCull(true);
@@ -730,31 +809,29 @@ namespace Rtx::Testing
 
         /// Where an emitter's particles have got to does not depend on where its updater sits.
         ///
-        /// **`osgParticle` splits emission from integration across two sibling nodes**, so a walk
-        /// that reads the particles as it passes them reads a different frame's worth depending on
-        /// which sibling comes first. `NifOsg` puts the updater above the system deliberately and
-        /// every model in the game obeys that, which makes the dependency invisible right up until
-        /// something hand-built does not — and then it is one frame of staleness in a position,
-        /// which nothing will ever notice. Reading after the walk has settled removes the question,
-        /// and this is the assertion that says so.
+        /// **`osgParticle` splits emission from integration across two sibling nodes**, so a walk reading particles
+        /// as it passes them reads a different frame's worth depending on which sibling comes first. `NifOsg`
+        /// puts the updater above the system and every model obeys that, so the dependency is invisible until
+        /// something hand-built does not; reading after the walk has settled removes the question.
         TEST_F(RtxSceneExtractorTest, spritesAreReadAfterTheWalkRatherThanAsItPassesThem)
         {
-            const auto run = [](bool updaterAbove) {
+            Rtx::SceneIdentities identities;
+            const auto run = [&identities](bool updaterAbove) {
                 resetRandom();
 
                 Plume plume = makePlume(osg::Matrix::identity(), /*additive=*/true);
                 drive(plume, 100.0, updaterAbove);
 
-                Rtx::SceneDesc scene;
-                WalkContext context{ .mSpecular = SpecularLayout::Classic };
-                SceneExtractor extractor(scene, context, sSubjectExtractorRoom);
+                Rtx::SceneDesc scene(identities);
+                WalkContext context{};
+                SceneExtractor extractor(scene, context, sSubjectExtractorRoom, HoldTier::Shown);
 
                 // The first turn only starts the clock; the second emits and integrates.
-                for (int turn = 0; turn < 2; ++turn)
+                for (std::int32_t turn = 0; turn < 2; ++turn)
                 {
                     scene.clearPlacement();
-                    extractor.setSimulationTime(0.1 * (turn + 1), 0.1);
-                    extractor.extract(*plume.mRoot, osg::Matrixf::identity(), 0);
+                    extractor.stepClock(0.1 * (turn + 1), 0.1);
+                    extractor.extract(*plume.mRoot, osg::Matrixd::identity(), 0);
                 }
 
                 return spriteHeights(scene);
@@ -772,24 +849,23 @@ namespace Rtx::Testing
             EXPECT_GE(above.front(), 10.0f);
         }
 
-        /// **A long step of the world is the emitters' whole step**, as the rasterizer's cull hands
-        /// `osgParticle` the world's step however a script scales it: a second's step emits a
-        /// hundred particles shot straight up at a hundred units a second, and integrates each a
-        /// hundred units up, where a step held to a fifth of a second emitted twenty and moved them
-        /// twenty.
+        /// **A long step of the world is the emitters' whole step**, as the rasterizer's cull hands `osgParticle`
+        /// the world's step however a script scales it: a second's step emits a hundred particles shot up at a
+        /// hundred units a second and moves each a hundred, where a fifth of a second emitted and moved twenty.
         TEST_F(RtxSceneExtractorTest, aLongStepOfTheWorldIsTheEmittersWholeStep)
         {
+            Rtx::SceneIdentities identities;
             resetRandom();
             Plume plume = makePlume(osg::Matrix::identity(), /*additive=*/true);
             drive(plume, 100.0, true);
 
-            Rtx::SceneDesc scene;
-            SceneExtractor extractor(scene, mContext, sSubjectExtractorRoom);
+            Rtx::SceneDesc scene(identities);
+            SceneExtractor extractor(scene, mContext, sSubjectExtractorRoom, HoldTier::Shown);
             for (const double seconds : { 0.1, 1.1 })
             {
                 scene.clearPlacement();
-                extractor.setSimulationTime(seconds, 1.0);
-                extractor.extract(*plume.mRoot, osg::Matrixf::identity(), 0);
+                extractor.stepClock(seconds, 1.0);
+                extractor.extract(*plume.mRoot, osg::Matrixd::identity(), 0);
             }
 
             const std::vector<float> heights = spriteHeights(scene);
@@ -800,19 +876,16 @@ namespace Rtx::Testing
 
         /// An emitter runs, and it runs once per turn of the emitter clock however often it is walked.
         ///
-        /// **`osgParticle` hangs its whole simulation off the cull traversal**, and a ray tracer has
-        /// none — so without the walk claiming that name at the two nodes that ask, every particle
-        /// system in the world stands still on the seed its file was authored with. That failure is
-        /// silent: the scene still has an emitter in it and still places sprites, they just never
-        /// change, which is why this asserts on a count that moves rather than on one that exists.
+        /// **`osgParticle` hangs its whole simulation off the cull traversal**, which a ray tracer has none of, so
+        /// without the walk claiming that name at the two nodes that ask, every system stands still on its authored
+        /// seed. That failure is silent, hence an assertion on a count that moves rather than one that exists.
         TEST_F(RtxSceneExtractorTest, anEmitterRunsOnTheEmitterClockAndOnlyOncePerTurnOfIt)
         {
             Plume plume = makePlume(osg::Matrix::identity(), /*additive=*/true);
             drive(plume, 100.0);
 
-            // **The first turn only starts the clock.** `ParticleProcessor` keeps the last time it
-            // saw and has none yet, so it records one and steps nothing — which is also why a
-            // renderer that walks a cell once and shows it has to warm its emitters first.
+            // **The first turn only starts the clock.** `ParticleProcessor` keeps the last time it saw and has none
+            // yet, so a renderer that walks a cell once and shows it has to warm its emitters first.
             runWorld(0.1);
             EXPECT_EQ(walk(*plume.mRoot).mSprites, 0u);
 
@@ -823,10 +896,9 @@ namespace Rtx::Testing
             runWorld(0.1);
             EXPECT_EQ(walk(*plume.mRoot).mSprites, 10u);
 
-            // **The same ten, and not another ten.** Every walk that reaches an emitter says it is a
-            // cull traversal, and the game reaches this one twice a frame — the world's walk and the
-            // weather's. What keeps that one step is `ParticleProcessor`'s own once-per-frame guard,
-            // and it only holds while a single clock is writing it.
+            // **The same ten, and not another ten.** Every walk that reaches an emitter says it is a cull
+            // traversal, and the game reaches this one twice a frame (world and weather);
+            // `ParticleProcessor`'s once-per-frame guard keeps that to one step, while a single clock writes it.
             EXPECT_EQ(walk(*plume.mRoot).mSprites, 10u);
 
             // Ten more on the next turn, so the guard is a guard and not a stop.
@@ -834,10 +906,9 @@ namespace Rtx::Testing
             EXPECT_EQ(walk(*plume.mRoot).mSprites, 20u);
         }
 
-        /// **A jump in the world's clock is no step of the emitters**: they move by the step the
-        /// frame stands for, and a clock set an hour on — a harness standing a world at a moment —
-        /// emits a tenth of a second's ten particles and not an hour's 360,000. A step backward is
-        /// none at all.
+        /// **A jump in the world's clock is no step of the emitters**: a clock set an hour on (a harness standing a
+        /// world at a moment) emits a tenth of a second's ten particles and not an hour's 360,000. A step backward
+        /// is none at all.
         TEST_F(RtxSceneExtractorTest, aJumpInTheWorldsClockIsNoStepOfTheEmitters)
         {
             Plume plume = makePlume(osg::Matrix::identity(), /*additive=*/true);
@@ -850,7 +921,7 @@ namespace Rtx::Testing
             runWorld(0.1);
             EXPECT_EQ(walk(*plume.mRoot).mSprites, 10u);
 
-            mExtractor.setSimulationTime(mWorldSeconds + 0.1, -10.0);
+            mExtractor.stepClock(mWorldSeconds + 0.1, -10.0);
             EXPECT_EQ(walk(*plume.mRoot).mSprites, 10u);
         }
 
@@ -864,7 +935,7 @@ namespace Rtx::Testing
 
             // Two of the three turns emit — the first only starts the clock.
             std::uint32_t seen = 0;
-            for (int turn = 0; turn < 3; ++turn)
+            for (std::int32_t turn = 0; turn < 3; ++turn)
             {
                 runWorld(0.1);
                 seen = walk(*plume.mRoot).mSprites;
@@ -874,16 +945,9 @@ namespace Rtx::Testing
             EXPECT_EQ(walk(*plume.mRoot).mSprites, 20u) << "a walk on a clock that did not move emits nothing";
         }
 
-        /// A node whose walk ends the walk, as a content file the walk cannot read does.
-        struct Throwing : osg::Node
-        {
-            void accept(osg::NodeVisitor&) override { throw std::runtime_error("a node the walk cannot read"); }
-        };
-
-        /// **A walk that threw leaves nothing for the next one to place.** The emitters a walk met
-        /// are read when it ends, and a throw is an end with no reading: the next walk placed the
-        /// thrown walk's emitters as its own, at their old places, and read their effects out of a
-        /// list it had refilled.
+        /// **A walk that threw leaves nothing for the next one to place.** The emitters a walk met are read when it
+        /// ends, and a throw is an end with no reading: the next walk would place them as its own, at their old
+        /// places, and read their effects out of a refilled list.
         TEST_F(RtxSceneExtractorTest, aWalkThatThrewLeavesNoEmitterForTheNext)
         {
             const Plume plume = makePlume(osg::Matrix::identity(), /*additive=*/true);
@@ -913,15 +977,13 @@ namespace Rtx::Testing
             EXPECT_THROW(walk(*effect), std::runtime_error);
 
             ASSERT_EQ(walk(*makeQuad()).mInstances, 1u);
-            EXPECT_EQ(mScene.placements().getRows()[0].mInstance.mClass, Rtx::InstanceClass::Static);
+            EXPECT_EQ(mScene.placements().getRows()[PlacementIndex(0)].mInstance.mClass, Rtx::InstanceClass::Static);
         }
 
-        /// **An emitter's sprites are read from its entry as the map holds it after the walk**, and
-        /// not from where the entry stood when the walk met the emitter. Sprites are read once the
-        /// walk is over, and the emitters met after this one grow the map, which moves every entry.
-        /// Four times the two thousand and forty-eight the extractor reserves, because the table
-        /// rounds its room up: three thousand stayed inside it. Each plume stands one particle at its
-        /// own x, so a sprite read through an entry that moved would stand elsewhere or not at all.
+        /// **An emitter's sprites are read from its entry as the map holds it after the walk**, not where the entry
+        /// stood when the walk met the emitter: emitters met later grow the map, which moves every entry. Four times
+        /// the 2048 the extractor reserves, because the table rounds its room up (three thousand stayed inside it).
+        /// Each plume stands one particle at its own x, so a sprite read through a moved entry would stand elsewhere.
         TEST_F(RtxSceneExtractorTest, anEmitterMetBeforeItsMapGrewPlacesItsOwnSprite)
         {
             constexpr std::size_t count = 4 * 2048;

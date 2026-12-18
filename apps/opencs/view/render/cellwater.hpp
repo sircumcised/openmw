@@ -1,12 +1,11 @@
-#ifndef CSV_RENDER_CELLWATER_H
-#define CSV_RENDER_CELLWATER_H
+#pragma once
 
+#include <cstdint>
 #include <string>
-
-#include <osg/ref_ptr>
 
 #include <QModelIndex>
 #include <QObject>
+#include <osg/ref_ptr>
 
 class QModelIndex;
 
@@ -36,10 +35,10 @@ namespace CSVRender
         Q_OBJECT
 
     public:
-        CellWater(CSMWorld::Data& data, osg::Group* cellNode, const std::string& id,
-            const CSMWorld::CellCoordinates& cellCoords);
+        CellWater(
+            CSMWorld::Data& data, osg::Group* cellNode, std::string id, const CSMWorld::CellCoordinates& cellCoords);
 
-        ~CellWater();
+        ~CellWater() override;
 
         void updateCellData(const CSMWorld::Record<CSMWorld::Cell>& cellRecord);
 
@@ -52,7 +51,7 @@ namespace CSVRender
     private:
         void recreate();
 
-        static const int CellSize;
+        static const std::int32_t CellSize;
 
         CSMWorld::Data& mData;
         std::string mId;
@@ -68,5 +67,3 @@ namespace CSVRender
         bool mHasWater;
     };
 }
-
-#endif

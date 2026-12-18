@@ -1,5 +1,11 @@
 #include "loader.hpp"
 
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <utility>
+#include <vector>
+
 #include <QCloseEvent>
 #include <QCursor>
 #include <QDialogButtonBox>
@@ -8,18 +14,10 @@
 #include <QProgressBar>
 #include <QVBoxLayout>
 
+#include <apps/opencs/model/doc/document.hpp>
 #include <apps/opencs/model/world/data.hpp>
-
 #include <components/debug/debuglog.hpp>
 #include <components/files/qtconversion.hpp>
-
-#include <filesystem>
-#include <stddef.h>
-#include <type_traits>
-#include <utility>
-#include <vector>
-
-#include "../../model/doc/document.hpp"
 
 void CSVDoc::LoadingDocument::closeEvent(QCloseEvent* event)
 {
@@ -93,10 +91,10 @@ CSVDoc::LoadingDocument::LoadingDocument(CSMDoc::Document* document)
     connect(mButtons, &QDialogButtonBox::rejected, this, qOverload<>(&LoadingDocument::cancel));
 }
 
-void CSVDoc::LoadingDocument::nextStage(const std::string& name, int fileRecords)
+void CSVDoc::LoadingDocument::nextStage(const std::string& name, std::int32_t fileRecords)
 {
     ++mFilesLoaded;
-    size_t numFiles = mDocument->getContentFiles().size();
+    std::size_t numFiles = mDocument->getContentFiles().size();
 
     mTotalRecordsLabel->setText(QString::fromUtf8(
         ("Loading: " + name + " (" + std::to_string(mFilesLoaded) + " of " + std::to_string((numFiles)) + ")")
@@ -110,7 +108,7 @@ void CSVDoc::LoadingDocument::nextStage(const std::string& name, int fileRecords
     mRecords = fileRecords;
 }
 
-void CSVDoc::LoadingDocument::nextRecord(int records)
+void CSVDoc::LoadingDocument::nextRecord(std::int32_t records)
 {
     if (records <= mRecords)
     {
@@ -155,14 +153,13 @@ void CSVDoc::LoadingDocument::cancel()
 
 CSVDoc::Loader::~Loader()
 {
-    for (std::map<CSMDoc::Document*, LoadingDocument*>::iterator iter(mDocuments.begin()); iter != mDocuments.end();
-         ++iter)
-        delete iter->second;
+    for (auto& entry : mDocuments)
+        delete entry.second;
 }
 
 void CSVDoc::Loader::add(CSMDoc::Document* document)
 {
-    LoadingDocument* loading = new LoadingDocument(document);
+    auto* loading = new LoadingDocument(document);
     mDocuments.insert(std::make_pair(document, loading));
 
     connect(loading, qOverload<CSMDoc::Document*>(&LoadingDocument::cancel), this, &Loader::cancel);
@@ -171,7 +168,7 @@ void CSVDoc::Loader::add(CSMDoc::Document* document)
 
 void CSVDoc::Loader::loadingStopped(CSMDoc::Document* document, bool completed, const std::string& error)
 {
-    std::map<CSMDoc::Document*, LoadingDocument*>::iterator iter = mDocuments.begin();
+    auto iter = mDocuments.begin();
 
     for (; iter != mDocuments.end(); ++iter)
         if (iter->first == document)
@@ -193,17 +190,17 @@ void CSVDoc::Loader::loadingStopped(CSMDoc::Document* document, bool completed, 
     }
 }
 
-void CSVDoc::Loader::nextStage(CSMDoc::Document* document, const std::string& name, int fileRecords)
+void CSVDoc::Loader::nextStage(CSMDoc::Document* document, const std::string& name, std::int32_t fileRecords)
 {
-    std::map<CSMDoc::Document*, LoadingDocument*>::iterator iter = mDocuments.find(document);
+    auto iter = mDocuments.find(document);
 
     if (iter != mDocuments.end())
         iter->second->nextStage(name, fileRecords);
 }
 
-void CSVDoc::Loader::nextRecord(CSMDoc::Document* document, int records)
+void CSVDoc::Loader::nextRecord(CSMDoc::Document* document, std::int32_t records)
 {
-    std::map<CSMDoc::Document*, LoadingDocument*>::iterator iter = mDocuments.find(document);
+    auto iter = mDocuments.find(document);
 
     if (iter != mDocuments.end())
         iter->second->nextRecord(records);
@@ -211,7 +208,7 @@ void CSVDoc::Loader::nextRecord(CSMDoc::Document* document, int records)
 
 void CSVDoc::Loader::loadMessage(CSMDoc::Document* document, const std::string& message)
 {
-    std::map<CSMDoc::Document*, LoadingDocument*>::iterator iter = mDocuments.find(document);
+    auto iter = mDocuments.find(document);
 
     if (iter != mDocuments.end())
         iter->second->addMessage(message);

@@ -1,7 +1,7 @@
-#ifndef MWGUI_CONTROLLERBUTTONSOVERLAY_H
-#define MWGUI_CONTROLLERBUTTONSOVERLAY_H
+#pragma once
 
 #include <array>
+#include <cstdint>
 #include <string_view>
 
 #include <MyGUI_ImageBox.h>
@@ -18,7 +18,7 @@ namespace MWGui
     public:
         ControllerButtonsOverlay();
 
-        int getHeight();
+        std::int32_t getHeight();
         void setButtons(ControllerButtons* buttons);
 
         enum Button
@@ -57,7 +57,7 @@ namespace MWGui
                 SDL_GamepadButton mButton;
                 SDL_GamepadAxis mAxis;
             } mId;
-            std::string MWGui::ControllerButtons::*mField;
+            std::string MWGui::ControllerButtons::* mField;
         };
 
     private:
@@ -76,11 +76,9 @@ namespace MWGui
         };
 
         std::array<ButtonWidgets, Button::Button_Max> mButtons;
-        Gui::HBox* mHBox;
+        Gui::HBox* mHBox{};
 
         void setIcon(MyGUI::ImageBox* image, const std::string& imagePath);
-        int updateButton(Button button, const std::string& buttonStr);
+        std::int32_t updateButton(Button button, const std::string& buttonStr);
     };
 }
-
-#endif

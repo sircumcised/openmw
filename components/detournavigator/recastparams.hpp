@@ -1,13 +1,13 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_RECASTPARAMS_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_RECASTPARAMS_H
-
-#include "agentbounds.hpp"
-
-#include <osg/Vec3f>
+#pragma once
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <numbers>
+
+#include <osg/Vec3f>
+
+#include "agentbounds.hpp"
 
 namespace DetourNavigator
 {
@@ -21,7 +21,8 @@ namespace DetourNavigator
         switch (agentBounds.mShapeType)
         {
             case CollisionShapeType::Aabb:
-                return std::max(agentBounds.mHalfExtents.x(), agentBounds.mHalfExtents.y()) * std::sqrt(2.0f);
+                return std::max(agentBounds.mHalfExtents.x(), agentBounds.mHalfExtents.y())
+                    * std::numbers::sqrt2_v<float>;
             case CollisionShapeType::RotatingBox:
                 return agentBounds.mHalfExtents.x();
             case CollisionShapeType::Cylinder:
@@ -31,5 +32,3 @@ namespace DetourNavigator
         return 0;
     }
 }
-
-#endif

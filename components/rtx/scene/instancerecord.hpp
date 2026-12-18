@@ -1,11 +1,13 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
 #include <osg/Matrixf>
 
 #include <components/rtx/common/index.hpp>
+#include <components/rtx/common/rowvector.hpp>
 #include <components/rtx/shaders/skinning.h>
 
 #include "material.hpp"
@@ -18,7 +20,7 @@ namespace Rtx
     /// mirrors the world about its diagonal, so the conversion happens once, here.
     struct Transform3x4
     {
-        float mRows[3][4];
+        std::array<std::array<float, 4>, 3> mRows;
 
         bool operator==(const Transform3x4& other) const = default;
     };
@@ -34,29 +36,38 @@ namespace Rtx
     /// content and not about an API.
     struct InstanceRecord
     {
-        Transform3x4 mTransform;
+        /// The corner the row is laid about: the one nearest where the placement stands (`SceneOrigin::nearest`).
+        ///
+        /// **Its own and not the scene's** (`docs/architecture.md`, "A row is laid about the corner nearest its
+        /// own place"): a row is then what its placement is, whatever corner the eye stands by, and a frame that
+        /// takes another origin writes no row. The device takes the scene's corner off this one where it reads
+        /// the row (`GpuInstance::mTile`).
+        SceneOrigin mAbout;
 
-        /// World space to the mesh's own: `mTransform`'s inverse, taken in double and rounded once,
+        /// The mesh's own space to the row's: the placement about `mAbout` (`SceneOrigin::about`).
+        Transform3x4 mTransform{};
+
+        /// The row's space to the mesh's own: `mTransform`'s inverse, taken in double and rounded once,
         /// which every hit on the instance is resolved through (`GpuInstance::mToObject`). Nought for
         /// a placement shrunk to a scale of nought, which has no inverse and no area a ray can meet.
-        Transform3x4 mInverse;
+        Transform3x4 mInverse{};
 
-        /// World space to where the surface this instance shows stood on the previous frame:
-        /// `inverse(current) * previous`, so the shader multiplies once. The identity outright
-        /// where the surface did not move, so a static world produces motion that is bit-exactly
+        /// The row's space to where in it the surface this instance shows stood on the previous frame:
+        /// `inverse(current) * previous`, both about `mAbout`, so the shader multiplies once. The identity
+        /// outright where the surface did not move, so a static world produces motion that is bit-exactly
         /// zero.
         ///
         /// **Water's is its plane's alone** — its height and its turn. A water surface is shaded off
         /// its world position, so a placement stepping along its own plane moves nothing a pixel
         /// shows; the sea does that a cell at a time as the player's cell changes.
-        Transform3x4 mMotion;
+        Transform3x4 mMotion{};
 
         /// The mesh whose bottom-level structure this places.
-        Index mMesh = sNoIndex;
+        MeshIndex mMesh = sNoRow;
 
-        /// The material it wears, `sNoIndex` for none, and how much of it the game shows — the
+        /// The material it wears, `sNoRow` for none, and how much of it the game shows — the
         /// placement's own, carried here so a row a backend writes has one source for all of it.
-        Index mMaterial = sNoIndex;
+        MaterialIndex mMaterial = sNoRow;
         float mOpacity = 1.0f;
 
         /// What shading a hit on this instance takes — the material's own kind, carried on the
@@ -68,15 +79,16 @@ namespace Rtx
         /// `MASK_WATER` for water, or `MASK_ADDITIVE` for a surface that adds.
         std::uint32_t mClass = 0;
 
+        /// `MeshInstance::mKey`, which `GpuInstance::mClass` carries its half of (`INSTANCE_KEY_BITS`).
+        std::uint32_t mKey = 0;
+
         /// Which rays meet it in traversal: `mClass`, or `MASK_MEDIUM` alone for a medium.
         ///
         /// **Water's own bit** is what lets a shadow ray pass straight through it, or every shallow in
         /// the game goes black. **An additive surface's** is met by no shading ray. **A medium's** is
-        /// met only by the rays that sum it, `passageAsk` and `mediumAlong`: every other ray
-        /// walked past it after a cutout test and a row load apiece, and the sum's own rays ask
-        /// `GpuInstance::mClass` for the class the structure's mask no longer carries. Said in the
-        /// mask, because a candidate loop waving rays past costs traversal what the mask costs
-        /// nothing.
+        /// met only by the rays that sum it, `passageAsk` and `mediumAlong`: every other ray would
+        /// walk past it after a cutout test and a row load apiece, and the sum's own rays ask
+        /// `GpuInstance::mClass` for the class the structure's mask no longer carries.
         std::uint32_t mMask = 0;
 
         /// Whether traversal must stop and ask the shader whether a hit is a hole. Without it the
@@ -107,10 +119,8 @@ namespace Rtx
         ///
         /// **The rasterizer reads the winding on the screen and traversal in the mesh's own space**,
         /// so a placement of a negative determinant turns the rasterizer's front round and leaves
-        /// traversal's alone. One rule covers both: flipped = clockwise XOR mirrored. A rigid left
-        /// body part, built mirrored and stated clockwise by `SceneUtil::attach`, shows its mesh's
-        /// face unflipped; a skinned one, whose mirror is in the skin and not in the placement, and
-        /// a content file's own clockwise front are both flipped.
+        /// traversal's alone. One rule covers both: flipped = clockwise XOR mirrored. A skinned
+        /// mesh, whose mirror is in the skin and not in the placement, is flipped too.
         bool mFlipFacing = false;
 
         /// Whether the placement is the model of a light that gives light
@@ -128,7 +138,7 @@ namespace Rtx
     /// Fills `records` with one row per slot the scene holds, in slot order — a record with
     /// `mPlaced` false is a gap to be skipped and never renumbered away. An out-parameter refilled
     /// in place.
-    void makeInstanceRecords(const SceneDesc& scene, std::vector<InstanceRecord>& records);
+    void makeInstanceRecords(const SceneDesc& scene, RowVector<InstanceRecord, PlacementIndex>& records);
 
     /// Rewrites the rows of the slots the scene says changed — `getMoved` and `getSettled` — leaves
     /// every other row as the last call left it, and names in `changed` every slot it wrote. A
@@ -136,6 +146,6 @@ namespace Rtx
     /// one place the scene's change lists are read, so every table a frame writes derives from one
     /// answer. `records` must be what `makeInstanceRecords` filled, grown here where the scene
     /// grew; `changed` is cleared and refilled.
-    void updateInstanceRecords(
-        const SceneDesc& scene, std::vector<InstanceRecord>& records, std::vector<Index>& changed);
+    void updateInstanceRecords(const SceneDesc& scene, RowVector<InstanceRecord, PlacementIndex>& records,
+        std::vector<PlacementIndex>& changed);
 }

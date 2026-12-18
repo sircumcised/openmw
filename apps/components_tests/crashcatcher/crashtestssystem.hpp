@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -32,13 +33,9 @@ namespace CrashTests
         /// crashing stack points at.
         bool mHeap = false;
 
-        /// A report the mode leaves beside its own, by the start of its summary, of another kind and
-        /// on another thread: a second summary and a second dump are then due, each its own.
-        std::string_view mAlso = {};
-
         /// The signal the run must end by, or nought. A shell that runs the mode as its child says
         /// it as `128 + mEndsBy`.
-        int mEndsBy = 0;
+        std::int32_t mEndsBy = 0;
 
         /// Whether the mode runs under an AppImage's keeper (`Crash::keepImageMounted`), whose run
         /// ends only once the monitor has: the package then stands when the run ends, not after.
@@ -50,6 +47,14 @@ namespace CrashTests
 
         /// Whether the application throws, which `wrapApplication` catches and ends with one.
         bool mThrows = false;
+
+        /// Whether the session is packaged with no summary and the log alone in it: a crash whose
+        /// dump could not be written.
+        bool mLogAlone = false;
+
+        /// Whether no `OPENMW_CRASH_REPORTS` names the reports' folder, so they go to `crashes/` in the user data
+        /// folder `setupLogging` is handed, `<folder>/configured`, as a program that reads a configuration sends them.
+        bool mConfigured = false;
     };
 
     /// How this system names what the modes every system has raise, one of each list.
@@ -76,7 +81,7 @@ namespace CrashTests
 
     /// Runs `mode` where it is one of this system's own, and answers what the process exits with;
     /// nothing where it is none of them.
-    std::optional<int> runModeOfThisSystem(std::string_view mode);
+    std::optional<std::int32_t> runModeOfThisSystem(std::string_view mode);
 
     /// What is wrong with what `mode`, one of this system's own, left in `folder` beyond what the
     /// shared check reads; nothing where all holds, or where it is none of them.
@@ -91,14 +96,8 @@ namespace CrashTests
 
     /// What a mode the game lives through ends with: the line saying so, and nought. The shared
     /// file's.
-    int livedOn();
+    std::int32_t livedOn();
 
     /// The whole of the file at `path`, or nothing where it cannot be read. The shared file's.
-    std::string contentsOf(const std::filesystem::path& path);
-
-    /// What a mode exits with where the run did not give it the case it tests, which a mode that
-    /// races two threads cannot promise: the matrix empties its folder and runs it again, up to
-    /// `sInconclusiveRuns` times. `EX_TEMPFAIL`'s number, which no mode's own end shares.
-    constexpr int sInconclusive = 75;
-    constexpr int sInconclusiveRuns = 8;
+    std::optional<std::string> contentsOf(const std::filesystem::path& path);
 }

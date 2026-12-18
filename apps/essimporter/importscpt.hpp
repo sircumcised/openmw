@@ -1,13 +1,12 @@
-#ifndef OPENMW_ESSIMPORT_IMPORTSCPT_H
-#define OPENMW_ESSIMPORT_IMPORTSCPT_H
-
-#include "importscri.hpp"
+#pragma once
 
 #include <cstdint>
 
 #include <components/esm/esmcommon.hpp>
 #include <components/esm3/loadscpt.hpp>
 #include <components/esm3/refnum.hpp>
+
+#include "importscri.hpp"
 
 namespace ESM
 {
@@ -30,17 +29,15 @@ namespace ESSImport
     // A running global script
     struct SCPT
     {
-        SCHD mSCHD;
+        SCHD mSCHD{};
 
         // values of local variables
         SCRI mSCRI;
 
-        bool mRunning;
+        bool mRunning{};
         ESM::RefNum mRefNum; // Targeted reference
 
         void load(ESM::ESMReader& esm);
     };
 
 }
-
-#endif

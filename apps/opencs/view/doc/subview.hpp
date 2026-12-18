@@ -1,11 +1,10 @@
-#ifndef CSV_DOC_SUBVIEW_H
-#define CSV_DOC_SUBVIEW_H
+#pragma once
 
-#include "../../model/world/universalid.hpp"
+#include <string>
 
 #include <QDockWidget>
 
-#include <string>
+#include <apps/opencs/model/world/universalid.hpp>
 
 class QCloseEvent;
 class QEvent;
@@ -19,17 +18,16 @@ namespace CSVDoc
 
         CSMWorld::UniversalId mUniversalId;
 
-        // not implemented
-        SubView(const SubView&);
-        SubView& operator=(SubView&);
-
     protected:
         void setUniversalId(const CSMWorld::UniversalId& id);
 
         bool event(QEvent* event) override;
 
     public:
-        SubView(const CSMWorld::UniversalId& id);
+        explicit SubView(CSMWorld::UniversalId id);
+        ~SubView() override = default;
+        SubView(const SubView&) = delete;
+        SubView& operator=(const SubView&) = delete;
 
         CSMWorld::UniversalId getUniversalId() const;
 
@@ -63,5 +61,3 @@ namespace CSVDoc
         void closeRequest();
     };
 }
-
-#endif

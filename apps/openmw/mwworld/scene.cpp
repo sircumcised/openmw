@@ -1,25 +1,64 @@
 #include "scene.hpp"
 
+#include <algorithm>
 #include <atomic>
-#include <chrono>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <exception>
 #include <limits>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
-
+#include <LinearMath/btTransform.h>
+#include <osg/Vec2f>
+#include <osg/Vec4i>
 #include <osg/ref_ptr>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/soundmanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwphysics/actor.hpp>
+#include <apps/openmw/mwphysics/collisiontype.hpp>
+#include <apps/openmw/mwphysics/heightfield.hpp>
+#include <apps/openmw/mwphysics/object.hpp>
+#include <apps/openmw/mwphysics/physicssystem.hpp>
+#include <apps/openmw/mwrender/camera.hpp>
+#include <apps/openmw/mwrender/landmanager.hpp>
+#include <apps/openmw/mwrender/renderingmanager.hpp>
+#include <components/crashcatcher/crashnote.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/detournavigator/agentbounds.hpp>
-#include <components/detournavigator/debug.hpp>
+#include <components/detournavigator/cellgridbounds.hpp>
+#include <components/detournavigator/debug.hpp> // IWYU pragma: keep: AgentBounds' operator<<, which a log line's template calls
 #include <components/detournavigator/heightfieldshape.hpp>
 #include <components/detournavigator/navigator.hpp>
+#include <components/detournavigator/objectid.hpp>
+#include <components/detournavigator/objectplacement.hpp>
 #include <components/detournavigator/updateguard.hpp>
+#include <components/detournavigator/waitconditiontype.hpp>
+#include <components/esm/esmbridge.hpp>
 #include <components/esm/esmterrain.hpp>
-#include <components/esm/records.hpp>
+#include <components/esm/util.hpp>
 #include <components/esm3/loadcell.hpp>
+#include <components/esm3/loadcrea.hpp>
+#include <components/esm3/loaddoor.hpp>
+#include <components/esm3/transport.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
+#include <components/misc/constants.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/resourcehelpers.hpp>
+#include <components/resource/bulletshape.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
@@ -27,31 +66,19 @@
 #include <components/terrain/terraingrid.hpp>
 #include <components/vfs/pathutil.hpp>
 
-#include "../mwbase/environment.hpp"
-#include "../mwbase/luamanager.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/soundmanager.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwrender/camera.hpp"
-#include "../mwrender/landmanager.hpp"
-#include "../mwrender/renderingmanager.hpp"
-
-#include "../mwphysics/actor.hpp"
-#include "../mwphysics/heightfield.hpp"
-#include "../mwphysics/object.hpp"
-#include "../mwphysics/physicssystem.hpp"
-
-#include "../mwworld/actionteleport.hpp"
-
+#include "actionteleport.hpp"
 #include "cellpreloader.hpp"
+#include "cellreflist.hpp"
 #include "cellstore.hpp"
 #include "cellvisitors.hpp"
 #include "class.hpp"
 #include "esmstore.hpp"
 #include "localscripts.hpp"
+#include "lowestpoints.hpp"
+#include "navigatorplacement.hpp"
 #include "player.hpp"
+#include "positioncellgrid.hpp"
+#include "store.hpp"
 #include "worldimp.hpp"
 
 namespace
@@ -107,7 +134,7 @@ namespace
 
     // Null node meant to distinguish objects that aren't in the scene from paged objects
     // TODO: find a more clever way to make paging exclusion more reliable?
-    static osg::ref_ptr<SceneUtil::PositionAttitudeTransform> pagedNode = new SceneUtil::PositionAttitudeTransform;
+    osg::ref_ptr<SceneUtil::PositionAttitudeTransform> pagedNode = new SceneUtil::PositionAttitudeTransform;
 
     void addObject(const MWWorld::Ptr& ptr, const MWWorld::World& world, const std::vector<ESM::RefNum>& pagedRefs,
         MWPhysics::PhysicsSystem& physics, MWRender::RenderingManager& rendering)
@@ -139,6 +166,8 @@ namespace
 
         if (!model.empty())
             ptr.getClass().insertObject(ptr, model, rotation, physics);
+        else
+            ptr.getClass().insertObjectWithoutModel(ptr);
 
         MWBase::Environment::get().getLuaManager()->objectAddedToScene(ptr);
     }
@@ -162,8 +191,8 @@ namespace
         {
             setLowestPoint(lowestPoints, *object);
 
-            const DetourNavigator::ObjectTransform objectTransform{ ptr.getRefData().getPosition(),
-                ptr.getCellRef().getScale() };
+            const DetourNavigator::ObjectPlacement placement
+                = MWWorld::getNavigatorPlacement(ptr.getCellRef(), ptr.getRefData());
 
             if (ptr.getClass().isDoor() && !ptr.getCellRef().getTeleport())
             {
@@ -195,14 +224,13 @@ namespace
                 const auto connectionEnd = endPoint.mHit ? endPoint.mHitPos : end;
 
                 navigator.addObject(DetourNavigator::ObjectId(object),
-                    DetourNavigator::DoorShapes(
-                        object->getShapeInstance(), objectTransform, connectionStart, connectionEnd),
-                    transform, navigatorUpdateGuard);
+                    DetourNavigator::DoorShapes(object->getShapeInstance(), connectionStart, connectionEnd), transform,
+                    placement, navigatorUpdateGuard);
             }
             else if (object->getShapeInstance()->mVisualCollisionType == Resource::VisualCollisionType::None)
             {
                 navigator.addObject(DetourNavigator::ObjectId(object),
-                    DetourNavigator::ObjectShapes(object->getShapeInstance(), objectTransform), object->getTransform(),
+                    DetourNavigator::ObjectShapes(object->getShapeInstance()), object->getTransform(), placement,
                     navigatorUpdateGuard);
             }
         }
@@ -266,7 +294,7 @@ namespace
         }
     }
 
-    int getCellPositionDistanceToOrigin(const std::pair<int, int>& cellPosition)
+    std::int32_t getCellPositionDistanceToOrigin(const std::pair<std::int32_t, std::int32_t>& cellPosition)
     {
         return std::abs(cellPosition.first) + std::abs(cellPosition.second);
     }
@@ -292,26 +320,28 @@ namespace
     }
 
     template <class Function>
-    void iterateOverCellsAround(int cellX, int cellY, int range, Function&& f)
+    void iterateOverCellsAround(std::int32_t cellX, std::int32_t cellY, std::int32_t range, Function&& f)
     {
-        for (int x = cellX - range, lastX = cellX + range; x <= lastX; ++x)
-            for (int y = cellY - range, lastY = cellY + range; y <= lastY; ++y)
+        for (std::int32_t x = cellX - range, lastX = cellX + range; x <= lastX; ++x)
+            for (std::int32_t y = cellY - range, lastY = cellY + range; y <= lastY; ++y)
                 f(x, y);
     }
 
-    void sortCellsToLoad(int centerX, int centerY, std::vector<std::pair<int, int>>& cells)
+    void sortCellsToLoad(
+        std::int32_t centerX, std::int32_t centerY, std::vector<std::pair<std::int32_t, std::int32_t>>& cells)
     {
-        const auto getDistanceToPlayerCell = [&](const std::pair<int, int>& cellPosition) {
+        const auto getDistanceToPlayerCell = [&](const std::pair<std::int32_t, std::int32_t>& cellPosition) {
             return std::abs(cellPosition.first - centerX) + std::abs(cellPosition.second - centerY);
         };
 
-        const auto getCellPositionPriority = [&](const std::pair<int, int>& cellPosition) {
+        const auto getCellPositionPriority = [&](const std::pair<std::int32_t, std::int32_t>& cellPosition) {
             return std::make_pair(getDistanceToPlayerCell(cellPosition), getCellPositionDistanceToOrigin(cellPosition));
         };
 
-        std::sort(cells.begin(), cells.end(), [&](const std::pair<int, int>& lhs, const std::pair<int, int>& rhs) {
-            return getCellPositionPriority(lhs) < getCellPositionPriority(rhs);
-        });
+        std::sort(cells.begin(), cells.end(),
+            [&](const std::pair<std::int32_t, std::int32_t>& lhs, const std::pair<std::int32_t, std::int32_t>& rhs) {
+                return getCellPositionPriority(lhs) < getCellPositionPriority(rhs);
+            });
     }
 }
 
@@ -357,6 +387,9 @@ namespace MWWorld
         {
             changeCellGrid(mChangeCellGridRequest->mPosition, mChangeCellGridRequest->mCellIndex,
                 mChangeCellGridRequest->mChangeEvent);
+            mRendering.standWhole(MWRender::WorldChange::Crossing,
+                mWorld.getWorldModel().getExterior(mChangeCellGridRequest->mCellIndex),
+                Misc::WorldPosition(mChangeCellGridRequest->mPosition));
             mChangeCellGridRequest.reset();
         }
 
@@ -366,7 +399,8 @@ namespace MWWorld
 
     void Scene::unloadCell(CellStore* cell, const DetourNavigator::UpdateGuard* navigatorUpdateGuard)
     {
-        if (mActiveCells.find(cell) == mActiveCells.end())
+        const auto active = std::ranges::find(mActiveCells, cell);
+        if (active == mActiveCells.end())
             return;
         Log(Debug::Info) << "Unloading cell " << cell->getCell()->getDescription();
 
@@ -425,7 +459,7 @@ namespace MWWorld
         mWorld.getLocalScripts().clearCell(cell);
 
         MWBase::Environment::get().getSoundManager()->stopSound(cell);
-        mActiveCells.erase(cell);
+        mActiveCells.erase(active);
         // Clean up any effects that may have been spawned while unloading all cells
         if (mActiveCells.empty())
             mRendering.notifyWorldSpaceChanged();
@@ -436,13 +470,13 @@ namespace MWWorld
     {
         using DetourNavigator::HeightfieldShape;
 
-        assert(mActiveCells.find(&cell) == mActiveCells.end());
-        mActiveCells.insert(&cell);
+        assert(std::ranges::find(mActiveCells, &cell) == mActiveCells.end());
+        mActiveCells.push_back(&cell);
 
         Log(Debug::Info) << "Loading cell " << cell.getCell()->getDescription();
 
-        const int cellX = cell.getCell()->getGridX();
-        const int cellY = cell.getCell()->getGridY();
+        const std::int32_t cellX = cell.getCell()->getGridX();
+        const std::int32_t cellY = cell.getCell()->getGridY();
         const MWWorld::Cell& cellVariant = *cell.getCell();
         ESM::RefId worldspace = cellVariant.getWorldSpace();
         ESM::ExteriorCellLocation cellIndex(cellX, cellY, worldspace);
@@ -451,8 +485,8 @@ namespace MWWorld
         {
             std::shared_ptr<const ESMTerrain::LandObject> land = mRendering.getLandManager()->getLand(cellIndex);
             const ESM::LandData* data = land ? land->getData(ESM::Land::DATA_VHGT) : nullptr;
-            const int verts = ESM::getLandSize(worldspace);
-            const int worldsize = ESM::getCellSize(worldspace);
+            const std::int32_t verts = ESM::getLandSize(worldspace);
+            const std::int32_t worldsize = ESM::getCellSize(worldspace);
 
             if (data)
             {
@@ -461,7 +495,8 @@ namespace MWWorld
             }
             else if (!ESM::isEsm4Ext(worldspace))
             {
-                static const std::vector<float> defaultHeight(verts * verts, ESM::Land::DEFAULT_HEIGHT);
+                static const std::vector<float> defaultHeight(
+                    static_cast<std::size_t>(verts) * static_cast<std::size_t>(verts), ESM::Land::DEFAULT_HEIGHT);
                 mPhysics->addHeightField(defaultHeight.data(), cellX, cellY, worldsize, verts,
                     ESM::Land::DEFAULT_HEIGHT, ESM::Land::DEFAULT_HEIGHT, std::move(land));
             }
@@ -475,7 +510,7 @@ namespace MWWorld
                     }
                     else
                     {
-                        DetourNavigator::HeightfieldSurface heights;
+                        DetourNavigator::HeightfieldSurface heights{};
                         heights.mHeights = data->getHeights().data();
                         heights.mSize = static_cast<std::size_t>(data->getLandSize());
                         heights.mMinHeight = data->getMinHeight();
@@ -524,8 +559,8 @@ namespace MWWorld
             }
             else
             {
-                mNavigator.addWater(
-                    osg::Vec2i(cellX, cellY), std::numeric_limits<int>::max(), waterLevel, navigatorUpdateGuard);
+                mNavigator.addWater(osg::Vec2i(cellX, cellY), std::numeric_limits<std::int32_t>::max(), waterLevel,
+                    navigatorUpdateGuard);
             }
         }
         else
@@ -540,11 +575,8 @@ namespace MWWorld
     void Scene::clear()
     {
         auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
-        for (auto iter = mActiveCells.begin(); iter != mActiveCells.end();)
-        {
-            auto* cell = *iter++;
-            unloadCell(cell, navigatorUpdateGuard.get());
-        }
+        while (!mActiveCells.empty())
+            unloadCell(mActiveCells.front(), navigatorUpdateGuard.get());
         navigatorUpdateGuard.reset();
         assert(mActiveCells.empty());
         mCurrentCell = nullptr;
@@ -567,8 +599,11 @@ namespace MWWorld
             const osg::Vec2f center = ESM::indexToPosition(
                 ESM::ExteriorCellLocation(currentGridCenter->x(), currentGridCenter->y(), worldspace), true);
             float distance = std::max(std::abs(center.x() - pos.x()), std::abs(center.y() - pos.y()));
-            int cellSize = ESM::getCellSize(worldspace);
-            const float maxDistance = cellSize / 2 + mCellLoadingThreshold; // 1/2 cell size + threshold
+            std::int32_t cellSize = ESM::getCellSize(worldspace);
+            const float maxDistance
+                // A whole-number division on purpose.
+                // NOLINTNEXTLINE(bugprone-integer-division)
+                = static_cast<float>(cellSize / 2) + mCellLoadingThreshold; // 1/2 cell size + threshold
             if (distance <= maxDistance)
                 return *currentGridCenter;
         }
@@ -621,15 +656,17 @@ namespace MWWorld
 
     void Scene::changeCellGrid(const osg::Vec3f& pos, ESM::ExteriorCellLocation playerCellIndex, bool changeEvent)
     {
-        const int halfGridSize
+        // What a crash while the cells around the player load names.
+        const Crash::NoteScope noted("moving to the exterior cell {}, {}", playerCellIndex.mX, playerCellIndex.mY);
+        const std::int32_t halfGridSize
             = isEsm4Ext(playerCellIndex.mWorldspace) ? Constants::ESM4CellGridRadius : Constants::CellGridRadius;
         auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
-        const int playerCellX = playerCellIndex.mX;
-        const int playerCellY = playerCellIndex.mY;
+        const std::int32_t playerCellX = playerCellIndex.mX;
+        const std::int32_t playerCellY = playerCellIndex.mY;
 
-        for (auto iter = mActiveCells.begin(); iter != mActiveCells.end();)
+        // Over a copy, as an unload takes the cell out of the list.
+        for (CellStore* cell : CellStoreCollection(mActiveCells))
         {
-            auto* cell = *iter++;
             if (cell->getCell()->isExterior() && cell->getCell()->getWorldSpace() == playerCellIndex.mWorldspace)
             {
                 const auto dx = std::abs(playerCellX - cell->getCell()->getGridX());
@@ -667,8 +704,8 @@ namespace MWWorld
         addPostponedPhysicsObjects(navigatorUpdateGuard.get());
 
         std::size_t refsToLoad = 0;
-        std::vector<std::pair<int, int>> cellsPositionsToLoad;
-        iterateOverCellsAround(playerCellX, playerCellY, mHalfGridSize, [&](int x, int y) {
+        std::vector<std::pair<std::int32_t, std::int32_t>> cellsPositionsToLoad;
+        iterateOverCellsAround(playerCellX, playerCellY, mHalfGridSize, [&](std::int32_t x, std::int32_t y) {
             const ESM::ExteriorCellLocation location(x, y, playerCellIndex.mWorldspace);
             if (isCellInCollection(location, mActiveCells))
                 return;
@@ -744,7 +781,7 @@ namespace MWWorld
         loadingListener->setProgressRange(cells.getExtSize());
 
         MWWorld::Store<ESM::Cell>::iterator it = cells.extBegin();
-        int i = 1;
+        std::int32_t i = 1;
         auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
         for (; it != cells.extEnd(); ++it)
         {
@@ -754,7 +791,8 @@ namespace MWWorld
             CellStore& cell = mWorld.getWorldModel().getExterior(
                 ESM::ExteriorCellLocation(it->mData.mX, it->mData.mY, ESM::Cell::sDefaultWorldspaceId));
             const osg::Vec3f position
-                = osg::Vec3f(it->mData.mX + 0.5f, it->mData.mY + 0.5f, 0) * Constants::CellSizeInUnits;
+                = osg::Vec3f(static_cast<float>(it->mData.mX) + 0.5f, static_cast<float>(it->mData.mY) + 0.5f, 0)
+                * Constants::CellSizeInUnits;
             const osg::Vec2i cellPosition(it->mData.mX, it->mData.mY);
 
             const DetourNavigator::CellGridBounds cellGridBounds{
@@ -809,7 +847,7 @@ namespace MWWorld
         Loading::ScopedLoad load(loadingListener);
         loadingListener->setProgressRange(cells.getIntSize());
 
-        int i = 1;
+        std::int32_t i = 1;
         MWWorld::Store<ESM::Cell>::iterator it = cells.intBegin();
         auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
         for (; it != cells.intEnd(); ++it)
@@ -870,11 +908,11 @@ namespace MWWorld
         // The player is loaded before the scene and by default it is grounded, with the scene fully loaded,
         // we validate and correct this. Only run once, during initial cell load.
         if (old.mCell == &cell)
-            mPhysics->traceDown(player, player.getRefData().getPosition().asVec3(), 10.f);
+            mPhysics->traceDown(player, player.getRefData().getWorldPosition(), 10.f);
 
         if (adjustPlayerPos)
         {
-            mWorld.moveObject(player, pos.asVec3());
+            mWorld.moveObject(player, Misc::WorldPosition(pos.asVec3()));
             mWorld.rotateObject(player, pos.asRotationVec3());
 
             player.getClass().adjustPosition(player, true);
@@ -907,11 +945,11 @@ namespace MWWorld
         , mPredictionTime(Settings::cells().mPredictionTime)
     {
         mPreloader = std::make_unique<CellPreloader>(rendering.getResourceSystem(), physics->getShapeManager(),
-            rendering.getTerrain(), rendering.getLandManager());
+            rendering.getTerrain(), rendering.getLandManager(), &rendering.getRenderer());
         mPreloader->setWorkQueue(mRendering.getWorkQueue());
         mPreloader->setExpiryDelay(Settings::cells().mPreloadCellExpiryDelay);
-        mPreloader->setMinCacheSize(Settings::cells().mPreloadCellCacheMin);
-        mPreloader->setMaxCacheSize(Settings::cells().mPreloadCellCacheMax);
+        mPreloader->setMinCacheSize(static_cast<std::size_t>(Settings::cells().mPreloadCellCacheMin));
+        mPreloader->setMaxCacheSize(static_cast<std::size_t>(Settings::cells().mPreloadCellCacheMax));
         mPreloader->setPreloadInstances(Settings::cells().mPreloadInstances);
     }
 
@@ -937,6 +975,7 @@ namespace MWWorld
     void Scene::changeToInteriorCell(
         std::string_view cellName, const ESM::Position& position, bool adjustPlayerPos, bool changeEvent)
     {
+        const Crash::NoteScope noted("moving into the interior \"{}\"", cellName);
         CellStore& cell = mWorld.getWorldModel().getInterior(cellName);
         bool useFading = (mCurrentCell != nullptr);
         if (useFading)
@@ -948,7 +987,7 @@ namespace MWWorld
 
         if (mCurrentCell == &cell)
         {
-            mWorld.moveObject(mWorld.getPlayerPtr(), position.asVec3());
+            mWorld.moveObject(mWorld.getPlayerPtr(), Misc::WorldPosition(position.asVec3()));
             mWorld.rotateObject(mWorld.getPlayerPtr(), position.asRotationVec3());
 
             if (adjustPlayerPos)
@@ -959,15 +998,13 @@ namespace MWWorld
 
         Log(Debug::Info) << "Changing to interior";
 
+        MWBase::Environment::get().getSoundManager()->resetAcousticSpace();
+
         auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
 
         // unload
-        for (auto iter = mActiveCells.begin(); iter != mActiveCells.end();)
-        {
-            auto* cellToUnload = *iter++;
-            unloadCell(cellToUnload, navigatorUpdateGuard.get());
-        }
-        assert(mActiveCells.empty());
+        while (!mActiveCells.empty())
+            unloadCell(mActiveCells.front(), navigatorUpdateGuard.get());
 
         loadingListener->setProgressRange(cell.count());
 
@@ -993,6 +1030,8 @@ namespace MWWorld
 
         mCellLoaded = true;
 
+        mRendering.standWhole(MWRender::WorldChange::Cut, cell, Misc::WorldPosition(position.asVec3()));
+
         if (useFading)
             MWBase::Environment::get().getWindowManager()->fadeScreenIn(0.5);
 
@@ -1005,14 +1044,20 @@ namespace MWWorld
 
         if (changeEvent)
             MWBase::Environment::get().getWindowManager()->fadeScreenOut(0.5);
+
+        MWBase::Environment::get().getSoundManager()->resetAcousticSpace();
+
         CellStore& current = mWorld.getWorldModel().getCell(extCellId);
 
         const osg::Vec2i cellIndex(current.getCell()->getGridX(), current.getCell()->getGridY());
 
         changeCellGrid(position.asVec3(),
             ESM::ExteriorCellLocation(cellIndex.x(), cellIndex.y(), current.getCell()->getWorldSpace()), changeEvent);
-
+        // **After the player's cell moves**, as `changeToInteriorCell` waits: the wait describes the world from the
+        // scene's cell, and the cell left, a room or none at all on a game's first load, stood no exterior cell before
+        // the first frame.
         changePlayerCell(current, position, adjustPlayerPos);
+        mRendering.standWhole(MWRender::WorldChange::Cut, current, Misc::WorldPosition(position.asVec3()));
 
         if (changeEvent)
             MWBase::Environment::get().getWindowManager()->fadeScreenIn(0.5);
@@ -1087,46 +1132,49 @@ namespace MWWorld
 
     bool Scene::isCellActive(const CellStore& cell)
     {
-        return mActiveCells.contains(&cell);
+        return std::ranges::find(mActiveCells, &cell) != mActiveCells.end();
     }
 
-    class PreloadMeshItem : public SceneUtil::WorkItem
+    namespace
     {
-    public:
-        explicit PreloadMeshItem(VFS::Path::NormalizedView mesh, Resource::SceneManager* sceneManager)
-            : mMesh(mesh)
-            , mSceneManager(sceneManager)
+        class PreloadMeshItem : public SceneUtil::WorkItem
         {
-        }
-
-        void doWork() override
-        {
-            if (mAborted)
-                return;
-
-            try
+        public:
+            explicit PreloadMeshItem(VFS::Path::NormalizedView mesh, Resource::SceneManager* sceneManager)
+                : mMesh(mesh)
+                , mSceneManager(sceneManager)
             {
-                mSceneManager->getTemplate(mMesh);
             }
-            catch (const std::exception& e)
+
+            void doWork() override
             {
-                Log(Debug::Warning) << "Failed to get mesh template \"" << mMesh << "\" to preload: " << e.what();
+                if (mAborted)
+                    return;
+
+                try
+                {
+                    mSceneManager->getTemplate(mMesh);
+                }
+                catch (const std::exception& e)
+                {
+                    Log(Debug::Warning) << "Failed to get mesh template \"" << mMesh << "\" to preload: " << e.what();
+                }
             }
-        }
 
-        void abort() override { mAborted = true; }
+            void abort() override { mAborted = true; }
 
-    private:
-        VFS::Path::Normalized mMesh;
-        Resource::SceneManager* mSceneManager;
-        std::atomic_bool mAborted{ false };
-    };
+        private:
+            VFS::Path::Normalized mMesh;
+            Resource::SceneManager* mSceneManager;
+            std::atomic_bool mAborted{ false };
+        };
+    }
 
     void Scene::preload(const std::string& mesh, bool useAnim)
     {
         const VFS::Path::Normalized meshPath = useAnim
             ? Misc::ResourceHelpers::correctActorModelPath(
-                VFS::Path::toNormalized(mesh), mRendering.getResourceSystem()->getVFS())
+                  VFS::Path::toNormalized(mesh), mRendering.getResourceSystem()->getVFS())
             : VFS::Path::toNormalized(mesh);
 
         if (mRendering.getResourceSystem()->getSceneManager()->checkLoaded(meshPath, mRendering.getReferenceTime()))
@@ -1196,12 +1244,18 @@ namespace MWWorld
             sqrDistToPlayer
                 = std::min(sqrDistToPlayer, (predictedPos - door.getRefData().getPosition().asVec3()).length2());
 
-            if (sqrDistToPlayer < mPreloadDistance * mPreloadDistance)
-            {
-                CellStore* dest = mWorld.getWorldModel().findCell(door.getCellRef().getDestCell());
-                if (dest != nullptr)
-                    preloadCellWithSurroundings(*dest);
-            }
+            if (sqrDistToPlayer >= mPreloadDistance * mPreloadDistance)
+                continue;
+            // **The budget is asked only before a destination is found**, which loads its references for good: a
+            // preload it would refuse has loaded the cell all the same. A destination found already goes on to its
+            // preload with its surroundings, which stamps each of the nine and asks the budget for those not yet
+            // preloaded: stamped alone, its eight neighbours expired around it.
+            const ESM::RefId destination = door.getCellRef().getDestCell();
+            if (mWorld.getWorldModel().findCell(destination, false) == nullptr && !mPreloader->admitsPreload())
+                continue;
+            CellStore* dest = mWorld.getWorldModel().findCell(destination);
+            if (dest != nullptr)
+                preloadCellWithSurroundings(*dest);
         }
     }
 
@@ -1210,18 +1264,18 @@ namespace MWWorld
         if (!mWorld.isCellExterior())
             return;
 
-        int halfGridSizePlusOne = mHalfGridSize + 1;
+        std::int32_t halfGridSizePlusOne = mHalfGridSize + 1;
 
-        int cellX, cellY;
+        std::int32_t cellX = 0, cellY = 0;
         cellX = mCurrentGridCenter.x();
         cellY = mCurrentGridCenter.y();
         ESM::RefId extWorldspace = mWorld.getCurrentWorldspace();
 
-        int cellSize = ESM::getCellSize(extWorldspace);
+        std::int32_t cellSize = ESM::getCellSize(extWorldspace);
 
-        for (int dx = -halfGridSizePlusOne; dx <= halfGridSizePlusOne; ++dx)
+        for (std::int32_t dx = -halfGridSizePlusOne; dx <= halfGridSizePlusOne; ++dx)
         {
-            for (int dy = -halfGridSizePlusOne; dy <= halfGridSizePlusOne; ++dy)
+            for (std::int32_t dy = -halfGridSizePlusOne; dy <= halfGridSizePlusOne; ++dy)
             {
                 if (dy != halfGridSizePlusOne && dy != -halfGridSizePlusOne && dx != halfGridSizePlusOne
                     && dx != -halfGridSizePlusOne)
@@ -1234,7 +1288,9 @@ namespace MWWorld
                 dist = std::min(dist,
                     std::max(std::abs(thisCellCenter.x() - predictedPos.x()),
                         std::abs(thisCellCenter.y() - predictedPos.y())));
-                float loadDist = cellSize / 2 + cellSize - mCellLoadingThreshold + mPreloadDistance;
+                // A whole-number division on purpose.
+                // NOLINTNEXTLINE(bugprone-integer-division)
+                float loadDist = static_cast<float>(cellSize / 2 + cellSize) - mCellLoadingThreshold + mPreloadDistance;
 
                 if (dist < loadDist)
                     preloadCell(mWorld.getWorldModel().getExterior(cellIndex));
@@ -1250,14 +1306,17 @@ namespace MWWorld
             return;
         }
 
-        const int cellX = cell.getCell()->getGridX();
-        const int cellY = cell.getCell()->getGridY();
+        const std::int32_t cellX = cell.getCell()->getGridX();
+        const std::int32_t cellY = cell.getCell()->getGridY();
 
-        std::vector<std::pair<int, int>> cells;
-        const std::size_t gridSize = static_cast<std::size_t>(2 * mHalfGridSize + 1);
+        std::vector<std::pair<std::int32_t, std::int32_t>> cells;
+        // An index from signed steps, whole and in range before it is widened.
+        // NOLINTNEXTLINE(bugprone-misplaced-widening-cast)
+        const auto gridSize = static_cast<std::size_t>(2 * mHalfGridSize + 1);
         cells.reserve(gridSize * gridSize);
 
-        iterateOverCellsAround(cellX, cellY, mHalfGridSize, [&](int x, int y) { cells.emplace_back(x, y); });
+        iterateOverCellsAround(
+            cellX, cellY, mHalfGridSize, [&](std::int32_t x, std::int32_t y) { cells.emplace_back(x, y); });
 
         sortCellsToLoad(cellX, cellY, cells);
 
@@ -1311,35 +1370,39 @@ namespace MWWorld
         mPreloader->setTerrainPreloadPositions({});
     }
 
-    struct ListFastTravelDestinationsVisitor
+    namespace
     {
-        ListFastTravelDestinationsVisitor(float preloadDist, const osg::Vec3f& playerPos)
-            : mPreloadDist(preloadDist)
-            , mPlayerPos(playerPos)
+        struct ListFastTravelDestinationsVisitor
         {
-        }
+            ListFastTravelDestinationsVisitor(float preloadDist, const osg::Vec3f& playerPos)
+                : mPreloadDist(preloadDist)
+                , mPlayerPos(playerPos)
+            {
+            }
 
-        bool operator()(const MWWorld::Ptr& ptr)
-        {
-            if ((ptr.getRefData().getPosition().asVec3() - mPlayerPos).length2() > mPreloadDist * mPreloadDist)
+            bool operator()(const MWWorld::Ptr& ptr)
+            {
+                if ((ptr.getRefData().getPosition().asVec3() - mPlayerPos).length2() > mPreloadDist * mPreloadDist)
+                    return true;
+
+                if (ptr.getClass().isNpc())
+                {
+                    const std::vector<ESM::Transport::Dest>& transport = ptr.get<ESM::NPC>()->mBase->mTransport.mList;
+                    mList.insert(mList.begin(), transport.begin(), transport.end());
+                }
+                else
+                {
+                    const std::vector<ESM::Transport::Dest>& transport
+                        = ptr.get<ESM::Creature>()->mBase->mTransport.mList;
+                    mList.insert(mList.begin(), transport.begin(), transport.end());
+                }
                 return true;
-
-            if (ptr.getClass().isNpc())
-            {
-                const std::vector<ESM::Transport::Dest>& transport = ptr.get<ESM::NPC>()->mBase->mTransport.mList;
-                mList.insert(mList.begin(), transport.begin(), transport.end());
             }
-            else
-            {
-                const std::vector<ESM::Transport::Dest>& transport = ptr.get<ESM::Creature>()->mBase->mTransport.mList;
-                mList.insert(mList.begin(), transport.begin(), transport.end());
-            }
-            return true;
-        }
-        float mPreloadDist;
-        osg::Vec3f mPlayerPos;
-        std::vector<ESM::Transport::Dest> mList;
-    };
+            float mPreloadDist;
+            osg::Vec3f mPlayerPos;
+            std::vector<ESM::Transport::Dest> mList;
+        };
+    }
 
     void Scene::preloadFastTravelDestinations(
         const osg::Vec3f& playerPos, std::vector<PositionCellGrid>& exteriorPositions)
@@ -1367,7 +1430,7 @@ namespace MWWorld
         }
     }
 
-    void Scene::reportStats(unsigned int frameNumber, Misc::FrameStats& stats) const
+    void Scene::reportStats(std::uint32_t frameNumber, Misc::FrameStats& stats) const
     {
         mPreloader->reportStats(frameNumber, stats);
     }

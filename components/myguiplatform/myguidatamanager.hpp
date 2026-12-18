@@ -1,13 +1,12 @@
-#ifndef OPENMW_COMPONENTS_MYGUIPLATFORM_MYGUIDATAMANAGER_H
-#define OPENMW_COMPONENTS_MYGUIPLATFORM_MYGUIDATAMANAGER_H
-
-#include <MyGUI_DataManager.h>
+#pragma once
 
 #include <functional>
 #include <map>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include <MyGUI_DataManager.h>
 
 #include <components/vfs/pathutil.hpp>
 
@@ -70,5 +69,3 @@ namespace MyGUIPlatform
     };
 
 }
-
-#endif

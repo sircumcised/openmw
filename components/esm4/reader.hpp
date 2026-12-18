@@ -20,10 +20,10 @@
   cc9cii cc9c@iinet.net.au
 
 */
-#ifndef ESM4_READER_H
-#define ESM4_READER_H
+#pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <istream>
 #include <map>
@@ -31,14 +31,14 @@
 #include <optional>
 #include <unordered_map>
 
-#include "cellgrid.hpp"
-#include "common.hpp"
-#include "loadtes4.hpp"
-
 #include <components/esm/formid.hpp>
 #include <components/esm/gameformat.hpp>
 #include <components/esm/path.hpp>
 #include <components/files/istreamptr.hpp>
+
+#include "cellgrid.hpp"
+#include "common.hpp"
+#include "loadtes4.hpp"
 
 namespace ToUTF8
 {
@@ -126,8 +126,8 @@ namespace ESM4
         std::size_t fileRead; // number of bytes read, incl. the current record
 
         GroupStack groupStack; // keep track of bytes left to find when a group is done
-        RecordHeader recordHeader; // header of the current record or group being processed
-        SubRecordHeader subRecordHeader; // header of the current sub record being processed
+        RecordHeader recordHeader{}; // header of the current record or group being processed
+        SubRecordHeader subRecordHeader{}; // header of the current sub record being processed
         std::uint32_t recordRead; // bytes read from the sub records, incl. the current one
 
         ESM::FormId currWorld; // formId of current world - for grouping CELL records
@@ -148,16 +148,16 @@ namespace ESM4
 
     class Reader
     {
-        VFS::Manager const* mVFS;
+        VFS::Manager const* mVFS{};
         Header mHeader; // ESM4 header
         ESM::GameFormat mGameFormat = ESM::GameFormat::Unknown;
         std::optional<std::uint16_t> mHeaderFormVersion;
 
         ReaderContext mCtx;
 
-        const ToUTF8::StatelessUtf8Encoder* mEncoder;
+        const ToUTF8::StatelessUtf8Encoder* mEncoder{};
 
-        std::size_t mFileSize;
+        std::size_t mFileSize{};
 
         Files::IStreamPtr mStream;
         Files::IStreamPtr mSavedStream; // mStream is saved here while using deflated memory stream
@@ -209,12 +209,14 @@ namespace ESM4
 
         inline bool isEsm4() const { return true; }
 
+        inline bool isMasterFile() const { return (mHeader.mFlags & Rec_ESM) != 0; }
+
         const std::vector<ESM::MasterData>& getGameFiles() const { return mHeader.mMaster; }
 
-        inline int getRecordCount() const { return mHeader.mData.records; }
-        inline const std::string getAuthor() const { return mHeader.mAuthor; }
-        inline int getFormat() const { return 0; } // prob. not relevant for ESM4
-        inline const std::string getDesc() const { return mHeader.mDesc; }
+        inline std::int32_t getRecordCount() const { return mHeader.mData.records; }
+        inline std::string getAuthor() const { return mHeader.mAuthor; }
+        inline std::int32_t getFormat() const { return 0; } // prob. not relevant for ESM4
+        inline std::string getDesc() const { return mHeader.mDesc; }
 
         inline std::filesystem::path getFileName() const { return mCtx.filename; } // not used
 
@@ -222,7 +224,10 @@ namespace ESM4
 
         // Methods added for updating loading progress bars
         inline std::size_t getFileSize() const { return mFileSize; }
-        inline std::size_t getFileOffset() const { return mSavedStream ? mSavedStream->tellg() : mStream->tellg(); }
+        inline std::size_t getFileOffset() const
+        {
+            return static_cast<std::size_t>(mSavedStream ? mSavedStream->tellg() : mStream->tellg());
+        }
 
         // Methods added for saving/restoring context
         ReaderContext getContext(); // WARN: must be called immediately after reading the record header
@@ -232,7 +237,7 @@ namespace ESM4
         template <typename T>
         inline void get(T& t)
         {
-            mStream->read((char*)&t, sizeof(T));
+            mStream->read(reinterpret_cast<char*>(&t), sizeof(T));
         }
 
         // Use getFormId instead
@@ -241,26 +246,26 @@ namespace ESM4
         template <typename T>
         bool getExact(T& t)
         {
-            mStream->read((char*)&t, sizeof(T));
+            mStream->read(reinterpret_cast<char*>(&t), sizeof(T));
             return mStream->gcount() == sizeof(T); // FIXME: try/catch block needed?
         }
 
         // for arrays
         inline bool get(void* p, std::size_t size)
         {
-            mStream->read((char*)p, size);
-            return mStream->gcount() == (std::streamsize)size; // FIXME: try/catch block needed?
+            mStream->read(static_cast<char*>(p), static_cast<std::streamsize>(size));
+            return mStream->gcount() == static_cast<std::streamsize>(size); // FIXME: try/catch block needed?
         }
 
         // NOTE: must be called before calling getRecordHeader()
         void setRecHeaderSize(const std::size_t size);
 
-        inline unsigned int esmVersion() const { return mHeader.mData.version.ui; }
+        inline std::uint32_t esmVersion() const { return mHeader.mData.version.ui; }
         inline float esmVersionF() const { return mHeader.mData.version.f; }
-        inline unsigned int numRecords() const { return mHeader.mData.records; }
+        inline std::uint32_t numRecords() const { return static_cast<std::uint32_t>(mHeader.mData.records); }
 
         inline bool hasFormVersion() const { return mCtx.recHeaderSize == sizeof(RecordHeader); }
-        inline unsigned int formVersion() const { return mCtx.recordHeader.record.version; }
+        inline std::uint32_t formVersion() const { return mCtx.recordHeader.record.version; }
 
         // The form version in the file's header record, if any
         inline std::optional<std::uint16_t> headerFormVersion() const { return mHeaderFormVersion; }
@@ -282,7 +287,7 @@ namespace ESM4
         // The object setting up this reader needs to supply the file's load order index
         // so that the formId's in this file can be adjusted with the file (i.e. mod) index.
         void setModIndex(std::uint32_t index) { mCtx.modIndex = index; }
-        void updateModIndices(const std::map<std::string, int>& fileToModIndex);
+        void updateModIndices(const std::map<std::string, std::int32_t>& fileToModIndex);
 
         // Maybe should throw an exception if called when not valid?
         const CellGrid& currCellGrid() const;
@@ -349,7 +354,7 @@ namespace ESM4
         template <typename T>
         bool getSubRecord(const std::uint32_t type, T& t)
         {
-            ESM4::SubRecordHeader hdr;
+            ESM4::SubRecordHeader hdr{};
             if (!getExact(hdr) || (hdr.typeId != type) || (hdr.dataSize != sizeof(T)))
                 return false;
 
@@ -385,7 +390,7 @@ namespace ESM4
         void exitGroupCheck();
 
         // for debugging only
-        size_t stackSize() const { return mCtx.groupStack.size(); }
+        std::size_t stackSize() const { return mCtx.groupStack.size(); }
 
         // Used for error handling
         [[noreturn]] void fail(const std::string& msg);
@@ -398,5 +403,3 @@ namespace ESM4
     // For pretty printing GroupHeader labels
     std::string printLabel(const GroupLabel& label, const std::uint32_t type);
 }
-
-#endif // ESM4_READER_H

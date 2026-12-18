@@ -1,6 +1,6 @@
 #include "ptr.hpp"
 
-#include "apps/openmw/mwbase/environment.hpp"
+#include <apps/openmw/mwbase/environment.hpp>
 
 #include "worldmodel.hpp"
 
@@ -8,9 +8,10 @@ namespace MWWorld
 {
     SafePtr::SafePtr(const Ptr& ptr)
         : mId(ptr.getCellRef().getRefNum())
-        , mPtr(ptr)
         , mLastUpdate(MWBase::Environment::get().getWorldModel()->getPtrRegistryRevision())
     {
+        if (mId.isSet())
+            mPtr = ptr;
     }
 
     std::string SafePtr::toString() const

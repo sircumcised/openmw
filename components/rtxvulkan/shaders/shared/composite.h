@@ -34,11 +34,18 @@ namespace Rtx::Shaders
     const uint COMPOSITE_BIND_MOTION = 15;
     const uint COMPOSITE_BIND_STAGE_RECORD = 16;
     const uint COMPOSITE_BIND_UPSCALE_MASKS = 17;
-    const uint COMPOSITE_BINDINGS = 18;
+    const uint COMPOSITE_BIND_LAMPED_SHARE = 18;
+    const uint COMPOSITE_BIND_LIFT = 19;
+    const uint COMPOSITE_BINDINGS = 20;
 
     /// `CompositeConstants::mShadowed`'s bits: which of the shadow denoiser's fields ran.
     const uint COMPOSITE_SHADOWED_SKY = 1u;
     const uint COMPOSITE_SHADOWED_LAMPS = 2u;
+
+    /// Where `composite.comp`'s specialization constant sits: whether it writes
+    /// `CHANNEL_UPSCALE_MASKS` (`Rtx::UpscaleMasks`).
+    const uint COMPOSITE_SPEC_UPSCALE_MASKS = 0u;
+    const uint COMPOSITE_SPEC_COUNT = 1u;
 
 /// What the running sum a reference is built in is kept as: full floats, for the reason
 /// `GBUFFER_RADIANCE_SUMMED` is.
@@ -49,10 +56,9 @@ namespace Rtx::Shaders
 
     /// Everything the recombination needs, which is almost nothing.
     ///
-    /// **The trace left the hard part done.** Water's absorption and the fog's transmittance were
-    /// folded into the modulation term where they belong, so what is left here is one multiply and
-    /// one add — which is why the filter can sit between the two without knowing anything about
-    /// either. The display curve is not here; it is the last pass, after whatever upscales.
+    /// **The trace left the hard part done.** Water's absorption and the fog's transmittance were folded into
+    /// the modulation term, so one multiply and one add are left, which is why the filter can sit between the
+    /// two without knowing anything about either. The display curve is the last pass, after whatever upscales.
     struct CompositeConstants
     {
         uint mWidth;
@@ -60,11 +66,10 @@ namespace Rtx::Shaders
 
         /// How many frames have gone into the running sum, this one included. Zero is no averaging.
         ///
-        /// **Here rather than in the trace, and that placement is a decision.** What a reference has
-        /// to converge to is the frame as it will be shown, filter and all — so the sum is taken
-        /// after the filter, and turning the filter off is what produces the unfiltered reference
-        /// the filter is then judged against. It is summed in linear, before the curve, for the
-        /// reason the shader gives.
+        /// **Here rather than in the trace, and that placement is a decision.** A reference has to converge to
+        /// the frame as it will be shown, filter and all, so the sum is taken after the filter and turning the
+        /// filter off produces the unfiltered reference the filter is judged against. It is summed in linear,
+        /// before the curve, for the reason the shader gives.
         uint mAccumulate;
 
         /// Which of the shadow denoiser's fields ran (`COMPOSITE_SHADOWED_SKY`,
@@ -80,12 +85,16 @@ namespace Rtx::Shaders
 
         /// The frame's number, which says how its fields lie (`fieldSwapOf`).
         uint mFrame;
+
+        /// Non-zero where a split water pixel is blended with its split neighbours
+        /// (`SamplingSwitches::mWaterInterleave`).
+        uint mInterleave;
     };
 
     // Pinned for the reason `scene.h` gives: the side that writes these bytes and the side that
     // reads them are different compilers.
 #ifdef RTX_HOST
-    static_assert(sizeof(CompositeConstants) == 24, "CompositeConstants must be scalar-packed on every side");
+    static_assert(sizeof(CompositeConstants) == 28, "CompositeConstants must be scalar-packed on every side");
 #endif
 
 #ifdef RTX_HOST

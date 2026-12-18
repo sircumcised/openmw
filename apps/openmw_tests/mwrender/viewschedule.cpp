@@ -16,25 +16,44 @@ namespace MWRender
         {
             bool mWorld = false;
             bool mWaits = false;
-            int mDrawn = 0;
+            std::int32_t mDrawn = 0;
             bool mAbandoned = false;
             ViewSchedule<FakeView>* mSchedule = nullptr;
             FakeView* mForgets = nullptr;
 
+            /// How many more draws it asks for from inside its own, as a picture awaiting its images
+            /// does (`TracedView::draw`).
+            std::int32_t mAgain = 0;
+
+            /// Whether its scene holds room up, and how often it was handed over with no picture drawn.
+            bool mHolds = false;
+            std::int32_t mHanded = 0;
+
             bool isOfWorld() const { return mWorld; }
-            bool waitsForGround(const int& /*ground*/) const { return mWaits; }
+            bool holdsRoom() const { return mHolds; }
+            void handOver(std::vector<const FakeView*>& order)
+            {
+                ++mHanded;
+                order.push_back(this);
+            }
+            bool waitsForGround(const std::int32_t& /*ground*/) const { return mWaits; }
             void abandon() { mAbandoned = true; }
 
-            void draw(std::vector<const FakeView*>& order)
+            void draw(const std::int32_t& /*ground*/, std::vector<const FakeView*>& order)
             {
                 ++mDrawn;
                 order.push_back(this);
                 if (mForgets != nullptr)
                     mSchedule->forget(*mForgets);
+                if (mAgain > 0)
+                {
+                    --mAgain;
+                    mSchedule->redraw(*this);
+                }
             }
         };
 
-        constexpr int sGround = 0;
+        constexpr std::int32_t sGround = 0;
 
         /// **Every subject and up to the budget of the world, in the order asked**: three tiles and
         /// a doll under a budget of two draw the first two tiles and the doll, and the third tile
@@ -97,6 +116,51 @@ namespace MWRender
             schedule.draw(4, sGround, order);
             EXPECT_EQ(order, (std::vector<const FakeView*>{ &forgetting, &after }));
             EXPECT_EQ(gone.mDrawn, 0);
+        }
+
+        /// **A view that asks again inside its draw is drawn once a flush**: a doll asking for two
+        /// more draws is drawn in this flush and the next two, and in no flush after.
+        TEST(ViewScheduleTest, aViewAskingAgainInsideItsDrawIsDrawnInTheNextFlush)
+        {
+            ViewSchedule<FakeView> schedule;
+            FakeView doll{ .mSchedule = &schedule, .mAgain = 2 };
+            schedule.redraw(doll);
+
+            std::vector<const FakeView*> order;
+            for (std::int32_t flush = 0; flush < 4; ++flush)
+                schedule.draw(4, sGround, order);
+            EXPECT_EQ(doll.mDrawn, 3);
+            EXPECT_FALSE(schedule.hasDeferred());
+        }
+
+        /// **A view that holds room up is handed over though nothing draws it, and one about to be drawn is not handed
+        /// over twice**: of three dolls alive, one holds nothing, one holds room up and is not asked for, and one holds
+        /// room up and is queued. The idle one is handed over, in every frame it holds room; the queued one is left to
+        /// its draw, which hands it over itself; the first is neither.
+        TEST(ViewScheduleTest, aViewThatHoldsRoomIsHandedOverThoughNothingDrawsIt)
+        {
+            ViewSchedule<FakeView> schedule;
+            FakeView still;
+            FakeView idle{ .mHolds = true };
+            FakeView queued{ .mHolds = true };
+            const std::vector<FakeView*> alive{ &still, &idle, &queued };
+            schedule.redraw(queued);
+
+            std::vector<const FakeView*> handed;
+            schedule.handOverHolding(alive, handed);
+            EXPECT_EQ(handed, (std::vector<const FakeView*>{ &idle }));
+            std::vector<const FakeView*> drawn;
+            schedule.draw(4, sGround, drawn);
+            EXPECT_EQ(drawn, (std::vector<const FakeView*>{ &queued }));
+
+            // The flush drew the queued one: it holds room still and nothing asks for it, so the next frame hands it
+            // over; the idle one no longer holds any.
+            idle.mHolds = false;
+            schedule.handOverHolding(alive, handed);
+            EXPECT_EQ(handed, (std::vector<const FakeView*>{ &idle, &queued }));
+            EXPECT_EQ(still.mHanded, 0);
+            EXPECT_EQ(idle.mHanded, 1);
+            EXPECT_EQ(queued.mHanded, 1);
         }
 
         /// **Leaving the scene gives up the world's pictures and keeps the subjects'.**

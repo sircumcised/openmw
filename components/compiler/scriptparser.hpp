@@ -1,5 +1,6 @@
-#ifndef COMPILER_SCRIPTPARSER_H_INCLUDED
-#define COMPILER_SCRIPTPARSER_H_INCLUDED
+#pragma once
+
+#include <cstdint>
 
 #include "controlparser.hpp"
 #include "lineparser.hpp"
@@ -29,11 +30,11 @@ namespace Compiler
         ///< Handle a name token.
         /// \return fetch another token?
 
-        bool parseKeyword(int keyword, const TokenLoc& loc, Scanner& scanner) override;
+        bool parseKeyword(std::int32_t keyword, const TokenLoc& loc, Scanner& scanner) override;
         ///< Handle a keyword token.
         /// \return fetch another token?
 
-        bool parseSpecial(int code, const TokenLoc& loc, Scanner& scanner) override;
+        bool parseSpecial(std::int32_t code, const TokenLoc& loc, Scanner& scanner) override;
         ///< Handle a special character token.
         /// \return fetch another token?
 
@@ -44,5 +45,3 @@ namespace Compiler
         ///< Reset parser to clean state.
     };
 }
-
-#endif

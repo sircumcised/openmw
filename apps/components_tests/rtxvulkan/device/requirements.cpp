@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <set>
 #include <span>
 #include <string_view>
@@ -31,11 +32,11 @@ namespace Rtx
             DeviceFeatures features;
 
             std::set<const void*> linked;
-            for (const VkBaseInStructure* next = reinterpret_cast<const VkBaseInStructure*>(&features.mFeatures2);
-                 next != nullptr; next = next->pNext)
+            for (const auto* next = reinterpret_cast<const VkBaseInStructure*>(&features.mFeatures2); next != nullptr;
+                next = next->pNext)
                 linked.insert(next);
 
-            EXPECT_EQ(linked.size(), 11u) << "a member was added to DeviceFeatures without chaining it";
+            EXPECT_EQ(linked.size(), 12u) << "a member was added to DeviceFeatures without chaining it";
             EXPECT_TRUE(linked.contains(&features.mFeatures2));
             EXPECT_TRUE(linked.contains(&features.mVulkan12));
             EXPECT_TRUE(linked.contains(&features.mVulkan13));
@@ -47,6 +48,7 @@ namespace Rtx
             EXPECT_TRUE(linked.contains(&features.mRayTracingPipeline));
             EXPECT_TRUE(linked.contains(&features.mPipelineExecutable));
             EXPECT_TRUE(linked.contains(&features.mShaderClock));
+            EXPECT_TRUE(linked.contains(&features.mMaximalReconvergence));
         }
 
         /// **A candidate is asked only the structures of what it offers**: of a device that lists no
@@ -57,8 +59,8 @@ namespace Rtx
         {
             const auto count = [](const void* head) {
                 std::size_t linked = 0;
-                for (const VkBaseInStructure* next = static_cast<const VkBaseInStructure*>(head); next != nullptr;
-                     next = next->pNext)
+                for (const auto* next = static_cast<const VkBaseInStructure*>(head); next != nullptr;
+                    next = next->pNext)
                     ++linked;
                 return linked;
             };
@@ -81,8 +83,8 @@ namespace Rtx
             DeviceProperties properties;
 
             std::set<const void*> linked;
-            for (const VkBaseInStructure* next = reinterpret_cast<const VkBaseInStructure*>(&properties.mProperties2);
-                 next != nullptr; next = next->pNext)
+            for (const auto* next = reinterpret_cast<const VkBaseInStructure*>(&properties.mProperties2);
+                next != nullptr; next = next->pNext)
                 linked.insert(next);
 
             EXPECT_EQ(linked.size(), 6u) << "a member was added to DeviceProperties without chaining it";
@@ -124,11 +126,25 @@ namespace Rtx
                 (std::vector<std::string_view>{
                     VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME }));
 
+            // **And in the spelling before the promotion**, on the instance's half of the same, with the
+            // promoted one's feature, whose structure is the same.
+            const OptionalExtensions& fencesExt = options[static_cast<std::size_t>(DeviceOption::PresentFencesExt)];
+            EXPECT_EQ(names(fencesExt.mExtensions),
+                (std::vector<std::string_view>{ VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME }));
+            EXPECT_EQ(names(fencesExt.mNeeds),
+                (std::vector<std::string_view>{
+                    VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME }));
+            EXPECT_EQ(fencesExt.mFeature, fences.mFeature);
+
             // A present's id rests on a swapchain, and a wait for one on the id as well.
             EXPECT_EQ(names(options[static_cast<std::size_t>(DeviceOption::PresentIds)].mNeeds),
                 (std::vector<std::string_view>{ VK_KHR_SWAPCHAIN_EXTENSION_NAME }));
             EXPECT_EQ(names(options[static_cast<std::size_t>(DeviceOption::PresentWait)].mNeeds),
                 (std::vector<std::string_view>{ VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_PRESENT_ID_EXTENSION_NAME }));
+
+            // Uncached markers rest on the markers.
+            EXPECT_EQ(names(options[static_cast<std::size_t>(DeviceOption::UncachedMarkers)].mNeeds),
+                (std::vector<std::string_view>{ VK_AMD_BUFFER_MARKER_EXTENSION_NAME }));
 
             // Paging by priority rests on the priority.
             const OptionalExtensions& pageable = options[static_cast<std::size_t>(DeviceOption::PageableMemory)];
@@ -139,14 +155,6 @@ namespace Rtx
                     DeviceOption::Checkpoints, DeviceOption::BufferMarkers, DeviceOption::PerformanceQuery })
                 EXPECT_TRUE(options[static_cast<std::size_t>(alone)].mNeeds.empty())
                     << "an option core 1.4 carries alone names a need";
-
-            // Checkpoints and markers are set where the build names things, and taken only there.
-            for (const OptionalExtensions& option : options)
-            {
-                const bool breadcrumb
-                    = option.mOption == DeviceOption::Checkpoints || option.mOption == DeviceOption::BufferMarkers;
-                EXPECT_EQ(option.mRead, sDebugNames || !breadcrumb);
-            }
 
             const std::span<const char* const> required = getRequiredDeviceExtensions();
             for (const OptionalExtensions& option : options)
@@ -163,10 +171,10 @@ namespace Rtx
             const auto reaches
                 = [&](DeviceOption option, const void* structure, const VkBool32* field, VkStructureType type) {
                       const OptionalFeature* feature = options[static_cast<std::size_t>(option)].mFeature;
-                      ASSERT_NE(feature, nullptr) << static_cast<int>(option);
-                      EXPECT_EQ(&feature->mStructure(features), structure) << static_cast<int>(option);
-                      EXPECT_EQ(&feature->mField(features), field) << static_cast<int>(option);
-                      EXPECT_EQ(feature->mStructure(features).sType, type) << static_cast<int>(option);
+                      ASSERT_NE(feature, nullptr) << static_cast<std::int32_t>(option);
+                      EXPECT_EQ(&feature->mStructure(features), structure) << static_cast<std::int32_t>(option);
+                      EXPECT_EQ(&feature->mField(features), field) << static_cast<std::int32_t>(option);
+                      EXPECT_EQ(feature->mStructure(features).sType, type) << static_cast<std::int32_t>(option);
                   };
             reaches(DeviceOption::FaultReport, &features.mFault, &features.mFault.deviceFault,
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT);
@@ -181,18 +189,19 @@ namespace Rtx
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR);
             reaches(DeviceOption::PresentWait, &features.mPresentWait, &features.mPresentWait.presentWait,
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR);
+            reaches(DeviceOption::UncachedMarkers, &features.mCoherent, &features.mCoherent.deviceCoherentMemory,
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COHERENT_MEMORY_FEATURES_AMD);
             reaches(DeviceOption::PerformanceQuery, &features.mPerformanceQuery,
                 &features.mPerformanceQuery.performanceCounterQueryPools,
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PERFORMANCE_QUERY_FEATURES_KHR);
             for (const DeviceOption bare :
                 { DeviceOption::MemoryBudget, DeviceOption::Checkpoints, DeviceOption::BufferMarkers })
-                EXPECT_EQ(options[static_cast<std::size_t>(bare)].mFeature, nullptr) << static_cast<int>(bare);
+                EXPECT_EQ(options[static_cast<std::size_t>(bare)].mFeature, nullptr) << static_cast<std::int32_t>(bare);
         }
 
-        /// **An option falls with what it needs**, whatever order the table lists them in, and
-        /// stands where what it needs is given or taken. Every option offered: with nothing given,
-        /// the present fences fall, since no swapchain is enabled; with the priority not taken,
-        /// paging by priority falls with it; and every option that needs nothing stands. Given the
+        /// **An option falls with what it needs**, whatever order the table lists them in, and stands where what it
+        /// needs is given or taken. With nothing given, the present fences fall, since no swapchain is enabled; with
+        /// the priority not taken, paging by priority falls; every option that needs nothing stands. Given the
         /// swapchain and its surface's maintenance, the fences stand.
         TEST(RtxRequirementsTest, anOptionFallsWithWhatItNeeds)
         {
@@ -229,6 +238,15 @@ namespace Rtx
             dropUnmetNeeds(options, taken,
                 [](const char* name) { return std::string_view(name) == VK_KHR_SWAPCHAIN_EXTENSION_NAME; });
             EXPECT_FALSE(taken[index(DeviceOption::PresentWait)]);
+
+            // **Uncached markers fall with the markers**, which a run that wants none leaves out.
+            taken.fill(true);
+            taken[index(DeviceOption::BufferMarkers)] = false;
+            dropUnmetNeeds(options, taken, [](const char*) { return false; });
+            EXPECT_FALSE(taken[index(DeviceOption::UncachedMarkers)]);
+            taken.fill(true);
+            dropUnmetNeeds(options, taken, [](const char*) { return false; });
+            EXPECT_TRUE(taken[index(DeviceOption::UncachedMarkers)]);
         }
 
         /// The two directions of the table have to agree: what `requestRequiredFeatures` writes is
@@ -246,6 +264,17 @@ namespace Rtx
             missing.clear();
             findMissingFeatures(features, missing);
             EXPECT_TRUE(missing.empty()) << "first still missing: " << (missing.empty() ? "" : missing.front());
+        }
+
+        /// **The log names what a device took**, in the options' order, and says none for none.
+        TEST(RtxRequirementsTest, theOptionsTakenAreNamedInOrder)
+        {
+            std::array<bool, sDeviceOptions> taken{};
+            EXPECT_EQ(describeTaken(taken), "none");
+            taken[static_cast<std::size_t>(DeviceOption::UncachedMarkers)] = true;
+            taken[static_cast<std::size_t>(DeviceOption::FaultReport)] = true;
+            taken[static_cast<std::size_t>(DeviceOption::PresentWait)] = true;
+            EXPECT_EQ(describeTaken(taken), "fault report, present wait, uncached markers");
         }
     }
 }

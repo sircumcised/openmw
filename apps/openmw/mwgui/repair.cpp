@@ -1,18 +1,14 @@
 #include "repair.hpp"
 
+#include <cstdint>
 #include <iomanip>
 
-#include <MyGUI_ScrollView.h>
-
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwworld/class.hpp>
 #include <components/esm3/loadrepa.hpp>
 #include <components/widgets/box.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/windowmanager.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-
-#include "../mwworld/class.hpp"
 
 #include "inventoryitemmodel.hpp"
 #include "itemchargeview.hpp"
@@ -49,8 +45,7 @@ namespace MWGui
     {
         center();
 
-        SortFilterItemModel* model
-            = new SortFilterItemModel(std::make_unique<InventoryItemModel>(MWMechanics::getPlayer()));
+        auto* model = new SortFilterItemModel(std::make_unique<InventoryItemModel>(MWMechanics::getPlayer()));
         model->setFilter(SortFilterItemModel::Filter_OnlyRepairable);
         mRepairBox->setModel(model);
         mRepairBox->update();
@@ -78,7 +73,7 @@ namespace MWGui
     {
         MWWorld::LiveCellRef<ESM::Repair>* ref = mRepair.getTool().get<ESM::Repair>();
 
-        int uses = mRepair.getTool().getClass().getItemHealth(mRepair.getTool());
+        std::int32_t uses = mRepair.getTool().getClass().getItemHealth(mRepair.getTool());
 
         float quality = ref->mBase->mData.mQuality;
 
@@ -102,7 +97,7 @@ namespace MWGui
 
         mRepairBox->update();
 
-        Gui::Box* box = dynamic_cast<Gui::Box*>(mMainWidget);
+        auto* box = dynamic_cast<Gui::Box*>(mMainWidget);
         if (box == nullptr)
             throw std::runtime_error("main widget must be a box");
 

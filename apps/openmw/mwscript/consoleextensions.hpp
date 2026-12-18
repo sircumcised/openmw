@@ -1,5 +1,4 @@
-#ifndef GAME_SCRIPT_CONSOLEEXTENSIONS_H
-#define GAME_SCRIPT_CONSOLEEXTENSIONS_H
+#pragma once
 
 namespace Compiler
 {
@@ -16,8 +15,6 @@ namespace MWScript
     /// \brief Script functionality limited to the console
     namespace Console
     {
-        void installOpcodes(Interpreter::Interpreter& interpreter) {}
+        inline void installOpcodes(Interpreter::Interpreter& interpreter) {}
     }
 }
-
-#endif

@@ -1,9 +1,9 @@
-#ifndef GAME_MWCLASS_DOOR_H
-#define GAME_MWCLASS_DOOR_H
+#pragma once
 
+#include <cstdint>
+
+#include <apps/openmw/mwworld/registeredclass.hpp>
 #include <components/esm3/loaddoor.hpp>
-
-#include "../mwworld/registeredclass.hpp"
 
 namespace MWClass
 {
@@ -32,12 +32,12 @@ namespace MWClass
         bool useAnim() const override;
 
         std::string_view getName(const MWWorld::ConstPtr& ptr) const override;
-        ///< \return name or ID; can return an empty string.
+        ///< @return name or ID; can return an empty string.
 
         std::unique_ptr<MWWorld::Action> activate(const MWWorld::Ptr& ptr, const MWWorld::Ptr& actor) const override;
         ///< Generate action for activation
 
-        MWGui::ToolTipInfo getToolTipInfo(const MWWorld::ConstPtr& ptr, int count) const override;
+        MWGui::ToolTipInfo getToolTipInfo(const MWWorld::ConstPtr& ptr, std::int32_t count) const override;
         ///< @return the content of the tool tip to be displayed. raises exception if the object has no tooltip.
 
         static std::string getDestination(const MWWorld::LiveCellRef<ESM::Door>& door);
@@ -64,5 +64,3 @@ namespace MWClass
         ///< Write additional state from \a ptr into \a state.
     };
 }
-
-#endif

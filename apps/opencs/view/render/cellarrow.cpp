@@ -1,5 +1,7 @@
 #include "cellarrow.hpp"
 
+#include <cstdint>
+
 #include <osg/Array>
 #include <osg/GL>
 #include <osg/Geometry>
@@ -8,20 +10,16 @@
 #include <osg/PositionAttitudeTransform>
 #include <osg/PrimitiveSet>
 #include <osg/Quat>
-#include <osg/StateAttribute>
-#include <osg/StateSet>
 #include <osg/Vec3f>
 #include <osg/Vec4f>
 
-#include "../../model/prefs/state.hpp"
-
 #include <apps/opencs/model/prefs/shortcutmanager.hpp>
+#include <apps/opencs/model/prefs/state.hpp>
 #include <apps/opencs/model/world/cellcoordinates.hpp>
-#include <apps/opencs/view/render/tagbase.hpp>
-
 #include <components/misc/constants.hpp>
 
 #include "mask.hpp"
+#include "tagbase.hpp"
 
 namespace CSVRender
 {
@@ -82,11 +80,11 @@ QString CSVRender::CellArrowTag::getToolTip(bool hideBasics, const WorldspaceHit
 void CSVRender::CellArrow::adjustTransform()
 {
     // position
-    const int cellSize = Constants::CellSizeInUnits;
-    const int offset = cellSize / 2 + 600;
+    const std::int32_t cellSize = Constants::CellSizeInUnits;
+    const std::int32_t offset = cellSize / 2 + 600;
 
-    int x = mCoordinates.getX() * cellSize + cellSize / 2;
-    int y = mCoordinates.getY() * cellSize + cellSize / 2;
+    std::int32_t x = mCoordinates.getX() * cellSize + cellSize / 2;
+    std::int32_t y = mCoordinates.getY() * cellSize + cellSize / 2;
 
     float xr = 0;
     float yr = 0;
@@ -116,7 +114,7 @@ void CSVRender::CellArrow::adjustTransform()
             break;
     };
 
-    mBaseNode->setPosition(osg::Vec3f(x, y, 0));
+    mBaseNode->setPosition(osg::Vec3f(static_cast<float>(x), static_cast<float>(y), 0));
 
     // orientation
     osg::Quat xr2(xr, osg::Vec3f(1, 0, 0));
@@ -129,23 +127,27 @@ void CSVRender::CellArrow::buildShape()
 {
     osg::ref_ptr<osg::Geometry> geometry(new osg::Geometry);
 
-    const int arrowWidth = 2700;
-    const int arrowLength = 1350;
-    const int arrowHeight = 300;
+    const std::int32_t arrowWidth = 2700;
+    const std::int32_t arrowLength = 1350;
+    const std::int32_t arrowHeight = 300;
 
-    osg::Vec3Array* vertices = new osg::Vec3Array;
-    for (int i2 = 0; i2 < 2; ++i2)
-        for (int i = 0; i < 2; ++i)
+    auto* vertices = new osg::Vec3Array;
+    for (std::int32_t i2 = 0; i2 < 2; ++i2)
+        for (std::int32_t i = 0; i < 2; ++i)
         {
             float height = i ? -arrowHeight / 2 : arrowHeight / 2;
+            // A whole-number division on purpose.
+            // NOLINTNEXTLINE(bugprone-integer-division)
             vertices->push_back(osg::Vec3f(height, -arrowWidth / 2, 0));
+            // A whole-number division on purpose.
+            // NOLINTNEXTLINE(bugprone-integer-division)
             vertices->push_back(osg::Vec3f(height, arrowWidth / 2, 0));
             vertices->push_back(osg::Vec3f(height, 0, arrowLength));
         }
 
     geometry->setVertexArray(vertices);
 
-    osg::DrawElementsUShort* primitives = new osg::DrawElementsUShort(osg::PrimitiveSet::TRIANGLES, 0);
+    auto* primitives = new osg::DrawElementsUShort(osg::PrimitiveSet::TRIANGLES, 0);
 
     // top
     primitives->push_back(0);
@@ -185,11 +187,11 @@ void CSVRender::CellArrow::buildShape()
 
     geometry->addPrimitiveSet(primitives);
 
-    osg::Vec4Array* colours = new osg::Vec4Array;
+    auto* colours = new osg::Vec4Array;
 
-    for (int i = 0; i < 6; ++i)
+    for (std::int32_t i = 0; i < 6; ++i)
         colours->push_back(osg::Vec4f(0.11f, 0.6f, 0.95f, 1.0f));
-    for (int i = 0; i < 6; ++i)
+    for (std::int32_t i = 0; i < 6; ++i)
         colours->push_back(osg::Vec4f(0.08f, 0.44f, 0.7f, 1.0f));
 
     geometry->setColorArray(colours, osg::Array::BIND_PER_VERTEX);

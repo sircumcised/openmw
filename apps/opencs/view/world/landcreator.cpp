@@ -1,17 +1,18 @@
 #include "landcreator.hpp"
 
+#include <cstdint>
 #include <limits>
 
 #include <QLabel>
 #include <QSpinBox>
 
+#include <apps/opencs/model/world/commands.hpp>
 #include <apps/opencs/model/world/data.hpp>
 #include <apps/opencs/model/world/idcollection.hpp>
-#include <apps/opencs/view/world/genericcreator.hpp>
+#include <apps/opencs/model/world/idtable.hpp>
+#include <apps/opencs/model/world/land.hpp>
 
-#include "../../model/world/commands.hpp"
-#include "../../model/world/idtable.hpp"
-#include "../../model/world/land.hpp"
+#include "genericcreator.hpp"
 
 namespace CSVWorld
 {
@@ -22,8 +23,8 @@ namespace CSVWorld
         , mX(nullptr)
         , mY(nullptr)
     {
-        const int maxInt = std::numeric_limits<int>::max();
-        const int minInt = std::numeric_limits<int>::min();
+        const std::int32_t maxInt = std::numeric_limits<std::int32_t>::max();
+        const std::int32_t minInt = std::numeric_limits<std::int32_t>::min();
 
         setManualEditing(false);
 
@@ -41,15 +42,15 @@ namespace CSVWorld
         insertBeforeButtons(mYLabel, false);
         insertBeforeButtons(mY, true);
 
-        connect(mX, qOverload<int>(&QSpinBox::valueChanged), this, &LandCreator::coordChanged);
-        connect(mY, qOverload<int>(&QSpinBox::valueChanged), this, &LandCreator::coordChanged);
+        connect(mX, qOverload<std::int32_t>(&QSpinBox::valueChanged), this, &LandCreator::coordChanged);
+        connect(mY, qOverload<std::int32_t>(&QSpinBox::valueChanged), this, &LandCreator::coordChanged);
     }
 
     void LandCreator::cloneMode(const std::string& originId, const CSMWorld::UniversalId::Type type)
     {
         GenericCreator::cloneMode(originId, type);
 
-        int x = 0, y = 0;
+        std::int32_t x = 0, y = 0;
         CSMWorld::Land::parseUniqueRecordId(originId, x, y);
 
         mX->setValue(x);
@@ -61,13 +62,11 @@ namespace CSVWorld
         // Combine multiple touch commands into one "macro" command
         getUndoStack().beginMacro("Touch records");
 
-        CSMWorld::IdTable& lands
-            = dynamic_cast<CSMWorld::IdTable&>(*getData().getTableModel(CSMWorld::UniversalId::Type_Lands));
-        CSMWorld::IdTable& ltexs
-            = dynamic_cast<CSMWorld::IdTable&>(*getData().getTableModel(CSMWorld::UniversalId::Type_LandTextures));
+        auto& lands = getData().getTableModel<CSMWorld::IdTable>(CSMWorld::UniversalId::Type_Lands);
+        auto& ltexs = getData().getTableModel<CSMWorld::IdTable>(CSMWorld::UniversalId::Type_LandTextures);
         for (const CSMWorld::UniversalId& uid : ids)
         {
-            CSMWorld::TouchLandCommand* touchCmd = new CSMWorld::TouchLandCommand(lands, ltexs, uid.getId());
+            auto* touchCmd = new CSMWorld::TouchLandCommand(lands, ltexs, uid.getId());
             getUndoStack().push(touchCmd);
         }
 
@@ -104,16 +103,13 @@ namespace CSVWorld
     {
         if (mCloneMode)
         {
-            CSMWorld::IdTable& lands
-                = dynamic_cast<CSMWorld::IdTable&>(*getData().getTableModel(CSMWorld::UniversalId::Type_Lands));
-            CSMWorld::IdTable& ltexs
-                = dynamic_cast<CSMWorld::IdTable&>(*getData().getTableModel(CSMWorld::UniversalId::Type_LandTextures));
+            auto& lands = getData().getTableModel<CSMWorld::IdTable>(CSMWorld::UniversalId::Type_Lands);
+            auto& ltexs = getData().getTableModel<CSMWorld::IdTable>(CSMWorld::UniversalId::Type_LandTextures);
 
             getUndoStack().beginMacro(("Clone " + id).c_str());
             getUndoStack().push(command.release());
 
-            CSMWorld::CopyLandTexturesCommand* ltexCopy
-                = new CSMWorld::CopyLandTexturesCommand(lands, ltexs, getClonedId(), getId());
+            auto* ltexCopy = new CSMWorld::CopyLandTexturesCommand(lands, ltexs, getClonedId(), getId());
             getUndoStack().push(ltexCopy);
 
             getUndoStack().endMacro();
@@ -122,7 +118,7 @@ namespace CSVWorld
             getUndoStack().push(command.release());
     }
 
-    void LandCreator::coordChanged(int value)
+    void LandCreator::coordChanged(std::int32_t value)
     {
         update();
     }

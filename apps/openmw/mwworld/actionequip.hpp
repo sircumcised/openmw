@@ -1,5 +1,4 @@
-#ifndef GAME_MWWORLD_ACTIONEQUIP_H
-#define GAME_MWWORLD_ACTIONEQUIP_H
+#pragma once
 
 #include "action.hpp"
 
@@ -13,8 +12,6 @@ namespace MWWorld
 
     public:
         /// @param item to equip
-        ActionEquip(const Ptr& object, bool force = false);
+        explicit ActionEquip(const Ptr& object, bool force = false);
     };
 }
-
-#endif

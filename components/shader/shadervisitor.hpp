@@ -1,5 +1,6 @@
-#ifndef OPENMW_COMPONENTS_SHADERVISITOR_H
-#define OPENMW_COMPONENTS_SHADERVISITOR_H
+#pragma once
+
+#include <cstdint>
 
 #include <osg/NodeVisitor>
 #include <osg/Program>
@@ -26,7 +27,7 @@ namespace Shader
     {
     public:
         ShaderVisitor(
-            ShaderManager& shaderManager, Resource::ImageManager& imageManager, const std::string& defaultShaderPrefix);
+            ShaderManager& shaderManager, Resource::ImageManager& imageManager, std::string defaultShaderPrefix);
 
         void setProgramTemplate(const osg::Program* programTemplate) { mProgramTemplate = programTemplate; }
 
@@ -52,7 +53,7 @@ namespace Shader
         void apply(osg::Drawable& drawable) override;
         void apply(osg::Geometry& geometry) override;
 
-        void applyStateSet(osg::ref_ptr<osg::StateSet> stateset, osg::Node& node);
+        void applyStateSet(const osg::ref_ptr<osg::StateSet>& stateset, osg::Node& node);
 
         void pushRequirements(osg::Node& node);
         void popRequirements();
@@ -77,7 +78,7 @@ namespace Shader
             ~ShaderRequirements() = default;
 
             // <texture stage, texture name>
-            std::map<int, std::string> mTextures;
+            std::map<std::int32_t, std::string> mTextures;
 
             bool mAlphaTestOverridden;
             bool mAlphaBlendOverridden;
@@ -94,7 +95,7 @@ namespace Shader
             bool mReconstructNormalZ; // used for red-green normal maps (e.g. BC5)
 
             // -1 == no tangents required
-            int mTexStageRequiringTangents;
+            std::int32_t mTexStageRequiringTangents;
 
             bool mSoftParticles;
 
@@ -114,7 +115,7 @@ namespace Shader
     class ReinstateRemovedStateVisitor : public osg::NodeVisitor
     {
     public:
-        ReinstateRemovedStateVisitor(bool allowedToModifyStateSets);
+        explicit ReinstateRemovedStateVisitor(bool allowedToModifyStateSets);
 
         void apply(osg::Node& node) override;
 
@@ -123,5 +124,3 @@ namespace Shader
     };
 
 }
-
-#endif

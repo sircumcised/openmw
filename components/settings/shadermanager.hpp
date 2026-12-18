@@ -1,5 +1,4 @@
-#ifndef OPENMW_COMPONENTS_SETTINGS_SHADERMANAGER_H
-#define OPENMW_COMPONENTS_SETTINGS_SHADERMANAGER_H
+#pragma once
 
 #include <filesystem>
 #include <fstream>
@@ -7,11 +6,10 @@
 #include <unordered_map>
 #include <vector>
 
-#include <yaml-cpp/yaml.h>
-
 #include <osg/Vec2f>
 #include <osg/Vec3f>
 #include <osg/Vec4f>
+#include <yaml-cpp/yaml.h>
 
 #include <components/debug/debuglog.hpp>
 #include <components/files/conversion.hpp>
@@ -41,8 +39,9 @@ namespace Settings
         };
 
         ShaderManager() = default;
-        ShaderManager(ShaderManager const&) = delete;
-        void operator=(ShaderManager const&) = delete;
+        ~ShaderManager() = default;
+        ShaderManager(const ShaderManager&) = delete;
+        ShaderManager& operator=(const ShaderManager&) = delete;
 
         static ShaderManager& get()
         {
@@ -166,5 +165,3 @@ namespace Settings
         Mode mMode = Mode::Normal;
     };
 }
-
-#endif

@@ -8,6 +8,7 @@
 
 #include <apps/rtxtool/instruments/cardwatch.hpp>
 #include <apps/rtxtool/instruments/frametimes.hpp>
+#include <apps/rtxtool/instruments/perfcontrol.hpp>
 #include <apps/rtxtool/instruments/scenedigest.hpp>
 #include <apps/rtxtool/instruments/threadcounters.hpp>
 #include <apps/rtxtool/model/benchrecord.hpp>
@@ -15,6 +16,7 @@
 #include <components/rtx/common/cardaddress.hpp>
 #include <components/rtx/common/scratch.hpp>
 #include <components/rtx/frame/frameextents.hpp>
+#include <components/rtx/renderer/framereport.hpp>
 #include <components/rtx/renderer/framespend.hpp>
 #include <components/rtx/renderer/renderer.hpp>
 
@@ -51,9 +53,12 @@ namespace RtxTool
             Failed,
         };
 
-        /// Reserves every series at the longest stop of `request`, so no measured frame grows one;
-        /// `record` is what the run is written into.
+        /// Measures the stops of `request` into `record`.
         Measurer(const SessionRequest& request, RunRecord& record);
+
+        /// Reserves every series at the longest of `stops`, so no measured frame grows one: once their lengths
+        /// are settled (`settleStops`).
+        void reserve(std::span<const Stop> stops);
 
         /// Starts watching `card`, the renderer's, once the renderer stands: before the content
         /// loads, so the window before the first stop holds the load, at the card's idle clock,
@@ -74,6 +79,12 @@ namespace RtxTool
         /// route flies over, a take's track is posed by and a reference is averaged over.
         std::optional<std::uint32_t> getMeasuredIndex() const { return mProgress.mWindow.getMeasuredIndex(); }
 
+        /// `MeasureWindow::getWarmup` of the stop under way: the frames it runs after its world stood whole.
+        std::uint32_t getWarmup() const { return mProgress.mWindow.getWarmup(); }
+
+        /// `MeasureWindow::getSinceWhole` of the stop under way.
+        std::optional<std::uint32_t> getSinceWhole() const { return mProgress.mWindow.getSinceWhole(); }
+
         /// Takes one traced frame of `stop`, and with it whatever the device answered for an earlier
         /// one. `Ended` once the stop has measured its length or its route has `arrived`.
         Verdict frame(
@@ -84,6 +95,11 @@ namespace RtxTool
         /// it came to, `travelled` of its route flown.
         BenchPlace finish(const Stop& stop, const MWRender::FrameContext& context, const MWRender::FrameReport& report,
             float travelled, StopWriter& writer);
+
+        /// Closes a stop that began and measured no place, one that failed while its world arrived or in its
+        /// measured frames: what its window started stops, and its refused textures are counted as its own, so the
+        /// stop after begins as after a stop that finished.
+        void leave(const MWRender::FrameContext& context);
 
         /// The sample a still's probe is traced with — its first measured frame's — or nothing where
         /// `stop` takes no probe: a hashed still the camera does not fly, whose ray does not jitter,
@@ -98,11 +114,20 @@ namespace RtxTool
         /// Why the stop cannot go on, or empty.
         const std::string& getFailure() const { return mFailure; }
 
+        /// The span the last frame taken closed, where that frame was measured: what its figures are taken from,
+        /// and what a tour reads a hitch in.
+        const std::optional<ClosedSpan>& getMeasuredSpan() const { return mMeasuredSpan; }
+
     private:
         /// Takes in what the device answered for one frame of `stop`, under the number of the frame
         /// it answers for: the figures a frame has only once the device is done with it, and its
-        /// picture. Nothing for a frame ahead of the measurement.
-        void answered(const Stop& stop, const Rtx::FrameResult& finished, const Rtx::FrameExtents& extents);
+        /// picture. Nothing for a frame ahead of the measurement. Where the run stops on it, what
+        /// `renderer` kept of the frame that stored a value not finite is written for the stop to name.
+        void answered(const Stop& stop, const Rtx::FrameResult& finished, Rtx::Renderer& renderer);
+
+        /// Writes what `renderer` kept of the frame that stored a value not finite into the run's folder
+        /// for them, and says where in the failure; says why where it could not.
+        void writeNotFiniteFrame(Rtx::Renderer& renderer);
 
         /// Hashes a frame's picture into the record, and writes it where the request asked for the
         /// pictures themselves, at `extents`.
@@ -140,15 +165,13 @@ namespace RtxTool
                 std::uint64_t mFrame = 0;
                 std::uint32_t mNumber = 0;
             };
-            using FilmFrames = std::array<FilmFrame, 2 * Rtx::sFramesInFlight>;
+            using FilmFrames = std::array<FilmFrame, std::size_t{ 2 } * Rtx::sFramesInFlight>;
             FilmFrames mFilmFrames{};
             std::size_t mFilmPending = 0;
 
-            /// How many measured frames the world stood paused on, and what paused it: noted on the
-            /// first paused frame ahead of the measurement for its note, and again on the first
-            /// paused measured frame for the failure, so each names its own cause —
-            /// `Stager::describePause`. Twice at most and never per frame, so a stop paused
-            /// throughout allocates two strings.
+            /// How many measured frames the world stood paused on, and what paused it: named on the first paused
+            /// frame ahead of the measurement and again on the first paused measured frame, so each names its own
+            /// cause (`Staging::describePause`). Twice at most and never per frame.
             std::uint32_t mPausedFrames = 0;
             std::string mPausedBy;
 
@@ -161,11 +184,8 @@ namespace RtxTool
             /// how much of the last frame hit something go straight in, and the rest at `finish`.
             BenchPlace mPlace;
 
-            /// Empties it for the next stop, keeping the room the frame series and the zones' rows
-            /// grew — what the longest stop of a run reserves.
-            ///
-            /// **Every field not named is reset by being unnamed**, so a field added to the struct is
-            /// reset here whether or not its author remembered to.
+            /// Empties it for the next stop, keeping the room the frame series and the zones' rows grew. Every field
+            /// not named is reset by being unnamed, so a field added is reset whether or not its author remembered.
             void restart() { Rtx::reuseKeeping(*this, &Progress::mSamples, &Progress::mGpu); }
         };
 
@@ -191,6 +211,16 @@ namespace RtxTool
         SceneDigester mDigester;
 
         Progress mProgress;
+
+        /// How many textures the scene had refused when the last stop ended, measured or not: what the next stop's
+        /// `textures-readable` counts its own refusals from (`StopFacts::mTexturesRefusedBefore`).
+        std::uint32_t mTexturesRefused = 0;
+
+        /// Whether no stop stands open: `begin` opens one and `finish` or `leave` closes it, which `begin` asserts
+        /// of the stop before.
+        bool mClosed = true;
+
         std::string mFailure;
+        std::optional<ClosedSpan> mMeasuredSpan;
     };
 }

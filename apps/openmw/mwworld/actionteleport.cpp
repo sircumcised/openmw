@@ -1,21 +1,17 @@
 #include "actionteleport.hpp"
 
-#include <components/esm3/loadcell.hpp>
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwmechanics/creaturestats.hpp>
 #include <components/esm3/loadmgef.hpp>
 
-#include "../mwbase/environment.hpp"
-#include "../mwbase/luamanager.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/creaturestats.hpp"
-
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/class.hpp"
-#include "../mwworld/worldmodel.hpp"
-
+#include "cellstore.hpp"
+#include "class.hpp"
 #include "player.hpp"
+#include "worldmodel.hpp"
 
 namespace MWWorld
 {
@@ -37,8 +33,8 @@ namespace MWWorld
             bool toExterior = MWBase::Environment::get().getWorldModel()->getCell(mCellId).isExterior();
             getFollowers(actor, followers, toExterior, true);
 
-            for (std::set<MWWorld::Ptr>::iterator it = followers.begin(); it != followers.end(); ++it)
-                teleport(*it);
+            for (const auto& follower : followers)
+                teleport(follower);
         }
 
         teleport(actor);
@@ -67,7 +63,8 @@ namespace MWWorld
                 return;
             }
             else
-                teleported = world->moveObject(actor, &worldModel->getCell(mCellId), mPosition.asVec3(), true, true);
+                teleported = world->moveObject(
+                    actor, &worldModel->getCell(mCellId), Misc::WorldPosition(mPosition.asVec3()), true, true);
         }
 
         if (!world->isWaterWalkingCastableOnTarget(teleported) && MWMechanics::hasWaterWalking(teleported))
@@ -85,10 +82,8 @@ namespace MWWorld
         std::set<MWWorld::Ptr> followers;
         MWBase::Environment::get().getMechanicsManager()->getActorsFollowing(actor, followers);
 
-        for (std::set<MWWorld::Ptr>::iterator it = followers.begin(); it != followers.end(); ++it)
+        for (auto follower : followers)
         {
-            MWWorld::Ptr follower = *it;
-
             const ESM::RefId& script = follower.getClass().getScript(follower);
 
             if (!includeHostiles && follower.getClass().getCreatureStats(follower).getAiSequence().isInCombat(actor))

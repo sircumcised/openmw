@@ -1,6 +1,6 @@
-#ifndef OPENMW_MWGUI_VIDEOWIDGET_H
-#define OPENMW_MWGUI_VIDEOWIDGET_H
+#pragma once
 
+#include <cstdint>
 #include <memory>
 
 #include <MyGUI_Widget.h>
@@ -28,15 +28,15 @@ namespace MWGui
 
         VideoWidget();
 
-        ~VideoWidget();
+        ~VideoWidget() override;
 
         /// Set the VFS (virtual file system) to find the videos on.
         void setVFS(const VFS::Manager* vfs);
 
         void playVideo(const std::string& video);
 
-        int getVideoWidth();
-        int getVideoHeight();
+        std::int32_t getVideoWidth();
+        std::int32_t getVideoHeight();
 
         /// @return Is the video still playing?
         bool update();
@@ -66,5 +66,3 @@ namespace MWGui
     };
 
 }
-
-#endif

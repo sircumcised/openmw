@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_CLFM_H
-#define ESM4_CLFM_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -50,13 +49,13 @@ namespace ESM4
     struct Colour
     {
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
         std::string mFullName;
 
-        ColourRGB mColour;
-        std::uint32_t mPlayable;
+        ColourRGB mColour{};
+        std::uint32_t mPlayable{};
 
         void load(ESM4::Reader& reader);
         // void save(ESM4::Writer& writer) const;
@@ -65,5 +64,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::REC_CLFM4;
     };
 }
-
-#endif // ESM4_CLFM_H

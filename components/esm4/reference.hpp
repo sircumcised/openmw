@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_REFERENCE_H
-#define ESM4_REFERENCE_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -39,7 +38,7 @@ namespace ESM4
     struct EnableParent
     {
         ESM::FormId parent;
-        std::uint32_t flags;
+        std::uint32_t flags{};
 
         enum Flags
         {
@@ -52,8 +51,6 @@ namespace ESM4
     {
         ESM::FormId baseObj;
         ESM::Position placement;
-        float scale;
+        float scale{};
     };
 }
-
-#endif // ESM4_REFERENCE_H

@@ -1,5 +1,6 @@
-#ifndef CSV_WIDGET_COLOREDITOR_HPP
-#define CSV_WIDGET_COLOREDITOR_HPP
+#pragma once
+
+#include <cstdint>
 
 #include <QPushButton>
 
@@ -22,26 +23,26 @@ namespace CSVWidget
         QPoint calculatePopupPosition();
 
     public:
-        ColorEditor(const QColor& color, QWidget* parent = nullptr, const bool popupOnStart = false);
-        ColorEditor(const int colorInt, QWidget* parent = nullptr, const bool popupOnStart = false);
+        explicit ColorEditor(const QColor& color, QWidget* parent = nullptr, const bool popupOnStart = false);
+        explicit ColorEditor(const std::int32_t colorInt, QWidget* parent = nullptr, const bool popupOnStart = false);
 
         QColor color() const;
 
         /// \return Color RGB value encoded in an int.
-        int colorInt() const;
+        std::int32_t colorInt() const;
 
         void setColor(const QColor& color);
 
         /// \brief Set color using given int value.
         /// \param colorInt RGB color value encoded as an integer.
-        void setColor(const int colorInt);
+        void setColor(const std::int32_t colorInt);
 
     protected:
         void paintEvent(QPaintEvent* event) override;
         void showEvent(QShowEvent* event) override;
 
     private:
-        ColorEditor(QWidget* parent = nullptr, const bool popupOnStart = false);
+        explicit ColorEditor(QWidget* parent = nullptr, const bool popupOnStart = false);
 
     private slots:
         void showPicker();
@@ -51,5 +52,3 @@ namespace CSVWidget
         void pickingFinished();
     };
 }
-
-#endif

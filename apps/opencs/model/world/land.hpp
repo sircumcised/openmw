@@ -1,6 +1,6 @@
-#ifndef CSM_WORLD_LAND_H
-#define CSM_WORLD_LAND_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 
 #include <components/esm3/loadland.hpp>
@@ -18,11 +18,11 @@ namespace CSMWorld
     struct Land : public ESM::Land
     {
         /// Loads the metadata and ID
+        // Hides the base's member on purpose: it is called through the derived type.
+        // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
         void load(ESM::ESMReader& esm, bool& isDeleted);
 
-        static std::string createUniqueRecordId(int x, int y);
-        static void parseUniqueRecordId(const std::string& id, int& x, int& y);
+        static std::string createUniqueRecordId(std::int32_t x, std::int32_t y);
+        static void parseUniqueRecordId(const std::string& id, std::int32_t& x, std::int32_t& y);
     };
 }
-
-#endif

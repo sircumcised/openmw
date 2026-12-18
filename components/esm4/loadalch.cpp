@@ -26,11 +26,10 @@
 */
 #include "loadalch.hpp"
 
-#include <cstring>
 #include <stdexcept>
 
 #include "reader.hpp"
-//#include "writer.hpp"
+// #include "writer.hpp"
 
 void ESM4::Potion::load(ESM4::Reader& reader)
 {

@@ -1,7 +1,6 @@
 #pragma once
 
-#include <components/rtx/mirror/cells/cellgrid.hpp>
-#include <components/rtx/scene/specularlayout.hpp>
+#include <components/rtx/mirror/cells/read/cellgrid.hpp>
 
 namespace MWRender
 {
@@ -33,8 +32,8 @@ namespace MWRender
         /// `[Groundcover] point lighting`: whether the lamps light a plant.
         bool mGroundcoverLampLit = true;
 
-        /// `[RTX] specular map layout`: what the content's `_spec` maps mean, for every scene the
-        /// mirror and the pictures inside the interface read materials into.
-        Rtx::SpecularLayout mSpecularLayout = Rtx::SpecularLayout::Classic;
+        /// Whether each mesh and mask is digested as it arrives (`Rtx::SceneDesc::keepDigests`): a harness run's that
+        /// hashes or describes the scene, and never the game's, which pays nothing for a digest nobody reads.
+        bool mDigests = false;
     };
 }

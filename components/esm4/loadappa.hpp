@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_APPA_H
-#define ESM4_APPA_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -51,7 +50,7 @@ namespace ESM4
         };
 
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
         ESM::GameFormat mGameFormat = ESM::GameFormat::Unknown; // assumed per-file from context clues
 
         std::string mEditorId;
@@ -60,11 +59,11 @@ namespace ESM4
         std::string mText;
         std::string mIcon; // inventory
 
-        float mBoundRadius;
+        float mBoundRadius{};
 
         ESM::FormId mScriptId;
 
-        Data mData;
+        Data mData{};
 
         void load(ESM4::Reader& reader);
         // void save(ESM4::Writer& writer) const;
@@ -73,5 +72,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_APPA4;
     };
 }
-
-#endif // ESM4_APPA_H

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -81,14 +82,14 @@ namespace Rtx
             const std::vector<Bearing>* mBearings = nullptr;
             std::vector<float> mRates;
 
-            void operator()(unsigned int a, unsigned int b, unsigned int c)
+            void operator()(std::uint32_t a, std::uint32_t b, std::uint32_t c)
             {
                 take(a, b);
                 take(b, c);
                 take(c, a);
             }
 
-            void take(unsigned int i, unsigned int j)
+            void take(std::uint32_t i, std::uint32_t j)
             {
                 if (i >= mBearings->size() || j >= mBearings->size())
                     return;
@@ -190,7 +191,8 @@ namespace Rtx
                     // The median, because a dome closed with a cap the modeller unwrapped by hand has
                     // a handful of edges that agree with nothing; a mean would carry them.
                     const std::size_t middle = edges.mRates.size() / 2;
-                    std::nth_element(edges.mRates.begin(), edges.mRates.begin() + middle, edges.mRates.end());
+                    std::nth_element(edges.mRates.begin(), edges.mRates.begin() + static_cast<std::ptrdiff_t>(middle),
+                        edges.mRates.end());
                     layer.mUvRate = edges.mRates[middle];
                 }
 
@@ -265,7 +267,7 @@ namespace Rtx
     }
 
     NightSky readNightSky(
-        SceneDesc& scene, const osg::Node& mesh, ThreadContent& thread, std::vector<TextureHold>& holds)
+        SceneDesc& scene, const osg::Node& mesh, ThreadContent& thread, std::vector<ReadingHold>& holds)
     {
         NightSky sky;
 
@@ -276,17 +278,16 @@ namespace Rtx
         std::size_t next = 0;
         for (const Layer& layer : read.mLayers)
         {
-            TextureHold held
-                = takeSkySheet(scene, VFS::Path::Normalized(SceneUtil::EmbeddedImage::nameOf(*layer.mImage)),
-                    osg::ref_ptr<const osg::Image>(layer.mImage));
-            const Index slot = held.get();
-            if (slot == sNoIndex)
+            ReadingHold held = takeSkySheet(
+                scene, VFS::Path::Normalized(SceneUtil::EmbeddedImage::nameOf(*layer.mImage)), *layer.mImage);
+            const TextureIndex slot = held.get();
+            if (slot == sNoRow)
                 continue;
 
             if (std::min(layer.mUvSpan.x(), layer.mUvSpan.y()) > sTiledSpan)
             {
                 // The first that looks like one and no more: a second is given back at once.
-                if (sky.mField != sNoIndex)
+                if (sky.mField != sNoRow)
                 {
                     scene.drop(std::move(held));
                     continue;
@@ -300,7 +301,7 @@ namespace Rtx
 
                 // The field is laid over the whole dome, so its own mean is what it adds to the
                 // sky's — `STAR_RADIANCE` is the scale the shader draws it at.
-                sky.mGlow += thread.meanOf(*layer.mImage).mColour * Shaders::STAR_RADIANCE;
+                sky.mGlow += thread.factsOf(*layer.mImage).mMean.mColour * Shaders::STAR_RADIANCE;
                 continue;
             }
 
@@ -321,23 +322,23 @@ namespace Rtx
             // A cap of half-angle `t` is `1 - cos(t)` of a hemisphere, which is the share of the
             // sky's mean this patch speaks for. Overlaps are counted twice, which is the sky's mean
             // to first order and spent out of the weather's own ambient either way.
-            sky.mGlow += thread.meanOf(*layer.mImage).mColour
+            sky.mGlow += thread.factsOf(*layer.mImage).mMean.mColour
                 * (Shaders::NEBULA_RADIANCE * (1.0f - std::cos(layer.mAngularRadius)));
         }
 
         return sky;
     }
 
-    Misc::Result<NightSky, std::string> readNightSky(SceneDesc& scene, Resource::SceneManager& scenes,
+    Result<NightSky, std::string> readNightSky(SceneDesc& scene, Resource::SceneManager& scenes,
         VFS::Path::NormalizedView mesh, VFS::Path::NormalizedView fallback, ThreadContent& thread,
-        std::vector<TextureHold>& holds)
+        std::vector<ReadingHold>& holds)
     {
         const VFS::Path::NormalizedView chosen = scenes.getVFS()->exists(mesh) ? mesh : fallback;
 
         // A gap in the content is refused rather than read as a night with no stars in it, which
         // reads as a renderer that forgot them. Before any hold, so a refusal leaves none behind.
         if (!scenes.getVFS()->exists(chosen))
-            return Misc::Err{ "the archives hold neither it nor \"" + std::string(fallback.value()) + '"' };
+            return Err{ "the archives hold neither it nor \"" + std::string(fallback.value()) + '"' };
 
         return readNightSky(scene, *scenes.getTemplate(chosen, false), thread, holds);
     }

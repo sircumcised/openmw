@@ -1,13 +1,14 @@
-#ifndef OPENMW_MWWORLD_CELLPRELOADER_H
-#define OPENMW_MWWORLD_CELLPRELOADER_H
+#pragma once
 
-#include "positioncellgrid.hpp"
-
-#include <components/sceneutil/workqueue.hpp>
-
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <span>
+
+#include <components/sceneutil/workqueue.hpp>
+
+#include "positioncellgrid.hpp"
 
 namespace Misc
 {
@@ -29,6 +30,7 @@ namespace Terrain
 namespace MWRender
 {
     class LandManager;
+    class Renderer;
 }
 
 namespace Loading
@@ -44,9 +46,13 @@ namespace MWWorld
     class CellPreloader
     {
     public:
+        /// @param renderer told each model a cell's preload loaded, on the preload worker
+        ///        (`MWRender::Renderer::notePreloaded`).
         CellPreloader(Resource::ResourceSystem* resourceSystem, Resource::BulletShapeManager* bulletShapeManager,
-            Terrain::World* terrain, MWRender::LandManager* landManager);
+            Terrain::World* terrain, MWRender::LandManager* landManager, MWRender::Renderer* renderer);
         ~CellPreloader();
+        CellPreloader(const CellPreloader&) = delete;
+        CellPreloader& operator=(const CellPreloader&) = delete;
 
         /// Ask a background thread to preload rendering meshes and collision shapes for objects in this cell.
         /// @note The cell itself must be in State_Loaded or State_Preloaded.
@@ -75,6 +81,13 @@ namespace MWWorld
 
         std::size_t getCacheSize() const { return mPreloadCells.size(); }
 
+        /// Whether a preload may be made now: the caches stand within their budget, everything past it being in use.
+        /// A preload is a guess, dropped where they do not and asked again on a later frame; a refusal is counted as
+        /// skipped. Asked by `preload` of a cell not preloaded yet, one preloaded already keeping its place whatever
+        /// the budget says, and before a door's destination is found to be preloaded, which loads its references
+        /// for good.
+        bool admitsPreload();
+
         void setWorkQueue(std::shared_ptr<SceneUtil::WorkQueue> workQueue);
 
         void setTerrainPreloadPositions(std::span<const PositionCellGrid> positions);
@@ -84,7 +97,7 @@ namespace MWWorld
         bool isTerrainLoaded(const PositionCellGrid& position, double referenceTime) const;
         void setTerrain(Terrain::World* terrain);
 
-        void reportStats(unsigned int frameNumber, Misc::FrameStats& stats) const;
+        void reportStats(std::uint32_t frameNumber, Misc::FrameStats& stats) const;
 
     private:
         void clearAllTasks();
@@ -93,6 +106,7 @@ namespace MWWorld
         Resource::BulletShapeManager* mBulletShapeManager;
         Terrain::World* mTerrain;
         MWRender::LandManager* mLandManager;
+        MWRender::Renderer* mRenderer;
         std::shared_ptr<SceneUtil::WorkQueue> mWorkQueue;
         double mExpiryDelay;
         std::size_t mMinCacheSize = 0;
@@ -130,10 +144,9 @@ namespace MWWorld
         double mLoadedTerrainTimestamp;
         std::size_t mEvicted = 0;
         std::size_t mAdded = 0;
+        std::size_t mSkipped = 0;
         std::size_t mExpired = 0;
         std::size_t mLoaded = 0;
     };
 
 }
-
-#endif

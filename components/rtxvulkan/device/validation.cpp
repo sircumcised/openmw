@@ -1,11 +1,17 @@
 #include "validation.hpp"
 
 #include <algorithm>
-#include <cstdlib>
+#include <cassert>
+#include <iterator>
+#include <span>
+#include <string>
+#include <string_view>
+#include <thread>
 #include <utility>
 
 #include <vulkan/vk_platform.h>
 
+#include <components/crashcatcher/crash.hpp>
 #include <components/debug/debuglog.hpp>
 
 namespace Rtx
@@ -25,19 +31,22 @@ namespace Rtx
             if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0
                 && (types & VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT) == 0)
                 Log(Debug::Error) << "Vulkan: " << id << ": " << data->pMessage;
+            else if ((severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0
+                && std::string_view(id).starts_with("SYNC-HAZARD")
+                && log.isDisowned(std::span(data->pObjects, data->objectCount)))
+                Log(Debug::Warning) << "Vulkan validation, a runtime's own resources: " << id << ": " << data->pMessage;
             else if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
             {
                 std::string text(id);
                 text += ": ";
                 text += data->pMessage;
                 Log(Debug::Error) << "Vulkan validation: " << text;
-                log.recordError(std::move(text));
 
+                // **A crash whose report says what the layers said**, cut to a note's length, where an
+                // abort's said nothing but `SIGABRT`; the whole message is in the log above.
                 if (log.abortsOnError())
-                {
-                    Log(Debug::Error) << "Aborting: validation errors are fatal when the layers are enabled.";
-                    std::abort();
-                }
+                    Crash::fatal("Vulkan validation: " + text);
+                log.recordError(std::move(text));
             }
             else
                 Log(Debug::Warning) << "Vulkan validation: " << id << ": " << data->pMessage;
@@ -45,25 +54,44 @@ namespace Rtx
             // The spec reserves a true return for the layers' own use; applications must return false.
             return VK_FALSE;
         }
-
-        /// Which thread a message raised on this one is filed under: this thread by default, and
-        /// `AdoptedThread` is what moves it. A thread-local rather than a member of the log,
-        /// because the callback reaches the log through `pUserData` and knows nothing else, and
-        /// because one process may hold more than one instance.
-        thread_local std::thread::id sFiledUnder = std::this_thread::get_id();
     }
 
     void ValidationLog::recordError(std::string&& text)
     {
-        const std::lock_guard<std::mutex> lock(mMutex);
-        mErrors.push_back(ValidationMessage{ std::move(text), sFiledUnder });
+        const std::scoped_lock lock(mMutex);
+        const std::thread::id self = std::this_thread::get_id();
+        const auto adopted = std::ranges::find(mAdopted.rbegin(), mAdopted.rend(), self, &Adoption::mThread);
+        mErrors.push_back(ValidationMessage{ std::move(text), adopted != mAdopted.rend() ? adopted->mOwner : self });
+    }
+
+    void ValidationLog::disown(std::string prefix)
+    {
+        assert(!prefix.empty() && "a prefix every name starts with disowns every resource");
+        const std::scoped_lock lock(mMutex);
+        mDisowned.push_back(std::move(prefix));
+    }
+
+    bool ValidationLog::isDisowned(const std::span<const VkDebugUtilsObjectNameInfoEXT> objects) const
+    {
+        const std::scoped_lock lock(mMutex);
+        bool any = false;
+        for (const VkDebugUtilsObjectNameInfoEXT& object : objects)
+        {
+            if (object.objectType != VK_OBJECT_TYPE_IMAGE && object.objectType != VK_OBJECT_TYPE_BUFFER)
+                continue;
+            const std::string_view name = object.pObjectName != nullptr ? object.pObjectName : "";
+            if (std::ranges::none_of(mDisowned, [&](const std::string& prefix) { return name.starts_with(prefix); }))
+                return false;
+            any = true;
+        }
+        return any;
     }
 
     void ValidationLog::takeErrorsOnThisThread(std::vector<std::string>& out)
     {
         const std::thread::id current = std::this_thread::get_id();
 
-        const std::lock_guard<std::mutex> lock(mMutex);
+        const std::scoped_lock lock(mMutex);
 
         // Stable, so that messages come back in the order the layers raised them: the first is
         // usually the mistake and the rest are what it led to.
@@ -76,15 +104,32 @@ namespace Rtx
         mErrors.erase(taken, mErrors.end());
     }
 
-    AdoptedThread::AdoptedThread(std::thread::id owner)
-        : mPrevious(sFiledUnder)
+    void ValidationLog::adopt(const std::thread::id owner)
     {
-        sFiledUnder = owner;
+        const std::scoped_lock lock(mMutex);
+        mAdopted.push_back(Adoption{ .mThread = std::this_thread::get_id(), .mOwner = owner });
+    }
+
+    void ValidationLog::release()
+    {
+        const std::scoped_lock lock(mMutex);
+        const auto adopted
+            = std::ranges::find(mAdopted.rbegin(), mAdopted.rend(), std::this_thread::get_id(), &Adoption::mThread);
+        assert(adopted != mAdopted.rend() && "an adoption released that this thread never made");
+        mAdopted.erase(std::next(adopted).base());
+    }
+
+    AdoptedThread::AdoptedThread(ValidationLog* const log, const std::thread::id owner)
+        : mLog(log)
+    {
+        if (mLog != nullptr)
+            mLog->adopt(owner);
     }
 
     AdoptedThread::~AdoptedThread()
     {
-        sFiledUnder = mPrevious;
+        if (mLog != nullptr)
+            mLog->release();
     }
 
     VkDebugUtilsMessengerCreateInfoEXT makeMessengerCreateInfo(ValidationLog& log)

@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_LVLI_H
-#define ESM4_LVLI_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -44,16 +43,16 @@ namespace ESM4
     struct LevelledItem
     {
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
 
-        std::int8_t mChanceNone;
+        std::int8_t mChanceNone{};
 
-        bool mHasLvlItemFlags;
-        std::uint8_t mLvlItemFlags;
+        bool mHasLvlItemFlags{};
+        std::uint8_t mLvlItemFlags{};
 
-        std::uint8_t mData;
+        std::uint8_t mData{};
 
         std::vector<LVLO> mLvlObject;
 
@@ -69,5 +68,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_LVLI4;
     };
 }
-
-#endif // ESM4_LVLI_H

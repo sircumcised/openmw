@@ -3,10 +3,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
-#include <optional>
-#include <utility>
+#include <iterator>
 
-#include <components/rtx/common/clock.hpp>
+#include <apps/openmw/mwrender/renderer.hpp>
 
 namespace MWRender
 {
@@ -15,24 +14,6 @@ namespace MWRender
         /// How much frame time closes a second of the title. A second, so the figure moves as often
         /// as a clock's.
         constexpr double sSecondMs = 1000.0;
-    }
-
-    std::optional<double> FrameTimer::enter(const std::chrono::steady_clock::time_point now)
-    {
-        const std::optional<double> since
-            = mEntered.has_value() ? std::optional(Rtx::since(*mEntered, now)) : std::nullopt;
-        mEntered = now;
-        return since;
-    }
-
-    double FrameTimer::sinceLeft(const std::chrono::steady_clock::time_point now) const
-    {
-        return Rtx::since(mLeft, now);
-    }
-
-    double FrameTimer::takePresent()
-    {
-        return std::exchange(mPresentMs, 0.0);
     }
 
     bool FrameTimer::addFrame(const double frameMs)
@@ -54,21 +35,20 @@ namespace MWRender
         return true;
     }
 
-    std::string_view FrameTimer::writeTitle(const std::string_view note)
+    Misc::CStringView FrameTimer::writeTitle(const std::string_view note)
     {
-        char* out = mTitle.data();
-        const auto room = [&] { return static_cast<std::size_t>(mTitle.data() + mTitle.size() - 1 - out); };
+        // Within the room the string was made with, so a title never allocates.
+        const auto room = [&] { return static_cast<std::ptrdiff_t>(sTitleLengthMost - mTitle.size()); };
+        mTitle.clear();
 
-        out = std::format_to_n(out, room(), "OpenMW").out;
+        std::format_to_n(std::back_inserter(mTitle), room(), "{}", std::string_view(sWindowTitle));
         if (mSecondMeanMs > 0.0)
-            out = std::format_to_n(out, room(), " - {:.0f} fps, {:.1f} ms, worst {:.1f} ms", sSecondMs / mSecondMeanMs,
-                mSecondMeanMs, mSecondWorstMs)
-                      .out;
+            std::format_to_n(std::back_inserter(mTitle), room(), " - {:.0f} fps, {:.1f} ms, worst {:.1f} ms",
+                sSecondMs / mSecondMeanMs, mSecondMeanMs, mSecondWorstMs);
 
         if (!note.empty())
-            out = std::format_to_n(out, room(), " - {}", note).out;
+            std::format_to_n(std::back_inserter(mTitle), room(), " - {}", note);
 
-        *out = '\0';
-        return std::string_view(mTitle.data(), static_cast<std::size_t>(out - mTitle.data()));
+        return mTitle;
     }
 }

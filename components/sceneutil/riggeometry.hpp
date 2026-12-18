@@ -1,12 +1,13 @@
-#ifndef OPENMW_COMPONENTS_NIFOSG_RIGGEOMETRY_H
-#define OPENMW_COMPONENTS_NIFOSG_RIGGEOMETRY_H
+#pragma once
 
-#include <osg/Geometry>
-#include <osg/Matrixf>
-
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <string_view>
+
+#include <osg/Geometry>
+#include <osg/Matrixf>
 
 namespace SceneUtil
 {
@@ -16,7 +17,6 @@ namespace SceneUtil
     // TODO: This class has a lot of issues.
     // - We require too many workarounds to ensure safety.
     // - mSourceGeometry should be const, but can not be const because of a use case in shadervisitor.cpp.
-    // - We create useless mGeometry clones in template RigGeometries.
     // - We do not support compileGLObjects.
     // - We duplicate some code in MorphGeometry.
 
@@ -47,7 +47,7 @@ namespace SceneUtil
             osg::Matrixf mInvBindMatrix;
         };
 
-        using BoneWeight = std::pair<size_t, float>;
+        using BoneWeight = std::pair<std::size_t, float>;
         using BoneWeights = std::vector<BoneWeight>;
 
         void setBoneInfo(std::vector<BoneInfo>&& bones);
@@ -56,7 +56,7 @@ namespace SceneUtil
 
         /// Initialize this geometry from the source geometry.
         /// @note The source geometry will not be modified.
-        void setSourceGeometry(osg::ref_ptr<osg::Geometry> sourceGeom);
+        void setSourceGeometry(const osg::ref_ptr<osg::Geometry>& sourceGeom);
 
         void setTransform(osg::Matrixf&& transform);
 
@@ -89,8 +89,11 @@ namespace SceneUtil
         void cull(osg::NodeVisitor* nv);
         void updateBounds(osg::NodeVisitor* nv);
 
+        /// Null until the first cull poses this (`makePoseGeometries`): a template is never culled, and a renderer
+        /// that skins elsewhere culls only what an intersection reads, so neither holds two copies of its source.
         osg::ref_ptr<osg::Geometry> mGeometry[2];
-        osg::Geometry* getGeometry(unsigned int frame) const;
+        osg::Geometry* getGeometry(std::uint32_t frame) const;
+        void makePoseGeometries();
 
         osg::ref_ptr<osg::Geometry> mSourceGeometry;
         osg::ref_ptr<const osg::Vec4Array> mSourceTangents;
@@ -99,7 +102,7 @@ namespace SceneUtil
         osg::ref_ptr<osg::RefMatrix> mSkinToSkelMatrix;
 
     public:
-        using VertexList = std::vector<unsigned short>;
+        using VertexList = std::vector<std::uint16_t>;
         struct InfluenceData
         {
             std::vector<BoneInfo> mBones;
@@ -120,7 +123,7 @@ namespace SceneUtil
         std::shared_ptr<InfluenceData> mData;
         std::vector<Bone*> mNodes;
 
-        unsigned int mLastFrameNumber{ 0 };
+        std::uint32_t mLastFrameNumber{ 0 };
         bool mBoundsFirstFrame{ true };
 
         bool initFromParentSkeleton(osg::NodeVisitor* nv);
@@ -129,5 +132,3 @@ namespace SceneUtil
     };
 
 }
-
-#endif

@@ -1,17 +1,18 @@
 #include "itemview.hpp"
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
 
 #include <MyGUI_FactoryManager.h>
 #include <MyGUI_Gui.h>
-#include <MyGUI_ImageBox.h>
 #include <MyGUI_ScrollView.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/inputmanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
 #include <components/settings/values.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/inputmanager.hpp"
-#include "../mwbase/windowmanager.hpp"
 
 #include "itemmodel.hpp"
 #include "itemwidget.hpp"
@@ -48,23 +49,25 @@ namespace MWGui
         if (!mScrollView->getChildCount())
             return;
 
-        int x = 0;
-        int y = 0;
+        std::int32_t x = 0;
+        std::int32_t y = 0;
         MyGUI::Widget* dragArea = mScrollView->getChildAt(0);
-        int maxHeight = mScrollView->getHeight();
+        std::int32_t maxHeight = mScrollView->getHeight();
 
         mRows = std::max(maxHeight / 42, 1);
-        mItemCount = static_cast<int>(dragArea->getChildCount());
-        bool showScrollbar = static_cast<int>(std::ceil(mItemCount / float(mRows))) > mScrollView->getWidth() / 42;
+        mItemCount = static_cast<std::int32_t>(dragArea->getChildCount());
+        bool showScrollbar
+            = static_cast<std::int32_t>(std::ceil(static_cast<float>(mItemCount) / static_cast<float>(mRows)))
+            > mScrollView->getWidth() / 42;
         if (showScrollbar)
         {
             maxHeight -= 18;
             mRows = std::max(maxHeight / 42, 1);
         }
 
-        for (int i = 0; i < mItemCount; ++i)
+        for (std::int32_t i = 0; i < mItemCount; ++i)
         {
-            MyGUI::Widget* w = dragArea->getChildAt(i);
+            MyGUI::Widget* w = dragArea->getChildAt(static_cast<std::size_t>(i));
 
             w->setPosition(x, y);
 
@@ -109,17 +112,17 @@ namespace MWGui
 
         mModel->update();
 
-        MyGUI::Widget* dragArea = mScrollView->createWidget<MyGUI::Widget>(
+        auto* dragArea = mScrollView->createWidget<MyGUI::Widget>(
             {}, 0, 0, mScrollView->getWidth(), mScrollView->getHeight(), MyGUI::Align::Stretch);
         dragArea->setNeedMouseFocus(true);
         dragArea->eventMouseButtonClick += MyGUI::newDelegate(this, &ItemView::onSelectedBackground);
         dragArea->eventMouseWheel += MyGUI::newDelegate(this, &ItemView::onMouseWheelMoved);
 
-        for (ItemModel::ModelIndex i = 0; i < static_cast<int>(mModel->getItemCount()); ++i)
+        for (ItemModel::ModelIndex i = 0; std::cmp_less(i, mModel->getItemCount()); ++i)
         {
             const ItemStack& item = mModel->getItem(i);
 
-            ItemWidget* itemWidget = dragArea->createWidget<ItemWidget>(
+            auto* itemWidget = dragArea->createWidget<ItemWidget>(
                 "MW_ItemIcon", MyGUI::IntCoord(0, 0, 42, 42), MyGUI::Align::Default);
             itemWidget->setUserString("ToolTipType", "ItemModelIndex");
             itemWidget->setUserData(std::make_pair(i, mModel.get()));
@@ -129,7 +132,7 @@ namespace MWGui
             if (item.mType == ItemStack::Type_Equipped)
                 state = ItemWidget::Equip;
             itemWidget->setItem(item.mBase, state);
-            itemWidget->setCount(static_cast<int>(item.mCount));
+            itemWidget->setCount(static_cast<std::int32_t>(item.mCount));
 
             itemWidget->eventMouseButtonClick += MyGUI::newDelegate(this, &ItemView::onSelectedItem);
             itemWidget->eventMouseWheel += MyGUI::newDelegate(this, &ItemView::onMouseWheelMoved);
@@ -159,13 +162,15 @@ namespace MWGui
         eventBackgroundClicked();
     }
 
-    void ItemView::onMouseWheelMoved(MyGUI::Widget* /*sender*/, int rel)
+    void ItemView::onMouseWheelMoved(MyGUI::Widget* /*sender*/, std::int32_t rel)
     {
-        if (mScrollView->getViewOffset().left + rel * 0.3f > 0)
+        if (static_cast<float>(mScrollView->getViewOffset().left) + static_cast<float>(rel) * 0.3f > 0)
             mScrollView->setViewOffset(MyGUI::IntPoint(0, 0));
         else
             mScrollView->setViewOffset(
-                MyGUI::IntPoint(static_cast<int>(mScrollView->getViewOffset().left + rel * 0.3f), 0));
+                MyGUI::IntPoint(static_cast<std::int32_t>(static_cast<float>(mScrollView->getViewOffset().left)
+                                    + static_cast<float>(rel) * 0.3f),
+                    0));
     }
 
     void ItemView::setSize(const MyGUI::IntSize& value)
@@ -202,12 +207,12 @@ namespace MWGui
             updateControllerFocus(mControllerFocus, -1);
     }
 
-    void ItemView::onControllerButton(const unsigned char button)
+    void ItemView::onControllerButton(const std::uint8_t button)
     {
         if (!mItemCount)
             return;
 
-        int prevFocus = mControllerFocus;
+        std::int32_t prevFocus = mControllerFocus;
         MWBase::WindowManager* winMgr = MWBase::Environment::get().getWindowManager();
 
         switch (button)
@@ -217,7 +222,7 @@ namespace MWGui
                 if (mControllerFocus >= 0 && mControllerFocus < mItemCount)
                 {
                     MyGUI::Widget* dragArea = mScrollView->getChildAt(0);
-                    onSelectedItem(dragArea->getChildAt(mControllerFocus));
+                    onSelectedItem(dragArea->getChildAt(static_cast<std::size_t>(mControllerFocus)));
                 }
                 break;
             case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
@@ -261,7 +266,7 @@ namespace MWGui
             updateControllerFocus(-1, mControllerFocus);
     }
 
-    void ItemView::updateControllerFocus(int prevFocus, int newFocus)
+    void ItemView::updateControllerFocus(std::int32_t prevFocus, std::int32_t newFocus)
     {
         if (!mItemCount)
             return;
@@ -270,20 +275,20 @@ namespace MWGui
 
         if (prevFocus >= 0 && prevFocus < mItemCount)
         {
-            ItemWidget* prev = static_cast<ItemWidget*>(dragArea->getChildAt(prevFocus));
+            auto* prev = static_cast<ItemWidget*>(dragArea->getChildAt(static_cast<std::size_t>(prevFocus)));
             if (prev)
                 prev->setControllerFocus(false);
         }
 
         if (mControllerActiveWindow && newFocus >= 0 && newFocus < mItemCount)
         {
-            ItemWidget* focused = static_cast<ItemWidget*>(dragArea->getChildAt(newFocus));
+            auto* focused = static_cast<ItemWidget*>(dragArea->getChildAt(static_cast<std::size_t>(newFocus)));
             if (focused)
             {
                 focused->setControllerFocus(true);
 
                 // Scroll the list to keep the active item in view
-                int column = newFocus / mRows;
+                std::int32_t column = newFocus / mRows;
                 if (column <= 3)
                     mScrollView->setViewOffset(MyGUI::IntPoint(0, 0));
                 else

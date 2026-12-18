@@ -15,7 +15,7 @@ namespace osg
 
 namespace Rtx
 {
-    class CellRing;
+    class CellStreamer;
     class Released;
 }
 
@@ -47,19 +47,25 @@ namespace MWRender
         /// Queues `view` for the next flush. Asked twice in one frame is drawn once.
         void redraw(TracedView& view);
 
-        /// Draws the pictures asked for since the last flush: every subject's and up to
+        /// Hands over every view that holds room up and is not about to be drawn (`handOverHolding`), then draws the
+        /// pictures asked for since the last flush: every subject's and up to
         /// `worldViews` of the world's, the rest waiting for the next. A fresh load asks for nine
         /// map tiles at once and a cell crossing for a row of three; a picture of a subject is
         /// never held back. A picture of the world whose ground `ring` has not stood yet waits for
         /// it — `TracedView::waitsForGround`. A subject is posed at `posing`, and what its sweep lets
         /// go of goes into `releasing` — `TracedView::draw`.
-        void draw(std::uint32_t worldViews, const osg::FrameStamp& posing, const Rtx::CellRing& ring,
+        void draw(std::uint32_t worldViews, const osg::FrameStamp& posing, const Rtx::CellStreamer& ring,
             Rtx::Released& releasing);
 
         /// Whether a flush is in progress, which a flush inside a flush must not be.
         bool isDrawing() const { return mSchedule.isDrawing(); }
 
         bool hasDeferred() const { return mSchedule.hasDeferred(); }
+
+        /// Whether a view alive holds room up (`TracedView::holdsRoom`), and the hand-over of every such view the
+        /// next flush does not draw: once on every frame that hands the world over, drawn or covered.
+        bool holdsRoom() const;
+        void handOverHolding(const osg::FrameStamp& posing, Rtx::Released& releasing);
 
         /// The game has left the scene every picture of the world asked so far shows: the last of
         /// its cells unloaded, as a door, a teleport or a load does (`notifyWorldspaceChanged`).
@@ -80,7 +86,7 @@ namespace MWRender
 
     private:
         /// How many views `nameView` has named.
-        unsigned int mNamed = 0;
+        std::uint32_t mNamed = 0;
 
         /// Every picture alive, in the order made.
         std::vector<TracedView*> mViews;

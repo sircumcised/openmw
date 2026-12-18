@@ -1,6 +1,6 @@
-#ifndef OPENMW_MWRENDER_SKY_H
-#define OPENMW_MWRENDER_SKY_H
+#pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -23,6 +23,10 @@ namespace osg
 namespace osgParticle
 {
     class ParticleSystem;
+}
+
+namespace NifOsg
+{
     class BoxPlacer;
 }
 
@@ -142,6 +146,8 @@ namespace MWRender
     public:
         Precipitation(osg::Group* parentNode, osg::Camera* camera, Resource::SceneManager* sceneManager);
         ~Precipitation();
+        Precipitation(const Precipitation&) = delete;
+        Precipitation& operator=(const Precipitation&) = delete;
 
         void update();
 
@@ -213,7 +219,7 @@ namespace MWRender
 
         osg::ref_ptr<osg::Group> mRainNode;
         osg::ref_ptr<osgParticle::ParticleSystem> mRainParticleSystem;
-        osg::ref_ptr<osgParticle::BoxPlacer> mPlacer;
+        osg::ref_ptr<NifOsg::BoxPlacer> mPlacer;
         osg::ref_ptr<RainCounter> mCounter;
         osg::ref_ptr<RainShooter> mRainShooter;
 
@@ -230,7 +236,7 @@ namespace MWRender
         float mRainMinHeight;
         float mRainMaxHeight;
         float mRainEntranceSpeed;
-        int mRainMaxRaindrops;
+        std::int32_t mRainMaxRaindrops;
         float mWindSpeed;
 
         float mPrecipitationAlpha;
@@ -247,5 +253,3 @@ namespace MWRender
         bool mDirtyParticlesEffect = false;
     };
 }
-
-#endif

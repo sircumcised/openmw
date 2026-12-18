@@ -1,36 +1,40 @@
 #include "waterutil.hpp"
 
+#include <cstdint>
+
 #include <osg/Depth>
 #include <osg/Geometry>
 #include <osg/StateSet>
 
-#include <components/sceneutil/material.hpp>
-
 #include "depth.hpp"
+#include "material.hpp"
 
 namespace SceneUtil
 {
-    // disable nonsense test against a worldsize bb what will always pass
-    class WaterBoundCallback : public osg::Drawable::ComputeBoundingBoxCallback
+    namespace
     {
-        osg::BoundingBox computeBound(const osg::Drawable&) const override { return osg::BoundingBox(); }
-    };
+        // disable nonsense test against a worldsize bb what will always pass
+        class WaterBoundCallback : public osg::Drawable::ComputeBoundingBoxCallback
+        {
+            osg::BoundingBox computeBound(const osg::Drawable&) const override { return osg::BoundingBox(); }
+        };
+    }
 
-    osg::ref_ptr<osg::Geometry> createWaterGeometry(float size, int segments, float textureRepeats)
+    osg::ref_ptr<osg::Geometry> createWaterGeometry(float size, std::int32_t segments, float textureRepeats)
     {
         osg::ref_ptr<osg::Vec3Array> verts(new osg::Vec3Array);
         osg::ref_ptr<osg::Vec2Array> texcoords(new osg::Vec2Array);
 
         // some drivers don't like huge triangles, so we do some subdivisons
         // a paged solution would be even better
-        const float step = size / segments;
-        const float texCoordStep = textureRepeats / segments;
-        for (int x = 0; x < segments; ++x)
+        const float step = size / static_cast<float>(segments);
+        const float texCoordStep = textureRepeats / static_cast<float>(segments);
+        for (std::int32_t x = 0; x < segments; ++x)
         {
-            for (int y = 0; y < segments; ++y)
+            for (std::int32_t y = 0; y < segments; ++y)
             {
-                float x1 = -size / 2.f + x * step;
-                float y1 = -size / 2.f + y * step;
+                float x1 = -size / 2.f + static_cast<float>(x) * step;
+                float y1 = -size / 2.f + static_cast<float>(y) * step;
                 float x2 = x1 + step;
                 float y2 = y1 + step;
 
@@ -39,8 +43,8 @@ namespace SceneUtil
                 verts->push_back(osg::Vec3f(x2, y1, 0.f));
                 verts->push_back(osg::Vec3f(x2, y2, 0.f));
 
-                float u1 = x * texCoordStep;
-                float v1 = textureRepeats - y * texCoordStep;
+                float u1 = static_cast<float>(x) * texCoordStep;
+                float v1 = textureRepeats - static_cast<float>(y) * texCoordStep;
                 float u2 = u1 + texCoordStep;
                 float v2 = v1 - texCoordStep;
 
@@ -66,7 +70,7 @@ namespace SceneUtil
         return waterGeom;
     }
 
-    osg::ref_ptr<osg::StateSet> createSimpleWaterStateSet(float alpha, int renderBin)
+    osg::ref_ptr<osg::StateSet> createSimpleWaterStateSet(float alpha, std::int32_t renderBin)
     {
         osg::ref_ptr<osg::StateSet> stateset(new osg::StateSet);
 

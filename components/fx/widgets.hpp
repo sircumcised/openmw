@@ -1,5 +1,12 @@
-#ifndef OPENMW_COMPONENTS_FX_WIDGETS_HPP
-#define OPENMW_COMPONENTS_FX_WIDGETS_HPP
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <memory>
+#include <string>
+#include <vector>
 
 #include <MyGUI_Button.h>
 #include <MyGUI_Delegate.h>
@@ -8,13 +15,6 @@
 #include <MyGUI_RTTI.h>
 #include <MyGUI_TextBox.h>
 #include <MyGUI_Widget.h>
-
-#include <algorithm>
-#include <format>
-#include <memory>
-#include <string>
-#include <vector>
-
 #include <osg/Vec2f>
 #include <osg/Vec3f>
 #include <osg/Vec4f>
@@ -57,7 +57,7 @@ namespace Fx
 
         protected:
             std::shared_ptr<Fx::Types::UniformBase> mUniform;
-            Index mIndex;
+            Index mIndex{};
         };
 
         class EditBool : public EditBase, public MyGUI::Widget
@@ -102,14 +102,15 @@ namespace Fx
                 }
                 else
                 {
-                    UType uvalue = mUniform->template getValue<UType>();
-                    uvalue[mIndex] = mValue;
+                    auto uvalue = mUniform->template getValue<UType>();
+                    uvalue.ptr()[mIndex] = mValue;
                     mUniform->template setValue<UType>(uvalue);
-                    range = mUniform->template getMax<UType>()[mIndex] - mUniform->template getMin<UType>()[mIndex];
-                    min = mUniform->template getMin<UType>()[mIndex];
+                    range = mUniform->template getMax<UType>().ptr()[mIndex]
+                        - mUniform->template getMin<UType>().ptr()[mIndex];
+                    min = mUniform->template getMin<UType>().ptr()[mIndex];
                 }
 
-                float fill = (range == 0.f) ? 1.f : (mValue - min) / range;
+                float fill = (range == 0.f) ? 1.f : (static_cast<float>(mValue) - min) / range;
                 mFill->setRealSize(fill, 1.0);
             }
 
@@ -120,7 +121,7 @@ namespace Fx
                 if constexpr (std::is_fundamental_v<UType>)
                     value = mUniform->template getValue<UType>();
                 else
-                    value = mUniform->template getValue<UType>()[mIndex];
+                    value = mUniform->template getValue<UType>().ptr()[mIndex];
 
                 setValue(value);
             }
@@ -130,7 +131,7 @@ namespace Fx
                 if constexpr (std::is_fundamental_v<UType>)
                     setValue(mUniform->template getDefault<UType>());
                 else
-                    setValue(mUniform->template getDefault<UType>()[mIndex]);
+                    setValue(mUniform->template getDefault<UType>().ptr()[mIndex]);
             }
 
         private:
@@ -152,7 +153,7 @@ namespace Fx
                 mDragger->eventMouseWheel += MyGUI::newDelegate(this, &EditNumber::notifyMouseWheel);
             }
 
-            void notifyMouseWheel(MyGUI::Widget* /*sender*/, int rel)
+            void notifyMouseWheel(MyGUI::Widget* /*sender*/, std::int32_t rel)
             {
                 if (rel > 0)
                     increment(static_cast<T>(mUniform->mStep));
@@ -160,12 +161,13 @@ namespace Fx
                     increment(static_cast<T>(-mUniform->mStep));
             }
 
-            void notifyMouseButtonDragged(MyGUI::Widget* /*sender*/, int left, int top, MyGUI::MouseButton id)
+            void notifyMouseButtonDragged(
+                MyGUI::Widget* /*sender*/, std::int32_t left, std::int32_t top, MyGUI::MouseButton id)
             {
                 if (id != MyGUI::MouseButton::Left)
                     return;
 
-                int delta = left - mLastPointerX;
+                std::int32_t delta = left - mLastPointerX;
 
                 // allow finer tuning when shift is pressed
                 constexpr double scaling = 20.0;
@@ -188,7 +190,8 @@ namespace Fx
                 mLastPointerX = left;
             }
 
-            void notifyMouseButtonPressed(MyGUI::Widget* /*sender*/, int left, int top, MyGUI::MouseButton id)
+            void notifyMouseButtonPressed(
+                MyGUI::Widget* /*sender*/, std::int32_t left, std::int32_t top, MyGUI::MouseButton id)
             {
                 if (id != MyGUI::MouseButton::Left)
                     return;
@@ -202,8 +205,9 @@ namespace Fx
                     setValue(std::clamp<T>(mUniform->template getValue<UType>() + step,
                         mUniform->template getMin<UType>(), mUniform->template getMax<T>()));
                 else
-                    setValue(std::clamp<T>(mUniform->template getValue<UType>()[mIndex] + step,
-                        mUniform->template getMin<UType>()[mIndex], mUniform->template getMax<UType>()[mIndex]));
+                    setValue(std::clamp<T>(mUniform->template getValue<UType>().ptr()[mIndex] + step,
+                        mUniform->template getMin<UType>().ptr()[mIndex],
+                        mUniform->template getMax<UType>().ptr()[mIndex]));
             }
 
             void notifyButtonClicked(MyGUI::Widget* sender)
@@ -221,7 +225,7 @@ namespace Fx
             MyGUI::TextBox* mValueLabel{ nullptr };
             T mValue{};
 
-            int mLastPointerX{ 0 };
+            std::int32_t mLastPointerX{ 0 };
         };
 
         class EditNumberFloat4 : public EditNumber<float, osg::Vec4f>
@@ -240,7 +244,7 @@ namespace Fx
         {
             MYGUI_RTTI_DERIVED(EditNumberFloat)
         };
-        class EditNumberInt : public EditNumber<int, int>
+        class EditNumberInt : public EditNumber<std::int32_t, std::int32_t>
         {
             MYGUI_RTTI_DERIVED(EditNumberInt)
         };
@@ -257,7 +261,7 @@ namespace Fx
 
         private:
             void initialiseOverride() override;
-            void notifyComboBoxChanged(MyGUI::ComboBox* sender, size_t pos);
+            void notifyComboBoxChanged(MyGUI::ComboBox* sender, std::size_t pos);
 
             MyGUI::ComboBox* mChoices{ nullptr };
         };
@@ -287,5 +291,3 @@ namespace Fx
         };
     }
 }
-
-#endif

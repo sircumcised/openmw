@@ -1,6 +1,6 @@
-#ifndef GAME_MWMECHANICS_ACTIVESPELLS_H
-#define GAME_MWMECHANICS_ACTIVESPELLS_H
+#pragma once
 
+#include <cstdint>
 #include <functional>
 #include <list>
 #include <queue>
@@ -8,10 +8,9 @@
 #include <variant>
 #include <vector>
 
+#include <apps/openmw/mwworld/ptr.hpp>
+#include <apps/openmw/mwworld/timestamp.hpp>
 #include <components/esm3/activespells.hpp>
-
-#include "../mwworld/ptr.hpp"
-#include "../mwworld/timestamp.hpp"
 
 #include "spellcasting.hpp"
 
@@ -40,11 +39,11 @@ namespace MWMechanics
             ESM::RefNum mCaster;
             ESM::RefNum mItem;
             ESM::ActiveSpells::Flags mFlags;
-            int mWorsenings;
+            std::int32_t mWorsenings;
             MWWorld::TimeStamp mNextWorsening;
             MWWorld::Ptr mSource;
 
-            ActiveSpellParams(const ESM::ActiveSpells::ActiveSpellParams& params);
+            explicit ActiveSpellParams(const ESM::ActiveSpells::ActiveSpellParams& params);
 
             ActiveSpellParams(const ESM::Spell* spell, const MWWorld::Ptr& actor, bool ignoreResistances = false);
 
@@ -71,7 +70,7 @@ namespace MWMechanics
 
             ESM::RefNum getCaster() const { return mCaster; }
 
-            int getWorsenings() const { return mWorsenings; }
+            std::int32_t getWorsenings() const { return mWorsenings; }
 
             const std::string& getDisplayName() const { return mDisplayName; }
 
@@ -113,8 +112,10 @@ namespace MWMechanics
         {
             ActiveSpells& mActiveSpells;
 
-            IterationGuard(ActiveSpells& spells);
+            explicit IterationGuard(ActiveSpells& spells);
             ~IterationGuard();
+            IterationGuard(const IterationGuard&) = delete;
+            IterationGuard& operator=(const IterationGuard&) = delete;
         };
         struct UpdateContext;
 
@@ -175,5 +176,3 @@ namespace MWMechanics
         void unloadActor(const MWWorld::Ptr& ptr);
     };
 }
-
-#endif

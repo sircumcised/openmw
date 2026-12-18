@@ -29,13 +29,13 @@ namespace Rtx
         /// A frame `width` by `height` whose every texel names its own column in red and its own row
         /// in green, each times `step`, so what a resample took and which way up it is are both
         /// readable.
-        std::vector<std::uint8_t> makeFrame(int width, int height, int step = 1)
+        std::vector<std::uint8_t> makeFrame(std::int32_t width, std::int32_t height, std::int32_t step = 1)
         {
             std::vector<std::uint8_t> pixels;
-            pixels.reserve(static_cast<std::size_t>(width) * height * 4);
+            pixels.reserve(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4);
 
-            for (int y = 0; y < height; ++y)
-                for (int x = 0; x < width; ++x)
+            for (std::int32_t y = 0; y < height; ++y)
+                for (std::int32_t x = 0; x < width; ++x)
                     for (const std::uint8_t channel :
                         texel(static_cast<std::uint8_t>(x * step), static_cast<std::uint8_t>(y * step)))
                         pixels.push_back(channel);
@@ -44,11 +44,11 @@ namespace Rtx
         }
 
         /// The red and green of one texel of a result, at whichever stride its format has.
-        std::pair<std::uint8_t, std::uint8_t> at(const osg::Image& image, int x, int y)
+        std::pair<std::uint8_t, std::uint8_t> at(const osg::Image& image, std::int32_t x, std::int32_t y)
         {
-            const std::uint8_t* row = image.data(0, y);
-            const int stride = image.getPixelFormat() == GL_RGB ? 3 : 4;
-            return { row[x * stride], row[x * stride + 1] };
+            const std::uint8_t* row = image.data(0, static_cast<std::uint32_t>(y));
+            const std::int32_t stride = image.getPixelFormat() == GL_RGB ? 3 : 4;
+            return { row[static_cast<std::ptrdiff_t>(x * stride)], row[x * stride + 1] };
         }
 
         /// The whole frame comes back at the frame's own extents, and the row order is the only
@@ -83,6 +83,25 @@ namespace Rtx
             EXPECT_EQ(at(*bottom, 1, 0), (std::pair<std::uint8_t, std::uint8_t>{ 1, 1 }));
             EXPECT_EQ(at(*bottom, 0, 1), (std::pair<std::uint8_t, std::uint8_t>{ 0, 0 }));
             EXPECT_EQ(at(*bottom, 1, 1), (std::pair<std::uint8_t, std::uint8_t>{ 1, 0 }));
+        }
+
+        /// **A frame's bytes are copied a row at a time in the order asked.** Three by two, each texel its column in
+        /// red and its row in green: the top row first is the frame as it lies, and the bottom row first is its
+        /// second row and then its first.
+        TEST(RtxFrameImageTest, aFramesRowsAreCopiedInTheOrderAsked)
+        {
+            const std::vector<std::uint8_t> pixels = makeFrame(3, 2);
+            const TracedFrame frame{ .mWidth = 3, .mHeight = 2, .mPixels = pixels };
+
+            std::vector<std::uint8_t> top(pixels.size());
+            copyFrame(frame, RowOrder::TopFirst, top);
+            EXPECT_EQ(top, pixels);
+
+            std::vector<std::uint8_t> bottom(pixels.size());
+            copyFrame(frame, RowOrder::BottomFirst, bottom);
+            EXPECT_EQ(bottom,
+                (std::vector<std::uint8_t>{
+                    0, 1, 0, 255, 1, 1, 0, 255, 2, 1, 0, 255, 0, 0, 0, 255, 1, 0, 0, 255, 2, 0, 0, 255 }));
         }
 
         /// A thumbnail averages the texels each of its pixels covers, and which texels those are is
@@ -133,15 +152,16 @@ namespace Rtx
                 ASSERT_NE(whole, nullptr);
                 EXPECT_EQ(whole->getPixelFormat(), GL_RGB);
                 EXPECT_EQ(whole->getRowSizeInBytes(), 12u);
-                for (int y = 0; y < 4; ++y)
-                    for (int x = 0; x < 4; ++x)
+                for (std::int32_t y = 0; y < 4; ++y)
+                    for (std::int32_t x = 0; x < 4; ++x)
                     {
-                        const int row = order == RowOrder::BottomFirst ? 3 - y : y;
+                        const std::int32_t row = order == RowOrder::BottomFirst ? 3 - y : y;
                         EXPECT_EQ(at(*whole, x, y),
                             (std::pair<std::uint8_t, std::uint8_t>{
                                 static_cast<std::uint8_t>(10 * x), static_cast<std::uint8_t>(10 * row) }))
                             << "texel " << x << ", " << y;
-                        EXPECT_EQ(whole->data(0, y)[x * 3 + 2], 0) << "blue of texel " << x << ", " << y;
+                        EXPECT_EQ(whole->data(0, static_cast<std::uint32_t>(y))[x * 3 + 2], 0)
+                            << "blue of texel " << x << ", " << y;
                     }
             }
 
@@ -192,9 +212,10 @@ namespace Rtx
         /// `sqrt(3)`: `sqrt(4.5) / 2047`, about `1.0363e-3`, which is 0.059 degrees. The `1e-6` over
         /// it is the float arithmetic's.
         ///
-        /// **The largest code** is both coordinates at their top step, `4094 + 4094 * 4095 =
-        /// 16,769,024`, under the 2^24 past which a float skips integers: straight down, which the
-        /// fold puts on the square's far corner.
+        /// **The largest code** is both coordinates at their top step, twelve bits each, `4094 + 4094 * 4096 =
+        /// 16,773,118`, under the 2^24 past which a float skips integers: straight down, which the
+        /// fold puts on the square's far corner. Straight up is the square's middle, `2047 + 2047 * 4096 =
+        /// 8,386,559`.
         TEST(RtxFrameImageTest, theSurfaceCodeHoldsANormalWithinTheBoundOfItsSteps)
         {
             using Shaders::packSurfaceNormal;
@@ -210,13 +231,16 @@ namespace Rtx
             EXPECT_EQ(unpackSurfaceNormal(Shaders::SURFACE_NO_NORMAL), osg::Vec3f());
 
             // Straight down folds onto the square's far corner, `(1, 1)`, which is the largest code.
-            EXPECT_EQ(packSurfaceNormal(osg::Vec3f(0.0f, 0.0f, -1.0f)), 16769024.0f);
-            EXPECT_LT(16769024u, 1u << 24);
+            EXPECT_EQ(packSurfaceNormal(osg::Vec3f(0.0f, 0.0f, -1.0f)), 16773118.0f);
+            EXPECT_LT(16773118u, 1u << 24);
+            EXPECT_EQ(packSurfaceNormal(osg::Vec3f(0.0f, 0.0f, 1.0f)), 8386559.0f);
+            static_assert(2u * Shaders::SURFACE_NORMAL_STEPS <= Shaders::SURFACE_NORMAL_AXIS_MASK,
+                "an axis's top step past its field");
 
             const float bound = std::sqrt(4.5f) / 2047.0f + 1e-6f;
-            for (int x = -3; x <= 3; ++x)
-                for (int y = -3; y <= 3; ++y)
-                    for (int z = -3; z <= 3; ++z)
+            for (std::int32_t x = -3; x <= 3; ++x)
+                for (std::int32_t y = -3; y <= 3; ++y)
+                    for (std::int32_t z = -3; z <= 3; ++z)
                     {
                         if (x == 0 && y == 0 && z == 0)
                             continue;

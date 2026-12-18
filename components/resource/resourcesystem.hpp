@@ -1,8 +1,13 @@
-#ifndef OPENMW_COMPONENTS_RESOURCE_RESOURCESYSTEM_H
-#define OPENMW_COMPONENTS_RESOURCE_RESOURCESYSTEM_H
+#pragma once
 
+#include <cstdint>
 #include <memory>
+#include <stop_token>
+#include <thread>
 #include <vector>
+
+#include "cachebudget.hpp"
+#include "memoryarbiter.hpp"
 
 namespace VFS
 {
@@ -26,7 +31,9 @@ namespace Resource
     class SceneManager;
     class ImageManager;
     class BgsmFileManager;
+    class FgFileManager;
     class NifFileManager;
+    class SptFileManager;
     class KeyframeManager;
     class BaseResourceManager;
     class AnimBlendRulesManager;
@@ -37,6 +44,8 @@ namespace Resource
     class ResourceSystem
     {
     public:
+        ResourceSystem(const ResourceSystem&) = delete;
+        void operator=(const ResourceSystem&) = delete;
         explicit ResourceSystem(
             const VFS::Manager* vfs, double expiryDelay, const ToUTF8::StatelessUtf8Encoder* encoder);
         ~ResourceSystem();
@@ -45,6 +54,8 @@ namespace Resource
         ImageManager* getImageManager();
         BgsmFileManager* getBgsmFileManager();
         NifFileManager* getNifFileManager();
+        SptFileManager* getSptFileManager();
+        FgFileManager* getFgFileManager();
         KeyframeManager* getKeyframeManager();
         AnimBlendRulesManager* getAnimBlendRulesManager();
 
@@ -67,19 +78,39 @@ namespace Resource
         /// How long to keep objects in cache after no longer being referenced.
         void setExpiryDelay(double expiryDelay);
 
+        /// The delay as it was last set, which the caches that keep the timer are held to: what is built from memory,
+        /// the land and the terrain among it. Not a budgeted manager's, which holds none and answers nought.
+        double getExpiryDelay() const { return mExpiryDelay; }
+
+        /// What keeps the caches of what is read from files, derived from the memory the system leaves the process
+        /// (`CacheBudget::derive`) as the resource system is made and at every tick of its arbiter.
+        CacheBudget& getCacheBudget() { return mCacheBudget; }
+
+        /// The one sampler of the system's memory, ticked once a second on a thread of its own.
+        MemoryArbiter& getMemoryArbiter() { return mArbiter; }
+
         /// @note May be called from any thread.
         const VFS::Manager* getVFS() const;
 
-        void reportStats(unsigned int frameNumber, osg::Stats* stats) const;
+        void reportStats(std::uint32_t frameNumber, osg::Stats* stats) const;
 
         /// Call releaseGLObjects for each resource manager.
         void releaseGLObjects(osg::State* state);
 
     private:
+        /// The arbiter's loop, until stopped.
+        void arbitrate(const std::stop_token& stop);
+
+        /// Before every manager: a budget outlives the caches held to it.
+        CacheBudget mCacheBudget;
+        MemoryArbiter mArbiter;
+
         std::unique_ptr<SceneManager> mSceneManager;
         std::unique_ptr<ImageManager> mImageManager;
         std::unique_ptr<BgsmFileManager> mBgsmFileManager;
         std::unique_ptr<NifFileManager> mNifFileManager;
+        std::unique_ptr<SptFileManager> mSptFileManager;
+        std::unique_ptr<FgFileManager> mFgFileManager;
         std::unique_ptr<KeyframeManager> mKeyframeManager;
         std::unique_ptr<AnimBlendRulesManager> mAnimBlendRulesManager;
 
@@ -89,10 +120,10 @@ namespace Resource
 
         const VFS::Manager* mVFS;
 
-        ResourceSystem(const ResourceSystem&);
-        void operator=(const ResourceSystem&);
+        double mExpiryDelay;
+
+        /// Last, so the arbiter's thread is joined before anything it ticks goes.
+        std::jthread mArbiterThread;
     };
 
 }
-
-#endif

@@ -1,26 +1,24 @@
 #include "journalimp.hpp"
 
-#include <iterator>
+#include <cstddef>
+#include <cstdint>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
 #include <components/esm3/journalentry.hpp>
 #include <components/esm3/queststate.hpp>
-
 #include <components/misc/strings/algorithm.hpp>
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
 
 namespace MWDialogue
 {
     Quest& Journal::getOrStartQuest(const ESM::RefId& id)
     {
-        TQuestContainer::iterator iter = mQuests.find(id);
+        auto iter = mQuests.find(id);
 
         if (iter == mQuests.end())
             iter = mQuests.emplace(id, Quest(id)).first;
@@ -30,7 +28,7 @@ namespace MWDialogue
 
     Quest* Journal::getQuestOrNull(const ESM::RefId& id)
     {
-        TQuestContainer::iterator iter = mQuests.find(id);
+        auto iter = mQuests.find(id);
         if (iter == mQuests.end())
         {
             return nullptr;
@@ -41,7 +39,7 @@ namespace MWDialogue
 
     Topic& Journal::getTopic(const ESM::RefId& id)
     {
-        TTopicContainer::iterator iter = mTopics.find(id);
+        auto iter = mTopics.find(id);
 
         if (iter == mTopics.end())
         {
@@ -78,7 +76,7 @@ namespace MWDialogue
         mTopics.clear();
     }
 
-    void Journal::addEntry(const ESM::RefId& id, int index, const MWWorld::Ptr& actor)
+    void Journal::addEntry(const ESM::RefId& id, std::int32_t index, const MWWorld::Ptr& actor)
     {
         // bail out if we already have heard this...
         const ESM::RefId& infoId = JournalEntry::idFromIndex(id, index);
@@ -115,7 +113,7 @@ namespace MWDialogue
         }
     }
 
-    void Journal::setJournalIndex(const ESM::RefId& id, int index)
+    void Journal::setJournalIndex(const ESM::RefId& id, std::int32_t index)
     {
         Quest& quest = getOrStartQuest(id);
 
@@ -141,9 +139,9 @@ namespace MWDialogue
             mTopics.erase(mTopics.find(topicId)); // All responses removed -> remove topic
     }
 
-    int Journal::getJournalIndex(const ESM::RefId& id) const
+    std::int32_t Journal::getJournalIndex(const ESM::RefId& id) const
     {
-        TQuestContainer::const_iterator iter = mQuests.find(id);
+        auto iter = mQuests.find(id);
 
         if (iter == mQuests.end())
             return 0;
@@ -151,7 +149,7 @@ namespace MWDialogue
         return iter->second.getIndex();
     }
 
-    size_t Journal::countSavedGameRecords() const
+    std::size_t Journal::countSavedGameRecords() const
     {
         std::size_t count = mQuests.size();
 
@@ -213,7 +211,7 @@ namespace MWDialogue
         }
     }
 
-    void Journal::readRecord(ESM::ESMReader& reader, uint32_t type)
+    void Journal::readRecord(ESM::ESMReader& reader, std::uint32_t type)
     {
         if (type == ESM::REC_JOUR)
         {
@@ -236,6 +234,8 @@ namespace MWDialogue
                     case ESM::JournalEntry::Type_Topic:
 
                         getTopic(record.mTopic).insertEntry(record);
+                        break;
+                    default:
                         break;
                 }
         }

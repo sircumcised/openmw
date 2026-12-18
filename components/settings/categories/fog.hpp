@@ -1,16 +1,15 @@
-#ifndef OPENMW_COMPONENTS_SETTINGS_CATEGORIES_FOG_H
-#define OPENMW_COMPONENTS_SETTINGS_CATEGORIES_FOG_H
+#pragma once
 
-#include <components/settings/sanitizerimpl.hpp>
-#include <components/settings/settingvalue.hpp>
+#include <cstdint>
+#include <string>
+#include <string_view>
 
 #include <osg/Math>
 #include <osg/Vec2f>
 #include <osg/Vec3f>
 
-#include <cstdint>
-#include <string>
-#include <string_view>
+#include <components/settings/sanitizerimpl.hpp>
+#include <components/settings/settingvalue.hpp>
 
 namespace Settings
 {
@@ -33,5 +32,3 @@ namespace Settings
         SettingValue<osg::Vec2f> mSkyRttResolution{ mIndex, "Fog", "sky rtt resolution" };
     };
 }
-
-#endif

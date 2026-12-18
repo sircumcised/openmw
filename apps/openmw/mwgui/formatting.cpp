@@ -1,13 +1,17 @@
 #include "formatting.hpp"
 
 #include <charconv>
-#include <system_error>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
 
-#include <MyGUI_EditBox.h>
 #include <MyGUI_EditText.h>
 #include <MyGUI_Gui.h>
 #include <MyGUI_ImageBox.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwscript/interpretercontext.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/fontloader/fontloader.hpp>
 #include <components/interpreter/defines.hpp>
@@ -16,16 +20,12 @@
 #include <components/resource/resourcesystem.hpp>
 #include <components/vfs/manager.hpp>
 
-#include "../mwbase/environment.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwscript/interpretercontext.hpp"
-
 namespace MWGui::Formatting
 {
     /* BookTextParser */
-    BookTextParser::BookTextParser(const std::string& text, bool shrinkTextAtLastTag)
+    BookTextParser::BookTextParser(std::string text, bool shrinkTextAtLastTag)
         : mIndex(0)
-        , mText(text)
+        , mText(std::move(text))
         , mIgnoreNewlineTags(true)
         , mIgnoreLineEndings(true)
         , mClosingTag(false)
@@ -40,8 +40,8 @@ namespace MWGui::Formatting
         {
             // vanilla game does not show any text after the last EOL tag.
             const std::string lowerText = Misc::StringUtils::lowerCase(mText);
-            size_t brIndex = lowerText.rfind("<br>");
-            size_t pIndex = lowerText.rfind("<p>");
+            std::size_t brIndex = lowerText.rfind("<br>");
+            std::size_t pIndex = lowerText.rfind("<p>");
             mPlainTextEnd = 0;
             if (brIndex != pIndex)
             {
@@ -91,8 +91,8 @@ namespace MWGui::Formatting
             }
             if (ch == '<')
             {
-                const size_t tagStart = mIndex + 1;
-                const size_t tagEnd = mText.find('>', tagStart);
+                const std::size_t tagStart = mIndex + 1;
+                const std::size_t tagEnd = mText.find('>', tagStart);
                 if (tagEnd == std::string::npos)
                     throw std::runtime_error("BookTextParser Error: Tag is not terminated");
                 parseTag(mText.substr(tagStart, tagEnd - tagStart));
@@ -165,7 +165,7 @@ namespace MWGui::Formatting
 
     void BookTextParser::parseTag(std::string tag)
     {
-        size_t tagNameEndPos = tag.find(' ');
+        std::size_t tagNameEndPos = tag.find(' ');
         mAttributes.clear();
         mTag = tag.substr(0, tagNameEndPos);
         Misc::StringUtils::lowerCaseInPlace(mTag);
@@ -185,7 +185,7 @@ namespace MWGui::Formatting
 
         while (!tag.empty())
         {
-            size_t sepPos = tag.find('=');
+            std::size_t sepPos = tag.find('=');
             if (sepPos == std::string::npos)
                 return;
 
@@ -200,7 +200,7 @@ namespace MWGui::Formatting
 
             if (tag[0] == '"' || tag[0] == '\'')
             {
-                size_t quoteEndPos = tag.find(tag[0], 1);
+                std::size_t quoteEndPos = tag.find(tag[0], 1);
                 if (quoteEndPos == std::string::npos)
                     throw std::runtime_error("BookTextParser Error: Missing end quote in tag");
                 value = tag.substr(1, quoteEndPos - 1);
@@ -208,7 +208,7 @@ namespace MWGui::Formatting
             }
             else
             {
-                size_t valEndPos = tag.find(' ');
+                std::size_t valEndPos = tag.find(' ');
                 if (valEndPos == std::string::npos)
                 {
                     value = tag;
@@ -227,7 +227,7 @@ namespace MWGui::Formatting
 
     /* BookFormatter */
     Paginator::Pages BookFormatter::markupToWidget(MyGUI::Widget* parent, const std::string& markup,
-        const int pageWidth, const int pageHeight, bool shrinkTextAtLastTag)
+        const std::int32_t pageWidth, const std::int32_t pageHeight, bool shrinkTextAtLastTag)
     {
         Paginator pag(pageWidth, pageHeight);
 
@@ -239,7 +239,7 @@ namespace MWGui::Formatting
         mTextStyle = TextStyle();
         mBlockStyle = BlockStyle();
 
-        MyGUI::Widget* paper = parent->createWidget<MyGUI::Widget>("Widget",
+        auto* paper = parent->createWidget<MyGUI::Widget>("Widget",
             MyGUI::IntCoord(0, 0, pag.getPageWidth(), pag.getPageHeight()), MyGUI::Align::Left | MyGUI::Align::Top);
         paper->setNeedMouseFocus(false);
 
@@ -287,7 +287,7 @@ namespace MWGui::Formatting
                 if (brAtStart && !brBeforeLastTag && !isPrevImg)
                     plainText.erase(plainText.begin());
 
-                if (plainText.size() && brAtEnd)
+                if (!plainText.empty() && brAtEnd)
                     plainText.erase(plainText.end() - 1);
 
                 if (!plainText.empty() || brBeforeLastTag || isPrevImg)
@@ -295,7 +295,7 @@ namespace MWGui::Formatting
                     if (inlineImageInserted)
                     {
                         pag.setCurrentTop(pag.getCurrentTop() - mTextStyle.mTextSize);
-                        plainText = "        " + plainText;
+                        plainText.insert(0, "        ");
                         inlineImageInserted = false;
                     }
                     TextElement elem(paper, pag, mBlockStyle, mTextStyle, plainText);
@@ -323,10 +323,10 @@ namespace MWGui::Formatting
                     auto srcIt = attr.find("src");
                     if (srcIt == attr.end())
                         continue;
-                    int width = 0;
+                    std::int32_t width = 0;
                     if (auto widthIt = attr.find("width"); widthIt != attr.end())
                         width = MyGUI::utility::parseInt(widthIt->second);
-                    int height = 0;
+                    std::int32_t height = 0;
                     if (auto heightIt = attr.find("height"); heightIt != attr.end())
                         height = MyGUI::utility::parseInt(heightIt->second);
 
@@ -425,11 +425,11 @@ namespace MWGui::Formatting
         if (it != attr.end())
         {
             const auto& colorString = it->second;
-            unsigned int color = 0;
+            std::uint32_t color = 0;
             std::from_chars(colorString.data(), colorString.data() + colorString.size(), color, 16);
 
-            mTextStyle.mColour
-                = MyGUI::Colour((color >> 16 & 0xFF) / 255.f, (color >> 8 & 0xFF) / 255.f, (color & 0xFF) / 255.f);
+            mTextStyle.mColour = MyGUI::Colour(static_cast<float>((color >> 16 & 0xFF)) / 255.f,
+                static_cast<float>((color >> 8 & 0xFF)) / 255.f, static_cast<float>((color & 0xFF)) / 255.f);
         }
         it = attr.find("face");
         if (it != attr.end())
@@ -439,7 +439,7 @@ namespace MWGui::Formatting
 
             mTextStyle.mFont = "Journalbook " + name;
         }
-        if (attr.find("size") != attr.end())
+        if (attr.contains("size"))
         {
             /// \todo
         }
@@ -455,10 +455,10 @@ namespace MWGui::Formatting
 
     void GraphicElement::paginate()
     {
-        int newTop = mPaginator.getCurrentTop() + getHeight();
+        std::int32_t newTop = mPaginator.getCurrentTop() + getHeight();
         while (newTop - mPaginator.getStartTop() > mPaginator.getPageHeight())
         {
-            int newStartTop = pageSplit();
+            std::int32_t newStartTop = pageSplit();
             mPaginator << Paginator::Page(mPaginator.getStartTop(), newStartTop);
             mPaginator.setStartTop(newStartTop);
         }
@@ -466,18 +466,18 @@ namespace MWGui::Formatting
         mPaginator.setCurrentTop(newTop);
     }
 
-    int GraphicElement::pageSplit()
+    std::int32_t GraphicElement::pageSplit()
     {
         return mPaginator.getStartTop() + mPaginator.getPageHeight();
     }
 
     /* TextElement */
-    TextElement::TextElement(MyGUI::Widget* parent, Paginator& pag, const BlockStyle& blockStyle,
-        const TextStyle& textStyle, const std::string& text)
+    TextElement::TextElement(MyGUI::Widget* parent, Paginator& pag, const BlockStyle& blockStyle, TextStyle textStyle,
+        const std::string& text)
         : GraphicElement(parent, pag, blockStyle)
-        , mTextStyle(textStyle)
+        , mTextStyle(std::move(textStyle))
     {
-        Gui::EditBox* box = parent->createWidget<Gui::EditBox>("NormalText",
+        auto* box = parent->createWidget<Gui::EditBox>("NormalText",
             MyGUI::IntCoord(0, pag.getCurrentTop(), pag.getPageWidth(), 0), MyGUI::Align::Left | MyGUI::Align::Top,
             parent->getName() + MyGUI::utility::toString(parent->getChildCount()));
         box->setEditStatic(true);
@@ -494,25 +494,27 @@ namespace MWGui::Formatting
         mEditBox = box;
     }
 
-    int TextElement::getHeight()
+    std::int32_t TextElement::getHeight()
     {
         return mEditBox->getTextSize().height;
     }
 
-    int TextElement::pageSplit()
+    std::int32_t TextElement::pageSplit()
     {
         // split lines
-        const int lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize();
-        unsigned int lastLine = (mPaginator.getStartTop() + mPaginator.getPageHeight() - mPaginator.getCurrentTop());
+        const std::int32_t lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize();
+        std::uint32_t lastLine = (static_cast<std::uint32_t>(
+            mPaginator.getStartTop() + mPaginator.getPageHeight() - mPaginator.getCurrentTop()));
         if (lineHeight > 0)
-            lastLine /= lineHeight;
-        int ret = mPaginator.getCurrentTop() + lastLine * lineHeight;
+            lastLine /= static_cast<std::uint32_t>(lineHeight);
+        auto ret = static_cast<std::int32_t>(
+            static_cast<std::uint32_t>(mPaginator.getCurrentTop()) + lastLine * static_cast<std::uint32_t>(lineHeight));
 
         // first empty lines that would go to the next page should be ignored
         mPaginator.setIgnoreLeadingEmptyLines(true);
 
         const MyGUI::VectorLineInfo& lines = mEditBox->getSubWidgetText()->castType<MyGUI::EditText>()->getLineInfo();
-        for (size_t i = lastLine; i < lines.size(); ++i)
+        for (std::size_t i = lastLine; i < lines.size(); ++i)
         {
             if (lines[i].width == 0)
                 ret += lineHeight;
@@ -527,11 +529,11 @@ namespace MWGui::Formatting
 
     /* ImageElement */
     ImageElement::ImageElement(MyGUI::Widget* parent, Paginator& pag, const BlockStyle& blockStyle,
-        const std::string& src, int width, int height)
+        const std::string& src, std::int32_t width, std::int32_t height)
         : GraphicElement(parent, pag, blockStyle)
         , mImageHeight(height)
     {
-        int left = 0;
+        std::int32_t left = 0;
         if (mBlockStyle.mAlign.isHCenter())
             left += (pag.getPageWidth() - width) / 2;
         else if (mBlockStyle.mAlign.isLeft())
@@ -547,12 +549,12 @@ namespace MWGui::Formatting
         mImageBox->setProperty("NeedMouse", "false");
     }
 
-    int ImageElement::getHeight()
+    std::int32_t ImageElement::getHeight()
     {
         return mImageHeight;
     }
 
-    int ImageElement::pageSplit()
+    std::int32_t ImageElement::pageSplit()
     {
         // if the image is larger than the page, fall back to the default pageSplit implementation
         if (mImageHeight > mPaginator.getPageHeight())

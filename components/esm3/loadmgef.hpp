@@ -1,17 +1,17 @@
-#ifndef OPENMW_ESM_MGEF_H
-#define OPENMW_ESM_MGEF_H
+#pragma once
 
 #include <array>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <string_view>
+
+#include <osg/Vec4>
 
 #include <components/esm/defs.hpp>
 #include <components/esm/path.hpp>
 #include <components/esm/refid.hpp>
 #include <components/misc/strings/algorithm.hpp>
-
-#include <osg/Vec4>
 
 namespace ESM
 {
@@ -26,15 +26,15 @@ namespace ESM
         /// Return a string descriptor for this record type. Currently used for debugging / error logs only.
         static std::string_view getRecordType() { return "MagicEffect"; }
 
-        uint32_t mRecordFlags;
+        std::uint32_t mRecordFlags{};
         RefId mId;
 
         enum Flags
         {
             // Originally fixed flags (HardcodedFlags array consists of just these)
             TargetSkill = 0x1, // Affects a specific skill, which is specified elsewhere in the effect structure.
-            TargetAttribute
-            = 0x2, // Affects a specific attribute, which is specified elsewhere in the effect structure.
+            TargetAttribute = 0x2, // Affects a specific attribute, which is specified elsewhere in the effect
+                                   // structure.
             NoDuration = 0x4, // Has no duration. Only runs effect once on cast.
             NoMagnitude = 0x8, // Has no magnitude.
             Harmful = 0x10, // Counts as a negative effect. Interpreted as useful for attack, and is treated as a bad
@@ -44,9 +44,9 @@ namespace ESM
             CastSelf = 0x40, // Allows range - cast on self.
             CastTouch = 0x80, // Allows range - cast on touch.
             CastTarget = 0x100, // Allows range - cast on target.
-            AppliedOnce
-            = 0x1000, // An effect that is applied once it lands, instead of continuously. Allows an effect to reduce an
-                      // attribute below zero; removes the normal minimum effect duration of 1 second.
+            AppliedOnce = 0x1000, // An effect that is applied once it lands, instead of continuously. Allows an effect
+                                  // to reduce an attribute below zero; removes the normal minimum effect duration of 1
+                                  // second.
             Stealth = 0x2000, // Unused
             NonRecastable = 0x4000, // Does not land if parent spell is already affecting target. Shows "you cannot
                                     // re-cast" message for self target.
@@ -74,14 +74,14 @@ namespace ESM
         struct MEDTstruct
         {
             RefId mSchool; // Skill id
-            float mBaseCost;
-            int32_t mFlags;
+            float mBaseCost{};
+            std::int32_t mFlags{};
             // Glow color for enchanted items with this effect
-            int32_t mRed, mGreen, mBlue;
+            std::int32_t mRed{}, mGreen{}, mBlue{};
 
-            float mUnknown1; // Called "Size X" in CS
-            float mSpeed; // Speed of fired projectile
-            float mUnknown2; // Called "Size Cap" in CS
+            float mUnknown1{}; // Called "Size X" in CS
+            float mSpeed{}; // Speed of fired projectile
+            float mUnknown2{}; // Called "Size Cap" in CS
         }; // 36 bytes
 
         /// Returns the effect that provides resistance against \a effect (or empty RefId if there's none)
@@ -259,15 +259,14 @@ namespace ESM
         static const StringRefId SummonCreature04;
         static const StringRefId SummonCreature05;
 
-        static constexpr int Length = 143;
+        static constexpr std::int32_t Length = 143;
 
         static std::string_view refIdToGmstString(RefId effectId);
         static RefId effectGmstIdToRefId(std::string_view gmstId);
 
-        static RefId indexToRefId(int index);
-        static int refIdToIndex(RefId effectId);
+        static RefId indexToRefId(std::int32_t index);
+        static std::int32_t refIdToIndex(RefId effectId);
 
-        static std::string_view indexToName(int index);
+        static std::string_view indexToName(std::int32_t index);
     };
 }
-#endif

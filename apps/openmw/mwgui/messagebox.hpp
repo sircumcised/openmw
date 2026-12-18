@@ -1,6 +1,7 @@
-#ifndef MWGUI_MESSAGE_BOX_H
-#define MWGUI_MESSAGE_BOX_H
+#pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 
 #include "windowbase.hpp"
@@ -20,13 +21,13 @@ namespace MWGui
     class MessageBoxManager
     {
     public:
-        MessageBoxManager(float timePerChar);
+        explicit MessageBoxManager(float timePerChar);
         ~MessageBoxManager();
         void onFrame(float frameDuration);
         void createMessageBox(std::string_view message, bool stat = false);
         void removeStaticMessageBox();
         bool createInteractiveMessageBox(std::string_view message, const std::vector<std::string>& buttons,
-            bool immediate = false, int defaultFocus = -1);
+            bool immediate = false, std::int32_t defaultFocus = -1);
         bool isInteractiveMessageBox();
 
         std::size_t getMessagesCount();
@@ -39,18 +40,18 @@ namespace MWGui
         bool removeMessageBox(MessageBox* msgbox);
 
         /// @param reset Reset the pressed button to -1 after reading it.
-        int readPressedButton(bool reset = true);
+        std::int32_t readPressedButton(bool reset = true);
 
         void resetInteractiveMessageBox();
 
-        void setLastButtonPressed(int index);
+        void setLastButtonPressed(std::int32_t index);
 
-        typedef MyGUI::delegates::MultiDelegate<int> EventHandle_Int;
+        typedef MyGUI::delegates::MultiDelegate<std::int32_t> EventHandle_Int;
 
         // Note: this delegate unassigns itself after it was fired, i.e. works once.
         EventHandle_Int eventButtonPressed;
 
-        void onButtonPressed(int button)
+        void onButtonPressed(std::int32_t button)
         {
             eventButtonPressed(button);
             eventButtonPressed.clear();
@@ -65,7 +66,7 @@ namespace MWGui
         std::unique_ptr<InteractiveMessageBox> mInterMessageBoxe;
         MessageBox* mStaticMessageBox;
         float mMessageBoxSpeed;
-        int mLastButtonPressed;
+        std::int32_t mLastButtonPressed;
         bool mVisible = true;
     };
 
@@ -74,8 +75,8 @@ namespace MWGui
     public:
         MessageBox(MessageBoxManager& parMessageBoxManager, std::string_view message);
         const std::string& getMessage() { return mMessage; }
-        int getHeight();
-        void update(int height);
+        std::int32_t getHeight();
+        void update(std::int32_t height);
         void setVisible(bool value) override;
 
         float mCurrentTime;
@@ -84,18 +85,18 @@ namespace MWGui
     protected:
         MessageBoxManager& mMessageBoxManager;
         std::string mMessage;
-        MyGUI::EditBox* mMessageWidget;
-        int mBottomPadding;
-        int mNextBoxPadding;
+        MyGUI::EditBox* mMessageWidget{};
+        std::int32_t mBottomPadding;
+        std::int32_t mNextBoxPadding;
     };
 
     class InteractiveMessageBox : public WindowModal
     {
     public:
         InteractiveMessageBox(MessageBoxManager& parMessageBoxManager, const std::string& message,
-            const std::vector<std::string>& buttons, bool immediate, size_t defaultFocus);
+            const std::vector<std::string>& buttons, bool immediate, std::size_t defaultFocus);
         void mousePressed(MyGUI::Widget* widget);
-        int readPressedButton();
+        std::int32_t readPressedButton();
 
         MyGUI::Widget* getDefaultKeyFocus() override;
 
@@ -109,16 +110,14 @@ namespace MWGui
         void buttonActivated(MyGUI::Widget* widget);
 
         MessageBoxManager& mMessageBoxManager;
-        MyGUI::EditBox* mMessageWidget;
-        MyGUI::Widget* mButtonsWidget;
+        MyGUI::EditBox* mMessageWidget{};
+        MyGUI::Widget* mButtonsWidget{};
         std::vector<MyGUI::Button*> mButtons;
 
-        int mButtonPressed;
-        size_t mDefaultFocus;
+        std::int32_t mButtonPressed;
+        std::size_t mDefaultFocus;
         bool mImmediate;
-        size_t mControllerFocus = 0;
+        std::size_t mControllerFocus = 0;
     };
 
 }
-
-#endif

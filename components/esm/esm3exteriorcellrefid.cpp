@@ -1,9 +1,8 @@
 #include "esm3exteriorcellrefid.hpp"
-#include "serializerefid.hpp"
 
-#include <limits>
 #include <ostream>
-#include <sstream>
+
+#include "serializerefid.hpp"
 
 namespace ESM
 {

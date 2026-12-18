@@ -1,13 +1,12 @@
-#ifndef OPENMW_COMPONENTS_SCENEUTIL_CULLSAFEBOUNDSVISITOR_H
-#define OPENMW_COMPONENTS_SCENEUTIL_CULLSAFEBOUNDSVISITOR_H
+#pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include <osg/BoundingBox>
+#include <osg/Drawable>
 #include <osg/Matrix>
 #include <osg/NodeVisitor>
-
-#include <osg/Drawable>
 #include <osg/Transform>
 
 namespace SceneUtil
@@ -15,7 +14,7 @@ namespace SceneUtil
     // Computes bounding box of a node without dirtying it or any of its children
     struct CullSafeBoundsVisitor : osg::NodeVisitor
     {
-        CullSafeBoundsVisitor(osg::NodeVisitor::TraversalMode traversalMode = TRAVERSE_ALL_CHILDREN)
+        explicit CullSafeBoundsVisitor(osg::NodeVisitor::TraversalMode traversalMode = TRAVERSE_ALL_CHILDREN)
             : osg::NodeVisitor(traversalMode)
         {
         }
@@ -54,8 +53,8 @@ namespace SceneUtil
             }
             else if (bbox.valid())
             {
-                for (int i = 0; i < 8; ++i)
-                    mBoundingBox.expandBy(bbox.corner(i) * mMatrixStack.back());
+                for (std::int32_t i = 0; i < 8; ++i)
+                    mBoundingBox.expandBy(bbox.corner(static_cast<std::uint32_t>(i)) * mMatrixStack.back());
             }
         }
 
@@ -63,4 +62,3 @@ namespace SceneUtil
         std::vector<osg::Matrix> mMatrixStack;
     };
 }
-#endif // OPENMW_COMPONENTS_SCENEUTIL_CULLSAFEBOUNDSVISITOR_H

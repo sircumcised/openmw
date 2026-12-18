@@ -6,10 +6,9 @@
 
 namespace Crash
 {
-    /// **The limit the game set, and the pauses that stand, apart**: a pause that saved the limit and
-    /// put it back turned the watch on under another thread's pause that still stood, and off for good
-    /// where that one ended last, and undid a limit set while it stood. One owner's, whose lock it
-    /// stands under.
+    /// **The limit the game set, and the pauses that stand, apart**: a pause that saved the limit and put it back
+    /// would turn the watch on under another thread's pause that still stood, off for good where that one ended
+    /// last, and undo a limit set while it stood. One owner's, whose lock it stands under.
     class HangLimit
     {
     public:
@@ -33,13 +32,13 @@ namespace Crash
         std::chrono::steady_clock::time_point mNow;
 
         /// Frames the game has drawn.
-        std::uint64_t mFrames;
+        std::uint64_t mFrames{};
 
         /// How long unchanged is a hang; nought turns the check off.
-        std::uint32_t mLimitSeconds;
+        std::uint32_t mLimitSeconds{};
 
         /// Something else holds the game still: a debugger, a stop from a shell, or Crashpad reading it.
-        bool mHeld;
+        bool mHeld{};
     };
 
     /// Nothing to say on this wake.

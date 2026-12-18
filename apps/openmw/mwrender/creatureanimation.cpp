@@ -1,18 +1,39 @@
 #include "creatureanimation.hpp"
 
-#include <osg/MatrixTransform>
+#include <cstdint>
+#include <exception>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
 
+#include <osg/Group>
+#include <osg/Node>
+#include <osg/Vec3f>
+#include <osg/ref_ptr>
+
+#include <apps/openmw/mwmechanics/weapontype.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/containerstore.hpp>
+#include <apps/openmw/mwworld/livecellref.hpp>
+#include <apps/openmw/mwworld/ptr.hpp>
 #include <components/debug/debuglog.hpp>
+#include <components/esm/refid.hpp>
+#include <components/esm3/loadarmo.hpp>
 #include <components/esm3/loadcrea.hpp>
+#include <components/esm3/loadweap.hpp>
 #include <components/resource/resourcesystem.hpp>
+#include <components/sceneutil/controller.hpp>
 #include <components/sceneutil/lightcommon.hpp>
-#include <components/sceneutil/positionattitudetransform.hpp>
+#include <components/sceneutil/positionattitudetransform.hpp> // IWYU pragma: keep: the transform whole, which the ref_ptr releasing it needs
+#include <components/sceneutil/util.hpp>
 #include <components/sceneutil/visitor.hpp>
 #include <components/settings/values.hpp>
+#include <components/vfs/pathutil.hpp>
 
-#include "../mwmechanics/weapontype.hpp"
-
-#include "../mwworld/class.hpp"
+#include "actoranimation.hpp"
+#include "animation.hpp"
+#include "weaponanimation.hpp"
 
 namespace MWRender
 {
@@ -95,7 +116,7 @@ namespace MWRender
             updatePart(mShield, MWWorld::InventoryStore::Slot_CarriedLeft);
     }
 
-    void CreatureWeaponAnimation::updatePart(PartHolderPtr& scene, int slot)
+    void CreatureWeaponAnimation::updatePart(PartHolderPtr& scene, std::int32_t slot)
     {
         if (!mObjectRoot)
             return;
@@ -121,7 +142,7 @@ namespace MWRender
                 if (bonename != "Weapon Bone")
                 {
                     const NodeMap& nodeMap = getNodeMap();
-                    NodeMap::const_iterator found = nodeMap.find(bonename);
+                    auto found = nodeMap.find(bonename);
                     if (found == nodeMap.end())
                         bonename = "Weapon Bone";
                 }

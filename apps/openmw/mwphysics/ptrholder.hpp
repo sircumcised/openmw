@@ -1,26 +1,25 @@
-#ifndef OPENMW_MWPHYSICS_PTRHOLDER_H
-#define OPENMW_MWPHYSICS_PTRHOLDER_H
+#pragma once
 
 #include <memory>
 #include <mutex>
 #include <utility>
 
+#include <BulletCollision/CollisionDispatch/btCollisionObject.h>
 #include <osg/Vec3d>
 
-#include <BulletCollision/CollisionDispatch/btCollisionObject.h>
-
-#include "../mwworld/ptr.hpp"
+#include <apps/openmw/mwworld/ptr.hpp>
+#include <components/misc/worldposition.hpp>
 
 namespace MWPhysics
 {
     class PtrHolder
     {
     public:
-        explicit PtrHolder(const MWWorld::Ptr& ptr, const osg::Vec3f& position)
+        explicit PtrHolder(const MWWorld::Ptr& ptr, const Misc::WorldPosition& position)
             : mPtr(ptr)
             , mSimulationPosition(position)
-            , mPosition(position)
-            , mPreviousPosition(position)
+            , mPosition(position.fromOrigin())
+            , mPreviousPosition(position.fromOrigin())
         {
         }
 
@@ -36,11 +35,11 @@ namespace MWPhysics
 
         osg::Vec3f velocity() { return std::exchange(mVelocity, osg::Vec3f()); }
 
-        void setSimulationPosition(const osg::Vec3f& position) { mSimulationPosition = position; }
+        void setSimulationPosition(const Misc::WorldPosition& position) { mSimulationPosition = position; }
 
-        osg::Vec3f getSimulationPosition() const { return mSimulationPosition; }
+        Misc::WorldPosition getSimulationPosition() const { return mSimulationPosition; }
 
-        void setPosition(const osg::Vec3f& position)
+        void setPosition(const osg::Vec3d& position)
         {
             mPreviousPosition = mPosition;
             mPosition = position;
@@ -54,10 +53,8 @@ namespace MWPhysics
         MWWorld::Ptr mPtr;
         std::unique_ptr<btCollisionObject> mCollisionObject;
         osg::Vec3f mVelocity;
-        osg::Vec3f mSimulationPosition;
+        Misc::WorldPosition mSimulationPosition;
         osg::Vec3d mPosition;
         osg::Vec3d mPreviousPosition;
     };
 }
-
-#endif

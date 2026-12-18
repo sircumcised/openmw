@@ -21,8 +21,9 @@ namespace Rtx::Shaders
         /// these: `FrameRing::finishOldest`.
         uint mMisses;
 
-        /// What the hold's own clock said the hold came to, in its ticks, written by the loop
-        /// `check` appends to the frame — `stress.comp`. Left alone by a frame with no hold.
+        /// What the hold's own clock says the hold ran for at the least, in its ticks: its count less a step of
+        /// the clock, written by the loop `check` appends to the frame — `stress.comp`. Left alone by a frame with
+        /// no hold.
         uint mHeldTicks;
 
         /// Pixels whose walk a trace stage cut short at `WALK_TURNS` turns of its loops, and the
@@ -51,19 +52,44 @@ namespace Rtx::Shaders
     /// counting device makes: numbered past every pass's own constants, which count up from nought.
     const uint SPEC_CENSUS_KERNEL = 1000u;
 
-    /// **Stores whose value was a NaN or an infinity, by the shader module that made them**,
-    /// summed by `countNotFinite` in the census's modules: one census for the device, which a frame
-    /// copies out and clears as it ends (`NotFiniteCensus`). Every one is a logic error, which nothing refuses: a
-    /// history that takes one keeps it and spreads it, as a froxel that took `0 / 0` once spread across the whole frame
-    /// in eight-pixel blocks. `Check::Finite` asserts nought over a stop.
+    /// **Stores whose value was a NaN or an infinity, by the shader module that made them**, summed by
+    /// `countNotFinite` in the census's modules: one census for the device, which a frame copies out and
+    /// clears as it ends (`NotFiniteCensus`). Every one is a logic error, which nothing refuses: a history
+    /// that takes one keeps it and spreads it, as a froxel that took `0 / 0` once spread across the whole
+    /// frame in eight-pixel blocks. `Check::Finite` asserts nought over a stop.
     struct Census
     {
         uint mNotFinite[CENSUS_KERNELS];
+
+        /// Where each module first stored one, as `censusFirst` keys the invocation that did: the topmost,
+        /// then the leftmost, of a frame, whichever lane got there first, so a run drawn again names the same.
+        /// Nought where the module stored none.
+        uint mFirst[CENSUS_KERNELS];
     };
+
+    /// The word `Census::mFirst` holds for an invocation at `x`, `y`: the largest for the topmost and leftmost,
+    /// so the largest written wins, and never nought, which a cleared census holds for none, as `y` stops a
+    /// row short of sixteen bits. Every frame and every launch the renderer makes fits.
+    RTX_SHADER uint censusFirst(uint x, uint y)
+    {
+        return 0xffffffffu - ((min(y, 0xfffeu) << 16u) | min(x, 0xffffu));
+    }
+
+    /// The `x` that `censusFirst` keyed into `word`, which is not nought.
+    RTX_SHADER uint censusFirstX(uint word)
+    {
+        return (0xffffffffu - word) & 0xffffu;
+    }
+
+    /// The `y` that `censusFirst` keyed into `word`, which is not nought.
+    RTX_SHADER uint censusFirstY(uint word)
+    {
+        return (0xffffffffu - word) >> 16u;
+    }
 
 #ifdef RTX_HOST
     static_assert(sizeof(FrameCounts) == 16, "FrameCounts must be scalar-packed on every side");
-    static_assert(sizeof(Census) == 4 * CENSUS_KERNELS, "Census must be scalar-packed on every side");
+    static_assert(sizeof(Census) == 8 * CENSUS_KERNELS, "Census must be scalar-packed on every side");
 }
 #endif
 

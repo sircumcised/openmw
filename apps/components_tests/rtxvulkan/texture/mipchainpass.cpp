@@ -1,267 +1,200 @@
-#include <array>
+#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <initializer_list>
-#include <string_view>
+#include <cstring>
+#include <span>
 #include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
-#include <vulkan/vulkan_core.h>
+#include <volk.h>
 
-#include <apps/components_tests/rtx/support/device/harness.hpp>
-#include <apps/components_tests/rtx/support/mipchain.hpp>
-#include <apps/components_tests/rtx/support/testtexture.hpp>
-#include <components/rtx/image/texturedata.hpp>
-#include <components/rtx/image/textureencoding.hpp>
-#include <components/rtx/image/textureformat.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
+#include <components/rtx/common/halffloat.hpp>
+#include <components/rtx/shaders/colour.h>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
+#include <components/rtxvulkan/device/memory/batch.hpp>
 #include <components/rtxvulkan/device/memory/image.hpp>
+#include <components/rtxvulkan/device/memory/imageuse.hpp>
 #include <components/rtxvulkan/device/memory/memory.hpp>
-#include <components/rtxvulkan/texture/texture.hpp>
-#include <components/rtxvulkan/texture/texturearrival.hpp>
-#include <components/rtxvulkan/texture/texturepasses.hpp>
+#include <components/rtxvulkan/texture/mipchainpass.hpp>
 
 namespace Rtx
 {
     namespace
     {
-        /// One level painted from `bytes`, four a texel.
-        void addLevel(Testing::TestTexture& texture, std::uint32_t width, std::uint32_t height,
-            std::initializer_list<std::uint8_t> bytes)
-        {
-            texture.mLevels.push_back(MipLevel{ static_cast<std::uint32_t>(texture.mBytes.size()), width, height });
-            texture.mBytes.insert(texture.mBytes.end(), bytes);
-        }
-
         struct RtxMipChainPassTest : Testing::DeviceTest
         {
-            /// Uploads `file`'s one level as the array does, as the bytes it holds in `stored` — the
-            /// file's format with no curve under it — makes the chain on the device into an image
-            /// of the test's own, and hands every level of it back as bytes, level by level and row
-            /// by row, four a texel. The test's own image and not `Texture`'s, because a chain the
-            /// trace samples is never copied back and carries no usage for it.
-            std::vector<std::vector<std::uint8_t>> chainOf(
-                const TextureData& file, std::string_view name, VkFormat stored = VK_FORMAT_R8G8B8A8_UNORM)
+            /// Writes `texels` into the first level of each of `images` and builds their chains in one record, as a
+            /// pass that wrote the first level by a dispatch builds them.
+            void build(std::span<const std::pair<const Image*, std::span<const std::byte>>> images)
             {
-                Device& device = getDevice();
-                const TexturePasses passes(device);
-
-                const bool encoded = isSrgb(file.mFormat);
-                const std::uint32_t levels = levelsTo1x1(file.mWidth, file.mHeight);
-                const Image chain(MemoryUse::Essential, device,
-                    ImageDescription{ .mWidth = file.mWidth,
-                        .mHeight = file.mHeight,
-                        .mFormat = encoded ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM,
-                        .mUsage
-                        = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                        .mMipLevels = levels,
-                        .mStorageFormat = encoded ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_UNDEFINED },
-                    "mip chain test chain");
-
-                Batch upload(getPool());
-                TextureArrival arrival(device);
-                arrival.open(1);
-                const Image source(MemoryUse::Essential, device,
-                    ImageDescription{ .mWidth = file.mWidth,
-                        .mHeight = file.mHeight,
-                        .mFormat = stored,
-                        .mUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT },
-                    name);
-                const std::array regions{ wholeLevel(0, 0, VkExtent3D{ file.mWidth, file.mHeight, 1 }) };
-                arrival.upload(upload, source, file.mBytes, regions);
-                arrival.chain(source, chain, encoded, file.mEncoding);
-                arrival.record(upload, passes);
-                upload.flush();
-
-                std::vector<std::vector<std::uint8_t>> read(levels);
-                for (std::uint32_t level = 0; level < levels; ++level)
-                    chain.read(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, read[level], level);
-                return read;
-            }
-
-            /// How many levels `Texture` stands `file` with, which says whether it made a chain.
-            std::uint32_t levelsStood(TextureData file, std::string_view name)
-            {
-                file.mCompleteChain = file.wantsCompletedChain();
-
-                Device& device = getDevice();
-                const TexturePasses passes(device);
-
-                Batch upload(getPool());
-                TextureArrival arrival(device);
-                arrival.open(1);
-                std::vector<VkBufferImageCopy> regions;
-                Texture stood;
-                EXPECT_TRUE(
-                    stood.standFile(device, upload, arrival, file, 0, name, regions, MemoryUse::Essential).isOk());
-                arrival.record(upload, passes);
-                upload.flush();
-
-                return stood.getImage().getMipLevels();
-            }
-
-            /// The device's chain against the host's, every channel of every texel of every level
-            /// within a byte: the device decodes and encodes the curve in float where the host goes
-            /// through a table, and a mean can land on a rounding boundary.
-            void expectHosts(const TextureData& file, std::string_view name)
-            {
-                const Testing::MipChain host(file);
-                ASSERT_FALSE(host.isEmpty()) << name;
-                const TextureData built = host.describe();
-
-                const std::vector<std::vector<std::uint8_t>> device = chainOf(file, name);
-                ASSERT_EQ(device.size(), built.mLevels.size()) << name;
-
-                for (std::size_t level = 0; level < device.size(); ++level)
+                const MipChainPass mips(getDevice());
+                std::vector<const Image*> chains;
+                Batch batch(getPool());
+                const VkCommandBuffer commands = batch.getCommands();
+                for (const auto& [image, texels] : images)
                 {
-                    const MipLevel& shape = built.mLevels[level];
-                    ASSERT_EQ(device[level].size(), std::size_t{ shape.mWidth } * shape.mHeight * 4)
-                        << name << " level " << level;
-
-                    for (std::size_t at = 0; at < device[level].size(); ++at)
-                    {
-                        const int expected = std::to_integer<int>(built.mBytes[shape.mOffset + at]);
-                        EXPECT_NEAR(int{ device[level][at] }, expected, 1)
-                            << name << " level " << level << " byte " << at;
-                    }
+                    const StagingRun run = batch.stage(texels, StagedFor::Image);
+                    image->transition(commands, Use::sUndefined, Use::sCopyWrite);
+                    const VkBufferImageCopy region{
+                        .bufferOffset = run.mOffset,
+                        .bufferRowLength = 0,
+                        .bufferImageHeight = 0,
+                        .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                        .imageOffset = {},
+                        .imageExtent = { image->getWidth(), image->getHeight(), 1 },
+                    };
+                    vkCmdCopyBufferToImage(
+                        commands, run.mBuffer, image->getHandle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+                    image->transition(commands, Use::sCopyWrite, Use::sComputeWrite);
+                    chains.push_back(image);
                 }
+                mips.record(commands, chains);
+                batch.flush();
+            }
+
+            /// `level` of `image`, its bytes row by row.
+            static std::vector<std::uint8_t> read(const Image& image, std::uint32_t level)
+            {
+                std::vector<std::uint8_t> bytes;
+                image.read(VK_IMAGE_LAYOUT_GENERAL, bytes, level);
+                return bytes;
+            }
+
+            /// Channel `channel` of every texel of `level` of a chain of four halves a texel.
+            static std::vector<float> halvesAt(const Image& image, std::uint32_t level, std::size_t channel)
+            {
+                const std::vector<std::uint8_t> bytes = read(image, level);
+                std::vector<float> values(bytes.size() / 8);
+                for (std::size_t at = 0; at < values.size(); ++at)
+                {
+                    std::uint16_t half = 0;
+                    std::memcpy(&half, bytes.data() + at * 8 + channel * 2, sizeof(half));
+                    values[at] = fromHalf(half);
+                }
+                return values;
+            }
+
+            static ImageDescription chainOf(std::uint32_t side, VkFormat format, VkFormat storage = VK_FORMAT_UNDEFINED)
+            {
+                return ImageDescription{ .mWidth = side,
+                    .mHeight = side,
+                    .mFormat = format,
+                    .mUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+                        | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                    .mMipLevels = static_cast<std::uint32_t>(std::bit_width(side)),
+                    .mStorageFormat = storage };
             }
         };
 
-        /// The device's chain is the host's, over the textures `RtxMipChainTest` derives its figures
-        /// for by hand: four quads of four greys down to their mean, two white texels at full alpha
-        /// beside two black at none, as a colour and as data, a display-encoded pair averaged in
-        /// light, and a line of five whose last texel is read.
-        ///
-        /// The figures are stated again here, so the comparison is known to be of chains worth
-        /// comparing: 85 is the mean of 100, 200, 0 and 40; 255 at 128 is white weighed by its
-        /// alpha over black at none, and data's even 128; 188 is half of white in light, where 128
-        /// would be half of it in bytes; 100 is `250 * 2 / 5`. And five by three, odd on both axes,
-        /// every texel a different grey, for the nine taps.
-        TEST_F(RtxMipChainPassTest, theDeviceChainIsTheHostsToAByte)
+        /// **Each level is the box mean of the one above it, and chains of different depths are built side by
+        /// side.** A 256-texel chain holds `x` in red and `y` in green at its first level, so level `k` holds the mean
+        /// of a run of `2^k` whole numbers at texel `(i, j)`: `2^k i + (2^k - 1) / 2` and `2^k j + (2^k - 1) / 2`,
+        /// every one of them a half exactly. Four workgroups a side, so its last two levels are the last workgroup's,
+        /// from what the others stored. A 128-texel chain beside it holds the two the other way round, and its last
+        /// level is its own last workgroup's as well, at a counter of its own, as the sea's two cascades are. A 4×4
+        /// chain holds `2(x + 4y)`: its second level `4i + 16j + 5`, its last 15. A chain of one level is left as it
+        /// was.
+        TEST_F(RtxMipChainPassTest, eachLevelIsTheBoxMeanOfTheOneAboveIt)
         {
-            Testing::TestTexture four;
-            for (const std::uint8_t value : { 100, 200, 100, 200, 0, 40, 0, 40 })
-                for (int twice = 0; twice < 2; ++twice)
-                    for (const std::uint8_t byte : { value, value, value, std::uint8_t{ 255 } })
-                        four.mBytes.push_back(byte);
-            four.mLevels.push_back(MipLevel{ 0, 4, 4 });
-            four.describe(4, 4, "four");
-            expectHosts(four.mData, "four greys");
+            const Device& device = getDevice();
+            const Image large(MemoryUse::Essential, device, chainOf(256, VK_FORMAT_R16G16B16A16_SFLOAT), "large chain");
+            const Image swapped(
+                MemoryUse::Essential, device, chainOf(128, VK_FORMAT_R16G16B16A16_SFLOAT), "swapped chain");
+            const Image square(MemoryUse::Essential, device, chainOf(4, VK_FORMAT_R16G16B16A16_SFLOAT), "square chain");
+            const Image single(MemoryUse::Essential, device,
+                ImageDescription{ .mWidth = 1,
+                    .mHeight = 1,
+                    .mFormat = VK_FORMAT_R16G16B16A16_SFLOAT,
+                    .mUsage
+                    = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT },
+                "chain of one");
+            ASSERT_EQ(large.getMipLevels(), 9u);
 
-            const std::vector<std::vector<std::uint8_t>> greys = chainOf(four.mData, "four greys");
-            ASSERT_EQ(greys.size(), 3u) << "4 by 4 runs down to one texel in three levels";
-            EXPECT_EQ(int{ greys[0][0] }, 100) << "the finest level is the file's own";
-            EXPECT_EQ(int{ greys[1][4] }, 200);
-            EXPECT_NEAR(int{ greys[2][0] }, 85, 1) << "the mean of the four quads";
-            EXPECT_EQ(int{ greys[2][3] }, 255) << "nothing was transparent, so nothing faded";
+            // Four halves a texel.
+            const auto texels = [](std::uint32_t side, auto red, auto green) {
+                std::vector<std::uint16_t> halves(std::size_t{ side } * side * 4, 0);
+                for (std::uint32_t y = 0; y < side; ++y)
+                    for (std::uint32_t x = 0; x < side; ++x)
+                    {
+                        halves[(std::size_t{ y } * side + x) * 4] = toHalf(static_cast<float>(red(x, y)));
+                        halves[(std::size_t{ y } * side + x) * 4 + 1] = toHalf(static_cast<float>(green(x, y)));
+                    }
+                return halves;
+            };
+            const std::vector<std::uint16_t> largeTexels = texels(
+                256, [](std::uint32_t x, std::uint32_t) { return x; },
+                [](std::uint32_t, std::uint32_t y) { return y; });
+            const std::vector<std::uint16_t> swappedTexels = texels(
+                128, [](std::uint32_t, std::uint32_t y) { return y; },
+                [](std::uint32_t x, std::uint32_t) { return x; });
+            const std::vector<std::uint16_t> squareTexels = texels(
+                4, [](std::uint32_t x, std::uint32_t y) { return 2 * (x + 4 * y); },
+                [](std::uint32_t, std::uint32_t) { return 0; });
+            const std::vector<std::uint16_t> singleTexels{ toHalf(3.0f), 0, 0, 0 };
+            build(std::vector<std::pair<const Image*, std::span<const std::byte>>>{
+                { &large, std::as_bytes(std::span(largeTexels)) },
+                { &swapped, std::as_bytes(std::span(swappedTexels)) },
+                { &square, std::as_bytes(std::span(squareTexels)) },
+                { &single, std::as_bytes(std::span(singleTexels)) } });
 
-            Testing::TestTexture pair;
-            addLevel(pair, 2, 2, { 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0 });
-            pair.describe(2, 2, "pair");
-            expectHosts(pair.mData, "white over transparent black");
+            // `across` is the channel holding `x` at the first level, the other `y`.
+            const auto expectMeans = [](const Image& image, std::size_t across, const char* name) {
+                for (std::uint32_t level = 1; level < image.getMipLevels(); ++level)
+                {
+                    const std::uint32_t side = image.getWidth() >> level;
+                    const auto run = static_cast<float>(1u << level);
+                    const std::vector<float> xs = halvesAt(image, level, across);
+                    const std::vector<float> ys = halvesAt(image, level, 1 - across);
+                    ASSERT_EQ(xs.size(), std::size_t{ side } * side) << name << " level " << level;
+                    std::size_t wrong = 0;
+                    for (std::uint32_t j = 0; j < side; ++j)
+                        for (std::uint32_t i = 0; i < side; ++i)
+                        {
+                            const std::size_t at = std::size_t{ j } * side + i;
+                            wrong += xs[at] != run * static_cast<float>(i) + (run - 1.0f) / 2.0f ? 1 : 0;
+                            wrong += ys[at] != run * static_cast<float>(j) + (run - 1.0f) / 2.0f ? 1 : 0;
+                        }
+                    EXPECT_EQ(wrong, 0u) << name << " level " << level << ", whose first texel holds " << xs[0] << ", "
+                                         << ys[0];
+                }
+            };
+            ASSERT_EQ(swapped.getMipLevels(), 8u);
+            expectMeans(large, 0, "large");
+            expectMeans(swapped, 1, "swapped");
 
-            const std::vector<std::vector<std::uint8_t>> weighed = chainOf(pair.mData, "weighed");
-            ASSERT_EQ(weighed.size(), 2u);
-            EXPECT_EQ(int{ weighed[1][0] }, 255) << "the black the transparent texels stored was averaged in";
-            EXPECT_NEAR(int{ weighed[1][3] }, 128, 1) << "half of it was painted";
-
-            Testing::TestTexture encoded;
-            addLevel(encoded, 2, 2, { 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255 });
-            encoded.describe(2, 2, "encoded", TextureFormat::Rgba8Srgb);
-            expectHosts(encoded.mData, "display-encoded pair");
-
-            const std::vector<std::vector<std::uint8_t>> light = chainOf(encoded.mData, "encoded");
-            ASSERT_EQ(light.size(), 2u);
-            EXPECT_NEAR(int{ light[1][0] }, 188, 1) << "averaged in light and written back encoded";
-
-            Testing::TestTexture data;
-            addLevel(data, 2, 2, { 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0 });
-            data.describe(2, 2, "data");
-            data.mData.mEncoding = TextureEncoding::Data;
-            expectHosts(data.mData, "data over its alpha");
-            EXPECT_NEAR(int{ chainOf(data.mData, "data")[1][0] }, 128, 1) << "data was weighed by its alpha";
-
-            Testing::TestTexture line;
-            for (const std::uint8_t value : { 0, 0, 0, 0, 250 })
-                for (const std::uint8_t byte : { value, value, value, std::uint8_t{ 255 } })
-                    line.mBytes.push_back(byte);
-            line.mLevels.push_back(MipLevel{ 0, 5, 1 });
-            line.describe(5, 1, "line");
-            expectHosts(line.mData, "a line of five");
-            EXPECT_NEAR(int{ chainOf(line.mData, "line")[1][4] }, 100, 1) << "the last texel of an odd extent";
-
-            Testing::TestTexture odd;
-            for (std::uint32_t at = 0; at < 15; ++at)
-            {
-                const auto grey = static_cast<std::uint8_t>(17 * at);
-                for (const std::uint8_t byte : { grey, grey, grey, static_cast<std::uint8_t>(255 - 8 * at) })
-                    odd.mBytes.push_back(byte);
-            }
-            odd.mLevels.push_back(MipLevel{ 0, 5, 3 });
-            odd.describe(5, 3, "odd");
-            expectHosts(odd.mData, "five by three");
+            EXPECT_EQ(halvesAt(square, 1, 0), (std::vector<float>{ 5.0f, 9.0f, 21.0f, 25.0f }));
+            EXPECT_EQ(halvesAt(square, 2, 0), (std::vector<float>{ 15.0f }));
+            EXPECT_EQ(halvesAt(single, 0, 0), (std::vector<float>{ 3.0f }))
+                << "a chain of one level, ordered against the read as every chain is";
         }
 
-        /// A block-compressed file is fetched through the format's own decoder, texel for texel,
-        /// and its holes are weighed as nothing.
-        ///
-        /// One BC1 block with its endpoints ascending — three colours and a hole — both endpoints
-        /// white, every even index nought and every odd one three: eight white texels and eight
-        /// holes, chequered. Every quad of the level below is two white at full alpha and two holes,
-        /// so it is white at half alpha, and the one texel below that the same. Exact, because
-        /// white is white however a decoder interpolates between two of it.
-        TEST_F(RtxMipChainPassTest, aBlockCompressedFileIsFetchedDecodedAndItsHolesWeighNothing)
+        /// **A display-encoded chain is averaged in light**, as a blit through its encoded format filters, and one
+        /// whose bytes are linear is averaged as bytes. Red at 0 and 254 in alternate columns: as bytes the mean is
+        /// 127; in light it is half of `decodeSrgb(254 / 255)`, encoded back, which is brighter. Green at 128
+        /// everywhere stands where it was through the curve and back, and alpha, which carries no curve, at 0 and 254
+        /// is 127 either way.
+        TEST_F(RtxMipChainPassTest, anEncodedChainIsAveragedInLight)
         {
-            Testing::TestTexture block;
-            block.mBytes.assign({ 0xFF, 0xFF, 0xFF, 0xFF, 0xCC, 0xCC, 0xCC, 0xCC });
-            block.mLevels.assign(1, MipLevel{ 0, 4, 4 });
-            block.describe(4, 4, "holes", TextureFormat::Bc1RgbaSrgb);
+            const Device& device = getDevice();
+            const Image encoded(MemoryUse::Essential, device,
+                chainOf(2, VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM), "encoded chain");
+            const Image linear(MemoryUse::Essential, device, chainOf(2, VK_FORMAT_R8G8B8A8_UNORM), "linear chain");
 
-            const std::vector<std::vector<std::uint8_t>> chain
-                = chainOf(block.mData, "holes", VK_FORMAT_BC1_RGBA_UNORM_BLOCK);
-            ASSERT_EQ(chain.size(), 3u);
-            ASSERT_EQ(chain[0].size(), 64u);
+            const std::vector<std::uint8_t> texels{ 0, 128, 0, 0, 254, 128, 0, 254, 0, 128, 0, 0, 254, 128, 0, 254 };
+            build(std::vector<std::pair<const Image*, std::span<const std::byte>>>{
+                { &encoded, std::as_bytes(std::span(texels)) }, { &linear, std::as_bytes(std::span(texels)) } });
 
-            EXPECT_EQ(int{ chain[0][0] }, 255) << "the first texel is white";
-            EXPECT_EQ(int{ chain[0][3] }, 255);
-            EXPECT_EQ(int{ chain[0][4] }, 0) << "and the second a hole, black at no alpha";
-            EXPECT_EQ(int{ chain[0][7] }, 0);
+            const float light = 0.5f * (Shaders::decodeSrgb(0.0f) + Shaders::decodeSrgb(254.0f / 255.0f));
+            const auto inLight = static_cast<std::uint8_t>(std::lround(Shaders::encodeSrgb(light) * 255.0f));
+            ASSERT_GT(inLight, 127u) << "the curve leaves the mean where the bytes' is, so this proves nothing";
 
-            for (std::size_t texel = 0; texel < 4; ++texel)
-            {
-                EXPECT_EQ(int{ chain[1][texel * 4] }, 255) << "level one texel " << texel;
-                EXPECT_NEAR(int{ chain[1][texel * 4 + 3] }, 128, 1);
-            }
-            EXPECT_EQ(int{ chain[2][0] }, 255);
-            EXPECT_NEAR(int{ chain[2][3] }, 128, 1);
-        }
-
-        /// A texture stands with the chain its file did not carry, down to one texel, and with the
-        /// chain it did carry as it came; a file of one texel has no chain to make. The builder
-        /// marks a description by `TextureData::wantsCompletedChain`, and this says `Texture` keeps it.
-        TEST_F(RtxMipChainPassTest, aTextureStandsWithTheChainItsFileDidNotCarry)
-        {
-            Testing::TestTexture single;
-            addLevel(single, 4, 2,
-                { 10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255, 10, 20, 30, 255, 40, 50, 60,
-                    255, 70, 80, 90, 255, 100, 110, 120, 255 });
-            single.describe(4, 2, "single");
-            EXPECT_EQ(levelsStood(single.mData, "single"), 3u) << "4 by 2 runs down to one texel in three levels";
-
-            Testing::TestTexture whole;
-            addLevel(whole, 2, 2, { 10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255 });
-            addLevel(whole, 1, 1, { 7, 8, 9, 255 });
-            whole.describe(2, 2, "whole");
-            EXPECT_EQ(levelsStood(whole.mData, "whole"), 2u) << "the file's own chain, as it came";
-
-            Testing::TestTexture texel;
-            addLevel(texel, 1, 1, { 1, 2, 3, 255 });
-            texel.describe(1, 1, "texel");
-            EXPECT_EQ(levelsStood(texel.mData, "texel"), 1u);
+            EXPECT_EQ(read(encoded, 1), (std::vector<std::uint8_t>{ inLight, 128, 0, 127 }));
+            EXPECT_EQ(read(linear, 1), (std::vector<std::uint8_t>{ 127, 128, 0, 127 }));
         }
     }
 }

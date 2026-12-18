@@ -5,11 +5,8 @@
 #include <QLineEdit>
 #include <QMutexLocker>
 
-#include <components/settings/settings.hpp>
-
-#include <apps/opencs/model/prefs/setting.hpp>
-
 #include "category.hpp"
+#include "setting.hpp"
 #include "state.hpp"
 
 CSMPrefs::StringSetting::StringSetting(
@@ -27,7 +24,7 @@ CSMPrefs::StringSetting& CSMPrefs::StringSetting::setTooltip(const std::string& 
 
 CSMPrefs::SettingWidgets CSMPrefs::StringSetting::makeWidgets(QWidget* parent)
 {
-    QLabel* label = new QLabel(getLabel(), parent);
+    auto* label = new QLabel(getLabel(), parent);
 
     mWidget = new QLineEdit(QString::fromStdString(getValue()), parent);
     mWidget->setMinimumWidth(300);

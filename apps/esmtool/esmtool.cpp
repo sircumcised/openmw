@@ -1,25 +1,42 @@
+#include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <deque>
+#include <exception>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
+#include <system_error>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
-#include <boost/program_options.hpp>
-
+#include <boost/program_options/parsers.hpp>
+#include <boost/program_options/positional_options.hpp>
+#include <boost/program_options/value_semantic.hpp>
+#include <boost/program_options/variables_map.hpp>
 #include <osg/Math>
 
+#include <components/esm/common.hpp>
+#include <components/esm/defs.hpp>
+#include <components/esm/esmcommon.hpp>
 #include <components/esm/format.hpp>
+#include <components/esm/gameformat.hpp>
+#include <components/esm3/cellref.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
+#include <components/esm3/loadcell.hpp>
+#include <components/esm3/loadtes3.hpp>
 #include <components/files/configurationmanager.hpp>
 #include <components/files/conversion.hpp>
 #include <components/files/openfile.hpp>
 #include <components/misc/strings/algorithm.hpp>
+#include <components/toutf8/toutf8.hpp>
 
 #include "arguments.hpp"
 #include "labels.hpp"
@@ -31,8 +48,8 @@ namespace
 
     using namespace EsmTool;
 
-    constexpr unsigned majorVersion = 1;
-    constexpr unsigned minorVersion = 3;
+    constexpr std::uint32_t majorVersion = 1;
+    constexpr std::uint32_t minorVersion = 3;
 
     // Create a local alias for brevity
     namespace bpo = boost::program_options;
@@ -43,10 +60,10 @@ namespace
         std::deque<std::unique_ptr<EsmTool::RecordBase>> mRecords;
         // Value: (Reference, Deleted flag)
         std::map<ESM::Cell*, std::deque<std::pair<ESM::CellRef, bool>>> mCellRefs;
-        std::map<int, int> mRecordStats;
+        std::map<std::int32_t, std::int32_t> mRecordStats;
     };
 
-    bool parseOptions(int argc, char** argv, Arguments& info)
+    bool parseOptions(std::int32_t argc, char** argv, Arguments& info)
     {
         bpo::options_description desc(R"(Inspect and extract from Morrowind ES files (ESM, ESP, ESS)
 Syntax: esmtool [options] mode infile [outfile]
@@ -88,7 +105,7 @@ Allowed options)");
             "\n\tTES3 - Elder Scrolls III: Morrowind\n"
             "\n\tTES4 - Elder Scrolls IV: Oblivion\n"
             "\n\tFO3 - Fallout 3\n"
-            "\n\tFONV - Fallout: New Vegas\n"
+            "\n\tFNV - Fallout: New Vegas\n"
             "\n\tTES5 - Elder Scrolls V: Skyrim\n"
             "\n\tFO4 - Fallout 4");
 
@@ -124,25 +141,25 @@ Allowed options)");
 
         bpo::notify(variables);
 
-        if (variables.count("help"))
+        if (variables.contains("help"))
         {
             std::cout << desc << finalText << std::endl;
             return false;
         }
-        if (variables.count("version"))
+        if (variables.contains("version"))
         {
             std::cout << "ESMTool version " << majorVersion << '.' << minorVersion << std::endl;
             return false;
         }
-        if (!variables.count("mode"))
+        if (!variables.contains("mode"))
         {
             std::cout << "No mode specified!\n\n" << desc << finalText << std::endl;
             return false;
         }
 
-        if (variables.count("type") > 0)
+        if (variables.contains("type"))
             info.types = variables["type"].as<std::vector<std::string>>();
-        if (variables.count("name") > 0)
+        if (variables.contains("name"))
             info.name = variables["name"].as<std::string>();
 
         info.mode = variables["mode"].as<std::string>();
@@ -152,7 +169,7 @@ Allowed options)");
             return false;
         }
 
-        if (!variables.count("input-file"))
+        if (!variables.contains("input-file"))
         {
             std::cout << "\nERROR: missing ES file\n\n";
             std::cout << desc << finalText << std::endl;
@@ -177,9 +194,9 @@ Allowed options)");
         if (const auto it = variables.find("raw"); it != variables.end())
             info.mRawFormat = ESM::parseFormat(it->second.as<std::string>());
 
-        info.quiet_given = variables.count("quiet") != 0;
-        info.loadcells_given = variables.count("loadcells") != 0;
-        info.plain_given = variables.count("plain") != 0;
+        info.quiet_given = variables.contains("quiet");
+        info.loadcells_given = variables.contains("loadcells");
+        info.plain_given = variables.contains("plain");
 
         // Font encoding settings
         info.encoding = variables["encoding"].as<std::string>();
@@ -195,13 +212,13 @@ Allowed options)");
 
     void loadCell(const Arguments& info, ESM::Cell& cell, ESM::ESMReader& esm, ESMData* data);
 
-    int load(const Arguments& info, ESMData* data);
-    int clone(const Arguments& info);
-    int comp(const Arguments& info);
+    std::int32_t load(const Arguments& info, ESMData* data);
+    std::int32_t clone(const Arguments& info);
+    std::int32_t comp(const Arguments& info);
 
 }
 
-int main(int argc, char** argv)
+int main(std::int32_t argc, char** argv)
 {
     try
     {
@@ -278,7 +295,7 @@ namespace
             std::cout << "    Enchantment charge: " << ref.mEnchantmentCharge << '\n';
             std::cout << "    Uses/health: " << ref.mChargeInt << '\n';
             std::cout << "    Count: " << ref.mCount << '\n';
-            std::cout << "    Blocked: " << static_cast<int>(ref.mReferenceBlocked) << '\n';
+            std::cout << "    Blocked: " << static_cast<std::int32_t>(ref.mReferenceBlocked) << '\n';
             std::cout << "    Deleted: " << deleted << '\n';
             if (!ref.mKey.empty())
                 std::cout << "    Key: " << ref.mKey << '\n';
@@ -319,7 +336,7 @@ namespace
             esm.getRecHeader();
             while (esm.hasMoreSubs())
             {
-                size_t offs = esm.getFileOffset();
+                std::size_t offs = esm.getFileOffset();
                 esm.getSubName();
                 esm.skipHSub();
                 n = esm.retSubName();
@@ -331,7 +348,7 @@ namespace
         }
     }
 
-    int loadTes3(const Arguments& info, std::unique_ptr<std::ifstream>&& stream, ESMData* data)
+    std::int32_t loadTes3(const Arguments& info, std::unique_ptr<std::ifstream>&& stream, ESMData* data)
     {
         std::cout << "Loading TES3 file: " << info.filename << '\n';
 
@@ -339,7 +356,7 @@ namespace
         ToUTF8::Utf8Encoder encoder(ToUTF8::calculateEncoding(info.encoding));
         esm.setEncoder(&encoder);
 
-        std::unordered_set<uint32_t> skipped;
+        std::unordered_set<std::uint32_t> skipped;
 
         try
         {
@@ -370,13 +387,13 @@ namespace
             while (esm.hasMoreRecs())
             {
                 const ESM::NAME n = esm.getRecName();
-                uint32_t flags;
+                std::uint32_t flags = 0;
                 esm.getRecHeader(flags);
 
                 auto record = EsmTool::RecordBase::create(n);
                 if (record == nullptr)
                 {
-                    if (!quiet && skipped.count(n.toInt()) == 0)
+                    if (!quiet && !skipped.contains(n.toInt()))
                     {
                         std::cout << "Skipping " << n.toStringView() << " records.\n";
                         skipped.emplace(n.toInt());
@@ -390,7 +407,7 @@ namespace
                     continue;
                 }
 
-                record->setFlags(static_cast<int>(flags));
+                record->setFlags(static_cast<std::uint32_t>(static_cast<std::int32_t>(flags)));
                 record->setPrintPlain(info.plain_given);
                 record->load(esm);
 
@@ -419,7 +436,7 @@ namespace
                 {
                     if (save)
                         data->mRecords.push_back(std::move(record));
-                    ++data->mRecordStats[n.toInt()];
+                    ++data->mRecordStats[static_cast<std::int32_t>(n.toInt())];
                 }
             }
         }
@@ -434,7 +451,7 @@ namespace
         return 0;
     }
 
-    int load(const Arguments& info, ESMData* data)
+    std::int32_t load(const Arguments& info, ESMData* data)
     {
         if (info.mRawFormat.has_value() && info.mode == "dump")
         {
@@ -490,7 +507,7 @@ namespace
         return -1;
     }
 
-    int clone(const Arguments& info)
+    std::int32_t clone(const Arguments& info)
     {
         if (info.outname.empty())
         {
@@ -505,20 +522,20 @@ namespace
             return 1;
         }
 
-        size_t recordCount = data.mRecords.size();
+        std::size_t recordCount = data.mRecords.size();
 
-        int digitCount = 1; // For a nicer output
+        std::int32_t digitCount = 1; // For a nicer output
         if (recordCount > 0)
-            digitCount = static_cast<int>(std::log10(recordCount)) + 1;
+            digitCount = static_cast<std::int32_t>(std::log10(recordCount)) + 1;
 
         std::cout << "Loaded " << recordCount << " records:\n\n";
 
-        int i = 0;
-        for (std::pair<int, int> stat : data.mRecordStats)
+        std::int32_t i = 0;
+        for (std::pair<std::int32_t, std::int32_t> stat : data.mRecordStats)
         {
             ESM::NAME name;
-            name = stat.first;
-            int amount = stat.second;
+            name = static_cast<std::uint32_t>(stat.first);
+            std::int32_t amount = stat.second;
             std::cout << std::setw(digitCount) << amount << " " << name.toStringView() << "  ";
             if (++i % 3 == 0)
                 std::cout << '\n';
@@ -534,12 +551,12 @@ namespace
         esm.setEncoder(&encoder);
         esm.setHeader(data.mHeader);
         esm.setVersion(ESM::VER_130);
-        esm.setRecordCount(static_cast<int>(recordCount));
+        esm.setRecordCount(static_cast<std::int32_t>(recordCount));
 
         std::fstream save(info.outname, std::fstream::out | std::fstream::binary);
         esm.save(save);
 
-        int saved = 0;
+        std::int32_t saved = 0;
         for (auto& record : data.mRecords)
         {
             if (i <= 0)
@@ -563,7 +580,9 @@ namespace
             esm.endRecord(typeName);
 
             saved++;
-            int perc = recordCount == 0 ? 100 : (int)((saved / (float)recordCount) * 100);
+            std::int32_t perc = recordCount == 0
+                ? 100
+                : static_cast<std::int32_t>((static_cast<float>(saved) / static_cast<float>(recordCount)) * 100);
             if (perc % 10 == 0)
             {
                 std::cerr << "\r" << perc << "%";
@@ -578,7 +597,7 @@ namespace
         return 0;
     }
 
-    int comp(const Arguments& info)
+    std::int32_t comp(const Arguments& info)
     {
         if (info.filename.empty() || info.outname.empty())
         {

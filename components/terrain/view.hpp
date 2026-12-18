@@ -1,5 +1,4 @@
-#ifndef COMPONENTS_TERRAIN_VIEW_H
-#define COMPONENTS_TERRAIN_VIEW_H
+#pragma once
 
 namespace Terrain
 {
@@ -10,12 +9,10 @@ namespace Terrain
     class View
     {
     public:
-        virtual ~View() {}
+        virtual ~View() = default;
 
         /// Reset internal structure so that the next addition to the view will override the previous frame's contents.
         virtual void reset() = 0;
     };
 
 }
-
-#endif

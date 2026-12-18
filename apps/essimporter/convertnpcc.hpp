@@ -1,9 +1,8 @@
-#ifndef OPENMW_ESSIMPORT_CONVERTNPCC_H
-#define OPENMW_ESSIMPORT_CONVERTNPCC_H
-
-#include "importnpcc.hpp"
+#pragma once
 
 #include <components/esm3/npcstate.hpp>
+
+#include "importnpcc.hpp"
 
 namespace ESSImport
 {
@@ -11,5 +10,3 @@ namespace ESSImport
     void convertNPCC(const NPCC& npcc, ESM::NpcState& npcState);
 
 }
-
-#endif

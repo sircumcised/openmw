@@ -1,5 +1,4 @@
-#ifndef OPENMW_COMPONENTS_MISC_NOTNULLPTR_H
-#define OPENMW_COMPONENTS_MISC_NOTNULLPTR_H
+#pragma once
 
 #include <cassert>
 #include <cstddef>
@@ -10,6 +9,8 @@ namespace Misc
     class NotNullPtr
     {
     public:
+        // A pointer converts to the not-null pointer, which checks it.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         constexpr NotNullPtr(T* value) noexcept
             : mValue(value)
         {
@@ -18,6 +19,8 @@ namespace Misc
 
         NotNullPtr(std::nullptr_t) = delete;
 
+        // The pointer reads as the raw pointer it holds.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         constexpr operator T*() const noexcept { return mValue; }
 
         constexpr T* operator->() const noexcept { return mValue; }
@@ -28,5 +31,3 @@ namespace Misc
         T* mValue;
     };
 }
-
-#endif

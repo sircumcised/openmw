@@ -1,6 +1,6 @@
-#ifndef OPENMW_COMPONENTS_FX_LEXERTYPES_HPP
-#define OPENMW_COMPONENTS_FX_LEXERTYPES_HPP
+#pragma once
 
+#include <cstdint>
 #include <string_view>
 #include <variant>
 
@@ -16,7 +16,7 @@ namespace Fx
         struct Integer
         {
             inline static constexpr std::string_view mRepresentation = "integer";
-            int mValue = 0;
+            std::int32_t mValue = 0;
         };
         struct Boolean
         {
@@ -164,5 +164,3 @@ namespace Fx
             Uniform_Vec2, Uniform_Vec3, Uniform_Vec4, True, False, Vec2, Vec3, Vec4, Eof>;
     }
 }
-
-#endif

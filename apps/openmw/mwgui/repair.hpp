@@ -1,11 +1,10 @@
-#ifndef OPENMW_MWGUI_REPAIR_H
-#define OPENMW_MWGUI_REPAIR_H
+#pragma once
 
 #include <memory>
 
-#include "windowbase.hpp"
+#include <apps/openmw/mwmechanics/repair.hpp>
 
-#include "../mwmechanics/repair.hpp"
+#include "windowbase.hpp"
 
 namespace MWGui
 {
@@ -26,18 +25,18 @@ namespace MWGui
         std::string_view getWindowIdForLua() const override { return "Repair"; }
 
     protected:
-        ItemChargeView* mRepairBox;
+        ItemChargeView* mRepairBox{};
 
-        MyGUI::Widget* mToolBox;
+        MyGUI::Widget* mToolBox{};
 
-        ItemWidget* mToolIcon;
+        ItemWidget* mToolIcon{};
 
         std::unique_ptr<ItemSelectionDialog> mItemSelectionDialog;
 
-        MyGUI::TextBox* mUsesLabel;
-        MyGUI::TextBox* mQualityLabel;
+        MyGUI::TextBox* mUsesLabel{};
+        MyGUI::TextBox* mQualityLabel{};
 
-        MyGUI::Button* mCancelButton;
+        MyGUI::Button* mCancelButton{};
 
         MWMechanics::Repair mRepair;
 
@@ -55,5 +54,3 @@ namespace MWGui
     };
 
 }
-
-#endif

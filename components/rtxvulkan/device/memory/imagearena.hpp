@@ -5,9 +5,12 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <vulkan/vulkan_core.h>
+
+#include <components/rtx/common/emptying.hpp>
 
 #include "image.hpp"
 #include "imageuse.hpp"
@@ -47,19 +50,19 @@ namespace Rtx
         ArenaSpan mSpan;
     };
 
-    /// Images that share one allocation wherever their spans do not meet: the images a frame uses
-    /// inside one stretch of it and never again — the trace's stage images, the denoiser's scratch,
-    /// the upscaler's own — laid over each other, as a frame graph's transient resources are
-    /// (O'Donnell, "FrameGraph", GDC 2017), through the placement VMA's "Resource aliasing"
-    /// describes. Its other gains, scheduling across queues and reordering passes, are not wanted
-    /// here: the order is fixed, and the second queue was declined.
+    /// Images that share one allocation wherever their spans do not meet: the images a frame uses inside
+    /// one stretch of it and never again — the trace's stage images, the denoiser's scratch, the
+    /// upscaler's own — laid over each other, as a frame graph's transient resources are (O'Donnell,
+    /// "FrameGraph", GDC 2017), through the placement VMA's "Resource aliasing" describes. Scheduling
+    /// across queues and reordering passes are not wanted: the order is fixed, and the second queue was
+    /// declined.
     ///
-    /// **One queue, and the barrier every command buffer opens with, are what the sharing rests
-    /// on** (`CommandPool::open`): a frame's first use of the memory comes after the last frame's
-    /// last. Inside one buffer, an image whose memory an earlier span used discards from
-    /// `Use::sAliased`, which `firstUseOf` says; one that holds memory nothing used before it in the
-    /// buffer discards from `Use::sUndefined`. A second queue would need an arena a frame slot.
-    class ImageArena
+    /// **One queue, and the barrier every command buffer opens with, are what the sharing rests on**
+    /// (`CommandPool::open`): a frame's first use of the memory comes after the last frame's last. Inside
+    /// one buffer, an image whose memory an earlier span used discards from `Use::sAliased`
+    /// (`firstUseOf`); one that holds memory nothing used before it discards from `Use::sUndefined`. A
+    /// second queue would need an arena a frame slot.
+    class ImageArena final
     {
     public:
         ImageArena() = default;
@@ -71,10 +74,15 @@ namespace Rtx
         ImageArena(const ImageArena&) = delete;
         ImageArena& operator=(const ImageArena&) = delete;
 
-        /// An assignment buries the memory before the images bound to it, which Vulkan allows of
-        /// resources nothing uses after: the graveyard ends both after the same submit.
+        /// An assignment buries the images before the memory they are bound to, as the arena's going does
+        /// (`takeOver`).
         ImageArena(ImageArena&& other) noexcept = default;
-        ImageArena& operator=(ImageArena&& other) noexcept = default;
+        ImageArena& operator=(ImageArena&& other) noexcept
+        {
+            takeOver(*this, std::move(other));
+            return *this;
+        }
+        ~ImageArena() = default;
 
         /// What an arena of `declared` takes of the device's memory: the allocation's size.
         static VkDeviceSize bytesFor(const Device& device, std::span<const ArenaImage> declared);

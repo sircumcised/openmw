@@ -1,7 +1,6 @@
-#ifndef CSV_RENDER_ORBITCAMERAPICKMODE_H
-#define CSV_RENDER_ORBITCAMERAPICKMODE_H
+#pragma once
 
-#include "../widget/modebutton.hpp"
+#include <apps/opencs/view/widget/modebutton.hpp>
 
 class QAction;
 class QMenu;
@@ -45,5 +44,3 @@ namespace CSVRender
         void centerSelection();
     };
 }
-
-#endif

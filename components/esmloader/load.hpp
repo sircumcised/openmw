@@ -1,10 +1,9 @@
-#ifndef OPENMW_COMPONENTS_ESMLOADER_LOAD_H
-#define OPENMW_COMPONENTS_ESMLOADER_LOAD_H
-
-#include <components/esm3/esmreader.hpp>
+#pragma once
 
 #include <string>
 #include <vector>
+
+#include <components/esm3/esmreader.hpp>
 
 namespace ToUTF8
 {
@@ -42,5 +41,3 @@ namespace EsmLoader
         const Files::Collections& fileCollections, ESM::ReadersCache& readers, ToUTF8::Utf8Encoder* encoder,
         Loading::Listener* listener = nullptr);
 }
-
-#endif

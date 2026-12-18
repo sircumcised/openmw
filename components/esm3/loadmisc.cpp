@@ -1,17 +1,20 @@
 #include "loadmisc.hpp"
 
+#include <components/misc/concepts.hpp>
+
 #include "esmreader.hpp"
 #include "esmwriter.hpp"
 
-#include <components/misc/concepts.hpp>
-
 namespace ESM
 {
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
     template <Misc::SameAsWithoutCvref<Miscellaneous::MCDTstruct> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         f(v.mWeight, v.mValue, v.mFlags);
     }
+    // NOLINTEND(misc-use-anonymous-namespace)
 
     void Miscellaneous::load(ESMReader& esm, bool& isDeleted)
     {

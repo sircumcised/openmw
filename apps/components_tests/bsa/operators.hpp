@@ -1,10 +1,9 @@
-#ifndef COMPONETS_TESTS_BSA_OPERATORS_H
-#define COMPONETS_TESTS_BSA_OPERATORS_H
-
-#include <components/bsa/bsafile.hpp>
+#pragma once
 
 #include <ostream>
 #include <tuple>
+
+#include <components/bsa/bsafile.hpp>
 
 namespace Bsa
 {
@@ -36,5 +35,3 @@ namespace Bsa
         return makeTuple(lhs) == makeTuple(rhs);
     }
 }
-
-#endif

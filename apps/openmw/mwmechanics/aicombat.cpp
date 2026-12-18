@@ -1,5 +1,15 @@
 #include "aicombat.hpp"
 
+#include <cstddef>
+#include <cstdint>
+
+#include <apps/openmw/mwbase/dialoguemanager.hpp>
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwphysics/raycasting.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/detournavigator/navigatorutils.hpp>
 #include <components/esm3/aisequence.hpp>
 #include <components/misc/coordinateconverter.hpp>
@@ -7,16 +17,6 @@
 #include <components/misc/pathgridutils.hpp>
 #include <components/misc/rng.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
-
-#include "../mwphysics/raycasting.hpp"
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-
-#include "../mwbase/dialoguemanager.hpp"
-#include "../mwbase/environment.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/world.hpp"
 
 #include "actorutil.hpp"
 #include "aicombataction.hpp"
@@ -114,7 +114,7 @@ namespace MWMechanics
         const MWWorld::Ptr& actor, CharacterController& characterController, AiState& state, float duration)
     {
         // Get or create temporary storage
-        AiCombatStorage& storage = state.get<AiCombatStorage>();
+        auto& storage = state.get<AiCombatStorage>();
 
         const MWWorld::Class& actorClass = actor.getClass();
         if (!actorClass.isActor())
@@ -497,8 +497,8 @@ namespace MWMechanics
         rotateActorOnAxis(actor, 0, actorMovementSettings, storage);
     }
 
-    void AiCombat::rotateActorOnAxis(
-        const MWWorld::Ptr& actor, int axis, MWMechanics::Movement& actorMovementSettings, AiCombatStorage& storage)
+    void AiCombat::rotateActorOnAxis(const MWWorld::Ptr& actor, std::int32_t axis,
+        MWMechanics::Movement& actorMovementSettings, AiCombatStorage& storage)
     {
         actorMovementSettings.mRotation[axis] = 0;
         bool isRangedCombat = false;
@@ -564,7 +564,7 @@ namespace MWMechanics
         bool targetUsesRanged = false;
         float rangeAttackOfTarget = ActionWeapon(targetWeapon).getCombatRange(targetUsesRanged);
 
-        if (mMovement.mPosition[0])
+        if (static_cast<bool>(mMovement.mPosition[0]))
         {
             mTimerCombatMove = 0.1f + 0.1f * Misc::Rng::rollClosedProbability(prng);
             mCombatMove = true;
@@ -581,11 +581,11 @@ namespace MWMechanics
             // if actor is within range of target's weapon.
             if (std::abs(angleToTarget) > osg::PI / 4)
                 moveDuration = 0.2f;
-            else if (distToTarget <= rangeAttackOfTarget && Misc::Rng::rollClosedProbability(prng) < 0.25f)
+            else if (distToTarget <= rangeAttackOfTarget && Misc::Rng::rollClosedProbability(prng) < 0.25)
                 moveDuration = 0.1f + 0.1f * Misc::Rng::rollClosedProbability(prng);
             if (moveDuration > 0)
             {
-                mMovement.mPosition[0] = Misc::Rng::rollProbability(prng) < 0.5f ? 1.0f : -1.0f; // to the left/right
+                mMovement.mPosition[0] = Misc::Rng::rollProbability(prng) < 0.5 ? 1.0f : -1.0f; // to the left/right
                 mTimerCombatMove = moveDuration;
                 mCombatMove = true;
             }
@@ -600,15 +600,14 @@ namespace MWMechanics
             // or not at all if opponent is using a ranged weapon
 
             if (targetUsesRanged
-                || static_cast<double>(distToTarget) > static_cast<double>(rangeAttackOfTarget)
-                        * 1.5) // Don't back up if the target is wielding ranged weapon
+                || distToTarget > rangeAttackOfTarget * 1.5) // Don't back up if the target is wielding ranged weapon
                 return;
 
             // actor should not back up into water
             if (MWBase::Environment::get().getWorld()->isUnderwater(MWWorld::ConstPtr(actor), 0.5f))
                 return;
 
-            int mask
+            std::int32_t mask
                 = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap | MWPhysics::CollisionType_Door;
 
             // Actor can not back up if there is no free space behind
@@ -687,7 +686,7 @@ namespace MWMechanics
                 if (canShout)
                 {
                     // Say a provoking combat phrase
-                    const int iVoiceAttackOdds
+                    const std::int32_t iVoiceAttackOdds
                         = store.get<ESM::GameSetting>().find("iVoiceAttackOdds")->mValue.getInteger();
                     if (Misc::Rng::roll0to99(prng) < iVoiceAttackOdds)
                     {
@@ -697,7 +696,8 @@ namespace MWMechanics
 
                 std::string_view delayGmst = actor.getClass().isNpc() ? "fCombatDelayNPC" : "fCombatDelayCreature";
                 const float baseDelay = store.get<ESM::GameSetting>().find(delayGmst)->mValue.getFloat();
-                mAttackCooldown = std::min(baseDelay + 0.01f * Misc::Rng::roll0to99(prng), baseDelay + 0.9f);
+                mAttackCooldown
+                    = std::min(baseDelay + 0.01f * static_cast<float>(Misc::Rng::roll0to99(prng)), baseDelay + 0.9f);
             }
             else
                 mAttackCooldown -= AI_REACTION_TIME;
@@ -753,15 +753,15 @@ namespace
         if (weapon != nullptr)
         {
             // the more damage attackType deals the more probability it has
-            int slash = (weapon->mData.mSlash[0] + weapon->mData.mSlash[1]) / 2;
-            int chop = (weapon->mData.mChop[0] + weapon->mData.mChop[1]) / 2;
-            int thrust = (weapon->mData.mThrust[0] + weapon->mData.mThrust[1]) / 2;
+            std::int32_t slash = (weapon->mData.mSlash[0] + weapon->mData.mSlash[1]) / 2;
+            std::int32_t chop = (weapon->mData.mChop[0] + weapon->mData.mChop[1]) / 2;
+            std::int32_t thrust = (weapon->mData.mThrust[0] + weapon->mData.mThrust[1]) / 2;
 
             auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-            float roll = Misc::Rng::rollClosedProbability(prng) * (slash + chop + thrust);
-            if (roll <= slash)
+            float roll = Misc::Rng::rollClosedProbability(prng) * static_cast<float>((slash + chop + thrust));
+            if (roll <= static_cast<float>(slash))
                 return "slash";
-            else if (roll <= (slash + thrust))
+            else if (roll <= static_cast<float>((slash + thrust)))
                 return "thrust";
             else
                 return "chop";

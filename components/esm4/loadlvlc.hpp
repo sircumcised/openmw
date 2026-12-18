@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_LVLC_H
-#define ESM4_LVLC_H
+#pragma once
 
 #include <cstdint>
 #include <vector>
@@ -43,16 +42,16 @@ namespace ESM4
     struct LevelledCreature
     {
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
 
         ESM::FormId mScriptId;
         ESM::FormId mTemplate;
-        std::int8_t mChanceNone;
+        std::int8_t mChanceNone{};
 
-        bool mHasLvlCreaFlags;
-        std::uint8_t mLvlCreaFlags;
+        bool mHasLvlCreaFlags{};
+        std::uint8_t mLvlCreaFlags{};
 
         std::vector<LVLO> mLvlObject;
 
@@ -67,5 +66,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_LVLC4;
     };
 }
-
-#endif // ESM4_LVLC_H

@@ -1,11 +1,11 @@
 #include "luastate.hpp"
 
-#ifndef NO_LUAJIT
-#include <luajit.h>
-#endif // NO_LUAJIT
-
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+
+#include <luajit.h>
 
 #include <components/debug/debuglog.hpp>
 #include <components/files/conversion.hpp>
@@ -21,51 +21,54 @@
 
 namespace LuaUtil
 {
-    static VFS::Path::Normalized packageNameToVfsPath(std::string_view packageName, const VFS::Manager& vfs)
+    namespace
     {
-        std::string pathValue(packageName);
-        std::replace(pathValue.begin(), pathValue.end(), '.', '/');
-        VFS::Path::Normalized pathWithInit(pathValue + "/init.lua");
-        pathValue.append(".lua");
-        VFS::Path::Normalized path(pathValue);
-        if (vfs.exists(path))
-            return path;
-        else if (vfs.exists(pathWithInit))
-            return pathWithInit;
-        else
-            throw std::runtime_error("module not found: " + std::string(packageName));
-    }
-
-    static std::filesystem::path packageNameToPath(
-        std::string_view packageName, const std::vector<std::filesystem::path>& searchDirs)
-    {
-        std::string path(packageName);
-        std::replace(path.begin(), path.end(), '.', '/');
-        std::string pathWithInit = path + "/init.lua";
-        path.append(".lua");
-        for (const auto& base : searchDirs)
+        VFS::Path::Normalized packageNameToVfsPath(std::string_view packageName, const VFS::Manager& vfs)
         {
-            std::filesystem::path p1 = base / path;
-            if (std::filesystem::exists(p1))
-                return p1;
-            std::filesystem::path p2 = base / pathWithInit;
-            if (std::filesystem::exists(p2))
-                return p2;
+            std::string pathValue(packageName);
+            std::replace(pathValue.begin(), pathValue.end(), '.', '/');
+            VFS::Path::Normalized pathWithInit(pathValue + "/init.lua");
+            pathValue.append(".lua");
+            VFS::Path::Normalized path(pathValue);
+            if (vfs.exists(path))
+                return path;
+            else if (vfs.exists(pathWithInit))
+                return pathWithInit;
+            else
+                throw std::runtime_error("module not found: " + std::string(packageName));
         }
-        throw std::runtime_error("module not found: " + std::string(packageName));
+
+        std::filesystem::path packageNameToPath(
+            std::string_view packageName, const std::vector<std::filesystem::path>& searchDirs)
+        {
+            std::string path(packageName);
+            std::replace(path.begin(), path.end(), '.', '/');
+            std::string pathWithInit = path + "/init.lua";
+            path.append(".lua");
+            for (const auto& base : searchDirs)
+            {
+                std::filesystem::path p1 = base / path;
+                if (std::filesystem::exists(p1))
+                    return p1;
+                std::filesystem::path p2 = base / pathWithInit;
+                if (std::filesystem::exists(p2))
+                    return p2;
+            }
+            throw std::runtime_error("module not found: " + std::string(packageName));
+        }
     }
 
     static const std::string safeFunctions[] = { "assert", "error", "ipairs", "next", "pairs", "pcall", "select",
         "tonumber", "tostring", "type", "unpack", "xpcall", "rawequal", "rawget", "rawset", "setmetatable" };
     static const std::string safePackages[] = { "coroutine", "math", "string", "table", "utf8" };
 
-    static constexpr int64_t countHookStep = 1000;
+    static constexpr std::int64_t countHookStep = 1000;
 
     bool LuaState::sProfilerEnabled = true;
 
     void LuaState::countHook(lua_State* state, lua_Debug* /*ar*/)
     {
-        LuaState* self;
+        LuaState* self = nullptr;
         (void)lua_getallocf(state, reinterpret_cast<void**>(&self));
         if (self->mActiveScriptIdStack.empty())
             return;
@@ -82,23 +85,23 @@ namespace LuaUtil
         }
     }
 
-    void* LuaState::trackingAllocator(void* ud, void* ptr, size_t osize, size_t nsize)
+    void* LuaState::trackingAllocator(void* ud, void* ptr, std::size_t osize, std::size_t nsize)
     {
-        LuaState* self = static_cast<LuaState*>(ud);
-        const uint64_t smallAllocSize = self->mSettings.mSmallAllocMaxSize;
-        const uint64_t memoryLimit = self->mSettings.mMemoryLimit;
+        auto* self = static_cast<LuaState*>(ud);
+        const std::uint64_t smallAllocSize = self->mSettings.mSmallAllocMaxSize;
+        const std::uint64_t memoryLimit = self->mSettings.mMemoryLimit;
 
         if (!ptr)
             osize = 0;
-        int64_t smallAllocDelta = 0, bigAllocDelta = 0;
+        std::int64_t smallAllocDelta = 0, bigAllocDelta = 0;
         if (osize <= smallAllocSize)
-            smallAllocDelta -= osize;
+            smallAllocDelta -= static_cast<std::int64_t>(osize);
         else
-            bigAllocDelta -= osize;
+            bigAllocDelta -= static_cast<std::int64_t>(osize);
         if (nsize <= smallAllocSize)
-            smallAllocDelta += nsize;
+            smallAllocDelta += static_cast<std::int64_t>(nsize);
         else
-            bigAllocDelta += nsize;
+            bigAllocDelta += static_cast<std::int64_t>(nsize);
 
         if (bigAllocDelta > 0 && memoryLimit > 0 && self->mTotalMemoryUsage + nsize - osize > memoryLimit)
         {
@@ -119,8 +122,8 @@ namespace LuaUtil
                 return nullptr;
             }
         }
-        self->mTotalMemoryUsage += smallAllocDelta + bigAllocDelta;
-        self->mSmallAllocMemoryUsage += smallAllocDelta;
+        self->mTotalMemoryUsage += static_cast<std::uint64_t>(smallAllocDelta + bigAllocDelta);
+        self->mSmallAllocMemoryUsage += static_cast<std::uint64_t>(smallAllocDelta);
 
         if (bigAllocDelta != 0)
         {
@@ -137,13 +140,13 @@ namespace LuaUtil
             {
                 if (!self->mActiveScriptIdStack.empty())
                     id = self->mActiveScriptIdStack.back();
-                bigAllocDelta = nsize;
+                bigAllocDelta = static_cast<std::int64_t>(nsize);
             }
             if (id.mIndex >= 0)
             {
-                if (static_cast<size_t>(id.mIndex) >= self->mMemoryUsage.size())
-                    self->mMemoryUsage.resize(id.mIndex + 1);
-                self->mMemoryUsage[id.mIndex] += bigAllocDelta;
+                if (static_cast<std::size_t>(id.mIndex) >= self->mMemoryUsage.size())
+                    self->mMemoryUsage.resize(static_cast<std::size_t>(id.mIndex) + 1);
+                self->mMemoryUsage[static_cast<std::size_t>(id.mIndex)] += bigAllocDelta;
             }
             if (id.mContainer)
             {
@@ -193,12 +196,10 @@ namespace LuaUtil
             sol.open_libraries(sol::lib::base, sol::lib::coroutine, sol::lib::math, sol::lib::bit32, sol::lib::string,
                 sol::lib::table, sol::lib::os, sol::lib::debug);
 
-#ifndef NO_LUAJIT
             sol.open_libraries(sol::lib::jit);
-#endif // NO_LUAJIT
 
             mSeedRandom = sol["math"]["randomseed"];
-            mSeedRandom(static_cast<unsigned>(std::time(nullptr)));
+            mSeedRandom(static_cast<std::uint32_t>(std::time(nullptr)));
             sol["math"]["randomseed"] = [] {};
 
             sol["utf8"] = LuaUtf8::initUtf8Package(sol);
@@ -351,7 +352,7 @@ namespace LuaUtil
         return ro[sol::metatable_key].get<sol::table>()["t"];
     }
 
-    void LuaState::seedRandom(const unsigned seed)
+    void LuaState::seedRandom(const std::uint32_t seed)
     {
         protectedCall([&](LuaView&) { throwIfError(mSeedRandom(seed)); });
     }
@@ -456,11 +457,7 @@ namespace LuaUtil
 
     std::string getLuaVersion()
     {
-#ifdef NO_LUAJIT
-        return LUA_RELEASE;
-#else
         return LUA_RELEASE " (" LUAJIT_VERSION ")";
-#endif
     }
 
     std::string toString(const sol::object& obj)
@@ -476,11 +473,11 @@ namespace LuaUtil
     std::string Internal::formatCastingError(const sol::object& obj, const std::type_info& t)
     {
         const char* typeName = t.name();
-        if (t == typeid(int))
+        if (t == typeid(std::int32_t))
             typeName = "int";
-        else if (t == typeid(unsigned))
+        else if (t == typeid(std::uint32_t))
             typeName = "uint32";
-        else if (t == typeid(size_t))
+        else if (t == typeid(std::size_t))
             typeName = "size_t";
         else if (t == typeid(float))
             typeName = "float";

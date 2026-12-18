@@ -1,5 +1,17 @@
 #include "aipackage.hpp"
 
+#include <osg/Quat>
+
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwphysics/raycasting.hpp>
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/containerstore.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/worldmodel.hpp>
 #include <components/detournavigator/agentbounds.hpp>
 #include <components/detournavigator/navigator.hpp>
 #include <components/esm3/loadcell.hpp>
@@ -7,26 +19,10 @@
 #include <components/misc/coordinateconverter.hpp>
 #include <components/settings/values.hpp>
 
-#include "../mwbase/environment.hpp"
-#include "../mwbase/luamanager.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/class.hpp"
-#include "../mwworld/containerstore.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/worldmodel.hpp"
-
-#include "../mwphysics/raycasting.hpp"
-
 #include "actorutil.hpp"
-#include "creaturestats.hpp"
 #include "movement.hpp"
 #include "pathgrid.hpp"
 #include "steering.hpp"
-
-#include <osg/Quat>
 
 namespace
 {
@@ -228,7 +224,7 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
         auto& movement = actor.getClass().getMovementSettings(actor);
         float distToNextSqr = osg::Vec2f(destination.x() - position.x(), destination.y() - position.y()).length2();
         float diffAngle = zAngleToNext - actor.getRefData().getPosition().rot[2];
-        if (static_cast<double>(std::cos(diffAngle)) < -0.1)
+        if (std::cos(diffAngle) < -0.1)
             movement.mPosition[0] = movement.mPosition[1] = 0;
         else if (distToNextSqr > smoothTurnReservedDist * smoothTurnReservedDist)
         { // Go forward (and slowly turn towards the next path point)
@@ -373,8 +369,7 @@ bool MWMechanics::AiPackage::checkWayIsClearForActor(
         = AI_REACTION_TIME * actorSpeed + actorSpeed / getAngularVelocity(actorSpeed) * 2; // *2 - for reliability
     const float distToTarget = osg::Vec2f(endPoint.x(), endPoint.y()).length();
 
-    const float offsetXY
-        = static_cast<double>(distToTarget) > static_cast<double>(maxAvoidDist) * 1.5 ? maxAvoidDist : maxAvoidDist / 2;
+    const float offsetXY = distToTarget > maxAvoidDist * 1.5 ? maxAvoidDist : maxAvoidDist / 2;
 
     // update shortcut prohibit state
     if (checkWayIsClear(startPoint, endPoint, offsetXY))

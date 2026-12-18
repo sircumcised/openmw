@@ -1,21 +1,13 @@
-#ifndef FILEDIALOG_HPP
-#define FILEDIALOG_HPP
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <vector>
 
 #include <QDialog>
 
-#ifndef Q_MOC_RUN
-
 #include "adjusterwidget.hpp"
-
-#ifndef CS_QT_STD_FILESYSTEM_PATH_DECLARED
-#define CS_QT_STD_FILESYSTEM_PATH_DECLARED
-Q_DECLARE_METATYPE(std::filesystem::path)
-#endif
-
-#endif
-
-#include <filesystem>
-#include <vector>
+#include "pathmetatype.hpp"
 
 class QModelIndex;
 
@@ -48,7 +40,7 @@ namespace CSVDoc
     public:
         explicit FileDialog(QWidget* parent = nullptr);
 
-        ~FileDialog();
+        ~FileDialog() override;
 
         void showDialog(ContentAction action);
 
@@ -71,16 +63,15 @@ namespace CSVDoc
         void signalOpenFiles(const std::filesystem::path& path);
         void signalCreateNewFile(const std::filesystem::path& path);
 
-        void signalUpdateAcceptButton(bool, int);
+        void signalUpdateAcceptButton(bool, std::int32_t);
 
     private slots:
 
         void slotNewFile();
         void slotOpenFile();
-        void slotUpdateAcceptButton(int);
+        void slotUpdateAcceptButton(std::int32_t);
         void slotUpdateAcceptButton(const QString&, bool);
         void slotRejected();
         void slotAddonDataChanged(const QModelIndex& topleft, const QModelIndex& bottomright);
     };
 }
-#endif // FILEDIALOG_HPP

@@ -1,13 +1,13 @@
 #include "controller.hpp"
 
+#include <cstddef>
+#include <cstdint>
+
 #include <osg/MatrixTransform>
 #include <osg/Texture2D>
 
-#include <osgAnimation/Bone>
-
-#include <osgParticle/Emitter>
-
 #include <components/nif/data.hpp>
+#include <components/resource/treenodebytes.hpp>
 #include <components/sceneutil/clone.hpp>
 #include <components/sceneutil/material.hpp>
 #include <components/sceneutil/morphgeometry.hpp>
@@ -53,7 +53,7 @@ namespace NifOsg
                 float remainder = (cycles - std::floor(cycles)) * delta;
 
                 // Even number of cycles?
-                if ((static_cast<int>(std::fabs(std::floor(cycles))) % 2) == 0)
+                if ((static_cast<std::int32_t>(std::fabs(std::floor(cycles))) % 2) == 0)
                     return mStartTime + remainder;
 
                 return mStopTime - remainder;
@@ -97,8 +97,7 @@ namespace NifOsg
         {
             if (keyctrl->mInterpolator->mRecordType == Nif::RC_NiTransformInterpolator)
             {
-                const Nif::NiTransformInterpolator* interp
-                    = static_cast<const Nif::NiTransformInterpolator*>(keyctrl->mInterpolator.getPtr());
+                const auto* interp = static_cast<const Nif::NiTransformInterpolator*>(keyctrl->mInterpolator.getPtr());
                 const Nif::NiQuatTransform& defaultTransform = interp->mDefaultValue;
                 if (!interp->mData.empty())
                 {
@@ -222,6 +221,12 @@ namespace NifOsg
         return out;
     }
 
+    std::uint64_t KeyframeController::getHeldBytes(Resource::SeenBlocks& seen) const
+    {
+        return mRotations.getKeyBytes(seen) + mXRotations.getKeyBytes(seen) + mYRotations.getKeyBytes(seen)
+            + mZRotations.getKeyBytes(seen) + mTranslations.getKeyBytes(seen) + mScales.getKeyBytes(seen);
+    }
+
     GeomMorpherController::GeomMorpherController() {}
 
     GeomMorpherController::GeomMorpherController(const GeomMorpherController& copy, const osg::CopyOp& copyop)
@@ -234,7 +239,7 @@ namespace NifOsg
 
     GeomMorpherController::GeomMorpherController(const Nif::NiGeomMorpherController* ctrl)
     {
-        if (ctrl->mInterpolators.size() == 0)
+        if (ctrl->mInterpolators.empty())
         {
             if (!ctrl->mData.empty())
             {
@@ -264,9 +269,8 @@ namespace NifOsg
             if (mKeyFrames.size() <= 1)
                 return;
             float input = getInputValue(nv);
-            unsigned int i = 1;
-            for (std::vector<FloatInterpolator>::iterator it = mKeyFrames.begin() + 1; it != mKeyFrames.end();
-                 ++it, ++i)
+            std::uint32_t i = 1;
+            for (auto it = mKeyFrames.begin() + 1; it != mKeyFrames.end(); ++it, ++i)
             {
                 float val = 0;
                 if (!(*it).empty())
@@ -286,7 +290,16 @@ namespace NifOsg
         }
     }
 
-    UVController::UVController(const Nif::NiUVData* data, const std::set<unsigned int>& textureUnits)
+    std::uint64_t GeomMorpherController::getHeldBytes(Resource::SeenBlocks& seen) const
+    {
+        std::uint64_t bytes = std::uint64_t{ mKeyFrames.capacity() } * sizeof(FloatInterpolator)
+            + std::uint64_t{ mWeights.capacity() } * sizeof(float);
+        for (const FloatInterpolator& keys : mKeyFrames)
+            bytes += keys.getKeyBytes(seen);
+        return bytes;
+    }
+
+    UVController::UVController(const Nif::NiUVData* data, const std::set<std::uint32_t>& textureUnits)
         : mUTrans(data->mKeyList[0], 0.f)
         , mVTrans(data->mKeyList[1], 0.f)
         , mUScale(data->mKeyList[2], 1.f)
@@ -309,7 +322,7 @@ namespace NifOsg
 
     void UVController::setDefaults(osg::StateSet* stateset)
     {
-        for (unsigned int unit : mTextureUnits)
+        for (std::uint32_t unit : mTextureUnits)
             SceneUtil::setupTexMatForStateSet(*stateset, unit, osg::Matrixf{});
     }
 
@@ -330,12 +343,19 @@ namespace NifOsg
             mat.preMultTranslate(-uvOrigin);
             mat.setTrans(mat.getTrans() + uvTrans);
 
-            for (unsigned int unit : mTextureUnits)
+            for (std::uint32_t unit : mTextureUnits)
                 SceneUtil::setupTexMatForStateSet(*stateset, unit, mat);
         }
     }
 
-    VisController::VisController(const Nif::NiVisController* ctrl, unsigned int mask)
+    std::uint64_t UVController::getHeldBytes(Resource::SeenBlocks& seen) const
+    {
+        return mUTrans.getKeyBytes(seen) + mVTrans.getKeyBytes(seen) + mUScale.getKeyBytes(seen)
+            + mVScale.getKeyBytes(seen)
+            + std::uint64_t{ mTextureUnits.size() } * Resource::treeNodeBytes<decltype(mTextureUnits)>();
+    }
+
+    VisController::VisController(const Nif::NiVisController* ctrl, std::uint32_t mask)
         : mMask(mask)
     {
         if (!ctrl->mInterpolator.empty())
@@ -380,9 +400,18 @@ namespace NifOsg
         if (hasInput())
         {
             bool vis = calculate(getInputValue(nv));
-            node->setNodeMask(vis ? ~0 : mMask);
+            node->setNodeMask(vis ? static_cast<std::uint32_t>(~0) : mMask);
         }
         traverse(node, nv);
+    }
+
+    std::uint64_t VisController::getHeldBytes(Resource::SeenBlocks& seen) const
+    {
+        std::uint64_t bytes = mInterpolator.getKeyBytes(seen);
+        if (seen.meets(mData.get()))
+            bytes += sizeof(std::vector<std::pair<float, bool>>)
+                + std::uint64_t{ mData->capacity() } * sizeof(std::pair<float, bool>);
+        return bytes;
     }
 
     RollController::RollController(const Nif::NiRollController* ctrl)
@@ -420,12 +449,17 @@ namespace NifOsg
             // Note: in original game rotation speed is the framerate-dependent in a very tricky way.
             // Do not replicate this behaviour until we will really need it.
             // For now consider controller's current value as an angular speed in radians per 1/60 seconds.
-            node->preMult(osg::Matrix::rotate(static_cast<double>(value) * duration * 60.0, 0, 0, 1));
+            node->preMult(osg::Matrix::rotate(value * duration * 60.f, 0, 0, 1));
 
             // Note: doing it like this means RollControllers are not compatible with KeyframeControllers.
             // KeyframeController currently wins the conflict.
             // However unlikely that is, NetImmerse might combine the transformations somehow.
         }
+    }
+
+    std::uint64_t RollController::getHeldBytes(Resource::SeenBlocks& seen) const
+    {
+        return mData.getKeyBytes(seen);
     }
 
     AlphaController::AlphaController() {}
@@ -460,6 +494,11 @@ namespace NifOsg
             float value = mData.interpKey(getInputValue(nv));
             stateset->getUniform("alpha")->set(value);
         }
+    }
+
+    std::uint64_t AlphaController::getHeldBytes(Resource::SeenBlocks& seen) const
+    {
+        return mData.getKeyBytes(seen);
     }
 
     MaterialColorController::MaterialColorController() = default;
@@ -498,8 +537,7 @@ namespace NifOsg
         if (hasInput())
         {
             osg::Vec3f value = mData.interpKey(getInputValue(nv));
-            SceneUtil::Material* mat
-                = static_cast<SceneUtil::Material*>(stateset->getAttribute(osg::StateAttribute::MATERIAL));
+            auto* mat = static_cast<SceneUtil::Material*>(stateset->getAttribute(osg::StateAttribute::MATERIAL));
             using TargetColor = Nif::NiMaterialColorController::TargetColor;
             switch (mTargetColor)
             {
@@ -536,6 +574,11 @@ namespace NifOsg
         }
     }
 
+    std::uint64_t MaterialColorController::getHeldBytes(Resource::SeenBlocks& seen) const
+    {
+        return mData.getKeyBytes(seen);
+    }
+
     FlipController::FlipController(
         const Nif::NiFlipController* ctrl, const std::vector<osg::ref_ptr<osg::Texture2D>>& textures)
         : mTexSlot(0) // always affects diffuse
@@ -546,7 +589,8 @@ namespace NifOsg
             mData = static_cast<const Nif::NiFloatInterpolator*>(ctrl->mInterpolator.getPtr());
     }
 
-    FlipController::FlipController(int texSlot, float delta, const std::vector<osg::ref_ptr<osg::Texture2D>>& textures)
+    FlipController::FlipController(
+        std::int32_t texSlot, float delta, const std::vector<osg::ref_ptr<osg::Texture2D>>& textures)
         : mTexSlot(texSlot)
         , mDelta(delta)
         , mTextures(textures)
@@ -567,13 +611,22 @@ namespace NifOsg
     {
         if (hasInput() && !mTextures.empty())
         {
-            int curTexture = 0;
+            std::int32_t curTexture = 0;
             if (mDelta != 0)
-                curTexture = int(getInputValue(nv) / mDelta) % mTextures.size();
+                curTexture = static_cast<std::int32_t>(
+                    static_cast<std::size_t>(static_cast<std::int32_t>(getInputValue(nv) / mDelta)) % mTextures.size());
             else
-                curTexture = int(mData.interpKey(getInputValue(nv))) % mTextures.size();
-            stateset->setTextureAttribute(mTexSlot, mTextures[curTexture]);
+                curTexture = static_cast<std::int32_t>(
+                    static_cast<std::size_t>(static_cast<std::int32_t>(mData.interpKey(getInputValue(nv))))
+                    % mTextures.size());
+            stateset->setTextureAttribute(
+                static_cast<std::uint32_t>(mTexSlot), mTextures[static_cast<std::size_t>(curTexture)]);
         }
+    }
+
+    std::uint64_t FlipController::getHeldBytes(Resource::SeenBlocks& seen) const
+    {
+        return std::uint64_t{ mTextures.capacity() } * sizeof(osg::ref_ptr<osg::Texture2D>) + mData.getKeyBytes(seen);
     }
 
     ParticleSystemController::ParticleSystemController(const Nif::NiParticleSystemController* ctrl)
@@ -642,6 +695,11 @@ namespace NifOsg
         node->setTranslation(mPath.interpKey(percent));
 
         traverse(node, nv);
+    }
+
+    std::uint64_t PathController::getHeldBytes(Resource::SeenBlocks& seen) const
+    {
+        return mPath.getKeyBytes(seen) + mPercent.getKeyBytes(seen);
     }
 
     LookAtController::LookAtController(const Nif::NiLookAtController& ctrl)

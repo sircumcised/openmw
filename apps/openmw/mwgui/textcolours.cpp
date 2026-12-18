@@ -1,14 +1,18 @@
 #include "textcolours.hpp"
 
-#include <MyGUI_LanguageManager.h>
-
 #include <string>
+
+#include <MyGUI_LanguageManager.h>
 
 namespace MWGui
 {
-    MyGUI::Colour getTextColour(const std::string& type)
+    namespace
     {
-        return MyGUI::Colour::parse(MyGUI::LanguageManager::getInstance().replaceTags("#{fontcolour=" + type + "}"));
+        MyGUI::Colour getTextColour(const std::string& type)
+        {
+            return MyGUI::Colour::parse(
+                MyGUI::LanguageManager::getInstance().replaceTags("#{fontcolour=" + type + "}"));
+        }
     }
 
     void TextColours::loadColours()

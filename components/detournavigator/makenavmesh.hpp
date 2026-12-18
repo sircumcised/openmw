@@ -1,13 +1,13 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_MAKENAVMESH_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_MAKENAVMESH_H
+#pragma once
 
-#include "recastmesh.hpp"
-#include "tileposition.hpp"
+#include <cstdint>
+#include <memory>
+#include <span>
 
 #include <components/esm/refid.hpp>
 
-#include <memory>
-#include <span>
+#include "recastmesh.hpp"
+#include "tileposition.hpp"
 
 class dtNavMesh;
 struct rcConfig;
@@ -23,7 +23,7 @@ namespace DetourNavigator
 
     inline float getLength(const osg::Vec2i& value)
     {
-        return std::sqrt(float(osg::square(value.x()) + osg::square(value.y())));
+        return std::sqrt(static_cast<float>(osg::square(value.x()) + osg::square(value.y())));
     }
 
     inline float getDistance(const TilePosition& lhs, const TilePosition& rhs)
@@ -31,10 +31,9 @@ namespace DetourNavigator
         return getLength(lhs - rhs);
     }
 
-    inline bool shouldAddTile(const TilePosition& changedTile, const TilePosition& playerTile, int maxTiles)
+    inline bool shouldAddTile(const TilePosition& changedTile, const TilePosition& playerTile, std::int32_t maxTiles)
     {
-        const auto expectedTilesCount
-            = std::ceil(osg::PI * static_cast<double>(osg::square(getDistance(changedTile, playerTile))));
+        const auto expectedTilesCount = std::ceil(osg::PI * osg::square(getDistance(changedTile, playerTile)));
         return expectedTilesCount <= maxTiles;
     }
 
@@ -44,6 +43,8 @@ namespace DetourNavigator
             && recastMesh.getHeightfields().empty() && recastMesh.getFlatHeightfields().empty();
     }
 
+    /// The tile Recast builds of `recastMesh`: one with no polygon where nothing in it can be walked on
+    /// (`isEmpty`), and nothing where the build failed.
     std::unique_ptr<PreparedNavMeshData> prepareNavMeshTileData(const RecastMesh& recastMesh, ESM::RefId worldspace,
         const TilePosition& tilePosition, const AgentBounds& agentBounds, const RecastSettings& settings);
 
@@ -55,5 +56,3 @@ namespace DetourNavigator
 
     bool isSupportedAgentBounds(const RecastSettings& settings, const AgentBounds& agentBounds);
 }
-
-#endif

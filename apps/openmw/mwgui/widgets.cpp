@@ -1,13 +1,19 @@
 #include "widgets.hpp"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <iomanip>
 
 #include <MyGUI_Button.h>
-#include <MyGUI_ControllerManager.h>
 #include <MyGUI_ImageBox.h>
 #include <MyGUI_ProgressBar.h>
 #include <MyGUI_UString.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwmechanics/magiceffects.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/esm/attr.hpp>
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadspel.hpp>
@@ -15,13 +21,6 @@
 #include <components/resource/resourcesystem.hpp>
 
 #include "textcolours.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/windowmanager.hpp"
-
-#include "../mwmechanics/magiceffects.hpp"
-
-#include "../mwworld/esmstore.hpp"
 
 namespace MWGui::Widgets
 {
@@ -88,7 +87,7 @@ namespace MWGui::Widgets
         assignWidget(mSkillNameWidget, "StatName");
         assignWidget(mSkillValueWidget, "StatValue");
 
-        MyGUI::Button* button;
+        MyGUI::Button* button = nullptr;
         assignWidget(button, "StatNameButton");
         if (button)
         {
@@ -149,7 +148,7 @@ namespace MWGui::Widgets
         {
             float modified = mValue.getModified();
             float base = mValue.getBase();
-            mAttributeValueWidget->setCaption(MyGUI::utility::toString(static_cast<int>(modified)));
+            mAttributeValueWidget->setCaption(MyGUI::utility::toString(static_cast<std::int32_t>(modified)));
             if (modified > base)
                 mAttributeValueWidget->_setWidgetState("increased");
             else if (modified < base)
@@ -172,7 +171,7 @@ namespace MWGui::Widgets
         assignWidget(mAttributeNameWidget, "StatName");
         assignWidget(mAttributeValueWidget, "StatValue");
 
-        MyGUI::Button* button;
+        MyGUI::Button* button = nullptr;
         assignWidget(button, "StatNameButton");
         if (button)
         {
@@ -203,7 +202,7 @@ namespace MWGui::Widgets
     }
 
     void MWSpell::createEffectWidgets(
-        std::vector<MyGUI::Widget*>& effects, MyGUI::Widget* creator, MyGUI::IntCoord& coord, int flags)
+        std::vector<MyGUI::Widget*>& effects, MyGUI::Widget* creator, MyGUI::IntCoord& coord, std::int32_t flags)
     {
         const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
 
@@ -212,8 +211,7 @@ namespace MWGui::Widgets
 
         for (const ESM::IndexedENAMstruct& effectInfo : spell->mEffects.mList)
         {
-            MWSpellEffectPtr effect
-                = creator->createWidget<MWSpellEffect>("MW_EffectImage", coord, MyGUI::Align::Default);
+            auto effect = creator->createWidget<MWSpellEffect>("MW_EffectImage", coord, MyGUI::Align::Default);
             SpellEffectParams params;
             params.mEffectID = effectInfo.mData.mEffectID;
             params.mSkill = effectInfo.mData.mSkill;
@@ -274,13 +272,13 @@ namespace MWGui::Widgets
         updateWidgets();
     }
 
-    void MWEffectList::createEffectWidgets(
-        std::vector<MyGUI::Widget*>& effects, MyGUI::Widget* creator, MyGUI::IntCoord& coord, bool center, int flags)
+    void MWEffectList::createEffectWidgets(std::vector<MyGUI::Widget*>& effects, MyGUI::Widget* creator,
+        MyGUI::IntCoord& coord, bool center, std::int32_t flags)
     {
         // We don't know the width of all the elements beforehand, so we do it in
         // 2 steps: first, create all widgets and check their width....
         MWSpellEffectPtr effect = nullptr;
-        int maxwidth = coord.width;
+        std::int32_t maxwidth = coord.width;
 
         for (auto& effectInfo : mEffectList)
         {
@@ -290,8 +288,7 @@ namespace MWGui::Widgets
             effectInfo.mNoMagnitude = (flags & EF_NoMagnitude) || effectInfo.mNoMagnitude;
             effect->setSpellEffect(effectInfo);
             effects.push_back(effect);
-            if (effect->getRequestedWidth() > maxwidth)
-                maxwidth = effect->getRequestedWidth();
+            maxwidth = std::max(effect->getRequestedWidth(), maxwidth);
 
             coord.top += effect->getHeight();
         }
@@ -301,7 +298,7 @@ namespace MWGui::Widgets
         {
             effect = effectWidget->castType<MWSpellEffect>();
             bool needcenter = center && (maxwidth > effect->getRequestedWidth());
-            int diff = maxwidth - effect->getRequestedWidth();
+            std::int32_t diff = maxwidth - effect->getRequestedWidth();
             if (needcenter)
             {
                 effect->setCoord(
@@ -400,9 +397,10 @@ namespace MWGui::Widgets
                 std::string_view timesInt = windowManager->getGameSettingString("sXTimesINT", {});
                 std::stringstream formatter;
 
-                formatter << std::fixed << std::setprecision(1) << " " << (mEffectParams.mMagnMin / 10.0f);
+                formatter << std::fixed << std::setprecision(1) << " "
+                          << (static_cast<float>(mEffectParams.mMagnMin) / 10.0f);
                 if (mEffectParams.mMagnMin != mEffectParams.mMagnMax)
-                    formatter << to << (mEffectParams.mMagnMax / 10.0f);
+                    formatter << to << (static_cast<float>(mEffectParams.mMagnMax) / 10.0f);
                 formatter << timesInt;
 
                 spellLine += formatter.str();
@@ -507,15 +505,15 @@ namespace MWGui::Widgets
     {
     }
 
-    void MWDynamicStat::setValue(int cur, int max)
+    void MWDynamicStat::setValue(std::int32_t cur, std::int32_t max)
     {
         mValue = cur;
         mMax = max;
 
         if (mBarWidget)
         {
-            mBarWidget->setProgressRange(std::max(0, mMax));
-            mBarWidget->setProgressPosition(std::max(0, mValue));
+            mBarWidget->setProgressRange(static_cast<std::size_t>(std::max(0, mMax)));
+            mBarWidget->setProgressPosition(static_cast<std::size_t>(std::max(0, mValue)));
         }
 
         if (mBarTextWidget)

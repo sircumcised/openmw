@@ -2,59 +2,67 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
 #include <vector>
 
-#include <components/crashcatcher/crash.hpp>
+#include <components/rtx/renderer/framezone.hpp>
 #include <components/rtx/shaders/scene.h>
 #include <components/rtx/shaders/sky.h>
 #include <components/rtx/shaders/storageformat.h>
-#include <components/rtx/world/fogbuilder.hpp>
+#include <components/rtx/shaders/visibility.h>
+#include <components/rtx/world/fognoise.hpp>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
+#include <components/rtxvulkan/device/gputimer.hpp>
 #include <components/rtxvulkan/device/memory/barriers.hpp>
+#include <components/rtxvulkan/device/memory/batch.hpp>
 #include <components/rtxvulkan/device/memory/formats.hpp>
 #include <components/rtxvulkan/device/memory/imageuse.hpp>
+#include <components/rtxvulkan/pipeline/computepipeline.hpp>
 #include <components/rtxvulkan/pipeline/dispatch.hpp>
+#include <components/rtxvulkan/pipeline/tracepipeline.hpp>
 #include <components/rtxvulkan/shaders/shared/fogvolume.h>
+#include <components/rtxvulkan/shaders/shared/traceconstants.h>
+
+#include "tracekernels.hpp"
 
 namespace Rtx
 {
-    FogTile::FogTile(const Device& device, const FogNoise& noise)
+    FogTile::FogTile(const Device& device, const FogField noise)
         : mField(MemoryUse::Essential, device,
-            ImageDescription{ .mWidth = Shaders::FOG_FIELD_SIZE,
-                .mHeight = Shaders::FOG_FIELD_SIZE,
-                .mFormat = VK_FORMAT_R8G8_UNORM,
-                .mUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                .mMipLevels = Shaders::FOG_FIELD_LEVELS,
-                .mDepth = Shaders::FOG_FIELD_SIZE },
-            "fog field")
+              ImageDescription{ .mWidth = Shaders::FOG_FIELD_SIZE,
+                  .mHeight = Shaders::FOG_FIELD_SIZE,
+                  .mFormat = VK_FORMAT_R8G8_UNORM,
+                  .mUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                  .mMipLevels = Shaders::FOG_FIELD_LEVELS,
+                  .mDepth = Shaders::FOG_FIELD_SIZE },
+              "fog field")
         , mSampler(makeContentSampler(device, "fog field"))
     {
         describe(device, noise);
     }
 
-    void FogTile::describe(const Device& device, const FogNoise& noise)
+    void FogTile::describe(const Device& device, const FogField noise)
     {
-        Crash::contract(noise.mOffsets.size() == Shaders::FOG_FIELD_LEVELS, "a fog field with another chain");
-        std::size_t texels = 0;
-        for (std::uint32_t level = 0; level < Shaders::FOG_FIELD_LEVELS; ++level)
-            texels += std::size_t{ mField.getWidthAt(level) } * mField.getHeightAt(level) * mField.getDepthAt(level);
-        Crash::contract(noise.mBytes.size() == 2 * texels, "a fog field of another size");
-
         // Every level uploaded rather than halved from the one above, because each is stretched
-        // back to one spread (`FogNoise::shared`). Seventy-three kilobytes, once.
+        // back to one spread (`sFogNoise`). Seventy-three kilobytes, once.
         std::vector<VkBufferImageCopy> regions;
         regions.reserve(Shaders::FOG_FIELD_LEVELS);
         for (std::uint32_t level = 0; level < Shaders::FOG_FIELD_LEVELS; ++level)
-            regions.push_back(wholeLevel(noise.mOffsets[level], level,
+        {
+            assert(mField.getWidthAt(level) == fogFieldSideAt(level));
+            assert(mField.getHeightAt(level) == fogFieldSideAt(level));
+            assert(mField.getDepthAt(level) == fogFieldSideAt(level));
+            regions.push_back(wholeLevel(fogFieldOffsetAt(level), level,
                 VkExtent3D{ mField.getWidthAt(level), mField.getHeightAt(level), mField.getDepthAt(level) }));
+        }
 
         Batch batch(device.getPool());
-        uploadImage(batch, mField, std::as_bytes(std::span(noise.mBytes)), regions);
+        uploadImage(batch, mField, std::as_bytes(noise), regions);
         batch.flush();
     }
 
@@ -69,6 +77,11 @@ namespace Rtx
         /// its own blend: `FOG_HISTORY_FORMAT` says why a half is a history only rounded at random.
         constexpr VkFormat sHistoryFormat = toVulkanFormat(FOG_HISTORY_FORMAT);
         static_assert(!Shaders::mayRoundTowardNought(FOG_HISTORY_FORMAT) || Shaders::FOG_HISTORY_ROUNDED_AT_RANDOM,
+            "a history read back into its own blend is stored where a store may round toward nought");
+
+        /// The same for the eye's own lamp answer (`FogVolume::mEyeSeeing`).
+        constexpr VkFormat sEyeSeeingFormat = toVulkanFormat(FOG_EYE_SEEING_FORMAT);
+        static_assert(!Shaders::mayRoundTowardNought(FOG_EYE_SEEING_FORMAT) || Shaders::FOG_HISTORY_ROUNDED_AT_RANDOM,
             "a history read back into its own blend is stored where a store may round toward nought");
 
         /// `TRANSFER_DST` because the constructor empties every one of these, which is what a
@@ -100,6 +113,8 @@ namespace Rtx
             Scatter1,
             Sunward0,
             Sunward1,
+            EyeSeeing0,
+            EyeSeeing1,
             Lamps,
             Air,
             AirSunward,
@@ -134,6 +149,8 @@ namespace Rtx
             { sHistoryFormat, sUsage, Shaders::FOG_VOLUME_SLICES, "fog scatter 1" },
             { sHistoryFormat, sUsage, Shaders::FOG_VOLUME_SLICES, "fog sunward 0" },
             { sHistoryFormat, sUsage, Shaders::FOG_VOLUME_SLICES, "fog sunward 1" },
+            { sEyeSeeingFormat, sUsage, Shaders::FOG_VOLUME_SLICES, "fog eye seeing 0" },
+            { sEyeSeeingFormat, sUsage, Shaders::FOG_VOLUME_SLICES, "fog eye seeing 1" },
             { sFormat, sUsage, Shaders::FOG_VOLUME_SLICES, "fog lamps" },
             { sFormat, sUsage, Shaders::FOG_VOLUME_SLICES, "fog air" },
             { toVulkanFormat(FOG_SUNWARD_FORMAT), sUsage, Shaders::FOG_VOLUME_SLICES, "fog air sunward" },
@@ -196,7 +213,8 @@ namespace Rtx
         for (std::size_t at = 0; at < sFogImages.size(); ++at)
         {
             const auto image = static_cast<FogImage>(at);
-            if (past == TracePast::Dropped && (image == FogImage::Scatter1 || image == FogImage::Sunward1))
+            if (past == TracePast::Dropped
+                && (image == FogImage::Scatter1 || image == FogImage::Sunward1 || image == FogImage::EyeSeeing1))
                 continue;
             bytes += Image::bytesFor(device, descriptionOf(image, columnsFor(width), columnsFor(height)));
         }
@@ -218,6 +236,8 @@ namespace Rtx
             past == TracePast::Kept ? makeFogImage(device, FogImage::Scatter1, mColumns, mRows) : Image() }
         , mSunward{ makeFogImage(device, FogImage::Sunward0, mColumns, mRows),
             past == TracePast::Kept ? makeFogImage(device, FogImage::Sunward1, mColumns, mRows) : Image() }
+        , mEyeSeeing{ makeFogImage(device, FogImage::EyeSeeing0, mColumns, mRows),
+            past == TracePast::Kept ? makeFogImage(device, FogImage::EyeSeeing1, mColumns, mRows) : Image() }
         , mLamps(makeFogImage(device, FogImage::Lamps, mColumns, mRows))
         , mAir(makeFogImage(device, FogImage::Air, mColumns, mRows))
         , mAirSunward(makeFogImage(device, FogImage::AirSunward, mColumns, mRows))
@@ -240,8 +260,10 @@ namespace Rtx
             std::array<const Image*, sBindings> named{};
             named[Shaders::BIND_FOG_WAS_SCATTER] = &pointOf(mScatter, history);
             named[Shaders::BIND_FOG_WAS_SUNWARD] = &pointOf(mSunward, history);
+            named[Shaders::BIND_FOG_WAS_EYE_SEEING] = &pointOf(mEyeSeeing, history);
             named[Shaders::BIND_FOG_SCATTER] = &pointOf(mScatter, written);
             named[Shaders::BIND_FOG_SUNWARD] = &pointOf(mSunward, written);
+            named[Shaders::BIND_FOG_EYE_SEEING] = &pointOf(mEyeSeeing, written);
             named[Shaders::BIND_FOG_LAMPS] = &mLamps;
             named[Shaders::BIND_FOG_AIR] = &mAir;
             named[Shaders::BIND_FOG_AIR_SUNWARD] = &mAirSunward;
@@ -250,6 +272,7 @@ namespace Rtx
             named[Shaders::BIND_FOG_SEEING] = &mSeeing;
             named[Shaders::BIND_FOG_SCATTER_TARGET] = &pointOf(mScatter, written);
             named[Shaders::BIND_FOG_SUNWARD_TARGET] = &pointOf(mSunward, written);
+            named[Shaders::BIND_FOG_EYE_SEEING_TARGET] = &pointOf(mEyeSeeing, written);
             named[Shaders::BIND_FOG_LAMPS_TARGET] = &mLamps;
             named[Shaders::BIND_FOG_AIR_TARGET] = &mAir;
             named[Shaders::BIND_FOG_AIR_SUNWARD_TARGET] = &mAirSunward;
@@ -275,66 +298,87 @@ namespace Rtx
         device.getPool().submitAndWait([&](VkCommandBuffer commands) {
             constexpr VkClearColorValue nothing{ .float32 = { 0.0f, 0.0f, 0.0f, 0.0f } };
 
-            for (const Image* image : { &mScatter[0], &mScatter[1], &mSunward[0], &mSunward[1], &mLamps, &mAir,
-                     &mAirSunward, &mSlice, &mSliceSunward, &mSeeing, &mColumnDepth, &mColumnMoons })
+            for (const Image* image :
+                { mScatter.data(), &mScatter[1], mSunward.data(), &mSunward[1], mEyeSeeing.data(), &mEyeSeeing[1],
+                    &mLamps, &mAir, &mAirSunward, &mSlice, &mSliceSunward, &mSeeing, &mColumnDepth, &mColumnMoons })
                 if (!image->isEmpty())
                     image->clear(commands, Use::sUndefined, nothing, Use::sAnyGeneral);
         });
     }
 
-    void FogVolume::begin(VkCommandBuffer commands) const
+    void FogVolume::record(const VkCommandBuffer commands, const Passes& passes) const
     {
+        if ((passes.mAir & (Shaders::AIR_SCATTERS | Shaders::AIR_LIGHTS)) == 0)
+            return;
+
         const std::size_t written = mNow;
+        const VkExtent2D traced = tracedFor(passes.mPixels);
 
-        // Discarded, because every texel of it is written before any is read; the other half of
-        // the pair is this frame's history and survives. The point pair, the lamps and the column
-        // images are written by the two launches, the integrated ones and the averaged seeing by the
-        // dispatch after them. The last frame's readers are behind the head barrier
-        // `CommandPool::begin` recorded — and so is the launch that wrote the history, which is why
-        // the history takes no barrier of its own: it rests in `GENERAL`, and the head barrier made
-        // the write visible to every read after it.
-        Barriers barriers(commands);
-        const ImageUse point = mPast == TracePast::Kept ? Use::sTraceWrite : sTraceWriteAndSample;
-        for (const Image* image : { &pointOf(mScatter, written), &pointOf(mSunward, written) })
-            image->addTransition(barriers, Use::sUndefined, point);
-        for (const Image* image : { &mLamps, &mColumnDepth, &mColumnMoons })
-            image->addTransition(barriers, Use::sUndefined, Use::sTraceWrite);
-        for (const Image* image : { &mAir, &mAirSunward, &mSlice, &mSliceSunward, &mSeeing })
-            image->addTransition(barriers, Use::sUndefined, Use::sComputeWrite);
+        {
+            // Discarded, because every texel of it is written before any is read; the other half of the pair is
+            // this frame's history and survives. The last frame's readers, and the launch that wrote the history,
+            // are behind the head barrier `CommandPool::begin` recorded, which is why the history takes no barrier
+            // of its own: it rests in `GENERAL`, and the head barrier made the write visible to every read after it.
+            Barriers barriers(commands);
+            const ImageUse point = mPast == TracePast::Kept ? Use::sTraceWrite : sTraceWriteAndSample;
+            for (const Image* image :
+                { &pointOf(mScatter, written), &pointOf(mSunward, written), &pointOf(mEyeSeeing, written) })
+                image->addTransition(barriers, Use::sUndefined, point);
+            for (const Image* image : { &mLamps, &mColumnDepth, &mColumnMoons })
+                image->addTransition(barriers, Use::sUndefined, Use::sTraceWrite);
+            for (const Image* image : { &mAir, &mAirSunward, &mSlice, &mSliceSunward, &mSeeing })
+                image->addTransition(barriers, Use::sUndefined, Use::sComputeWrite);
+            barriers.flush();
+        }
 
-        barriers.flush();
-    }
+        // Each zone ends before the barrier after it, so a barrier's wait is no zone's time.
+        {
+            const GpuZone timed(passes.mTimer, commands, FrameZone::Air);
 
-    void FogVolume::depthTaken(VkCommandBuffer commands) const
-    {
-        // The depth is loaded by the scatter launch, by the integrate dispatch and by the trace,
-        // so the one hand-over names both stages; the moons by the scatter launch alone.
-        Barriers barriers(commands);
-        mColumnDepth.addTransition(barriers, Use::sTraceWrite, Use::sShaderStorageRead);
-        mColumnMoons.addTransition(barriers, Use::sTraceWrite, Use::sTraceRead);
-        barriers.flush();
-    }
+            // Where each column's ray stops, before anything is drawn along it. One ray a column, and the froxels
+            // of the column keep their draws short of the answer.
+            const TracePipeline<NoConstants>& depth = passes.mKernels.launch(Launch::FogDepth, passes.mTuple);
+            bind(commands, depth);
+            depth.traceRays(commands, traced.width, traced.height);
 
-    void FogVolume::scattered(VkCommandBuffer commands) const
-    {
-        const std::size_t written = mNow;
+            {
+                // The depth is loaded by the scatter launch, by the integrate dispatch and by the trace,
+                // so the one hand-over names both stages; the moons by the scatter launch alone.
+                Barriers barriers(commands);
+                mColumnDepth.addTransition(barriers, Use::sTraceWrite, Use::sShaderStorageRead);
+                mColumnMoons.addTransition(barriers, Use::sTraceWrite, Use::sTraceRead);
+                barriers.flush();
+            }
 
-        // `GENERAL` to `GENERAL`, so what this orders is the writes against the reads and nothing
-        // else. Against the trace as well as the integrate pass, because a puff of smoke reads what
-        // the lamps deliver at a point (`puffLight`).
-        Barriers barriers(commands);
-        for (const Image* image : { &pointOf(mScatter, written), &pointOf(mSunward, written), &mLamps })
-            image->addTransition(barriers, Use::sTraceWrite, Use::sShaderSample);
+            const TracePipeline<NoConstants>& scatter = passes.mKernels.launch(Launch::FogScatter, passes.mTuple);
+            bind(commands, scatter);
+            scatter.traceRays(commands, traced.width, traced.height, Shaders::FOG_VOLUME_SLICES);
+        }
 
-        barriers.flush();
-    }
+        {
+            // `GENERAL` to `GENERAL`, so what this orders is the writes against the reads and nothing
+            // else. Against the trace as well as the integrate pass, because a puff of smoke reads what
+            // the lamps deliver at a point (`puffLight`).
+            Barriers barriers(commands);
+            for (const Image* image :
+                { &pointOf(mScatter, written), &pointOf(mSunward, written), &pointOf(mEyeSeeing, written), &mLamps })
+                image->addTransition(barriers, Use::sTraceWrite, Use::sShaderSample);
+            barriers.flush();
+        }
 
-    void FogVolume::handOver(VkCommandBuffer commands) const
-    {
+        {
+            const GpuZone timed(passes.mTimer, commands, FrameZone::Column);
+
+            const ComputePipeline<Shaders::StageConstants>& integrate = passes.mKernels.fogIntegrate();
+            bind(commands, integrate);
+            vkCmdDispatch(commands, groupsFor(traced.width, Shaders::FOG_COLUMN_WORKGROUP),
+                groupsFor(traced.height, Shaders::FOG_COLUMN_WORKGROUP), 1);
+        }
+
+        // The dispatch that wrote the accumulation, the slices and the averaged seeing, against the trace.
         Barriers barriers(commands);
         for (const Image* image : { &mAir, &mAirSunward, &mSlice, &mSliceSunward, &mSeeing })
             image->addTransition(barriers, Use::sComputeWrite, Use::sShaderSample);
-
         barriers.flush();
     }
 }

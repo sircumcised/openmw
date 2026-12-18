@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_ALCH_H
-#define ESM4_ALCH_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -60,7 +59,7 @@ namespace ESM4
 #pragma pack(pop)
 
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
         std::string mFullName;
@@ -72,12 +71,12 @@ namespace ESM4
         ESM::FormId mDropSound;
 
         ESM::FormId mScriptId;
-        ScriptEffect mEffect;
+        ScriptEffect mEffect{};
 
-        float mBoundRadius;
+        float mBoundRadius{};
 
-        Data mData;
-        EnchantedItem mItem;
+        Data mData{};
+        EnchantedItem mItem{};
 
         void load(ESM4::Reader& reader);
         // void save(ESM4::Writer& writer) const;
@@ -86,5 +85,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_ALCH4;
     };
 }
-
-#endif // ESM4_ALCH_H

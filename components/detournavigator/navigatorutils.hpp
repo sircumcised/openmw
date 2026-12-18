@@ -1,17 +1,16 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_NAVIGATORUTILS_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_NAVIGATORUTILS_H
+#pragma once
+
+#include <iterator>
+#include <optional>
+#include <span>
+
+#include <components/misc/guarded.hpp>
 
 #include "findsmoothpath.hpp"
 #include "flags.hpp"
 #include "navigator.hpp"
 #include "navmeshcacheitem.hpp"
 #include "settings.hpp"
-
-#include <components/misc/guarded.hpp>
-
-#include <iterator>
-#include <optional>
-#include <span>
 
 namespace DetourNavigator
 {
@@ -75,5 +74,3 @@ namespace DetourNavigator
     std::optional<osg::Vec3f> findNearestNavMeshPosition(const Navigator& navigator, const AgentBounds& agentBounds,
         const osg::Vec3f& position, const osg::Vec3f& searchAreaHalfExtents, const Flags includeFlags);
 }
-
-#endif

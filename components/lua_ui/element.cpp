@@ -1,8 +1,12 @@
 #include "element.hpp"
 
+#include <cstddef>
+#include <cstdint>
+
 #include <MyGUI_Gui.h>
 
-#include "components/settings/values.hpp"
+#include <components/settings/values.hpp>
+
 #include "content.hpp"
 #include "util.hpp"
 #include "widget.hpp"
@@ -29,7 +33,7 @@ namespace LuaUi
 
         const std::string defaultWidgetType = "LuaWidget";
 
-        constexpr uint64_t maxDepth = 250;
+        constexpr std::uint64_t maxDepth = 250;
 
         std::string widgetType(const sol::table& layout)
         {
@@ -91,9 +95,9 @@ namespace LuaUi
             root->updateCoord();
         }
 
-        WidgetExtension* pluckElementRoot(const sol::object& child, uint64_t depth)
+        WidgetExtension* pluckElementRoot(const sol::object& child, std::uint64_t depth)
         {
-            std::shared_ptr<Element> element = child.as<std::shared_ptr<Element>>();
+            const std::shared_ptr<Element>& element = child.as<std::shared_ptr<Element>>();
             if (element->mState == Element::Destroyed || element->mState == Element::Destroy)
                 throw std::logic_error("Using a destroyed element as a layout child");
             // child Element was created in the same frame and its action hasn't been processed yet
@@ -104,11 +108,12 @@ namespace LuaUi
             return root;
         }
 
-        WidgetExtension* createWidget(const sol::table& layout, bool isRoot, uint64_t depth);
-        void updateWidget(WidgetExtension* ext, const sol::table& layout, uint64_t depth);
+        WidgetExtension* createWidget(
+            const sol::table& layout, bool isRoot, std::uint64_t depth, bool menu, ResourceManager* resources);
+        void updateWidget(WidgetExtension* ext, const sol::table& layout, std::uint64_t depth);
 
-        std::vector<WidgetExtension*> updateContent(
-            const std::vector<WidgetExtension*>& children, const sol::object& contentObj, uint64_t depth)
+        std::vector<WidgetExtension*> updateContent(const std::vector<WidgetExtension*>& children,
+            const sol::object& contentObj, std::uint64_t depth, bool menu, ResourceManager* resources)
         {
             ++depth;
             std::vector<WidgetExtension*> result;
@@ -120,9 +125,9 @@ namespace LuaUi
             }
             ContentView content(LuaUtil::cast<sol::table>(contentObj));
             result.resize(content.size());
-            size_t minSize = std::min(children.size(), content.size());
+            std::size_t minSize = std::min(children.size(), content.size());
             std::vector<WidgetExtension*> toDestroy;
-            for (size_t i = 0; i < minSize; i++)
+            for (std::size_t i = 0; i < minSize; i++)
             {
                 WidgetExtension* ext = children[i];
                 sol::object child = content.at(i);
@@ -143,34 +148,35 @@ namespace LuaUi
                     else
                     {
                         toDestroy.emplace_back(ext);
-                        ext = createWidget(newLayout, false, depth);
+                        ext = createWidget(newLayout, false, depth, menu, resources);
                     }
                     result[i] = ext;
                 }
             }
-            for (size_t i = minSize; i < content.size(); i++)
+            for (std::size_t i = minSize; i < content.size(); i++)
             {
                 sol::object child = content.at(i);
                 if (child.is<Element>())
                     result[i] = pluckElementRoot(child, depth);
                 else
-                    result[i] = createWidget(child.as<sol::table>(), false, depth);
+                    result[i] = createWidget(child.as<sol::table>(), false, depth, menu, resources);
             }
             // Don't destroy anything until element creation has had a chance to throw
-            for (size_t i = minSize; i < children.size(); i++)
+            for (std::size_t i = minSize; i < children.size(); i++)
                 destroyChild(children[i]);
             for (WidgetExtension* ext : toDestroy)
                 destroyChild(ext);
             return result;
         }
 
-        void setTemplate(WidgetExtension* ext, const sol::object& templateLayout, uint64_t depth)
+        void setTemplate(WidgetExtension* ext, const sol::object& templateLayout, std::uint64_t depth)
         {
             ++depth;
             sol::object props = LuaUtil::getFieldOrNil(templateLayout, LayoutKeys::props);
             ext->setTemplateProperties(props);
             sol::object content = LuaUtil::getFieldOrNil(templateLayout, LayoutKeys::content);
-            ext->setTemplateChildren(updateContent(ext->templateChildren(), content, depth));
+            ext->setTemplateChildren(
+                updateContent(ext->templateChildren(), content, depth, ext->isMenu(), ext->resourceManager()));
         }
 
         void setEventCallbacks(WidgetExtension* ext, const sol::object& eventsObj)
@@ -192,27 +198,28 @@ namespace LuaUi
             });
         }
 
-        WidgetExtension* createWidget(const sol::table& layout, bool isRoot, uint64_t depth)
+        WidgetExtension* createWidget(
+            const sol::table& layout, bool isRoot, std::uint64_t depth, bool menu, ResourceManager* resources)
         {
             static auto widgetTypeMap = widgetTypeToName();
             std::string type = widgetType(layout);
-            if (widgetTypeMap.find(type) == widgetTypeMap.end())
+            if (!widgetTypeMap.contains(type))
                 throw std::logic_error(std::string("Invalid widget type ") += type);
 
             std::string name = layout.get_or(LayoutKeys::name, std::string());
             MyGUI::Widget* widget
                 = MyGUI::Gui::getInstancePtr()->createWidgetT(type, {}, {}, MyGUI::Align::Default, {}, name);
 
-            WidgetExtension* ext = dynamic_cast<WidgetExtension*>(widget);
+            auto* ext = dynamic_cast<WidgetExtension*>(widget);
             if (!ext)
                 throw std::runtime_error("Invalid widget!");
-            ext->initialize(layout.lua_state(), widget, isRoot);
+            ext->initialize(layout.lua_state(), widget, isRoot, menu, resources);
 
             updateWidget(ext, layout, depth);
             return ext;
         }
 
-        void updateWidget(WidgetExtension* ext, const sol::table& layout, uint64_t depth)
+        void updateWidget(WidgetExtension* ext, const sol::table& layout, std::uint64_t depth)
         {
             if (depth >= maxDepth)
                 throw std::runtime_error("Maximum layout depth exceeded, probably caused by a circular reference");
@@ -222,7 +229,8 @@ namespace LuaUi
             setTemplate(ext, layout.get<sol::object>(LayoutKeys::templateLayout), depth);
             ext->setProperties(layout.get<sol::object>(LayoutKeys::props));
             setEventCallbacks(ext, layout.get<sol::object>(LayoutKeys::events));
-            ext->setChildren(updateContent(ext->children(), layout.get<sol::object>(LayoutKeys::content), depth));
+            ext->setChildren(updateContent(ext->children(), layout.get<sol::object>(LayoutKeys::content), depth,
+                ext->isMenu(), ext->resourceManager()));
             ext->updateCoord();
         }
 
@@ -246,11 +254,13 @@ namespace LuaUi
     std::map<Element*, std::shared_ptr<Element>> Element::sMenuElements;
     std::map<Element*, std::shared_ptr<Element>> Element::sGameElements;
 
-    Element::Element(sol::table layout, sol::optional<sol::table> options)
+    Element::Element(sol::table layout, bool menu, sol::optional<sol::table> options, ResourceManager* resources)
         : mRoot(nullptr)
         , mLayout(std::move(layout))
         , mLayer()
         , mState(Element::New)
+        , mMenu(menu)
+        , mResources(resources)
     {
         if (options.has_value())
         {
@@ -258,9 +268,10 @@ namespace LuaUi
         }
     }
 
-    std::shared_ptr<Element> Element::make(sol::table layout, bool menu, sol::optional<sol::table> options)
+    std::shared_ptr<Element> Element::make(
+        sol::table layout, bool menu, sol::optional<sol::table> options, ResourceManager* resources)
     {
-        std::shared_ptr<Element> ptr(new Element(std::move(layout), std::move(options)));
+        std::shared_ptr<Element> ptr(new Element(std::move(layout), menu, std::move(options), resources));
         auto& container = menu ? sMenuElements : sGameElements;
         container[ptr.get()] = ptr;
         return ptr;
@@ -278,12 +289,12 @@ namespace LuaUi
         return LayoutKeys::allKeys;
     }
 
-    void Element::create(uint64_t depth)
+    void Element::create(std::uint64_t depth)
     {
         if (mState == New)
         {
             assert(!mRoot);
-            mRoot = createWidget(layout(), true, depth);
+            mRoot = createWidget(layout(), true, depth, mMenu, mResources);
             mLayer = setLayer(mRoot, layout());
             updateRootCoord(mRoot);
             WidgetExtension::refreshCursor();
@@ -308,7 +319,7 @@ namespace LuaUi
                     destroyRoot(oldRoot);
                     try
                     {
-                        mRoot = createWidget(layout(), true, 0);
+                        mRoot = createWidget(layout(), true, 0, mMenu, mResources);
                     }
                     catch (...)
                     {
@@ -326,7 +337,7 @@ namespace LuaUi
                     destroyRoot(oldRoot);
                     try
                     {
-                        mRoot = createWidget(layout(), true, 0);
+                        mRoot = createWidget(layout(), true, 0, mMenu, mResources);
                         *it = mRoot;
                     }
                     catch (...)

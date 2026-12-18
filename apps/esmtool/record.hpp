@@ -1,6 +1,6 @@
-#ifndef OPENMW_ESMTOOL_RECORD_H
-#define OPENMW_ESMTOOL_RECORD_H
+#pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -23,8 +23,8 @@ namespace EsmTool
     {
     protected:
         std::string mId;
-        uint32_t mFlags;
-        ESM::NAME mType;
+        std::uint32_t mFlags;
+        ESM::NAME mType{};
         bool mPrintPlain;
 
     public:
@@ -38,9 +38,9 @@ namespace EsmTool
 
         virtual std::string getId() const = 0;
 
-        uint32_t getFlags() const { return mFlags; }
+        std::uint32_t getFlags() const { return mFlags; }
 
-        void setFlags(uint32_t flags) { mFlags = flags; }
+        void setFlags(std::uint32_t flags) { mFlags = flags; }
 
         ESM::NAME getType() const { return mType; }
 
@@ -193,5 +193,3 @@ namespace EsmTool
     template <>
     void Record<CellState>::print();
 }
-
-#endif

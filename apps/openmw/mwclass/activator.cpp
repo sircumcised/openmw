@@ -1,35 +1,28 @@
 #include "activator.hpp"
 
+#include <cstdint>
+
 #include <MyGUI_TextIterator.h>
 #include <MyGUI_UString.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwgui/tooltips.hpp>
+#include <apps/openmw/mwphysics/physicssystem.hpp>
+#include <apps/openmw/mwrender/objects.hpp>
+#include <apps/openmw/mwrender/renderinginterface.hpp>
+#include <apps/openmw/mwrender/vismask.hpp>
+#include <apps/openmw/mwworld/action.hpp>
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/nullaction.hpp>
+#include <apps/openmw/mwworld/ptr.hpp>
 #include <components/esm3/loadacti.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loadsndg.hpp>
-#include <components/esm3/loadsoun.hpp>
 #include <components/misc/rng.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/action.hpp"
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/failedaction.hpp"
-#include "../mwworld/nullaction.hpp"
-#include "../mwworld/ptr.hpp"
-
-#include "../mwphysics/physicssystem.hpp"
-
-#include "../mwrender/objects.hpp"
-#include "../mwrender/renderinginterface.hpp"
-#include "../mwrender/vismask.hpp"
-
-#include "../mwgui/tooltips.hpp"
-
-#include "../mwmechanics/npcstats.hpp"
 
 #include "classmodel.hpp"
 
@@ -96,7 +89,7 @@ namespace MWClass
         return !getName(ptr).empty();
     }
 
-    MWGui::ToolTipInfo Activator::getToolTipInfo(const MWWorld::ConstPtr& ptr, int count) const
+    MWGui::ToolTipInfo Activator::getToolTipInfo(const MWWorld::ConstPtr& ptr, std::int32_t count) const
     {
         const MWWorld::LiveCellRef<ESM::Activator>* ref = ptr.get<ESM::Activator>();
 
@@ -145,20 +138,19 @@ namespace MWClass
             }
         }
 
-        const int type = getSndGenTypeFromName(name);
+        const std::int32_t type = getSndGenTypeFromName(name);
 
         std::vector<const ESM::SoundGenerator*> fallbacksounds;
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
         if (!creatureId.empty())
         {
             std::vector<const ESM::SoundGenerator*> sounds;
-            for (auto sound = store.get<ESM::SoundGenerator>().begin(); sound != store.get<ESM::SoundGenerator>().end();
-                 ++sound)
+            for (const auto& sound : store.get<ESM::SoundGenerator>())
             {
-                if (type == sound->mType && !sound->mCreature.empty() && creatureId == sound->mCreature)
-                    sounds.push_back(&*sound);
-                if (type == sound->mType && sound->mCreature.empty())
-                    fallbacksounds.push_back(&*sound);
+                if (type == sound.mType && !sound.mCreature.empty() && creatureId == sound.mCreature)
+                    sounds.push_back(&sound);
+                if (type == sound.mType && sound.mCreature.empty())
+                    fallbacksounds.push_back(&sound);
             }
 
             if (!sounds.empty())
@@ -169,10 +161,9 @@ namespace MWClass
         else
         {
             // The activator doesn't have a corresponding creature ID, but we can try to use the defaults
-            for (auto sound = store.get<ESM::SoundGenerator>().begin(); sound != store.get<ESM::SoundGenerator>().end();
-                 ++sound)
-                if (type == sound->mType && sound->mCreature.empty())
-                    fallbacksounds.push_back(&*sound);
+            for (const auto& sound : store.get<ESM::SoundGenerator>())
+                if (type == sound.mType && sound.mCreature.empty())
+                    fallbacksounds.push_back(&sound);
 
             if (!fallbacksounds.empty())
                 return fallbacksounds[Misc::Rng::rollDice(fallbacksounds.size(), prng)]->mSound;
@@ -181,7 +172,7 @@ namespace MWClass
         return ESM::RefId();
     }
 
-    int Activator::getSndGenTypeFromName(std::string_view name)
+    std::int32_t Activator::getSndGenTypeFromName(std::string_view name)
     {
         if (name == "left")
             return ESM::SoundGenerator::LeftFoot;

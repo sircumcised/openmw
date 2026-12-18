@@ -1,17 +1,14 @@
-#ifndef CSM_TOOLS_TOPICINFOCHECK_HPP
-#define CSM_TOOLS_TOPICINFOCHECK_HPP
+#pragma once
 
+#include <cstdint>
 #include <set>
 #include <string>
 
+#include <apps/opencs/model/doc/stage.hpp>
+#include <apps/opencs/model/world/idcollection.hpp>
 #include <apps/opencs/model/world/universalid.hpp>
-
 #include <components/esm3/loadinfo.hpp>
 #include <components/misc/algorithm.hpp>
-
-#include "../world/idcollection.hpp"
-
-#include "../doc/stage.hpp"
 
 namespace CSMDoc
 {
@@ -51,10 +48,10 @@ namespace CSMTools
             const CSMWorld::IdCollection<ESM::Dialogue>& topics, const CSMWorld::RefIdData& referencables,
             const CSMWorld::Resources& soundFiles);
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int step, CSMDoc::Messages& messages) override;
+        void perform(std::int32_t stage, CSMDoc::Messages& messages) override;
         ///< Messages resulting from this stage will be appended to \a messages
 
     private:
@@ -78,19 +75,17 @@ namespace CSMTools
         bool mIgnoreBaseRecords;
 
         // These return false when not successful and write an error
-        bool verifyActor(const ESM::RefId& name, const CSMWorld::UniversalId& id, CSMDoc::Messages& messages);
+        bool verifyActor(const ESM::RefId& actor, const CSMWorld::UniversalId& id, CSMDoc::Messages& messages);
         bool verifyCell(const std::string& cell, const CSMWorld::UniversalId& id, CSMDoc::Messages& messages);
         bool verifyFactionRank(
-            const ESM::RefId& name, int rank, const CSMWorld::UniversalId& id, CSMDoc::Messages& messages);
-        bool verifyItem(const ESM::RefId& name, const CSMWorld::UniversalId& id, CSMDoc::Messages& messages);
+            const ESM::RefId& name, std::int32_t rank, const CSMWorld::UniversalId& id, CSMDoc::Messages& messages);
+        bool verifyItem(const ESM::RefId& item, const CSMWorld::UniversalId& id, CSMDoc::Messages& messages);
         bool verifySelectStruct(
             const ESM::DialogueCondition& select, const CSMWorld::UniversalId& id, CSMDoc::Messages& messages);
-        bool verifySound(const std::string& name, const CSMWorld::UniversalId& id, CSMDoc::Messages& messages);
+        bool verifySound(const std::string& sound, const CSMWorld::UniversalId& id, CSMDoc::Messages& messages);
 
         template <typename T>
         bool verifyId(const ESM::RefId& name, const CSMWorld::IdCollection<T>& collection,
             const CSMWorld::UniversalId& id, CSMDoc::Messages& messages);
     };
 }
-
-#endif

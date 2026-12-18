@@ -1,12 +1,11 @@
-#ifndef CSV_WORLD_REFERENCECREATOR_H
-#define CSV_WORLD_REFERENCECREATOR_H
+#pragma once
 
 #include <string>
 
-#include "genericcreator.hpp"
-
 #include <apps/opencs/model/world/universalid.hpp>
-#include <apps/opencs/view/world/creator.hpp>
+
+#include "creator.hpp"
+#include "genericcreator.hpp"
 
 class QObject;
 class QUndoStack;
@@ -70,5 +69,3 @@ namespace CSVWorld
         ///< The ownership of the returned Creator is transferred to the caller.
     };
 }
-
-#endif

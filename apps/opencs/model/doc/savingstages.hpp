@@ -1,17 +1,16 @@
-#ifndef CSM_DOC_SAVINGSTAGES_H
-#define CSM_DOC_SAVINGSTAGES_H
+#pragma once
 
-#include "stage.hpp"
-
+#include <cstdint>
 #include <deque>
 #include <unordered_map>
 
-#include "../world/idcollection.hpp"
-#include "../world/infocollection.hpp"
-#include "../world/record.hpp"
-#include "../world/scope.hpp"
+#include <apps/opencs/model/world/idcollection.hpp>
+#include <apps/opencs/model/world/infocollection.hpp>
+#include <apps/opencs/model/world/record.hpp>
+#include <apps/opencs/model/world/scope.hpp>
 
 #include "savingstate.hpp"
+#include "stage.hpp"
 
 namespace ESM
 {
@@ -39,10 +38,10 @@ namespace CSMDoc
         OpenSaveStage(Document& document, SavingState& state, bool projectFile);
         ///< \param projectFile Saving the project file instead of the content file.
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int stage, Messages& messages) override;
+        void perform(std::int32_t stage, Messages& messages) override;
         ///< Messages resulting from this stage will be appended to \a messages.
     };
 
@@ -56,10 +55,10 @@ namespace CSMDoc
         WriteHeaderStage(Document& document, SavingState& state, bool simple);
         ///< \param simple Simplified header (used for project files).
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int stage, Messages& messages) override;
+        void perform(std::int32_t stage, Messages& messages) override;
         ///< Messages resulting from this stage will be appended to \a messages.
     };
 
@@ -74,10 +73,10 @@ namespace CSMDoc
         WriteCollectionStage(
             const CollectionT& collection, SavingState& state, CSMWorld::Scope scope = CSMWorld::Scope_Content);
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int stage, Messages& messages) override;
+        void perform(std::int32_t stage, Messages& messages) override;
         ///< Messages resulting from this stage will be appended to \a messages.
     };
 
@@ -91,13 +90,13 @@ namespace CSMDoc
     }
 
     template <class CollectionT>
-    int WriteCollectionStage<CollectionT>::setup()
+    std::int32_t WriteCollectionStage<CollectionT>::setup()
     {
         return mCollection.getSize();
     }
 
     template <class CollectionT>
-    void WriteCollectionStage<CollectionT>::perform(int stage, Messages& messages)
+    void WriteCollectionStage<CollectionT>::perform(std::int32_t stage, Messages& messages)
     {
         if (CSMWorld::getScopeFromId(mCollection.getRecord(stage).get().mId) != mScope)
             return;
@@ -125,10 +124,10 @@ namespace CSMDoc
     public:
         WriteDialogueCollectionStage(Document& document, SavingState& state, bool journal);
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int stage, Messages& messages) override;
+        void perform(std::int32_t stage, Messages& messages) override;
         ///< Messages resulting from this stage will be appended to \a messages.
     };
 
@@ -140,10 +139,10 @@ namespace CSMDoc
     public:
         WriteRefIdCollectionStage(Document& document, SavingState& state);
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int stage, Messages& messages) override;
+        void perform(std::int32_t stage, Messages& messages) override;
         ///< Messages resulting from this stage will be appended to \a messages.
     };
 
@@ -155,10 +154,10 @@ namespace CSMDoc
     public:
         CollectionReferencesStage(Document& document, SavingState& state);
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int stage, Messages& messages) override;
+        void perform(std::int32_t stage, Messages& messages) override;
         ///< Messages resulting from this stage will be appended to \a messages.
     };
 
@@ -167,15 +166,15 @@ namespace CSMDoc
         Document& mDocument;
         SavingState& mState;
 
-        void writeReferences(const std::deque<int>& references, bool interior);
+        void writeReferences(const std::deque<std::int32_t>& references, bool interior);
 
     public:
         WriteCellCollectionStage(Document& document, SavingState& state);
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int stage, Messages& messages) override;
+        void perform(std::int32_t stage, Messages& messages) override;
         ///< Messages resulting from this stage will be appended to \a messages.
     };
 
@@ -187,10 +186,10 @@ namespace CSMDoc
     public:
         WritePathgridCollectionStage(Document& document, SavingState& state);
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int stage, Messages& messages) override;
+        void perform(std::int32_t stage, Messages& messages) override;
         ///< Messages resulting from this stage will be appended to \a messages.
     };
 
@@ -202,10 +201,10 @@ namespace CSMDoc
     public:
         WriteLandCollectionStage(Document& document, SavingState& state);
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int stage, Messages& messages) override;
+        void perform(std::int32_t stage, Messages& messages) override;
         ///< Messages resulting from this stage will be appended to \a messages.
     };
 
@@ -217,10 +216,10 @@ namespace CSMDoc
     public:
         WriteLandTextureCollectionStage(Document& document, SavingState& state);
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int stage, Messages& messages) override;
+        void perform(std::int32_t stage, Messages& messages) override;
         ///< Messages resulting from this stage will be appended to \a messages.
     };
 
@@ -229,12 +228,12 @@ namespace CSMDoc
         SavingState& mState;
 
     public:
-        CloseSaveStage(SavingState& state);
+        explicit CloseSaveStage(SavingState& state);
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int stage, Messages& messages) override;
+        void perform(std::int32_t stage, Messages& messages) override;
         ///< Messages resulting from this stage will be appended to \a messages.
     };
 
@@ -246,12 +245,10 @@ namespace CSMDoc
     public:
         FinalSavingStage(Document& document, SavingState& state);
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int stage, Messages& messages) override;
+        void perform(std::int32_t stage, Messages& messages) override;
         ///< Messages resulting from this stage will be appended to \a messages.
     };
 }
-
-#endif

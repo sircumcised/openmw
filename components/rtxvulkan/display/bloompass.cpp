@@ -32,21 +32,27 @@ namespace Rtx
             computeBinding(Shaders::BLOOM_BIND_EXPOSURE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
         };
 
-        ComputePipeline<Shaders::BloomConstants> makeHalving(const Device& device, const bool karis)
+        ComputePipeline<Shaders::BloomConstants> makeHalving(
+            const Device& device, const PipelineLayout& layout, const bool karis)
         {
             std::array<std::uint32_t, Shaders::BLOOM_SPEC_COUNT> specialization{};
             specialization[Shaders::BLOOM_SPEC_KARIS] = karis ? VK_TRUE : VK_FALSE;
-            return ComputePipeline<Shaders::BloomConstants>(device, sBindings, {}, "bloomdown.comp.spv",
-                karis ? "bloom halve frame" : "bloom halve", specialization);
+            return ComputePipeline<Shaders::BloomConstants>(device,
+                { .mLayout = layout,
+                    .mModule = "bloomdown.comp.spv",
+                    .mName = karis ? "bloom halve frame" : "bloom halve",
+                    .mSpecialization = specialization });
         }
     }
 
     BloomPass::BloomPass(const Device& device)
         : mDevice(device)
-        , mFramePipeline(makeHalving(device, true))
-        , mHalvePipeline(makeHalving(device, false))
-        , mSpreadPipeline(device, std::span(sBindings).first<Shaders::BLOOM_SPREAD_BINDINGS>(), {}, "bloomup.comp.spv",
-              "bloom spread")
+        , mHalveLayout(computeLayout<Shaders::BloomConstants>(device, sBindings))
+        , mSpreadLayout(computeLayout<Shaders::BloomConstants>(
+              device, std::span(sBindings).first<Shaders::BLOOM_SPREAD_BINDINGS>()))
+        , mFramePipeline(makeHalving(device, mHalveLayout, true))
+        , mHalvePipeline(makeHalving(device, mHalveLayout, false))
+        , mSpreadPipeline(device, { .mLayout = mSpreadLayout, .mModule = "bloomup.comp.spv", .mName = "bloom spread" })
         , mSampler(makeTargetSampler(device, "bloom"))
     {
     }
@@ -158,12 +164,10 @@ namespace Rtx
             source = &level;
         }
 
-        // Back up the pyramid, each level mixed into the one above it. The coarsest has nothing
-        // coarser to take, which is why this starts one below the end. The finer level is about to
-        // be read as well as written, and what it holds is its own halving from the loop above — a
-        // write after a read after a write, all in one stage. The level the last spread wrote is
-        // handed over in the same command, so the queue drains once between two spreads and not
-        // twice.
+        // The coarsest level has nothing coarser to take, so this starts one below the end. The finer
+        // level is read as well as written after its halving above (write, read, write in one
+        // stage); the level the last spread wrote is handed over in the same barrier, so the queue
+        // drains once between two spreads.
         const Image* written = nullptr;
         for (std::size_t level = mLevels.size() - 1; level > 0; --level)
         {

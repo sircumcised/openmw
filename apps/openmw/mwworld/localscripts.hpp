@@ -1,5 +1,4 @@
-#ifndef GAME_MWWORLD_LOCALSCRIPTS_H
-#define GAME_MWWORLD_LOCALSCRIPTS_H
+#pragma once
 
 #include <list>
 #include <string>
@@ -20,7 +19,7 @@ namespace MWWorld
         const MWWorld::ESMStore& mStore;
 
     public:
-        LocalScripts(const MWWorld::ESMStore& store);
+        explicit LocalScripts(const MWWorld::ESMStore& store);
 
         void startIteration();
         ///< Set the iterator to the begin of the script list.
@@ -50,5 +49,3 @@ namespace MWWorld
         ///< Is the local script registered for an active object and not paused?
     };
 }
-
-#endif

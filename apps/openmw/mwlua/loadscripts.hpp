@@ -1,5 +1,4 @@
-#ifndef MWLUA_LOADSCRIPTS_H
-#define MWLUA_LOADSCRIPTS_H
+#pragma once
 
 #include <components/lua/luastate.hpp>
 #include <components/lua/scriptscontainer.hpp>
@@ -10,7 +9,7 @@ namespace MWLua
     class LoadScripts : public LuaUtil::ScriptsContainer
     {
     public:
-        LoadScripts(LuaUtil::LuaState* lua)
+        explicit LoadScripts(LuaUtil::LuaState* lua)
             : LuaUtil::ScriptsContainer(lua, "Load")
         {
             registerEngineHandlers({
@@ -25,5 +24,3 @@ namespace MWLua
     };
 
 }
-
-#endif // MWLUA_LOADSCRIPTS_H

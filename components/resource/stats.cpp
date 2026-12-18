@@ -1,6 +1,8 @@
 #include "stats.hpp"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <iomanip>
 #include <span>
 #include <sstream>
@@ -9,12 +11,9 @@
 #include <vector>
 
 #include <osg/PolygonMode>
-
+#include <osgDB/Registry>
 #include <osgText/Font>
 #include <osgText/Text>
-
-#include <osgDB/Registry>
-
 #include <osgViewer/Renderer>
 #include <osgViewer/Viewer>
 
@@ -35,7 +34,7 @@ namespace Resource
         constexpr float maxStatsHeight = 420.0f;
         constexpr std::size_t pageSize
             = static_cast<std::size_t>((maxStatsHeight - 2 * backgroundMargin) / characterSize);
-        constexpr int statsHandlerKey = osgGA::GUIEventAdapter::KEY_F4;
+        constexpr std::int32_t statsHandlerKey = osgGA::GUIEventAdapter::KEY_F4;
         const VFS::Path::Normalized fontName("Fonts/DejaVuLGCSansMono.ttf");
 
         bool collectStatRendering = false;
@@ -89,6 +88,8 @@ namespace Resource
                 "Nif",
                 "Keyframe",
                 "BSShader Material",
+                "SPT",
+                "FaceGen",
                 "Groundcover Chunk",
                 "Object Chunk",
                 "Terrain Chunk",
@@ -103,6 +104,7 @@ namespace Resource
                 "CellPreloader Evicted",
                 "CellPreloader Loaded",
                 "CellPreloader Expired",
+                "CellPreloader Skipped",
             };
 
             constexpr std::string_view navMesh[] = {
@@ -113,10 +115,10 @@ namespace Resource
                 "NavMesh Pushed",
                 "NavMesh Processing",
                 "NavMesh Posted",
-                "NavMesh DbJobs Write",
-                "NavMesh DbJobs Read",
-                "NavMesh DbCache Get",
-                "NavMesh DbCache Hit",
+                "NavMesh Store Reading",
+                "NavMesh Store Read",
+                "NavMesh Store Hit",
+                "NavMesh Store Written",
                 "NavMesh CacheSize",
                 "NavMesh UsedTiles",
                 "NavMesh CachedTiles",
@@ -166,7 +168,8 @@ namespace Resource
             {
                 auto kwEnd = std::find(kwBegin, kwList.end(), ';');
 
-                const auto kw = kwList.substr(std::distance(kwList.begin(), kwBegin), std::distance(kwBegin, kwEnd));
+                const auto kw = kwList.substr(static_cast<std::size_t>(std::distance(kwList.begin(), kwBegin)),
+                    static_cast<std::size_t>(std::distance(kwBegin, kwEnd)));
 
                 if (kw == "gpu")
                     collectStatGPU = true;
@@ -249,7 +252,7 @@ namespace Resource
         class SetFontVisitor : public osg::NodeVisitor
         {
         public:
-            SetFontVisitor(osgText::Font* font)
+            explicit SetFontVisitor(osgText::Font* font)
                 : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
                 , mFont(font)
             {
@@ -257,7 +260,7 @@ namespace Resource
 
             void apply(osg::Drawable& node) override
             {
-                if (osgText::Text* text = dynamic_cast<osgText::Text*>(&node))
+                if (auto* text = dynamic_cast<osgText::Text*>(&node))
                 {
                     text->setFont(mFont);
                 }
@@ -323,9 +326,7 @@ namespace Resource
         osg::ref_ptr<osg::StateSet> stateset = mSwitch->getOrCreateStateSet();
         stateset->setMode(GL_BLEND, osg::StateAttribute::ON);
         stateset->setMode(GL_DEPTH_TEST, osg::StateAttribute::OFF);
-#ifdef OSG_GL1_AVAILABLE
         stateset->setAttribute(new osg::PolygonMode(), osg::StateAttribute::PROTECTED);
-#endif
 
         mCamera->getOrCreateStateSet()->setGlobalDefaults();
         osg::ref_ptr<osgViewer::Renderer> renderer = new osgViewer::Renderer(mCamera);
@@ -347,7 +348,7 @@ namespace Resource
             {
                 if (ea.getKey() == statsHandlerKey)
                 {
-                    osgViewer::View* const view = dynamic_cast<osgViewer::View*>(&aa);
+                    auto* const view = dynamic_cast<osgViewer::View*>(&aa);
                     if (view == nullptr)
                         return false;
 
@@ -377,21 +378,22 @@ namespace Resource
         return false;
     }
 
-    void StatsHandler::setWindowSize(int width, int height)
+    void StatsHandler::setWindowSize(std::int32_t width, std::int32_t height)
     {
         if (width <= 0 || height <= 0)
             return;
 
         mCamera->setViewport(0, 0, width, height);
-        if (std::abs(height * statsWidth) <= std::abs(width * statsHeight))
+        if (std::abs(static_cast<float>(height) * statsWidth) <= std::abs(static_cast<float>(width) * statsHeight))
         {
             mCamera->setProjectionMatrix(
-                osg::Matrix::ortho2D(statsWidth - width * statsHeight / height, statsWidth, 0.0, statsHeight));
+                osg::Matrix::ortho2D(statsWidth - static_cast<float>(width) * statsHeight / static_cast<float>(height),
+                    statsWidth, 0.0, statsHeight));
         }
         else
         {
-            mCamera->setProjectionMatrix(
-                osg::Matrix::ortho2D(0.0, statsWidth, statsHeight - height * statsWidth / width, statsHeight));
+            mCamera->setProjectionMatrix(osg::Matrix::ortho2D(0.0, statsWidth,
+                statsHeight - static_cast<float>(height) * statsWidth / static_cast<float>(width), statsHeight));
         }
     }
 
@@ -490,7 +492,7 @@ namespace Resource
 
                 // OSG hands a draw callback its drawable const and expects it to write the text all the same, as
                 // its own `StatsHandler` does.
-                osgText::Text* text = const_cast<osgText::Text*>(static_cast<const osgText::Text*>(drawable));
+                auto* text = const_cast<osgText::Text*>(static_cast<const osgText::Text*>(drawable));
 
                 std::ostringstream viewStr;
                 viewStr.setf(std::ios::left, std::ios::adjustfield);
@@ -500,7 +502,7 @@ namespace Resource
                 viewStr.setf(std::ios::fixed);
                 viewStr.precision(0);
 
-                const unsigned int frameNumber = renderInfo.getState()->getFrameStamp()->getFrameNumber() - 1;
+                const std::uint32_t frameNumber = renderInfo.getState()->getFrameStamp()->getFrameNumber() - 1;
 
                 for (const std::string& statName : mStatNames)
                 {
@@ -536,7 +538,7 @@ namespace Resource
         const auto longest = std::max_element(mStatNames.begin(), mStatNames.end(),
             [](const std::string& lhs, const std::string& rhs) { return lhs.size() < rhs.size(); });
         const std::size_t longestSize = longest->size();
-        const float statNamesWidth = longestSize * characterSize * 0.6f + 2 * backgroundMargin;
+        const float statNamesWidth = static_cast<float>(longestSize) * characterSize * 0.6f + 2 * backgroundMargin;
         const float statTextWidth = 7 * characterSize + 2 * backgroundMargin;
         const float statHeight = pageSize * characterSize + 2 * backgroundMargin;
         const float width = statNamesWidth + backgroundSpacing + statTextWidth;
@@ -564,7 +566,7 @@ namespace Resource
             std::ostringstream viewStr;
             viewStr.clear();
             viewStr.setf(std::ios::left, std::ios::adjustfield);
-            viewStr.width(longestSize);
+            viewStr.width(static_cast<std::streamsize>(longestSize));
             for (const std::string& statName : currentStatNames)
                 viewStr << statName << std::endl;
 

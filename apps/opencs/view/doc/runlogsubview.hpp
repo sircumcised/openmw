@@ -1,9 +1,8 @@
-#ifndef CSV_DOC_RUNLOGSUBVIEW_H
-#define CSV_DOC_RUNLOGSUBVIEW_H
-
-#include "subview.hpp"
+#pragma once
 
 #include <apps/opencs/model/world/universalid.hpp>
+
+#include "subview.hpp"
 
 namespace CSMDoc
 {
@@ -22,5 +21,3 @@ namespace CSVDoc
         void setEditLock(bool locked) override;
     };
 }
-
-#endif

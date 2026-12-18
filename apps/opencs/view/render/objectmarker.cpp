@@ -1,19 +1,20 @@
-#include <unordered_set>
+
+#include "objectmarker.hpp"
+
+#include <cstddef>
+#include <cstdint>
 
 #include <QFile>
-
 #include <osg/ClipPlane>
 #include <osg/PositionAttitudeTransform>
 #include <osgUtil/CullVisitor>
 
-#include <components/crashcatcher/crash.hpp>
+#include <apps/opencs/model/prefs/state.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/material.hpp>
 #include <components/sceneutil/visitor.hpp>
 
-#include "../../model/prefs/state.hpp"
-#include "objectmarker.hpp"
 #include "worldspacewidget.hpp"
 
 namespace
@@ -21,7 +22,7 @@ namespace
     class FindMaterialVisitor : public osg::NodeVisitor
     {
     public:
-        FindMaterialVisitor(CSVRender::NodeMap& map)
+        explicit FindMaterialVisitor(CSVRender::NodeMap& map)
             : osg::NodeVisitor(osg::NodeVisitor::TRAVERSE_ALL_CHILDREN)
             , mMap(map)
         {
@@ -43,7 +44,7 @@ namespace
     class ToCamera : public SceneUtil::NodeCallback<ToCamera, osg::Node*, osgUtil::CullVisitor*>
     {
     public:
-        ToCamera(osg::ref_ptr<osg::ClipPlane> clipPlane)
+        explicit ToCamera(osg::ref_ptr<osg::ClipPlane> clipPlane)
             : mClipPlane(std::move(clipPlane))
         {
         }
@@ -70,7 +71,7 @@ namespace
 
 namespace CSVRender
 {
-    ObjectMarkerTag::ObjectMarkerTag(Object* object, int axis)
+    ObjectMarkerTag::ObjectMarkerTag(Object* object, std::int32_t axis)
         : ObjectTag(object)
         , mAxis(axis)
     {
@@ -79,7 +80,7 @@ namespace CSVRender
     ObjectMarker::ObjectMarker(WorldspaceWidget* worldspaceWidget, Resource::ResourceSystem* resourceSystem)
         : mWorldspaceWidget(worldspaceWidget)
         , mResourceSystem(resourceSystem)
-        , mMarkerScale(CSMPrefs::get()["Rendering"]["object-marker-scale"].toDouble())
+        , mMarkerScale(static_cast<float>(CSMPrefs::get()["Rendering"]["object-marker-scale"].toDouble()))
         , mSubMode(Object::Mode_None)
     {
         mBaseNode = new osg::PositionAttitudeTransform;
@@ -97,7 +98,8 @@ namespace CSVRender
 
         auto markerData = file.readAll();
 
-        mResourceSystem->getSceneManager()->loadSelectionMarker(mBaseNode, markerData.data(), markerData.size());
+        mResourceSystem->getSceneManager()->loadSelectionMarker(
+            mBaseNode, markerData.data(), static_cast<std::size_t>(markerData.size()));
         mResourceSystem->getSceneManager()->recreateShaders(mBaseNode);
 
         osg::ref_ptr<osg::StateSet> baseNodeState = mBaseNode->getOrCreateStateSet();
@@ -108,17 +110,6 @@ namespace CSVRender
 
         mBaseNode->accept(matMapper);
 
-        for (const auto& [name, node] : mMarkerNodes)
-        {
-            osg::StateSet* state = node->getStateSet();
-            SceneUtil::Material* mat
-                = static_cast<SceneUtil::Material*>(state->getAttribute(osg::StateAttribute::MATERIAL));
-            osg::Vec4f emis = mat->getEmission();
-            mat->setEmission(emis / 4);
-            mat->updateStateSet(state);
-            mOriginalColors.emplace(name, emis);
-        }
-
         SceneUtil::NodeMap sceneNodes;
         SceneUtil::NodeMapVisitor nodeMapper(sceneNodes);
         mBaseNode->accept(nodeMapper);
@@ -126,7 +117,7 @@ namespace CSVRender
         mMarkerNodes.insert(sceneNodes.begin(), sceneNodes.end());
 
         osg::ref_ptr<osg::Node> rotateMarkers = mMarkerNodes["rotateMarkers"];
-        osg::ClipPlane* clip = new osg::ClipPlane(0);
+        auto* clip = new osg::ClipPlane(0);
         rotateMarkers->setCullCallback(new ToCamera(clip));
         rotateMarkers->getStateSet()->setAttributeAndModes(clip, osg::StateAttribute::ON);
     }
@@ -143,7 +134,7 @@ namespace CSVRender
         mBaseNode->setScale(osg::Vec3f(scale, scale, scale));
     }
 
-    void ObjectMarker::setSubMode(const int subMode)
+    void ObjectMarker::setSubMode(const std::int32_t subMode)
     {
         if (subMode == mSubMode)
             return;
@@ -152,7 +143,7 @@ namespace CSVRender
         updateSelectionMarker();
     }
 
-    bool ObjectMarker::hitBehindMarker(const osg::Vec3d& hitPos, osg::ref_ptr<osg::Camera> camera)
+    bool ObjectMarker::hitBehindMarker(const osg::Vec3d& hitPos, const osg::ref_ptr<osg::Camera>& camera)
     {
         if (mSubMode != Object::Mode_Rotate)
             return false;
@@ -200,19 +191,18 @@ namespace CSVRender
                 break;
         }
 
-        Crash::notNull(mMarkerNodes[parentMarkerNode]->asGroup(), "a marker that is no group")
-            ->setNodeMask(Mask_Reference);
+        mMarkerNodes[parentMarkerNode]->asGroup()->setNodeMask(Mask_Reference);
 
         return true;
     }
 
     void ObjectMarker::detachMarker()
     {
-        for (unsigned index = mRootNode->getNumParents(); index > 0;)
+        for (std::uint32_t index = mRootNode->getNumParents(); index > 0;)
             mRootNode->getParent(--index)->removeChild(mRootNode);
 
         osg::ref_ptr<osg::Group> widgetRoot = mMarkerNodes["unitArrows"]->asGroup();
-        for (unsigned index = widgetRoot->getNumChildren(); index > 0;)
+        for (std::uint32_t index = widgetRoot->getNumChildren(); index > 0;)
             widgetRoot->getChild(--index)->setNodeMask(Mask_Hidden);
     }
 
@@ -260,13 +250,16 @@ namespace CSVRender
             return;
 
         for (const auto& [nodeName, mat] : mLastHighlightedNodes)
-            mat->setEmission(mat->getEmission() / 4);
+        {
+            mat->setEmissiveMultiplier(1.f);
+            mat->updateStateSet(mMarkerNodes.at(nodeName)->getStateSet());
+        }
 
         mLastHighlightedNodes.clear();
         mLastHitNode.clear();
     }
 
-    void ObjectMarker::updateMarkerHighlight(const std::string_view hitNode, const int axis)
+    void ObjectMarker::updateMarkerHighlight(const std::string_view hitNode, const std::int32_t axis)
     {
         if (hitNode == mLastHitNode)
             return;
@@ -301,8 +294,8 @@ namespace CSVRender
             osg::StateSet* state = matNode->getStateSet();
             osg::StateAttribute* matAttr = state->getAttribute(osg::StateAttribute::MATERIAL);
 
-            SceneUtil::Material* mat = static_cast<SceneUtil::Material*>(matAttr);
-            mat->setEmission(mOriginalColors[materialNodeName]);
+            auto* mat = static_cast<SceneUtil::Material*>(matAttr);
+            mat->setEmissiveMultiplier(1.75f);
             mat->updateStateSet(state);
 
             mLastHighlightedNodes.emplace(std::make_pair(matNode->getName(), mat));

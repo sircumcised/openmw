@@ -1,6 +1,6 @@
-#ifndef OPENMW_MWGUI_RECHARGE_H
-#define OPENMW_MWGUI_RECHARGE_H
+#pragma once
 
+#include <cstdint>
 #include <memory>
 
 #include "windowbase.hpp"
@@ -24,22 +24,22 @@ namespace MWGui
 
         void onOpen() override;
 
-        void setPtr(const MWWorld::Ptr& gem) override;
+        void setPtr(const MWWorld::Ptr& item) override;
 
         std::string_view getWindowIdForLua() const override { return "Recharge"; }
 
     protected:
-        ItemChargeView* mBox;
+        ItemChargeView* mBox{};
 
-        MyGUI::Widget* mGemBox;
+        MyGUI::Widget* mGemBox{};
 
-        ItemWidget* mGemIcon;
+        ItemWidget* mGemIcon{};
 
         std::unique_ptr<ItemSelectionDialog> mItemSelectionDialog;
 
-        MyGUI::TextBox* mChargeLabel;
+        MyGUI::TextBox* mChargeLabel{};
 
-        MyGUI::Button* mCancelButton;
+        MyGUI::Button* mCancelButton{};
 
         void updateView();
 
@@ -50,11 +50,9 @@ namespace MWGui
 
         void onItemClicked(MyGUI::Widget* sender, const MWWorld::Ptr& item);
         void onCancel(MyGUI::Widget* sender);
-        void onMouseWheel(MyGUI::Widget* sender, int rel);
+        void onMouseWheel(MyGUI::Widget* sender, std::int32_t rel);
 
         bool onControllerButtonEvent(const SDL_GamepadButtonEvent& arg) override;
     };
 
 }
-
-#endif

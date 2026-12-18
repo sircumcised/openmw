@@ -1,16 +1,17 @@
-#ifndef COMPONENTS_STD140_UBO_H
-#define COMPONENTS_STD140_UBO_H
-
-#include <osg/Matrixf>
-#include <osg/Vec2f>
-#include <osg/Vec4f>
+#pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
+
+#include <osg/Matrixf>
+#include <osg/Vec2f>
+#include <osg/Vec4f>
 
 namespace Std140
 {
@@ -18,7 +19,7 @@ namespace Std140
     {
         using Value = osg::Matrixf;
         Value mValue;
-        static constexpr size_t sAlign = sizeof(Value);
+        static constexpr std::size_t sAlign = sizeof(Value);
         static constexpr std::string_view sTypeName = "mat4";
     };
 
@@ -26,7 +27,7 @@ namespace Std140
     {
         using Value = osg::Vec4f;
         Value mValue;
-        static constexpr size_t sAlign = sizeof(Value);
+        static constexpr std::size_t sAlign = sizeof(Value);
         static constexpr std::string_view sTypeName = "vec4";
     };
 
@@ -89,9 +90,9 @@ namespace Std140
 
         static_assert((contains<CArgs, Mat4, Vec4, Vec3, Vec2, Float, Int, UInt, Bool>() && ...));
 
-        static constexpr size_t roundUpRemainder(size_t x, size_t multiple)
+        static constexpr std::size_t roundUpRemainder(std::size_t x, std::size_t multiple)
         {
-            size_t remainder = x % multiple;
+            std::size_t remainder = x % multiple;
             if (remainder == 0)
                 return 0;
             return multiple - remainder;
@@ -109,7 +110,7 @@ namespace Std140
         }
 
     public:
-        static constexpr size_t getGPUSize()
+        static constexpr std::size_t getGPUSize()
         {
             std::size_t size = 0;
             ((size += (sizeof(typename CArgs::Value) + roundUpRemainder(size, CArgs::sAlign))), ...);
@@ -144,7 +145,12 @@ namespace Std140
             const auto copy = [&](const auto& v) {
                 static_assert(std::is_standard_layout_v<std::decay_t<decltype(v.mValue)>>);
                 constexpr std::size_t offset = getOffset<std::decay_t<decltype(v)>>();
-                std::memcpy(buffer.data() + offset, &v.mValue, sizeof(v.mValue));
+                using Value = std::decay_t<decltype(v.mValue)>;
+                // OSG's matrix declares a copy of its own, so its floats are copied from where they stand.
+                if constexpr (std::is_trivially_copyable_v<Value>)
+                    std::memcpy(buffer.data() + offset, &v.mValue, sizeof(v.mValue));
+                else
+                    std::memcpy(buffer.data() + offset, v.mValue.ptr(), sizeof(v.mValue));
             };
 
             std::apply([&](const auto&... v) { (copy(v), ...); }, mData);
@@ -156,5 +162,3 @@ namespace Std140
         std::tuple<CArgs...> mData;
     };
 }
-
-#endif

@@ -1,9 +1,8 @@
-#ifndef OPENMW_MWRENDER_WEAPONANIMATION_H
-#define OPENMW_MWRENDER_WEAPONANIMATION_H
+#pragma once
 
+#include <apps/openmw/mwworld/ptr.hpp>
 #include <components/sceneutil/controller.hpp>
 
-#include "../mwworld/ptr.hpp"
 #include "animation.hpp"
 
 namespace MWRender
@@ -20,7 +19,7 @@ namespace MWRender
         bool mRelativeTime;
 
     public:
-        WeaponAnimationTime(Animation* animation)
+        explicit WeaponAnimationTime(Animation* animation)
             : mAnimation(animation)
             , mStartTime(0)
             , mRelativeTime(false)
@@ -76,5 +75,3 @@ namespace MWRender
     };
 
 }
-
-#endif

@@ -21,23 +21,27 @@ namespace Rtx::Shaders
     /// `visibility.comp` the stage's, and the host fills one table indexed by them, so no table's
     /// order has to agree with a declaration's.
     const uint SPEC_COUNTING = 0u;
-    const uint SPEC_HAS_SUN = 1u;
-    const uint SPEC_HAS_MOONS = 2u;
-    const uint SPEC_HAS_SEA = 3u;
-    const uint SPEC_HAS_MAPS = 4u;
-    const uint SPEC_WATER_STAGE = 5u;
+    const uint SPEC_HAS_SEA = 1u;
+    const uint SPEC_HAS_MAPS = 2u;
+    const uint SPEC_WATER_STAGE = 3u;
+    const uint SPEC_HAS_RELIEF = 4u;
+    const uint SPEC_UPSCALE_MASKS = 5u;
     const uint SPEC_COUNT = 6u;
 
     /// What a trace stage is pushed beside the frame block: which of the frame's bounce rays the
     /// bounce's and the landing's stages trace and light (`bounce.comp`, `landing.comp`), counting the
-    /// first as nought, which the two are run once for each ray with. Every other stage is pushed
-    /// nought and declares no block.
+    /// first as nought, which the two are run once for each ray with; and the list of tiles a stage that runs a
+    /// kernel a class runs over. A stage that reads neither declares no block.
     struct StageConstants
     {
         uint mRay;
+
+        /// Which list a stage that runs a kernel a class runs over (`STAGE_LIST_SOLID`, `STAGE_LIST_PANES` and the
+        /// classes after each), the class's list.
+        uint mList;
     };
 
-    /// The columns and rows of a field one workgroup of a trace stage covers (`stagePixelOf`): 32
+    /// The columns and rows of a field one workgroup of a trace stage covers (`stagePixelIn`): 32
     /// lanes, one subgroup (`SubgroupSize::ThirtyTwo`), in AMD's eight by four for ray queries on
     /// RDNA, which keeps a wave's rays near each other. **Declared as one row of `TRACE_WORKGROUP_LANES`
     /// and laid out as the tile by the lane's index**, because a pipeline asks for full subgroups only
@@ -50,7 +54,7 @@ namespace Rtx::Shaders
 
 #ifdef RTX_HOST
     static_assert(TRACE_WORKGROUP_LANES == 32u, "a trace workgroup that is not one subgroup of 32 lanes");
-    static_assert(sizeof(StageConstants) == 4, "StageConstants must be scalar-packed on every side");
+    static_assert(sizeof(StageConstants) == 8, "StageConstants must be scalar-packed on every side");
 #endif
 
     /// How many tiles each of the stages' lists holds for a frame `width` by `height`: every
@@ -65,7 +69,8 @@ namespace Rtx::Shaders
     /// The most turns of a trace stage's loops a pixel's walk takes before it is cut short
     /// (`FrameCounts::mWalksCut`): four times the deepest walk counted by hand — water seen through
     /// a full peel, each layer's column marched and both of the water's legs under it — which
-    /// comes to about five hundred.
+    /// came to about five hundred while the peel stopped at `PEEL_LAYERS`. Peeling to `PEEL_DEPTH` adds
+    /// 28 turns, which leaves it some 3.9 times the walk.
     const uint WALK_TURNS = 2048u;
 #ifdef RTX_HOST
     static_assert(WALK_TURNS <= 0x1fffu,

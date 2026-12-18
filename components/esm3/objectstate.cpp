@@ -1,6 +1,6 @@
 #include "objectstate.hpp"
 
-#include <array>
+#include <cstdint>
 #include <sstream>
 #include <stdexcept>
 #include <typeinfo>
@@ -16,7 +16,7 @@ namespace ESM
         mVersion = esm.getFormatVersion();
         mActorIdConverter = esm.mActorIdConverter;
 
-        bool isDeleted;
+        bool isDeleted = false;
         mRef.loadData(esm, isDeleted);
 
         mHasLocals = 0;
@@ -90,7 +90,7 @@ namespace ESM
         mRef.blank();
         mHasLocals = 0;
         mEnabled = false;
-        for (int i = 0; i < 3; ++i)
+        for (std::int32_t i = 0; i < 3; ++i)
         {
             mPosition.pos[i] = 0;
             mPosition.rot[i] = 0;

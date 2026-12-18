@@ -1,12 +1,11 @@
-#ifndef STARTSCRIPTCREATOR_HPP
-#define STARTSCRIPTCREATOR_HPP
-
-#include "genericcreator.hpp"
+#pragma once
 
 #include <string>
 
 #include <apps/opencs/model/world/universalid.hpp>
-#include <apps/opencs/view/world/creator.hpp>
+
+#include "creator.hpp"
+#include "genericcreator.hpp"
 
 class QObject;
 class QUndoStack;
@@ -75,5 +74,3 @@ namespace CSVWorld
         Creator* makeCreator(CSMDoc::Document& document, const CSMWorld::UniversalId& id) const override;
     };
 }
-
-#endif // STARTSCRIPTCREATOR_HPP

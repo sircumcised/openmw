@@ -6,13 +6,17 @@
 
 #include <gtest/gtest.h>
 
+#include <apps/components_tests/rtx/support/allocations.hpp>
 #include <apps/components_tests/rtx/support/layers.hpp>
 #include <apps/components_tests/rtx/support/sceneholds.hpp>
 #include <components/rtx/common/index.hpp>
+#include <components/rtx/common/runs.hpp>
 #include <components/rtx/image/textureencoding.hpp>
 #include <components/rtx/scene/compositequeue.hpp>
 #include <components/rtx/scene/material.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
+#include <components/rtx/scene/sceneidentities.hpp>
+#include <components/rtx/scene/sceneroom.hpp>
 #include <components/rtx/scene/texturetable.hpp>
 #include <components/rtx/shaders/scene.h>
 #include <components/vfs/pathutil.hpp>
@@ -21,10 +25,29 @@ namespace Rtx
 {
     namespace
     {
+        /// What residency says stands: every texture but those a test names still read from their files.
+        class Layers final : public LayerStanding
+        {
+        public:
+            bool stands(const TextureIndex texture) const override
+            {
+                ++mAsked;
+                return !mNoneStands && std::ranges::find(mReading, texture) == mReading.end();
+            }
+
+            std::vector<TextureIndex> mReading;
+
+            /// Every texture is still read from its file.
+            bool mNoneStands = false;
+
+            /// How often a layer was asked of.
+            mutable std::size_t mAsked = 0;
+        };
+
         /// A distant chunk of two ground types, which is a chunk that wants flattening. `reflecting`
         /// makes the top one an authored layer, which is a chunk that wants a gloss too.
-        Index addChunk(SceneDesc& scene, const VFS::Path::NormalizedView under, const VFS::Path::NormalizedView over,
-            const bool reflecting = false)
+        MaterialIndex addChunk(SceneDesc& scene, const VFS::Path::NormalizedView under,
+            const VFS::Path::NormalizedView over, const bool reflecting = false)
         {
             constexpr std::array<float, 4> weights{ 1.0f, 0.0f, 0.0f, 1.0f };
 
@@ -52,7 +75,7 @@ namespace Rtx
             while (textures.getLiveCount() + left < TextureTable::sCapacity)
             {
                 fillers.emplace_back("textures/fill" + std::to_string(fillers.size()) + ".dds");
-                if (textures.add(fillers.back()) == sNoIndex)
+                if (textures.add(fillers.back()) == sNoRow)
                 {
                     ADD_FAILURE() << "the table refused a texture with room left";
                     break;
@@ -63,9 +86,9 @@ namespace Rtx
 
         /// One frame of the uploader's sequence around the queue: take, then let go of the
         /// arrivals, so the next frame's gather sees only what the next walk writes.
-        std::size_t frame(CompositeQueue& queue, SceneDesc& scene)
+        std::size_t frame(CompositeQueue& queue, SceneDesc& scene, const Layers& layers = Layers{})
         {
-            const std::size_t taken = queue.advance(scene);
+            const std::size_t taken = queue.advance(scene, layers);
             scene.clearArrivals();
             return taken;
         }
@@ -80,42 +103,141 @@ namespace Rtx
         {
             for (const bool reflecting : { false, true })
             {
-                SceneDesc scene;
-                const Index chunk = addChunk(scene, VFS::Path::NormalizedView("textures/under.dds"),
+                SceneIdentities identities;
+                SceneDesc scene(identities);
+                const MaterialIndex chunk = addChunk(scene, VFS::Path::NormalizedView("textures/under.dds"),
                     VFS::Path::NormalizedView("textures/over.dds"), reflecting);
 
                 CompositeQueue queue;
-                EXPECT_EQ(queue.advance(scene), 1u) << "the chunk that asked was not given its slot";
+                EXPECT_EQ(queue.advance(scene, Layers{}), 1u) << "the chunk that asked was not given its slot";
 
                 const Material& given = scene.materials().getRows()[chunk];
-                const Index baked = given.mDiffuse;
-                ASSERT_NE(baked, sNoIndex) << "the chunk still shades from its stack";
-                EXPECT_EQ(scene.textures().getRows()[baked].mGroundOf, chunk)
+                const TextureIndex baked = given.mDiffuse;
+                ASSERT_NE(baked, sNoRow) << "the chunk still shades from its stack";
+                EXPECT_EQ(std::get<GroundTexture>(scene.textures().getRows()[baked].mSource).mGroundOf, chunk)
                     << "the slot the chunk was given is not named as its ground";
-                EXPECT_EQ(scene.textures().getRows()[baked].mKind, TextureKind::GroundAlbedo);
+                EXPECT_EQ(std::get<GroundTexture>(scene.textures().getRows()[baked].mSource).mMap, GroundMap::Albedo);
 
-                // **The row says what the slot is read as**, and the description reads the row: the
-                // albedo a colour, the gloss data. The gloss's row said colour while its description
-                // said data, and the scene's digest hashed the row.
+                // **The row says what the slot is read as**, and the description reads the row: the albedo a
+                // colour, the gloss data. A row saying colour beside a description saying data would make the
+                // scene's digest hash the row.
                 EXPECT_EQ(scene.textures().getRows()[baked].mEncoding, TextureEncoding::Colour);
 
                 if (reflecting)
                 {
-                    ASSERT_NE(given.mSpecular, sNoIndex) << "a chunk that reflects was given no gloss";
+                    ASSERT_NE(given.mSpecular, sNoRow) << "a chunk that reflects was given no gloss";
                     EXPECT_NE(given.mSpecular, baked);
-                    EXPECT_EQ(scene.textures().getRows()[given.mSpecular].mGroundOf, chunk);
-                    EXPECT_EQ(scene.textures().getRows()[given.mSpecular].mKind, TextureKind::GroundGloss)
+                    EXPECT_EQ(
+                        std::get<GroundTexture>(scene.textures().getRows()[given.mSpecular].mSource).mGroundOf, chunk);
+                    EXPECT_EQ(std::get<GroundTexture>(scene.textures().getRows()[given.mSpecular].mSource).mMap,
+                        GroundMap::Gloss)
                         << "the gloss is named as the albedo";
                     EXPECT_EQ(scene.textures().getRows()[given.mSpecular].mEncoding, TextureEncoding::Data);
                 }
                 else
-                    EXPECT_EQ(given.mSpecular, sNoIndex) << "a chunk that reflects nowhere was given a gloss";
+                    EXPECT_EQ(given.mSpecular, sNoRow) << "a chunk that reflects nowhere was given a gloss";
 
                 // A chunk with its ground asks for no more: the rewrite that gave it the slot is a
                 // row written, and the gather has to read it as answered rather than as asking again.
                 scene.clearArrivals();
                 EXPECT_EQ(frame(queue, scene), 0u) << "a chunk with its ground asked again";
             }
+        }
+
+        /// **A chunk is flattened once every layer's texture stands**, and shades from its stack until then: the bake
+        /// reads each layer's diffuse, and over one still read from its file it held the stand-in's grey in the
+        /// distance. A chunk asked after it is taken meanwhile, and the waiting one is taken on the frame its last
+        /// layer stands, once.
+        TEST(RtxCompositeQueueTest, aChunkIsFlattenedOnceEveryLayersTextureStands)
+        {
+            SceneIdentities identities;
+            SceneDesc scene(identities);
+            const MaterialIndex reading = addChunk(scene, VFS::Path::NormalizedView("textures/under.dds"),
+                VFS::Path::NormalizedView("textures/read.dds"), false);
+            const MaterialIndex stood = addChunk(
+                scene, VFS::Path::NormalizedView("textures/under.dds"), VFS::Path::NormalizedView("textures/over.dds"));
+            Layers layers;
+            layers.mReading.push_back(scene.textures().add(VFS::Path::NormalizedView("textures/read.dds")));
+
+            CompositeQueue queue;
+            EXPECT_EQ(frame(queue, scene, layers), 1u) << "the chunk behind the waiting one was held up";
+            EXPECT_EQ(scene.materials().getRows()[reading].mDiffuse, sNoRow) << "flattened over a stand-in";
+            EXPECT_NE(scene.materials().getRows()[stood].mDiffuse, sNoRow);
+            EXPECT_EQ(frame(queue, scene, layers), 0u) << "taken while its layer still stands in";
+
+            layers.mReading.clear();
+            EXPECT_EQ(frame(queue, scene, layers), 1u) << "not taken once its last layer stood";
+            EXPECT_NE(scene.materials().getRows()[reading].mDiffuse, sNoRow);
+            EXPECT_EQ(frame(queue, scene, layers), 0u) << "asked again once given";
+        }
+
+        /// **A frame with nothing asked allocates nothing**, once a chunk has been taken: every frame of a walk
+        /// that stands still.
+        TEST(RtxCompositeQueueTest, aFrameWithNothingAskedAllocatesNothing)
+        {
+            SceneIdentities identities;
+            SceneDesc scene(identities);
+            addChunk(
+                scene, VFS::Path::NormalizedView("textures/under.dds"), VFS::Path::NormalizedView("textures/over.dds"));
+            CompositeQueue queue;
+            ASSERT_EQ(frame(queue, scene), 1u);
+            ASSERT_EQ(frame(queue, scene), 0u);
+
+            std::size_t taken = 1;
+            EXPECT_EQ(Testing::allocationsIn([&] { taken = frame(queue, scene); }), 0u);
+            EXPECT_EQ(taken, 0u);
+        }
+
+        /// **A queue made with its scene's room takes a band's asks from no heap, and an ask replaced gives its
+        /// place back.** Three chunks wait in a ring of three, none of their layers standing; the first goes and
+        /// another takes its slot twice over, each coming an ask in a full ring, which closes over the one it
+        /// replaced where it doubled before. Once the layers stand the three are flattened in the order they asked:
+        /// the two that stayed, then the last to take the slot.
+        TEST(RtxCompositeQueueTest, aQueueMadeWithItsRoomClosesOverAnAskReplacedBeforeItGrows)
+        {
+            SceneIdentities identities;
+            SceneDesc scene(identities, sWorldRoom);
+            std::vector<VFS::Path::Normalized> paths;
+            paths.reserve(10);
+            for (std::size_t at = 0; at < 10; ++at)
+                paths.emplace_back("textures/ground" + std::to_string(at) + ".dds");
+            std::array<MaterialIndex, 3> chunks{};
+            for (std::size_t at = 0; at < chunks.size(); ++at)
+                chunks[at] = addChunk(scene, paths[at * 2], paths[at * 2 + 1]);
+
+            CompositeQueue queue(SceneRoom{ .mMaterials = 3 });
+            Layers layers;
+            layers.mNoneStands = true;
+            std::size_t taken = 1;
+            EXPECT_EQ(Testing::allocationsIn([&] { taken = frame(queue, scene, layers); }), 0u)
+                << "a ring made with room for three took three asks from the heap";
+            EXPECT_EQ(taken, 0u);
+
+            // A run of two takes the layers' room the chunk gave back, so the newcomer's layers stand elsewhere and
+            // its ask is another: at the same run it is the ask that waits already.
+            const std::array held{ Testing::layerOf(sNoRow), Testing::layerOf(sNoRow) };
+            for (std::size_t turn = 0; turn < 2; ++turn)
+            {
+                const Rtx::Run before = scene.materials().getRows()[chunks[0]].mLayers;
+                Testing::letGoMaterial(scene, chunks[0]);
+                ASSERT_EQ(scene.materials().addLayers(held), before);
+                ASSERT_EQ(addChunk(scene, paths[6 + turn * 2], paths[7 + turn * 2]), chunks[0])
+                    << "the newcomer did not take the freed slot";
+                EXPECT_EQ(Testing::allocationsIn([&] { taken = frame(queue, scene, layers); }), 0u)
+                    << "the ring grew for an ask nothing would be given, turn " << turn;
+                EXPECT_EQ(taken, 0u);
+            }
+
+            layers.mNoneStands = false;
+            ASSERT_EQ(frame(queue, scene, layers), sCompositesPerFrame);
+            EXPECT_NE(scene.materials().getRows()[chunks[1]].mDiffuse, sNoRow);
+            EXPECT_NE(scene.materials().getRows()[chunks[2]].mDiffuse, sNoRow);
+            EXPECT_EQ(scene.materials().getRows()[chunks[0]].mDiffuse, sNoRow) << "the newcomer went ahead of its turn";
+            EXPECT_EQ(frame(queue, scene, layers), 1u);
+            const TextureIndex baked = scene.materials().getRows()[chunks[0]].mDiffuse;
+            ASSERT_NE(baked, sNoRow);
+            EXPECT_EQ(std::get<GroundTexture>(scene.textures().getRows()[baked].mSource).mGroundOf, chunks[0]);
+            EXPECT_EQ(frame(queue, scene, layers), 0u);
         }
 
         /// A frame takes `sCompositesPerFrame` and no more, in the order the chunks asked.
@@ -130,14 +252,15 @@ namespace Rtx
         /// finds the ring full and grows it with the oldest ask anywhere but slot nought.
         TEST(RtxCompositeQueueTest, aFrameTakesNoMoreThanItsBoundInTheOrderAsked)
         {
-            SceneDesc scene;
+            SceneIdentities identities;
+            SceneDesc scene(identities);
             constexpr std::size_t first = sCompositesPerFrame * 3;
             constexpr std::size_t second = sCompositesPerFrame * 2 + 1;
 
             // Held rather than made per call: a view does not own its path, and each chunk wants two
             // of its own so that no two share a texture slot.
             std::vector<VFS::Path::Normalized> paths;
-            std::vector<Index> materials;
+            std::vector<MaterialIndex> materials;
             paths.reserve((first + second) * 2);
             const auto ask = [&](const std::size_t count) {
                 for (std::size_t at = 0; at < count; ++at)
@@ -156,7 +279,7 @@ namespace Rtx
                 taken += now;
 
                 for (std::size_t at = 0; at < materials.size(); ++at)
-                    EXPECT_EQ(scene.materials().getRows()[materials[at]].mDiffuse != sNoIndex, at < taken)
+                    EXPECT_EQ(scene.materials().getRows()[materials[at]].mDiffuse != sNoRow, at < taken)
                         << "chunk " << at << " after " << taken << " were taken";
             };
 
@@ -170,15 +293,54 @@ namespace Rtx
             EXPECT_EQ(frame(queue, scene), 0u) << "more were given out than ever asked";
         }
 
+        /// **A frame looks at a bounded few of the chunks that wait**: a hundred chunks with no layer standing are
+        /// each asked of one layer where every one was looked at, and now `sCompositeLooksPerFrame` of them are, each
+        /// frame, the next frame the next of them. Once their layers stand, the chunks are flattened two a frame, and
+        /// all hundred in fifty frames, none lost to the turn.
+        TEST(RtxCompositeQueueTest, aFrameLooksAtABoundedFewOfTheChunksThatWait)
+        {
+            static_assert(sCompositeLooksPerFrame == 64);
+            SceneIdentities identities;
+            SceneDesc scene(identities);
+            constexpr std::size_t chunks = 100;
+            std::vector<VFS::Path::Normalized> paths;
+            paths.reserve(chunks * 2);
+            std::vector<MaterialIndex> materials;
+            for (std::size_t chunk = 0; chunk < chunks; ++chunk)
+            {
+                paths.emplace_back("textures/ground" + std::to_string(chunk) + "a.dds");
+                paths.emplace_back("textures/ground" + std::to_string(chunk) + "b.dds");
+                materials.push_back(addChunk(scene, paths[chunk * 2], paths[chunk * 2 + 1]));
+            }
+
+            CompositeQueue queue;
+            Layers layers;
+            layers.mNoneStands = true;
+            EXPECT_EQ(frame(queue, scene, layers), 0u);
+            EXPECT_EQ(layers.mAsked, 64u) << "a layer of each chunk looked at, the first to say no";
+            EXPECT_EQ(frame(queue, scene, layers), 0u);
+            EXPECT_EQ(layers.mAsked, 128u);
+
+            layers.mNoneStands = false;
+            std::size_t flattened = 0;
+            for (std::size_t frames = 0; frames < chunks / sCompositesPerFrame; ++frames)
+                flattened += frame(queue, scene, layers);
+            EXPECT_EQ(flattened, chunks);
+            for (const MaterialIndex material : materials)
+                EXPECT_NE(scene.materials().getRows()[material].mDiffuse, sNoRow);
+            EXPECT_EQ(frame(queue, scene, layers), 0u);
+        }
+
         /// A chunk whose slot another material took over while it waited is not flattened as
         /// what it asked for: the ask is dropped, and what stands there now asks for itself.
         TEST(RtxCompositeQueueTest, aSlotTakenOverWhileItWaitedIsNotGivenTheFirstAskersGround)
         {
-            SceneDesc scene;
+            SceneIdentities identities;
+            SceneDesc scene(identities);
             constexpr std::size_t chunks = sCompositesPerFrame + 1;
 
             std::vector<VFS::Path::Normalized> paths;
-            std::vector<Index> materials;
+            std::vector<MaterialIndex> materials;
             paths.reserve(chunks * 2 + 3);
             for (std::size_t at = 0; at < chunks; ++at)
             {
@@ -191,7 +353,7 @@ namespace Rtx
             EXPECT_EQ(frame(queue, scene), sCompositesPerFrame);
 
             // The one still waiting goes away, and a wall takes its slot.
-            const Index waiting = materials.back();
+            const MaterialIndex waiting = materials.back();
             materials.pop_back();
             Testing::letGoMaterial(scene, waiting);
             ASSERT_FALSE(scene.materials().isLive(waiting)) << "the material was not freed";
@@ -199,7 +361,7 @@ namespace Rtx
             paths.emplace_back("textures/wall.dds");
             Material wall;
             wall.mDiffuse = scene.textures().add(paths.back());
-            const Index newcomer = scene.addMaterial(wall);
+            const MaterialIndex newcomer = scene.addMaterial(wall);
             ASSERT_EQ(newcomer, waiting) << "the newcomer did not take the freed slot";
 
             EXPECT_EQ(frame(queue, scene), 0u) << "the chunk that went away was flattened onto the wall";
@@ -210,19 +372,18 @@ namespace Rtx
             ASSERT_FALSE(scene.materials().isLive(newcomer)) << "the wall was not freed";
             paths.emplace_back("textures/newcomer-a.dds");
             paths.emplace_back("textures/newcomer-b.dds");
-            const Index chunk = addChunk(scene, paths[chunks * 2 + 1], paths[chunks * 2 + 2]);
+            const MaterialIndex chunk = addChunk(scene, paths[chunks * 2 + 1], paths[chunks * 2 + 2]);
             ASSERT_EQ(chunk, waiting);
 
-            EXPECT_EQ(queue.advance(scene), 1u);
-            const Index baked = scene.materials().getRows()[chunk].mDiffuse;
-            ASSERT_NE(baked, sNoIndex);
-            EXPECT_EQ(scene.textures().getRows()[baked].mGroundOf, chunk);
+            EXPECT_EQ(queue.advance(scene, Layers{}), 1u);
+            const TextureIndex baked = scene.materials().getRows()[chunk].mDiffuse;
+            ASSERT_NE(baked, sNoRow);
+            EXPECT_EQ(std::get<GroundTexture>(scene.textures().getRows()[baked].mSource).mGroundOf, chunk);
         }
 
-        /// **A chunk the texture table refuses keeps its place, and the queue asks again only once
-        /// the table frees a slot.** Dropped, the chunk never asked again — its material is not
-        /// written again — and the ground stayed a stack for good; asked every frame, each frame
-        /// paid a refusal for nothing.
+        /// **A chunk the texture table refuses keeps its place, and the queue asks again only once the table frees a
+        /// slot.** A dropped chunk would never ask again (its material is not written again) and the ground would
+        /// stay a stack for good; asked every frame, each frame would pay a refusal for nothing.
         ///
         /// Counted by the table's refusals: the first frame tries the first chunk and stops, one;
         /// the second tries nothing, still one. A freed slot goes to the first chunk, and the same
@@ -230,8 +391,9 @@ namespace Rtx
         /// which the second takes.
         TEST(RtxCompositeQueueTest, aRefusedChunkKeepsItsPlaceUntilTheTableFreesASlot)
         {
-            SceneDesc scene;
-            const std::array<Index, 2> chunks{
+            SceneIdentities identities;
+            SceneDesc scene(identities);
+            const std::array<MaterialIndex, 2> chunks{
                 addChunk(scene, VFS::Path::NormalizedView("textures/one-a.dds"),
                     VFS::Path::NormalizedView("textures/one-b.dds")),
                 addChunk(scene, VFS::Path::NormalizedView("textures/two-a.dds"),
@@ -250,30 +412,30 @@ namespace Rtx
             EXPECT_EQ(frame(queue, scene), 0u);
             EXPECT_EQ(textures.getRefused(), 1u) << "a refused take was asked again before anything was freed";
 
-            const Index first = textures.add(fillers[0]);
-            scene.drop(scene.holdTexture(first));
+            const TextureIndex first = textures.add(fillers[0]);
+            scene.drop(scene.holdTexture(first, HoldTier::Shown));
             EXPECT_EQ(frame(queue, scene), 1u);
             EXPECT_EQ(diffuse(0), first) << "the chunk refused first was not first in line";
-            EXPECT_EQ(diffuse(1), sNoIndex);
+            EXPECT_EQ(diffuse(1), sNoRow);
             EXPECT_EQ(textures.getRefused(), 2u);
             EXPECT_EQ(frame(queue, scene), 0u);
             EXPECT_EQ(textures.getRefused(), 2u);
 
-            const Index second = textures.add(fillers[1]);
-            scene.drop(scene.holdTexture(second));
+            const TextureIndex second = textures.add(fillers[1]);
+            scene.drop(scene.holdTexture(second, HoldTier::Shown));
             EXPECT_EQ(frame(queue, scene), 1u);
             EXPECT_EQ(diffuse(1), second) << "the second chunk was dropped at its refusal";
             EXPECT_EQ(frame(queue, scene), 0u);
         }
 
-        /// **A chunk that reflects, taken where the table has room for its albedo and not its
-        /// gloss, is flattened with no lobe**, which is what it was before it could have one: its
-        /// albedo stands, its specular names nothing, and it does not ask again. One slot left after
-        /// the chunk's own layers stood.
+        /// **A chunk that reflects, taken where the table has room for its albedo and not its gloss, is flattened
+        /// with no lobe**: its albedo stands, its specular names nothing, and it does not ask again. One slot is
+        /// left after the chunk's own layers stood.
         TEST(RtxCompositeQueueTest, aReflectingChunkWithRoomForItsAlbedoAloneIsFlattenedWithNoLobe)
         {
-            SceneDesc scene;
-            const Index chunk = addChunk(scene, VFS::Path::NormalizedView("textures/under.dds"),
+            SceneIdentities identities;
+            SceneDesc scene(identities);
+            const MaterialIndex chunk = addChunk(scene, VFS::Path::NormalizedView("textures/under.dds"),
                 VFS::Path::NormalizedView("textures/over.dds"), true);
 
             TextureTable& textures = scene.textures();
@@ -284,9 +446,9 @@ namespace Rtx
             EXPECT_EQ(frame(queue, scene), 1u) << "the chunk was not taken on its albedo's room";
 
             const Material& given = scene.materials().getRows()[chunk];
-            ASSERT_NE(given.mDiffuse, sNoIndex);
-            EXPECT_EQ(textures.getRows()[given.mDiffuse].mKind, TextureKind::GroundAlbedo);
-            EXPECT_EQ(given.mSpecular, sNoIndex) << "a gloss with no room was named";
+            ASSERT_NE(given.mDiffuse, sNoRow);
+            EXPECT_EQ(std::get<GroundTexture>(textures.getRows()[given.mDiffuse].mSource).mMap, GroundMap::Albedo);
+            EXPECT_EQ(given.mSpecular, sNoRow) << "a gloss with no room was named";
             EXPECT_EQ(frame(queue, scene), 0u) << "a chunk flattened with no lobe asked again";
         }
     }

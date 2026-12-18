@@ -1,6 +1,6 @@
-#ifndef CSV_RENDER_TERRAINSELECTION_H
-#define CSV_RENDER_TERRAINSELECTION_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -39,28 +39,31 @@ namespace CSVRender
     public:
         TerrainSelection(osg::Group* parentNode, WorldspaceWidget* worldspaceWidget, TerrainSelectionType type);
         ~TerrainSelection();
+        TerrainSelection(const TerrainSelection&) = delete;
+        TerrainSelection& operator=(const TerrainSelection&) = delete;
 
-        void onlySelect(const std::vector<std::pair<int, int>>& localPositions);
-        void addSelect(const std::vector<std::pair<int, int>>& localPositions);
-        void removeSelect(const std::vector<std::pair<int, int>>& localPositions);
-        void toggleSelect(const std::vector<std::pair<int, int>>& localPositions);
+        void onlySelect(const std::vector<std::pair<std::int32_t, std::int32_t>>& localPositions);
+        void addSelect(const std::vector<std::pair<std::int32_t, std::int32_t>>& localPositions);
+        void removeSelect(const std::vector<std::pair<std::int32_t, std::int32_t>>& localPositions);
+        void toggleSelect(const std::vector<std::pair<std::int32_t, std::int32_t>>& localPositions);
         void clearTemporarySelection();
 
         void activate();
         void deactivate();
 
-        std::vector<std::pair<int, int>> getTerrainSelection() const;
+        std::vector<std::pair<std::int32_t, std::int32_t>> getTerrainSelection() const;
 
         void update();
 
     protected:
-        void drawShapeSelection(const osg::ref_ptr<osg::Vec3Array> vertices);
-        void drawTextureSelection(const osg::ref_ptr<osg::Vec3Array> vertices);
+        void drawShapeSelection(const osg::ref_ptr<osg::Vec3Array>& vertices);
+        void drawTextureSelection(const osg::ref_ptr<osg::Vec3Array>& vertices);
 
-        int calculateLandHeight(int x, int y);
+        std::int32_t calculateLandHeight(std::int32_t x, std::int32_t y);
 
     private:
-        void handleSelection(const std::vector<std::pair<int, int>>& localPositions, SelectionMethod selectionMethod);
+        void handleSelection(
+            const std::vector<std::pair<std::int32_t, std::int32_t>>& localPositions, SelectionMethod selectionMethod);
 
         bool noCell(const std::string& cellId);
 
@@ -75,12 +78,10 @@ namespace CSVRender
         osg::ref_ptr<osg::PositionAttitudeTransform> mBaseNode;
         osg::ref_ptr<osg::Geometry> mGeometry;
         osg::ref_ptr<osg::Group> mSelectionNode;
-        std::vector<std::pair<int, int>>
+        std::vector<std::pair<std::int32_t, std::int32_t>>
             mSelection; // Global terrain selection coordinate in either vertex or texture units
-        std::vector<std::pair<int, int>>
+        std::vector<std::pair<std::int32_t, std::int32_t>>
             mTemporarySelection; // Used during toggle to compare the most recent drag operation
         TerrainSelectionType mSelectionType;
     };
 }
-
-#endif

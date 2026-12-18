@@ -14,7 +14,6 @@
 #include <osg/Group>
 #include <osg/Node>
 #include <osg/NodeVisitor>
-#include <osg/Vec3f>
 #include <osg/ref_ptr>
 #include <osgUtil/UpdateVisitor>
 
@@ -23,14 +22,12 @@
 #include <apps/openmw/mwrender/rtx/framereport.hpp>
 #include <apps/openmw/mwrender/rtx/rtxrenderer.hpp>
 #include <apps/openmw/mwrender/sceneframe.hpp>
-#include <apps/openmw/mwworld/ptr.hpp>
-#include <components/resource/imagemanager.hpp>
+#include <components/resource/bgsmfilemanager.hpp>
 #include <components/resource/objectcache.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/rtx/renderer/sceneuploader.hpp>
 #include <components/sdlutil/vsyncmode.hpp>
-#include <components/settings/categories.hpp>
 #include <components/shader/automaps.hpp>
 #include <components/testing/util.hpp>
 #include <components/vfs/manager.hpp>
@@ -47,12 +44,6 @@ namespace MWRender
         static_assert(noexcept(std::declval<RtxRenderer&>().listAssetsToPreload(
             std::declval<std::vector<VFS::Path::Normalized>&>(), std::declval<std::vector<VFS::Path::Normalized>&>())));
         static_assert(noexcept(std::declval<RtxRenderer&>().addCell(nullptr)));
-        static_assert(noexcept(std::declval<RtxRenderer&>().removeCell(nullptr)));
-        static_assert(
-            noexcept(std::declval<RtxRenderer&>().addWaterRippleEmitter(std::declval<const MWWorld::Ptr&>())));
-        static_assert(
-            noexcept(std::declval<RtxRenderer&>().removeWaterRippleEmitter(std::declval<const MWWorld::Ptr&>())));
-        static_assert(noexcept(std::declval<RtxRenderer&>().emitWaterRipple(std::declval<const osg::Vec3f&>())));
         static_assert(noexcept(std::declval<RtxRenderer&>().createGround(std::declval<const GroundSpec&>())));
         static_assert(noexcept(std::declval<RtxRenderer&>().getGroundReach()));
         static_assert(noexcept(std::declval<RtxRenderer&>().getWindow()));
@@ -70,9 +61,14 @@ namespace MWRender
         static_assert(noexcept(std::declval<RtxRenderer&>().setVSync(std::declval<SDLUtil::VSyncMode>())));
         static_assert(noexcept(std::declval<const RtxRenderer&>().support()));
         static_assert(noexcept(std::declval<RtxRenderer&>().getStartTick()));
+        // Called where the cells change, inside the engine's update, whose catch would log a throw and repeat the
+        // change over a renderer stopped mid-frame.
+        static_assert(noexcept(std::declval<RtxRenderer&>().standWhole(std::declval<const SceneFrame&>(),
+            std::declval<const WorldChanged&>(), std::declval<Loading::Listener&>())));
 
         static_assert(!noexcept(std::declval<RtxRenderer&>().renderFrame(std::declval<const SceneFrame&>())));
-        static_assert(!noexcept(std::declval<RtxRenderer&>().awaitShaders(std::declval<Loading::Listener&>())));
+        static_assert(!noexcept(std::declval<RtxRenderer&>().prepareContent(
+            std::declval<const MWWorld::ESMStore&>(), std::declval<Loading::Listener&>())));
         static_assert(!std::is_nothrow_constructible_v<RtxRenderer, const RendererSpec&>);
 
         /// Counts the traversals that reached the node it hangs on.
@@ -85,7 +81,7 @@ namespace MWRender
                 traverse(node, visitor);
             }
 
-            unsigned int mReached = 0;
+            std::uint32_t mReached = 0;
         };
 
         /// A camera with the world under it, the way a renderer hangs the scene root.
@@ -106,12 +102,8 @@ namespace MWRender
             }
         };
 
-        /// **The eye is updated without the world being walked a second time.**
-        ///
-        /// A renderer that drives its own frame walks the scene from its own root — for the node
-        /// path, which must not start at an `ABSOLUTE_RF` camera — and then wants the one callback
-        /// the camera carries. Accepting on the camera to get it ran every animation controller,
-        /// every `LightController` and `LightManager::update` twice in the same frame, at the same
+        /// The eye is updated without the world being walked a second time: accepting on the camera ran every
+        /// animation controller, `LightController` and `LightManager::update` twice in one frame at the same
         /// traversal number.
         TEST(RtxRendererTest, updatingTheEyeRunsTheCamerasCallbackAndNothingBelowIt)
         {
@@ -143,9 +135,8 @@ namespace MWRender
             EXPECT_EQ(fixture.mWorld->mReached, 0u);
         }
 
-        /// **A stepped run keeps what it loaded, and a run on the wall keeps the setting.** The
-        /// scene's cache and the images' are where a model and its textures are found again; both
-        /// start at the setting's five seconds.
+        /// **A stepped run keeps what it built, unless it asks for the game's expiry, and a run on the wall keeps the
+        /// setting**, in the caches kept by time, which start at the setting's five seconds; the materials' is one.
         TEST(RtxRendererTest, aSteppedRunNeverExpiresWhatItLoadedAndARunOnTheWallKeepsTheSetting)
         {
             constexpr double sSetting = 5.0;
@@ -153,14 +144,16 @@ namespace MWRender
             const std::unique_ptr<VFS::Manager> vfs = TestingOpenMW::createTestVFS({});
 
             Resource::ResourceSystem stepped(vfs.get(), sSetting, nullptr);
-            RtxRenderer::setResourceExpiry(stepped, 1.0f / 60.0f);
-            EXPECT_EQ(stepped.getSceneManager()->getExpiryDelay(), sForever);
-            EXPECT_EQ(stepped.getImageManager()->getExpiryDelay(), sForever);
+            RtxRenderer::setResourceExpiry(stepped, 1.0f / 60.0f, SteppedExpiry::Never);
+            EXPECT_EQ(stepped.getBgsmFileManager()->getExpiryDelay(), sForever);
+
+            Resource::ResourceSystem asPlayed(vfs.get(), sSetting, nullptr);
+            RtxRenderer::setResourceExpiry(asPlayed, 1.0f / 60.0f, SteppedExpiry::AsTheGame);
+            EXPECT_EQ(asPlayed.getBgsmFileManager()->getExpiryDelay(), sSetting);
 
             Resource::ResourceSystem walled(vfs.get(), sSetting, nullptr);
-            RtxRenderer::setResourceExpiry(walled, std::nullopt);
-            EXPECT_EQ(walled.getSceneManager()->getExpiryDelay(), sSetting);
-            EXPECT_EQ(walled.getImageManager()->getExpiryDelay(), sSetting);
+            RtxRenderer::setResourceExpiry(walled, std::nullopt, SteppedExpiry::Never);
+            EXPECT_EQ(walled.getBgsmFileManager()->getExpiryDelay(), sSetting);
         }
 
         /// **The companion maps are found whatever the rasterizer's switches say**, both off here,
@@ -212,8 +205,8 @@ namespace MWRender
                 for (const std::uint32_t left : { 0u, 1u, 352u })
                 {
                     const FrameReport report{ .mUpload = Rtx::SceneUpload{ .mKind = upload }, .mCellsToStand = left };
-                    EXPECT_EQ(report.isWhole(), upload == Kind::Placed && left == 0)
-                        << "upload " << static_cast<int>(upload) << ", " << left << " cells to stand";
+                    EXPECT_EQ(report.lack().isWhole(), upload == Kind::Placed && left == 0)
+                        << "upload " << static_cast<std::int32_t>(upload) << ", " << left << " cells to stand";
                 }
         }
     }

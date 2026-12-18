@@ -1,12 +1,12 @@
 #include "watersoundupdater.hpp"
 
-#include "../mwbase/world.hpp"
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/ptr.hpp"
-
-#include <components/esm3/loadcell.hpp>
+#include <cstdint>
 
 #include <osg/Vec3f>
+
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/ptr.hpp>
 
 namespace MWSound
 {
@@ -43,16 +43,19 @@ namespace MWSound
             if (mSettings.mNearWaterPoints <= 1)
                 return (mSettings.mNearWaterOutdoorTolerance - dist) / mSettings.mNearWaterOutdoorTolerance;
 
-            const float step = mSettings.mNearWaterRadius * 2.0f / (mSettings.mNearWaterPoints - 1);
+            const float step = static_cast<float>(mSettings.mNearWaterRadius) * 2.0f
+                / static_cast<float>((mSettings.mNearWaterPoints - 1));
 
-            int underwaterPoints = 0;
+            std::int32_t underwaterPoints = 0;
 
-            for (int x = 0; x < mSettings.mNearWaterPoints; x++)
+            for (std::int32_t x = 0; x < mSettings.mNearWaterPoints; x++)
             {
-                for (int y = 0; y < mSettings.mNearWaterPoints; y++)
+                for (std::int32_t y = 0; y < mSettings.mNearWaterPoints; y++)
                 {
-                    const float terrainX = pos.x() - mSettings.mNearWaterRadius + x * step;
-                    const float terrainY = pos.y() - mSettings.mNearWaterRadius + y * step;
+                    const float terrainX
+                        = pos.x() - static_cast<float>(mSettings.mNearWaterRadius) + static_cast<float>(x) * step;
+                    const float terrainY
+                        = pos.y() - static_cast<float>(mSettings.mNearWaterRadius) + static_cast<float>(y) * step;
                     const float height = world.getTerrainHeightAt(
                         osg::Vec3f(terrainX, terrainY, 0.0f), cell.getCell()->getWorldSpace());
 
@@ -61,7 +64,8 @@ namespace MWSound
                 }
             }
 
-            return underwaterPoints * 2.0f / (mSettings.mNearWaterPoints * mSettings.mNearWaterPoints);
+            return static_cast<float>(underwaterPoints) * 2.0f
+                / static_cast<float>((mSettings.mNearWaterPoints * mSettings.mNearWaterPoints));
         }
 
         if (!cell.isExterior() && dist < mSettings.mNearWaterIndoorTolerance)

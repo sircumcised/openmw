@@ -13,10 +13,11 @@
 #include <components/rtxvulkan/device/gputimer.hpp>
 #include <components/rtxvulkan/device/memory/buffer.hpp>
 #include <components/rtxvulkan/device/memory/image.hpp>
+#include <components/rtxvulkan/frame/gbuffer.hpp>
 #include <components/rtxvulkan/pipeline/dispatch.hpp>
 #include <components/rtxvulkan/pipeline/pipeline.hpp>
 #include <components/rtxvulkan/pipeline/shadercode.hpp>
-#include <components/rtxvulkan/trace/gbuffer.hpp>
+#include <components/rtxvulkan/present/presenttarget.hpp>
 
 #include "tonepass.hpp"
 
@@ -41,22 +42,23 @@ namespace Rtx
             VkVertexInputAttributeDescription{
                 Shaders::LINE_ATTRIBUTE_POSITION, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(DebugVertex, mPosition) },
             VkVertexInputAttributeDescription{
-                Shaders::LINE_ATTRIBUTE_COLOUR, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(DebugVertex, mColour) },
+                Shaders::LINE_ATTRIBUTE_COLOUR, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(DebugVertex, mColour) }
         };
 
-        GraphicsPipelineOptions describePipeline(VkFormat targetFormat, VkPrimitiveTopology topology)
+        /// The pipeline that draws `topology` over the shown frame.
+        GraphicsPipelineSpec describePipeline(const PipelineLayout& layout, VkPrimitiveTopology topology)
         {
-            GraphicsPipelineOptions options;
-            options.mBindings = sBindings;
-            options.mVertexBindings = sVertexBindings;
-            options.mVertexAttributes = sVertexAttributes;
-            options.mColourFormat = targetFormat;
-            options.mBlend = Blend::Over;
-            options.mTopology = topology;
-            options.mVertexModule = sModules[0];
-            options.mFragmentModule = sModules[1];
-            options.mName = topology == VK_PRIMITIVE_TOPOLOGY_LINE_LIST ? "debug lines" : "debug triangles";
-            return options;
+            return GraphicsPipelineSpec{
+                .mLayout = layout,
+                .mVertexBindings = sVertexBindings,
+                .mVertexAttributes = sVertexAttributes,
+                .mColourFormat = PresentTarget::sShownFormat,
+                .mBlend = Blend::Over,
+                .mTopology = topology,
+                .mVertexModule = sModules[0],
+                .mFragmentModule = sModules[1],
+                .mName = topology == VK_PRIMITIVE_TOPOLOGY_LINE_LIST ? "debug lines" : "debug triangles",
+            };
         }
     }
 
@@ -66,8 +68,9 @@ namespace Rtx
     }
 
     LinePass::LinePass(const Device& device, ShaderCode&& code)
-        : mLines(device, describePipeline(TonePass::sTargetFormat, VK_PRIMITIVE_TOPOLOGY_LINE_LIST), code)
-        , mTriangles(device, describePipeline(TonePass::sTargetFormat, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST), code)
+        : mLayout(graphicsLayout<Shaders::LineConstants>(device, sBindings))
+        , mLines(device, code, describePipeline(mLayout, VK_PRIMITIVE_TOPOLOGY_LINE_LIST))
+        , mTriangles(device, code, describePipeline(mLayout, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST))
     {
     }
 

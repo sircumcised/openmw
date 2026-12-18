@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include <osg/ref_ptr>
 
 #include <components/rtx/renderer/guirenderer.hpp>
@@ -14,20 +16,19 @@ namespace osg
 
 namespace MyGUIRtx
 {
-    /// A mirror of a picture the game holds as an `osg::Image`: a video frame, the world map's
-    /// base, a save's thumbnail and the frozen loading frame. This backend cannot draw an OSG
-    /// texture, so it reads the image again whenever another one is put under the texture or its
-    /// modified count moves — `refresh`, from `doRender` — and sends it whole.
+    /// A mirror of a picture the game holds as an `osg::Image`: a video frame, the world map's base, a
+    /// save's thumbnail and the frozen loading frame. This backend cannot draw an OSG texture, so it reads
+    /// the image again whenever another one is put under the texture or its modified count moves —
+    /// `refresh`, from `doRender` — and sends it whole.
     ///
-    /// **Whole, because none of these is written in part.** A video puts each frame under the
-    /// texture as another image, and the other three are written once. A picture written in part
-    /// names the rectangle it painted, and is `PaintedMirror`: a comparison against a copy of what
-    /// was sent would find that rectangle at the price of the copy, which for the frozen frame is
-    /// the whole output held for the life of the game.
+    /// **Whole, because none of these is written in part.** A picture written in part names the rectangle it
+    /// painted, and is `PaintedMirror`: finding that rectangle by comparison would cost a copy of what was
+    /// sent, which for the frozen frame is the whole output held for the life of the game.
     class SharedTexture final : public MirrorTexture
     {
     public:
-        /// `source` belongs to the caller and outlives this.
+        /// Holds `source`, which may have no other owner: a picture decoded for the interface is held by this alone
+        /// (`MyGUIPlatform::shareTexture`).
         SharedTexture(Rtx::GuiRenderer& renderer, osg::Texture2D& source);
 
         /// Out of line, so a holder of one needs no more of OpenSceneGraph than a name.
@@ -44,6 +45,6 @@ namespace MyGUIRtx
         /// new from one with a new picture. Held, because an image the game let go of could be
         /// followed by another at its address with the same count, which would then never be sent.
         osg::ref_ptr<const osg::Image> mSeen;
-        unsigned int mSeenCount = 0;
+        std::uint32_t mSeenCount = 0;
     };
 }

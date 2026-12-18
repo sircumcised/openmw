@@ -1,5 +1,11 @@
 #include "foreachbulletobject.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <utility>
+#include <vector>
 
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/cellref.hpp>
@@ -10,15 +16,9 @@
 #include <components/esmloader/lessbyid.hpp>
 #include <components/esmloader/record.hpp>
 #include <components/misc/resourcehelpers.hpp>
-#include <components/misc/strings/lower.hpp>
-#include <components/resource/bulletshapemanager.hpp>
 #include <components/vfs/manager.hpp>
 
-#include <osg/ref_ptr>
-
-#include <algorithm>
-#include <utility>
-#include <vector>
+#include "bulletshapemanager.hpp"
 
 namespace Resource
 {
@@ -32,11 +32,10 @@ namespace Resource
             float mScale;
             ESM::Position mPos;
 
-            CellRef(
-                ESM::RecNameInts type, ESM::RefNum refNum, ESM::RefId&& refId, float scale, const ESM::Position& pos)
+            CellRef(ESM::RecNameInts type, ESM::RefNum refNum, ESM::RefId refId, float scale, const ESM::Position& pos)
                 : mType(type)
                 , mRefNum(refNum)
-                , mRefId(std::move(refId))
+                , mRefId(refId)
                 , mScale(scale)
                 , mPos(pos)
             {
@@ -61,7 +60,7 @@ namespace Resource
             {
                 const ESM::ReadersCache::BusyItem reader
                     = readers.get(static_cast<std::size_t>(cell.mContextList[i].index));
-                cell.restore(*reader, static_cast<int>(i));
+                cell.restore(*reader, static_cast<std::size_t>(static_cast<std::int32_t>(i)));
                 ESM::CellRef cellRef;
                 bool deleted = false;
                 while (ESM::Cell::getNextRef(*reader, cellRef, deleted))
@@ -69,8 +68,7 @@ namespace Resource
                     const ESM::RecNameInts type = getType(esmData, cellRef.mRefID);
                     if (type == ESM::RecNameInts{})
                         continue;
-                    cellRefs.emplace_back(
-                        deleted, type, cellRef.mRefNum, std::move(cellRef.mRefID), cellRef.mScale, cellRef.mPos);
+                    cellRefs.emplace_back(deleted, type, cellRef.mRefNum, cellRef.mRefID, cellRef.mScale, cellRef.mPos);
                 }
             }
 

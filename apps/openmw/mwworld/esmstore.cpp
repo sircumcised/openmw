@@ -1,15 +1,40 @@
 #include "esmstore.hpp"
 
 #include <algorithm>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <limits>
+#include <map>
+#include <memory>
+#include <set>
+#include <span>
+#include <stdexcept>
+#include <string>
 #include <tuple>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <variant>
+#include <vector>
 
+#include <apps/openmw/mwmechanics/spelllist.hpp>
 #include <components/debug/debuglog.hpp>
-
-#include <components/esm/records.hpp>
+#include <components/esm/defs.hpp>
+#include <components/esm/esmcommon.hpp>
+#include <components/esm/luascripts.hpp>
+#include <components/esm/records.hpp> // IWYU pragma: keep: every record type whole, which the stores' tuple instantiates
+#include <components/esm/refid.hpp>
+#include <components/esm3/cellref.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
+#include <components/esm3/formatversion.hpp>
 #include <components/esm3/readerscache.hpp>
+#include <components/esm3/refnum.hpp>
 #include <components/esm4/common.hpp>
 #include <components/esm4/reader.hpp>
 #include <components/esm4/readerutils.hpp>
@@ -18,7 +43,7 @@
 #include <components/lua/configuration.hpp>
 #include <components/misc/algorithm.hpp>
 
-#include "../mwmechanics/spelllist.hpp"
+#include "store.hpp"
 
 namespace
 {
@@ -42,9 +67,9 @@ namespace
         std::set<ESM::RefId>& keyIDs, ESM::ReadersCache& readers)
     {
         // TODO: we have many similar copies of this code.
-        for (size_t i = 0; i < cell.mContextList.size(); i++)
+        for (std::size_t i = 0; i < cell.mContextList.size(); i++)
         {
-            const std::size_t index = static_cast<std::size_t>(cell.mContextList[i].index);
+            const auto index = static_cast<std::size_t>(cell.mContextList[i].index);
             const ESM::ReadersCache::BusyItem reader = readers.get(index);
             cell.restore(*reader, i);
             ESM::CellRef ref;
@@ -57,9 +82,9 @@ namespace
                     == cell.mMovedRefs.end())
                 {
                     if (!ref.mKey.empty())
-                        keyIDs.insert(std::move(ref.mKey));
+                        keyIDs.insert(ref.mKey);
                     refs.emplace_back(ref.mRefNum, refIDs.size(), cellIndex);
-                    refIDs.push_back(std::move(ref.mRefID));
+                    refIDs.push_back(ref.mRefID);
                 }
             }
         }
@@ -70,7 +95,7 @@ namespace
             else
             {
                 if (!value.mKey.empty())
-                    keyIDs.insert(std::move(value.mKey));
+                    keyIDs.insert(value.mKey);
                 refs.emplace_back(value.mRefNum, refIDs.size(), cellIndex);
                 refIDs.push_back(value.mRefID);
             }
@@ -230,7 +255,7 @@ namespace
 
 namespace MWWorld
 {
-    using IDMap = std::unordered_map<ESM::RefId, int>;
+    using IDMap = std::unordered_map<ESM::RefId, std::int32_t>;
 
     struct ESMStoreImp
     {
@@ -269,7 +294,7 @@ namespace MWWorld
         {
             auto recordType = static_cast<ESM4::RecordTypes>(reader.hdr().record.typeId);
 
-            ESM::RecNameInts esm4RecName = static_cast<ESM::RecNameInts>(ESM::esm4Recname(recordType));
+            auto esm4RecName = static_cast<ESM::RecNameInts>(ESM::esm4Recname(recordType));
             if constexpr (HasRecordId<T>)
             {
                 if constexpr (ESM::isESM4Rec(T::sRecordId))
@@ -279,6 +304,18 @@ namespace MWWorld
                         reader.getRecordData();
                         T value;
                         value.load(reader);
+                        if constexpr (std::is_same_v<T, ESM4::World>)
+                        {
+                            if (const ESM4::World* previous = store.search(ESM::RefId(value.mId)))
+                            {
+                                // World overrides need to preserve previous large refs, so we merge lists
+                                std::vector<ESM::FormId> merged;
+                                std::set_union(previous->mLargeReferences.begin(), previous->mLargeReferences.end(),
+                                    value.mLargeReferences.begin(), value.mLargeReferences.end(),
+                                    std::back_inserter(merged));
+                                value.mLargeReferences = std::move(merged);
+                            }
+                        }
                         store.insertStatic(value);
                         return true;
                     }
@@ -294,9 +331,9 @@ namespace MWWorld
         }
     };
 
-    int ESMStore::find(const ESM::RefId& id) const
+    std::int32_t ESMStore::find(const ESM::RefId& id) const
     {
-        IDMap::const_iterator it = mStoreImp->mIds.find(id);
+        auto it = mStoreImp->mIds.find(id);
         if (it == mStoreImp->mIds.end())
         {
             return 0;
@@ -304,9 +341,9 @@ namespace MWWorld
         return it->second;
     }
 
-    int ESMStore::findStatic(const ESM::RefId& id) const
+    std::int32_t ESMStore::findStatic(const ESM::RefId& id) const
     {
-        IDMap::const_iterator it = mStoreImp->mStaticIds.find(id);
+        auto it = mStoreImp->mStaticIds.find(id);
         if (it == mStoreImp->mStaticIds.end())
         {
             return 0;
@@ -333,66 +370,69 @@ namespace MWWorld
         movePlayerRecord();
     }
 
-    static bool isCacheableRecord(int id)
+    namespace
     {
-        switch (id)
+        bool isCacheableRecord(std::int32_t id)
         {
-            case ESM::REC_ACTI:
-            case ESM::REC_ALCH:
-            case ESM::REC_APPA:
-            case ESM::REC_ARMO:
-            case ESM::REC_BOOK:
-            case ESM::REC_CLOT:
-            case ESM::REC_CONT:
-            case ESM::REC_CREA:
-            case ESM::REC_DOOR:
-            case ESM::REC_INGR:
-            case ESM::REC_LEVC:
-            case ESM::REC_LEVI:
-            case ESM::REC_LIGH:
-            case ESM::REC_LOCK:
-            case ESM::REC_MISC:
-            case ESM::REC_NPC_:
-            case ESM::REC_PROB:
-            case ESM::REC_REPA:
-            case ESM::REC_STAT:
-            case ESM::REC_WEAP:
-            case ESM::REC_BODY:
-            case ESM::REC_ACTI4:
-            case ESM::REC_ALCH4:
-            case ESM::REC_AMMO4:
-            case ESM::REC_ARMO4:
-            case ESM::REC_BOOK4:
-            case ESM::REC_CONT4:
-            case ESM::REC_CREA4:
-            case ESM::REC_DOOR4:
-            case ESM::REC_FLOR4:
-            case ESM::REC_FURN4:
-            case ESM::REC_IMOD4:
-            case ESM::REC_INGR4:
-            case ESM::REC_LIGH4:
-            case ESM::REC_LVLI4:
-            case ESM::REC_LVLC4:
-            case ESM::REC_LVLN4:
-            case ESM::REC_MISC4:
-            case ESM::REC_MSTT4:
-            case ESM::REC_NPC_4:
-            case ESM::REC_SCOL4:
-            case ESM::REC_STAT4:
-            case ESM::REC_TERM4:
-            case ESM::REC_TREE4:
-            case ESM::REC_WEAP4:
-                return true;
-                break;
+            switch (id)
+            {
+                case ESM::REC_ACTI:
+                case ESM::REC_ALCH:
+                case ESM::REC_APPA:
+                case ESM::REC_ARMO:
+                case ESM::REC_BOOK:
+                case ESM::REC_CLOT:
+                case ESM::REC_CONT:
+                case ESM::REC_CREA:
+                case ESM::REC_DOOR:
+                case ESM::REC_INGR:
+                case ESM::REC_LEVC:
+                case ESM::REC_LEVI:
+                case ESM::REC_LIGH:
+                case ESM::REC_LOCK:
+                case ESM::REC_MISC:
+                case ESM::REC_NPC_:
+                case ESM::REC_PROB:
+                case ESM::REC_REPA:
+                case ESM::REC_STAT:
+                case ESM::REC_WEAP:
+                case ESM::REC_BODY:
+                case ESM::REC_ACTI4:
+                case ESM::REC_ALCH4:
+                case ESM::REC_AMMO4:
+                case ESM::REC_ARMO4:
+                case ESM::REC_BOOK4:
+                case ESM::REC_CONT4:
+                case ESM::REC_CREA4:
+                case ESM::REC_DOOR4:
+                case ESM::REC_FLOR4:
+                case ESM::REC_FURN4:
+                case ESM::REC_IMOD4:
+                case ESM::REC_INGR4:
+                case ESM::REC_LIGH4:
+                case ESM::REC_LVLI4:
+                case ESM::REC_LVLC4:
+                case ESM::REC_LVLN4:
+                case ESM::REC_MISC4:
+                case ESM::REC_MSTT4:
+                case ESM::REC_NPC_4:
+                case ESM::REC_SCOL4:
+                case ESM::REC_SOUN4:
+                case ESM::REC_STAT4:
+                case ESM::REC_TERM4:
+                case ESM::REC_TREE4:
+                case ESM::REC_WEAP4:
+                    return true;
+                    break;
+                default:
+                    break;
+            }
+            return false;
         }
-        return false;
     }
 
     void ESMStore::load(ESM::ESMReader& esm, Loading::Listener* listener, ESM::Dialogue*& dialogue)
     {
-        if (listener != nullptr)
-            listener->setProgressRange(::EsmLoader::fileProgress);
-
         // Loop through all records
         while (esm.hasMoreRecs())
         {
@@ -405,7 +445,7 @@ namespace MWWorld
             }
 
             // Look up the record type.
-            ESM::RecNameInts recName = static_cast<ESM::RecNameInts>(n.toInt());
+            auto recName = static_cast<ESM::RecNameInts>(n.toInt());
             const auto& it = mStoreImp->mRecNameToStore.find(recName);
 
             if (it == mStoreImp->mRecNameToStore.end())
@@ -472,8 +512,6 @@ namespace MWWorld
 
     void ESMStore::loadESM4(ESM4::Reader& reader, Loading::Listener* listener)
     {
-        if (listener != nullptr)
-            listener->setProgressRange(::EsmLoader::fileProgress);
         auto visitorRec = [this, listener](ESM4::Reader& r) {
             bool result = ESMStoreImp::readRecord(r, *this);
             if (listener != nullptr)
@@ -485,7 +523,7 @@ namespace MWWorld
 
     void ESMStore::setIdType(const ESM::RefId& id, ESM::RecNameInts type)
     {
-        mStoreImp->mIds[id] = type;
+        mStoreImp->mIds[id] = static_cast<std::int32_t>(type);
     }
 
     ESM::LuaScriptsCfg ESMStore::getLuaScriptsCfg() const
@@ -510,7 +548,7 @@ namespace MWWorld
             }
             else
             {
-                const ESM::LuaScriptsCfg& addition = std::get<ESM::LuaScriptsCfg>(c);
+                const auto& addition = std::get<ESM::LuaScriptsCfg>(c);
                 cfg.mScripts.insert(cfg.mScripts.end(), addition.mScripts.begin(), addition.mScripts.end());
             }
         }
@@ -540,23 +578,23 @@ namespace MWWorld
         mStoreImp->mIds.clear();
         for (const auto& [recordType, store] : mStoreImp->mRecNameToStore)
         {
-            if (isCacheableRecord(recordType))
+            if (isCacheableRecord(static_cast<std::int32_t>(recordType)))
             {
                 std::vector<ESM::RefId> identifiers;
                 store->listIdentifier(identifiers);
                 for (auto& record : identifiers)
-                    mStoreImp->mIds[record] = recordType;
+                    mStoreImp->mIds[record] = static_cast<std::int32_t>(recordType);
             }
         }
     }
 
-    void ESMStore::validateRecords(ESM::ReadersCache& readers)
+    void ESMStore::validateRecords(ESM::ReadersCache& readers, Loading::Listener* listener)
     {
         validate();
-        countAllCellRefsAndMarkKeys(readers);
+        countAllCellRefsAndMarkKeys(readers, listener);
     }
 
-    void ESMStore::countAllCellRefsAndMarkKeys(ESM::ReadersCache& readers)
+    void ESMStore::countAllCellRefsAndMarkKeys(ESM::ReadersCache& readers, Loading::Listener* listener)
     {
         // TODO: We currently need to read entire files here again.
         // We should consider consolidating or deferring this reading.
@@ -569,8 +607,14 @@ namespace MWWorld
         const std::size_t cellCount = cells.getSize();
         const std::size_t interiorCellCount = cells.getIntSize();
         const std::size_t exteriorCellCount = cells.getExtSize();
+        if (listener != nullptr)
+            listener->setProgressRange(cellCount);
         for (std::size_t i = 0; i < cellCount; ++i)
+        {
             readRefs(*cells.at(i), i, refs, refIDs, keyIDs, readers);
+            if (listener != nullptr)
+                listener->setProgress(i + 1);
+        }
         const auto lessByRefNum = [](const Ref& l, const Ref& r) { return l.mRefNum < r.mRefNum; };
         std::stable_sort(refs.begin(), refs.end(), lessByRefNum);
         const auto equalByRefNum = [](const Ref& l, const Ref& r) { return l.mRefNum == r.mRefNum; };
@@ -605,7 +649,7 @@ namespace MWWorld
         }
     }
 
-    int ESMStore::getRefCount(const ESM::RefId& id) const
+    std::int32_t ESMStore::getRefCount(const ESM::RefId& id) const
     {
         auto it = mRefInfo.find(id);
         if (it == mRefInfo.end())
@@ -703,7 +747,7 @@ namespace MWWorld
         }
     }
 
-    size_t ESMStore::countSavedGameRecords() const
+    std::size_t ESMStore::countSavedGameRecords() const
     {
         return 1 // DYNA (dynamic name counter)
             + get<ESM::Potion>().getDynamicSize() + get<ESM::Armor>().getDynamicSize()
@@ -748,9 +792,9 @@ namespace MWWorld
         get<ESM::Ingredient>().write(writer, progress);
     }
 
-    bool ESMStore::readRecord(ESM::ESMReader& reader, uint32_t typeId)
+    bool ESMStore::readRecord(ESM::ESMReader& reader, std::uint32_t typeId)
     {
-        ESM::RecNameInts type = static_cast<ESM::RecNameInts>(typeId);
+        auto type = static_cast<ESM::RecNameInts>(typeId);
         switch (type)
         {
             case ESM::REC_ALCH:
@@ -782,7 +826,7 @@ namespace MWWorld
                 reader.getSubNameIs("COUN");
                 if (reader.getFormatVersion() <= ESM::MaxActiveSpellTypeVersion)
                 {
-                    uint32_t dynamicCount32 = 0;
+                    std::uint32_t dynamicCount32 = 0;
                     reader.getHT(dynamicCount32);
                     mDynamicCount = dynamicCount32;
                 }
@@ -814,7 +858,7 @@ namespace MWWorld
             ptr = result->second.lock();
         if (!ptr)
         {
-            int type = find(id);
+            std::int32_t type = find(id);
             ptr = std::make_shared<MWMechanics::SpellList>(id, type, autoCalc);
             if (result != mSpellListCache.end())
                 result->second = ptr;
@@ -826,24 +870,24 @@ namespace MWWorld
     }
 
     template <>
-    const ESM::Cell* ESMStore::insert<ESM::Cell>(const ESM::Cell& cell)
+    const ESM::Cell* ESMStore::insert<ESM::Cell>(const ESM::Cell& x)
     {
-        return getWritable<ESM::Cell>().insert(cell);
+        return getWritable<ESM::Cell>().insert(x);
     }
 
     template <>
-    const ESM::NPC* ESMStore::insert<ESM::NPC>(const ESM::NPC& npc)
+    const ESM::NPC* ESMStore::insert<ESM::NPC>(const ESM::NPC& x)
     {
 
         auto& npcs = getWritable<ESM::NPC>();
-        if (npc.mId == "Player")
+        if (x.mId == "Player")
         {
-            return npcs.insert(npc);
+            return npcs.insert(x);
         }
         const ESM::RefId id = ESM::RefId::generated(mDynamicCount++);
         if (npcs.search(id) != nullptr)
             throw std::runtime_error("Try to override existing record: " + id.toDebugString());
-        ESM::NPC record = npc;
+        ESM::NPC record = x;
 
         record.mId = id;
 

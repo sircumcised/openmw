@@ -1,19 +1,19 @@
 #include <cstddef>
 #include <cstdint>
-#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include <vulkan/vulkan_core.h>
 
-#include <apps/components_tests/rtx/support/device/harness.hpp>
 #include <apps/components_tests/rtx/support/spritelightbake.hpp>
 #include <apps/components_tests/rtx/support/testtexture.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
 #include <components/rtx/image/alphaimage.hpp>
 #include <components/rtx/image/texturedata.hpp>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
+#include <components/rtxvulkan/device/memory/batch.hpp>
 #include <components/rtxvulkan/device/memory/image.hpp>
 #include <components/rtxvulkan/device/memory/memory.hpp>
 #include <components/rtxvulkan/texture/spritelightpass.hpp>
@@ -48,14 +48,11 @@ namespace Rtx
 
                 Batch upload(getPool());
                 TextureArrival arrival(device);
-                arrival.open(1);
                 std::vector<VkBufferImageCopy> regions;
                 Texture source;
-                EXPECT_TRUE(
-                    source.standFile(device, upload, arrival, sprite, 0, "sprite", regions, MemoryUse::Essential)
-                        .isOk());
+                source.standFile(device, upload, arrival, sprite, 0, "sprite", regions, TexturePlace{});
                 arrival.bake(source.getImage(), bake);
-                arrival.record(upload, passes);
+                arrival.record(upload, passes, nullptr);
                 upload.flush();
 
                 std::vector<std::vector<std::uint8_t>> read(levels);
@@ -67,13 +64,11 @@ namespace Rtx
 
         /// The device's bake is the host's, texel for texel and level for level, to a byte.
         ///
-        /// `RtxSpriteLightBakeTest` says what the host's bake is; this says the device makes the same
-        /// one, over a sprite of two levels whose alphas are stated outright: a four-by-four with a
-        /// dense middle and a two-by-two below it. Every channel of every texel of every level is
-        /// compared, within a byte, because `pow` on the device and `std::pow` on the host differ in
-        /// the last place and a product of a few of them can cross a rounding boundary. **And a
-        /// sprite six by three**, so its rows and its columns, which the device walks in stages of
-        /// their own, are lines of two lengths.
+        /// `RtxSpriteLightBakeTest` says what the host's bake is; this says the device makes the same one, over a
+        /// sprite of two levels whose alphas are stated outright: a four-by-four with a dense middle and a two-by-two
+        /// below it. Compared within a byte, because `pow` on the device and `std::pow` on the host differ in the last
+        /// place and a product of a few of them can cross a rounding boundary. **And a sprite six by three**, so its
+        /// rows and its columns, which the device walks in stages of their own, are lines of two lengths.
         TEST_F(RtxSpriteLightPassTest, theDeviceBakeIsTheHostsToAByte)
         {
             const auto compare = [&](const Testing::TestTexture& sprite, std::size_t levels) {
@@ -95,7 +90,8 @@ namespace Rtx
                             for (std::uint32_t channel = 0; channel < 4; ++channel)
                             {
                                 const std::size_t at = (std::size_t{ y } * shape.mWidth + x) * 4 + channel;
-                                EXPECT_NEAR(int{ device[level][at] }, int{ host.at(level, x, y, channel) }, 1)
+                                EXPECT_NEAR(
+                                    std::int32_t{ device[level][at] }, std::int32_t{ host.at(level, x, y, channel) }, 1)
                                     << "level " << level << " at " << x << ", " << y << " channel " << channel;
                             }
                 }
@@ -117,7 +113,7 @@ namespace Rtx
             // be of a bake with shadows in it: the finest level's first row is `0, 64, 64, 0`, and
             // light from the high edge reaching its first texel crossed two of `(1 - 64/255)^(1/4)`
             // = 0.93030, which is 0.86546 and byte 221.
-            EXPECT_NEAR(int{ device[0][0] }, 221, 1);
+            EXPECT_NEAR(std::int32_t{ device[0][0] }, 221, 1);
         }
     }
 }

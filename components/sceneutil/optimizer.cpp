@@ -25,7 +25,6 @@
 #include <osg/Geometry>
 #include <osg/Notify>
 #include <osg/Timer>
-#include <osg/io_utils>
 #include <osg/Depth>
 
 #include <osgDB/SharedStateManager>
@@ -34,15 +33,16 @@
 #include <osgUtil/Statistics>
 #include <osgUtil/MeshOptimizers>
 
+#include <cstdint>
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <numeric>
 
 #include <iterator>
 #include <cassert>
 
-#include <components/crashcatcher/crash.hpp>
-#include <components/sceneutil/depth.hpp>
+#include "depth.hpp"
 
 // NOLINTBEGIN(readability-identifier-naming)
 
@@ -55,7 +55,7 @@ void Optimizer::reset()
 {
 }
 
-void Optimizer::optimize(osg::Node* node, unsigned int options)
+void Optimizer::optimize(osg::Node* node, std::uint32_t options)
 {
     StatsVisitor stats;
 
@@ -71,7 +71,7 @@ void Optimizer::optimize(osg::Node* node, unsigned int options)
     {
         OSG_INFO<<"Optimizer::optimize() doing FLATTEN_STATIC_TRANSFORMS"<<std::endl;
 
-        int i=0;
+        std::int32_t i=0;
         bool result = false;
         do
         {
@@ -161,12 +161,14 @@ void Optimizer::optimize(osg::Node* node, unsigned int options)
 // Flatten static transforms
 ////////////////////////////////////////////////////////////////////////////
 
+namespace
+{
 class CollectLowestTransformsVisitor : public BaseOptimizerVisitor
 {
     public:
 
 
-        CollectLowestTransformsVisitor(Optimizer* optimizer=nullptr):
+        explicit CollectLowestTransformsVisitor(Optimizer* optimizer=nullptr):
                     BaseOptimizerVisitor(optimizer,Optimizer::FLATTEN_STATIC_TRANSFORMS),
                     _transformFunctor(osg::Matrix())
         {
@@ -238,11 +240,9 @@ class CollectLowestTransformsVisitor : public BaseOptimizerVisitor
             _currentObjectList.push_back(drawable);
 
             const osg::Drawable::ParentList& parents = drawable->getParents();
-            for(osg::Drawable::ParentList::const_iterator itr=parents.begin();
-                itr!=parents.end();
-                ++itr)
+            for(auto parent : parents)
             {
-                (*itr)->accept(*this);
+                parent->accept(*this);
             }
 
             _currentObjectList.pop_back();
@@ -266,11 +266,15 @@ class CollectLowestTransformsVisitor : public BaseOptimizerVisitor
             return true;
         }
 
+        // Hides the base's member on purpose: it is called through the derived type.
+        // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
         inline bool isOperationPermissibleForObject(const osg::Drawable* drawable) const
         {
             return BaseOptimizerVisitor::isOperationPermissibleForObject(drawable);
         }
 
+        // Hides the base's member on purpose: it is called through the derived type.
+        // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
         inline bool isOperationPermissibleForObject(const osg::Node* node) const
         {
             return BaseOptimizerVisitor::isOperationPermissibleForObject(node);
@@ -315,8 +319,11 @@ class CollectLowestTransformsVisitor : public BaseOptimizerVisitor
             {
                 if (transform)
                 {
+                    // Each branch states its own case, kept apart to be read and changed as its own.
+                    // NOLINTBEGIN(bugprone-branch-clone)
                     if (!canOptimize) _moreThanOneMatrixRequired=true;
                     else if (transform->getReferenceFrame()!=osg::Transform::RELATIVE_RF) _moreThanOneMatrixRequired=true;
+                    // NOLINTEND(bugprone-branch-clone)
                     else
                     {
                         if (_transformSet.empty()) _firstMatrix = getMatrix(transform);
@@ -346,11 +353,9 @@ class CollectLowestTransformsVisitor : public BaseOptimizerVisitor
         template <typename T>
         void registerWithCurrentObjects(T* transform)
         {
-            for(ObjectList::iterator itr=_currentObjectList.begin();
-                itr!=_currentObjectList.end();
-                ++itr)
+            for(auto & itr : _currentObjectList)
             {
-                _objectMap[*itr].add(transform, transform && isOperationPermissibleForObject(transform));
+                _objectMap[itr].add(transform, transform && isOperationPermissibleForObject(transform));
             }
         }
 
@@ -372,6 +377,8 @@ class CollectLowestTransformsVisitor : public BaseOptimizerVisitor
         ObjectList      _currentObjectList;
 
 };
+}
+
 
 
 void CollectLowestTransformsVisitor::doTransform(osg::Object* obj,osg::Matrix& matrix)
@@ -389,9 +396,8 @@ void CollectLowestTransformsVisitor::doTransform(osg::Object* obj,osg::Matrix& m
         osg::Vec4Array* tangents = geom ? dynamic_cast<osg::Vec4Array*>(geom->getTexCoordArray(7)) : nullptr;
         if (tangents)
         {
-            for (unsigned int i=0; i<tangents->size(); ++i)
+            for (auto & itr : *tangents)
             {
-                osg::Vec4f& itr = (*tangents)[i];
                 osg::Vec3f vec3 (itr.x(), itr.y(), itr.z());
                 vec3 = osg::Matrix::transform3x3(tf._im, vec3);
                 vec3.normalize();
@@ -405,7 +411,7 @@ void CollectLowestTransformsVisitor::doTransform(osg::Object* obj,osg::Matrix& m
         return;
     }
 
-    osg::LOD* lod = dynamic_cast<osg::LOD*>(obj);
+    auto* lod = dynamic_cast<osg::LOD*>(obj);
     if (lod)
     {
         osg::Matrix matrix_no_trans = matrix;
@@ -419,7 +425,7 @@ void CollectLowestTransformsVisitor::doTransform(osg::Object* obj,osg::Matrix& m
         lod->setCenter(lod->getCenter()*matrix);
 
         // adjust ranges to new scale.
-        for(unsigned int i=0;i<lod->getNumRanges();++i)
+        for(std::uint32_t i=0;i<lod->getNumRanges();++i)
         {
             lod->setRange(i,lod->getMinRange(i)*ratio,lod->getMaxRange(i)*ratio);
         }
@@ -428,7 +434,7 @@ void CollectLowestTransformsVisitor::doTransform(osg::Object* obj,osg::Matrix& m
         return;
     }
 
-    osg::Billboard* billboard = dynamic_cast<osg::Billboard*>(obj);
+    auto* billboard = dynamic_cast<osg::Billboard*>(obj);
     if (billboard)
     {
         osg::Matrix matrix_no_trans = matrix;
@@ -445,10 +451,10 @@ void CollectLowestTransformsVisitor::doTransform(osg::Object* obj,osg::Matrix& m
         billboard->setNormal(normal);
 
 
-        for(unsigned int i=0;i<billboard->getNumDrawables();++i)
+        for(std::uint32_t i=0;i<billboard->getNumDrawables();++i)
         {
             billboard->setPosition(i,billboard->getPosition(i)*matrix);
-            osg::Drawable* child = Crash::notNull(billboard->getDrawable(i), "a billboard child that is not drawable");
+            osg::Drawable* child = billboard->getDrawable(i);
             child->accept(tf);
             child->dirtyBound();
         }
@@ -472,18 +478,16 @@ void CollectLowestTransformsVisitor::disableObject(ObjectMap::iterator itr)
         itr->second._canBeApplied = false;
 
         // and then inform everybody we have been disabled.
-        for(ObjectStruct::TransformSet::iterator titr = itr->second._transformSet.begin();
-            titr != itr->second._transformSet.end();
-            ++titr)
+        for(auto titr : itr->second._transformSet)
         {
-            disableTransform(*titr);
+            disableTransform(titr);
         }
     }
 }
 
 void CollectLowestTransformsVisitor::disableTransform(osg::Transform* transform)
 {
-    TransformMap::iterator itr=_transformMap.find(transform);
+    auto itr=_transformMap.find(transform);
     if (itr==_transformMap.end())
     {
         return;
@@ -495,11 +499,9 @@ void CollectLowestTransformsVisitor::disableTransform(osg::Transform* transform)
         // we haven't been disabled yet so we need to disable,
         itr->second._canBeApplied = false;
         // and then inform everybody we have been disabled.
-        for(TransformStruct::ObjectSet::iterator oitr = itr->second._objectSet.begin();
-            oitr != itr->second._objectSet.end();
-            ++oitr)
+        for(auto oitr : itr->second._objectSet)
         {
-            disableObject(*oitr);
+            disableObject(oitr);
         }
     }
 }
@@ -515,11 +517,9 @@ void CollectLowestTransformsVisitor::setUpMaps()
         osg::Object* object = oitr->first;
         ObjectStruct& os = oitr->second;
 
-        for(ObjectStruct::TransformSet::iterator titr = os._transformSet.begin();
-            titr != os._transformSet.end();
-            ++titr)
+        for(auto titr : os._transformSet)
         {
-            _transformMap[*titr].add(object);
+            _transformMap[titr].add(object);
         }
     }
 
@@ -549,12 +549,10 @@ void CollectLowestTransformsVisitor::setUpMaps()
 bool CollectLowestTransformsVisitor::removeTransforms(osg::Node* nodeWeCannotRemove)
 {
     // transform the objects that can be applied.
-    for(ObjectMap::iterator oitr=_objectMap.begin();
-        oitr!=_objectMap.end();
-        ++oitr)
+    for(auto & oitr : _objectMap)
     {
-        osg::Object* object = oitr->first;
-        ObjectStruct& os = oitr->second;
+        osg::Object* object = oitr.first;
+        ObjectStruct& os = oitr.second;
         if (os._canBeApplied)
         {
             doTransform(object,os._firstMatrix);
@@ -565,17 +563,15 @@ bool CollectLowestTransformsVisitor::removeTransforms(osg::Node* nodeWeCannotRem
     bool transformRemoved = false;
 
     // clean up the transforms.
-    for(TransformMap::iterator titr=_transformMap.begin();
-        titr!=_transformMap.end();
-        ++titr)
+    for(auto & titr : _transformMap)
     {
-        if (titr->first!=nullptr && titr->second._canBeApplied)
+        if (titr.first!=nullptr && titr.second._canBeApplied)
         {
-            if (titr->first!=nodeWeCannotRemove)
+            if (titr.first!=nodeWeCannotRemove)
             {
                 transformRemoved = true;
 
-                osg::ref_ptr<osg::Transform> transform = titr->first;
+                osg::ref_ptr<osg::Transform> transform = titr.first;
                 osg::ref_ptr<osg::Group>     group = new osg::Group;
                 group->setName( transform->getName() );
                 group->setDataVariance(osg::Object::STATIC);
@@ -586,23 +582,23 @@ bool CollectLowestTransformsVisitor::removeTransforms(osg::Node* nodeWeCannotRem
                 group->setCullCallback(transform->getCullCallback());
                 group->setUserDataContainer(transform->getUserDataContainer());
                 group->setDescriptions(transform->getDescriptions());
-                for(unsigned int i=0;i<transform->getNumChildren();++i)
+                for(std::uint32_t i=0;i<transform->getNumChildren();++i)
                 {
                     group->addChild(transform->getChild(i));
                 }
 
-                for(int i2=transform->getNumParents()-1;i2>=0;--i2)
+                for(auto i2=static_cast<std::int32_t>(transform->getNumParents()-1);i2>=0;--i2)
                 {
-                    transform->getParent(i2)->replaceChild(transform.get(),group.get());
+                    transform->getParent(static_cast<std::uint32_t>(i2))->replaceChild(transform.get(),group.get());
                 }
             }
             else
             {
-                osg::MatrixTransform* mt = titr->first->asMatrixTransform();
+                osg::MatrixTransform* mt = titr.first->asMatrixTransform();
                 if (mt) mt->setMatrix(osg::Matrix::identity());
                 else
                 {
-                    osg::PositionAttitudeTransform* pat = titr->first->asPositionAttitudeTransform();
+                    osg::PositionAttitudeTransform* pat = titr.first->asPositionAttitudeTransform();
                     if (pat)
                     {
                         pat->setPosition(osg::Vec3(0.0f,0.0f,0.0f));
@@ -612,7 +608,7 @@ bool CollectLowestTransformsVisitor::removeTransforms(osg::Node* nodeWeCannotRem
                     else
                     {
                         OSG_WARN<<"Warning:: during Optimize::CollectLowestTransformsVisitor::removeTransforms(Node*)"<<std::endl;
-                        OSG_WARN<<"          unhandled of setting of indentity matrix on "<< titr->first->className()<<std::endl;
+                        OSG_WARN<<"          unhandled of setting of indentity matrix on "<< titr.first->className()<<std::endl;
                         OSG_WARN<<"          model will appear in the incorrect position."<<std::endl;
                     }
                 }
@@ -631,6 +627,8 @@ void Optimizer::FlattenStaticTransformsVisitor::apply(osg::Node& node)
     traverse(node);
 }
 
+namespace
+{
 osg::Array* cloneArray(osg::Array* array, osg::VertexBufferObject*& vbo, const osg::Geometry* geom)
 {
     array = static_cast<osg::Array*>(array->clone(osg::CopyOp::DEEP_COPY_ALL));
@@ -639,18 +637,23 @@ osg::Array* cloneArray(osg::Array* array, osg::VertexBufferObject*& vbo, const o
     return array;
 }
 
+// Flattening transforms the arrays in place, so don't let it touch arrays shared with another geometry
+void cloneSharedArrays(osg::Geometry& geometry)
+{
+    osg::VertexBufferObject* vbo = nullptr;
+    if(geometry.getVertexArray() && geometry.getVertexArray()->referenceCount() > 1)
+        geometry.setVertexArray(cloneArray(geometry.getVertexArray(), vbo, &geometry));
+    if(geometry.getNormalArray() && geometry.getNormalArray()->referenceCount() > 1)
+        geometry.setNormalArray(cloneArray(geometry.getNormalArray(), vbo, &geometry));
+    if(geometry.getTexCoordArray(7) && geometry.getTexCoordArray(7)->referenceCount() > 1) // tangents
+        geometry.setTexCoordArray(7, cloneArray(geometry.getTexCoordArray(7), vbo, &geometry));
+}
+}
+
 void Optimizer::FlattenStaticTransformsVisitor::apply(osg::Geometry& geometry)
 {
     if(isOperationPermissibleForObject(&geometry))
-    {
-        osg::VertexBufferObject* vbo = nullptr;
-        if(geometry.getVertexArray() && geometry.getVertexArray()->referenceCount() > 1)
-            geometry.setVertexArray(cloneArray(geometry.getVertexArray(), vbo, &geometry));
-        if(geometry.getNormalArray() && geometry.getNormalArray()->referenceCount() > 1)
-            geometry.setNormalArray(cloneArray(geometry.getNormalArray(), vbo, &geometry));
-        if(geometry.getTexCoordArray(7) && geometry.getTexCoordArray(7)->referenceCount() > 1) // tangents
-            geometry.setTexCoordArray(7, cloneArray(geometry.getTexCoordArray(7), vbo, &geometry));
-    }
+        cloneSharedArrays(geometry);
     _drawableSet.insert(&geometry);
 }
 
@@ -663,6 +666,9 @@ void Optimizer::FlattenStaticTransformsVisitor::apply(osg::Billboard& billboard)
 {
     if (!_transformStack.empty())
     {
+        for (std::uint32_t i = 0; i < billboard.getNumDrawables(); ++i)
+            if (osg::Geometry* geometry = billboard.getDrawable(i)->asGeometry())
+                cloneSharedArrays(*geometry);
         _billboardSet.insert(&billboard);
     }
 }
@@ -692,34 +698,26 @@ bool Optimizer::FlattenStaticTransformsVisitor::removeTransforms(osg::Node* node
 {
     CollectLowestTransformsVisitor cltv(_optimizer);
 
-    for(NodeSet::iterator nitr=_excludedNodeSet.begin();
-        nitr!=_excludedNodeSet.end();
-        ++nitr)
+    for(auto nitr : _excludedNodeSet)
     {
-        cltv.collectDataFor(*nitr);
+        cltv.collectDataFor(nitr);
     }
 
-    for(DrawableSet::iterator ditr=_drawableSet.begin();
-        ditr!=_drawableSet.end();
-        ++ditr)
+    for(auto ditr : _drawableSet)
     {
-        cltv.collectDataFor(*ditr);
+        cltv.collectDataFor(ditr);
     }
 
-    for(BillboardSet::iterator bitr=_billboardSet.begin();
-        bitr!=_billboardSet.end();
-        ++bitr)
+    for(auto bitr : _billboardSet)
     {
-        cltv.collectDataFor(*bitr);
+        cltv.collectDataFor(bitr);
     }
 
     cltv.setUpMaps();
 
-    for(TransformSet::iterator titr=_transformSet.begin();
-        titr!=_transformSet.end();
-        ++titr)
+    for(auto titr : _transformSet)
     {
-        cltv.disableTransform(*titr);
+        cltv.disableTransform(titr);
     }
 
 
@@ -751,7 +749,7 @@ bool Optimizer::CombineStaticTransformsVisitor::removeTransforms(osg::Node* node
     if (topmost!=nullptr && topmost->asMatrixTransform()!=nullptr)
     {
         // remove topmost node from transform set if it exists there.
-        TransformSet::iterator itr = _transformSet.find(topmost->asMatrixTransform());
+        auto itr = _transformSet.find(topmost->asMatrixTransform());
         if (itr!=_transformSet.end()) _transformSet.erase(itr);
     }
 
@@ -782,11 +780,9 @@ bool Optimizer::CombineStaticTransformsVisitor::removeTransforms(osg::Node* node
             transformRemoved = true;
 
             osg::Node::ParentList parents = transform->getParents();
-            for(osg::Node::ParentList::iterator pitr=parents.begin();
-                pitr!=parents.end();
-                ++pitr)
+            for(auto & parent : parents)
             {
-                (*pitr)->replaceChild(transform.get(),child);
+                parent->replaceChild(transform.get(),child);
             }
 
         }
@@ -822,21 +818,16 @@ void Optimizer::RemoveEmptyNodesVisitor::removeEmptyNodes()
     // keep iterator through until scene graph is cleaned of empty nodes.
     while (!_redundantNodeList.empty())
     {
-        for(NodeList::iterator itr=_redundantNodeList.begin();
-            itr!=_redundantNodeList.end();
-            ++itr)
+        for(auto itr : _redundantNodeList)
         {
 
-            osg::ref_ptr<osg::Node> nodeToRemove = (*itr);
+            osg::ref_ptr<osg::Node> nodeToRemove = itr;
 
             // take a copy of parents list since subsequent removes will modify the original one.
             osg::Node::ParentList parents = nodeToRemove->getParents();
 
-            for(osg::Node::ParentList::iterator pitr=parents.begin();
-                pitr!=parents.end();
-                ++pitr)
+            for(auto parent : parents)
             {
-                osg::Group* parent = *pitr;
                 if (!parent->asSwitch() && !dynamic_cast<osg::LOD*>(parent) && !dynamic_cast<osg::Sequence*>(parent))
                 {
                     parent->removeChild(nodeToRemove.get());
@@ -868,21 +859,21 @@ bool Optimizer::RemoveRedundantNodesVisitor::isOperationPermissible(osg::Node& n
 void Optimizer::RemoveRedundantNodesVisitor::apply(osg::LOD& lod)
 {
     // don't remove any direct children of the LOD because they are used to define each LOD level.
-    for (unsigned int i=0; i<lod.getNumChildren(); ++i)
+    for (std::uint32_t i=0; i<lod.getNumChildren(); ++i)
         traverse(*lod.getChild(i));
 }
 
 void Optimizer::RemoveRedundantNodesVisitor::apply(osg::Switch& switchNode)
 {
     // We should keep all switch child nodes since they reflect different switch states.
-    for (unsigned int i=0; i<switchNode.getNumChildren(); ++i)
+    for (std::uint32_t i=0; i<switchNode.getNumChildren(); ++i)
         traverse(*switchNode.getChild(i));
 }
 
 void Optimizer::RemoveRedundantNodesVisitor::apply(osg::Sequence& sequenceNode)
 {
     // We should keep all sequence child nodes since they reflect different sequence states.
-    for (unsigned int i=0; i<sequenceNode.getNumChildren(); ++i)
+    for (std::uint32_t i=0; i<sequenceNode.getNumChildren(); ++i)
         traverse(*sequenceNode.getChild(i));
 }
 
@@ -918,27 +909,23 @@ void Optimizer::RemoveRedundantNodesVisitor::apply(osg::Transform& transform)
 void Optimizer::RemoveRedundantNodesVisitor::removeRedundantNodes()
 {
 
-    for(NodeList::iterator itr=_redundantNodeList.begin();
-        itr!=_redundantNodeList.end();
-        ++itr)
+    for(auto itr : _redundantNodeList)
     {
-        osg::ref_ptr<osg::Group> group = (*itr)->asGroup();
+        osg::ref_ptr<osg::Group> group = itr->asGroup();
         if (group.valid())
         {
             // take a copy of parents list since subsequent removes will modify the original one.
             osg::Node::ParentList parents = group->getParents();
 
-            for(osg::Node::ParentList::iterator pitr=parents.begin();
-                pitr!=parents.end();
-                ++pitr)
+            for(auto & parent : parents)
             {
-                unsigned int childIndex = (*pitr)->getChildIndex(group);
-                for (unsigned int i=0; i<group->getNumChildren(); ++i)
+                std::uint32_t childIndex = parent->getChildIndex(group);
+                for (std::uint32_t i=0; i<group->getNumChildren(); ++i)
                 {
                     if (i==0)
-                        (*pitr)->setChild(childIndex, group->getChild(i));
+                        parent->setChild(childIndex, group->getChild(i));
                     else
-                        (*pitr)->insertChild(childIndex+i, group->getChild(i));
+                        parent->insertChild(childIndex+i, group->getChild(i));
                 }
             }
 
@@ -958,22 +945,37 @@ void Optimizer::RemoveRedundantNodesVisitor::removeRedundantNodes()
 // code to merge geometry object which share, state, and attribute bindings.
 ////////////////////////////////////////////////////////////////////////////
 
-#define COMPARE_BINDING(lhs, rhs) \
-        if (osg::getBinding(lhs)<osg::getBinding(rhs)) return true; \
-        if (osg::getBinding(rhs)<osg::getBinding(lhs)) return false;
-
+namespace
+{
+// States by what they hold and not by which object holds them, for every merge that asks whether two share
+// one: whether two equal states are one object is the shared state cache's history, which every loading thread
+// and every prune moves, so a model merged one way in one process and another way in the next.
+struct LessStateContent
+{
+    bool operator() (const osg::StateSet* lhs, const osg::StateSet* rhs) const
+    {
+        if (lhs == rhs) return false;
+        if (lhs == nullptr || rhs == nullptr) return lhs == nullptr;
+        return lhs->compare(*rhs, true) < 0;
+    }
+};
 
 struct LessGeometry
 {
     bool operator() (const osg::ref_ptr<osg::Geometry>& lhs,const osg::ref_ptr<osg::Geometry>& rhs) const
     {
-        if (lhs->getStateSet()<rhs->getStateSet()) return true;
-        if (rhs->getStateSet()<lhs->getStateSet()) return false;
+        if (LessStateContent()(lhs->getStateSet(), rhs->getStateSet())) return true;
+        if (LessStateContent()(rhs->getStateSet(), lhs->getStateSet())) return false;
 
-        COMPARE_BINDING(lhs->getNormalArray(), rhs->getNormalArray())
-        COMPARE_BINDING(lhs->getColorArray(), rhs->getColorArray())
-        COMPARE_BINDING(lhs->getSecondaryColorArray(), rhs->getSecondaryColorArray())
-        COMPARE_BINDING(lhs->getFogCoordArray(), rhs->getFogCoordArray())
+        // The arrays' bindings in order, the first that differs deciding.
+        const auto bindings = [](const osg::Geometry& geometry) {
+            return std::array{ osg::getBinding(geometry.getNormalArray()), osg::getBinding(geometry.getColorArray()),
+                osg::getBinding(geometry.getSecondaryColorArray()), osg::getBinding(geometry.getFogCoordArray()) };
+        };
+        const auto lhsBindings = bindings(*lhs);
+        const auto rhsBindings = bindings(*rhs);
+        if (lhsBindings != rhsBindings)
+            return lhsBindings < rhsBindings;
 
 
         if (lhs->getNumTexCoordArrays()<rhs->getNumTexCoordArrays()) return true;
@@ -981,7 +983,7 @@ struct LessGeometry
 
         // therefore lhs->getNumTexCoordArrays()==rhs->getNumTexCoordArrays()
 
-        unsigned int i;
+        std::uint32_t i = 0;
         for(i=0;i<lhs->getNumTexCoordArrays();++i)
         {
             if (rhs->getTexCoordArray(i))
@@ -1074,7 +1076,7 @@ struct LessGeometryPrimitiveType
 {
     bool operator() (const osg::ref_ptr<osg::Geometry>& lhs,const osg::ref_ptr<osg::Geometry>& rhs) const
     {
-        for(unsigned int i=0;
+        for(std::uint32_t i=0;
             i<lhs->getNumPrimitiveSets() && i<rhs->getNumPrimitiveSets();
             ++i)
         {
@@ -1091,10 +1093,10 @@ struct LessGeometryPrimitiveType
 
 
 /// Shortcut to get size of an array, even if pointer is nullptr.
-inline unsigned int getSize(const osg::Array * a) { return a ? a->getNumElements() : 0; }
+inline std::uint32_t getSize(const osg::Array * a) { return a ? a->getNumElements() : 0; }
 
 /// When merging geometries, tests if two arrays can be merged, regarding to their number of components, and the number of vertices.
-bool isArrayCompatible(unsigned int numVertice1, unsigned int numVertice2, const osg::Array* compare1, const osg::Array* compare2)
+bool isArrayCompatible(std::uint32_t numVertice1, std::uint32_t numVertice2, const osg::Array* compare1, const osg::Array* compare2)
 {
     // Sumed up truth table:
     //  If array (1 or 2) not empty and vertices empty => error, should not happen (allows simplification in formulae below)
@@ -1109,8 +1111,8 @@ bool isArrayCompatible(unsigned int numVertice1, unsigned int numVertice2, const
 /// Return true only if both geometries have same array type and if arrays (such as TexCoords) are compatible (i.e. both empty or both filled)
 bool isAbleToMerge(const osg::Geometry& g1, const osg::Geometry& g2)
 {
-    unsigned int numVertice1( getSize(g1.getVertexArray()) );
-    unsigned int numVertice2( getSize(g2.getVertexArray()) );
+    std::uint32_t numVertice1( getSize(g1.getVertexArray()) );
+    std::uint32_t numVertice2( getSize(g2.getVertexArray()) );
 
     // first verify arrays size
     if (!isArrayCompatible(numVertice1,numVertice2,g1.getNormalArray(),g2.getNormalArray()) ||
@@ -1119,7 +1121,7 @@ bool isAbleToMerge(const osg::Geometry& g1, const osg::Geometry& g2)
         !isArrayCompatible(numVertice1,numVertice2,g1.getFogCoordArray(),g2.getFogCoordArray()) ||
         g1.getNumTexCoordArrays()!=g2.getNumTexCoordArrays()) return false;
 
-    for (unsigned int eachTexCoordArray=0;eachTexCoordArray<g1.getNumTexCoordArrays();++eachTexCoordArray)
+    for (std::uint32_t eachTexCoordArray=0;eachTexCoordArray<g1.getNumTexCoordArrays();++eachTexCoordArray)
     {
         if (!isArrayCompatible(numVertice1,numVertice2,g1.getTexCoordArray(eachTexCoordArray),g2.getTexCoordArray(eachTexCoordArray))) return false;
     }
@@ -1132,6 +1134,8 @@ bool isAbleToMerge(const osg::Geometry& g1, const osg::Geometry& g2)
     if (g1.getFogCoordArray() && g2.getNormalArray() && g1.getFogCoordArray()->getDataType()!=g2.getFogCoordArray()->getDataType()) return false;
     return true;
 }
+}
+
 
 
 bool Optimizer::MergeGeometryVisitor::pushStateSet(osg::StateSet *stateSet)
@@ -1151,11 +1155,10 @@ void Optimizer::MergeGeometryVisitor::popStateSet()
 
 void Optimizer::MergeGeometryVisitor::checkAlphaBlendingActive()
 {
-    int renderingHint = 0;
+    std::int32_t renderingHint = 0;
     bool override = false;
-    for (std::vector<osg::StateSet*>::const_iterator it = _stateSetStack.begin(); it != _stateSetStack.end(); ++it)
+    for (auto stateSet : _stateSetStack)
     {
-        osg::StateSet* stateSet = *it;
         osg::StateSet::RenderBinMode mode = stateSet->getRenderBinMode();
         if (override && !(mode & osg::StateSet::PROTECTED_RENDERBIN_DETAILS))
             continue;
@@ -1181,6 +1184,8 @@ void Optimizer::MergeGeometryVisitor::apply(osg::Group &group)
         popStateSet();
 }
 
+namespace
+{
 osg::PrimitiveSet* clonePrimitive(osg::PrimitiveSet* ps, osg::ElementBufferObject*& ebo, const osg::Geometry* geom)
 {
     if (ps->referenceCount() <= 1)
@@ -1198,21 +1203,23 @@ osg::PrimitiveSet* clonePrimitive(osg::PrimitiveSet* ps, osg::ElementBufferObjec
 
 bool containsSharedPrimitives(const osg::Geometry* geom)
 {
-    for (unsigned int i=0; i<geom->getNumPrimitiveSets(); ++i)
+    for (std::uint32_t i=0; i<geom->getNumPrimitiveSets(); ++i)
         if (geom->getPrimitiveSet(i)->referenceCount() > 1) return true;
     return false;
 }
+}
+
 
     // clang-format on
 
     namespace
     {
-        unsigned getArraySizeOrZero(const osg::Array* array)
+        std::uint32_t getArraySizeOrZero(const osg::Array* array)
         {
             return array == nullptr ? 0 : array->getNumElements();
         }
 
-        void fillArraySizes(const std::vector<osg::ref_ptr<osg::Array>>& arrays, std::vector<unsigned>& sizes)
+        void fillArraySizes(const std::vector<osg::ref_ptr<osg::Array>>& arrays, std::vector<std::uint32_t>& sizes)
         {
             sizes.reserve(arrays.size());
             for (const auto& array : arrays)
@@ -1233,14 +1240,14 @@ bool containsSharedPrimitives(const osg::Geometry* geom)
             fillArraySizes(geometry.getVertexAttribArrayList(), sizes.mVertexAttrib);
         }
 
-        void addArraySize(const osg::Array* array, unsigned& size)
+        void addArraySize(const osg::Array* array, std::uint32_t& size)
         {
             if (array != nullptr)
                 size += array->getNumElements();
         }
 
         void addArraySizes(const std::vector<osg::ref_ptr<osg::Array>>& dst,
-            const std::vector<osg::ref_ptr<osg::Array>>& src, std::vector<unsigned>& sizes)
+            const std::vector<osg::ref_ptr<osg::Array>>& src, std::vector<std::uint32_t>& sizes)
         {
             assert(sizes.size() == dst.size());
 
@@ -1287,7 +1294,7 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
         MergeList geometryDuplicates;
         Nodes standardChildren;
 
-        unsigned int i;
+        std::uint32_t i = 0;
         for(i=0;i<group.getNumChildren();++i)
         {
             osg::Node* child = group.getChild(i);
@@ -1320,11 +1327,8 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
         // (i.e. array types) to avoid loss of data during merging
         MergeList mergeListChecked;        // List of drawables just before merging, grouped by "compatibility" and vertex limit
         MergeList mergeList;            // Intermediate list of drawables, grouped ony by "compatibility"
-        for(MergeList::iterator itr=geometryDuplicates.begin();
-            itr!=geometryDuplicates.end();
-            ++itr)
+        for(auto & duplicates : geometryDuplicates)
         {
-            DuplicateList& duplicates = *itr;
             if (duplicates.empty()) continue;
             if (duplicates.size()==1)
             {
@@ -1343,14 +1347,14 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
             DuplicateList* duplicateList = &mergeListTmp.back();
             duplicateList->push_back(duplicates[0]);
 
-            for(DuplicateList::iterator dupItr=duplicates.begin()+1;
+            for(auto dupItr=duplicates.begin()+1;
                 dupItr!=duplicates.end();
                 ++dupItr)
             {
                 osg::Geometry* geomToPush = dupItr->get();
 
                 // try to group geomToPush with another geometry
-                MergeList::iterator eachMergeList=mergeListTmp.begin();
+                auto eachMergeList=mergeListTmp.begin();
                 for(;eachMergeList!=mergeListTmp.end();++eachMergeList)
                 {
                     if (!eachMergeList->empty() && eachMergeList->front()!=nullptr
@@ -1371,19 +1375,18 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
             }
 
             // copy the group in the mergeListChecked
-            for(MergeList::iterator eachMergeList=mergeListTmp.begin();eachMergeList!=mergeListTmp.end();++eachMergeList)
+            for(auto & eachMergeList : mergeListTmp)
             {
-                mergeListChecked.push_back(*eachMergeList);
+                mergeListChecked.push_back(eachMergeList);
             }
         }
 
         // then build merge list using _targetMaximumNumberOfVertices
         bool needToDoMerge = false;
         // dequeue each DuplicateList when vertices limit is reached or when all elements has been checked
-        for(MergeList::iterator itr=mergeListChecked.begin(); itr!=mergeListChecked.end(); ++itr)
+        for(auto & duplicateList : mergeListChecked)
         {
-            DuplicateList& duplicateList(*itr);
-            if (duplicateList.size()==0)
+            if (duplicateList.empty())
             {
                 continue;
             }
@@ -1394,14 +1397,12 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
                 continue;
             }
 
-            unsigned int totalNumberVertices = 0;
+            std::uint32_t totalNumberVertices = 0;
             DuplicateList subset;
-            for(DuplicateList::iterator ditr = duplicateList.begin();
-                ditr != duplicateList.end();
-                ++ditr)
+            for(auto & ditr : duplicateList)
             {
-                osg::Geometry* geometry = ditr->get();
-                unsigned int numVertices = (geometry->getVertexArray() ? geometry->getVertexArray()->getNumElements() : 0);
+                osg::Geometry* geometry = ditr.get();
+                std::uint32_t numVertices = (geometry->getVertexArray() ? geometry->getVertexArray()->getNumElements() : 0);
                 if ((totalNumberVertices+numVertices)>_targetMaximumNumberOfVertices && !subset.empty())
                 {
                     mergeList.push_back(subset);
@@ -1420,22 +1421,17 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
             // to avoid performance issues associated with incrementally removing a large number children, we remove them all and add back the ones we need.
             group.removeChildren(0, group.getNumChildren());
 
-            for(Nodes::iterator itr = standardChildren.begin();
-                itr != standardChildren.end();
-                ++itr)
+            for(auto & itr : standardChildren)
             {
-                group.addChild(*itr);
+                group.addChild(itr);
             }
 
             // Place outside the loop to keep vectors allocated
             GeometryArraySizes sizes;
 
             // now do the merging of geometries
-            for(MergeList::iterator mitr = mergeList.begin();
-                mitr != mergeList.end();
-                ++mitr)
+            for(auto & duplicateList : mergeList)
             {
-                DuplicateList& duplicateList = *mitr;
                 if (!duplicateList.empty())
                 {
                     if (_alphaBlendingActive)
@@ -1446,7 +1442,7 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
                         // Stable, so that geometries at one distance keep the child order
                         std::stable_sort(duplicateList.begin(), duplicateList.end(), lgvp);
                     }
-                    DuplicateList::iterator ditr = duplicateList.begin();
+                    auto ditr = duplicateList.begin();
                     osg::ref_ptr<osg::Geometry> lhs = *ditr++;
 
                     initArraySizes(*lhs, sizes);
@@ -1469,7 +1465,7 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
 
 
     // convert all polygon primitives which has 3 indices into TRIANGLES, 4 indices into QUADS.
-    unsigned int i;
+    std::uint32_t i = 0;
     for(i=0;i<group.getNumChildren();++i)
     {
         osg::Drawable* drawable = group.getChild(i)->asDrawable();
@@ -1480,21 +1476,19 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
         if (geom)
         {
             osg::Geometry::PrimitiveSetList& primitives = geom->getPrimitiveSetList();
-            for(osg::Geometry::PrimitiveSetList::iterator itr=primitives.begin();
-                itr!=primitives.end();
-                ++itr)
+            for(auto & primitive : primitives)
             {
-                osg::PrimitiveSet* prim = itr->get();
+                osg::PrimitiveSet* prim = primitive.get();
                 if (prim->getMode()==osg::PrimitiveSet::POLYGON)
                 {
                     if (prim->getNumIndices()==3)
                     {
-                        prim = clonePrimitive(prim, ebo, geom); (*itr) = prim;
+                        prim = clonePrimitive(prim, ebo, geom); primitive = prim;
                         prim->setMode(osg::PrimitiveSet::TRIANGLES);
                     }
                     else if (prim->getNumIndices()==4)
                     {
-                        prim = clonePrimitive(prim, ebo, geom); (*itr) = prim;
+                        prim = clonePrimitive(prim, ebo, geom); primitive = prim;
                         prim->setMode(osg::PrimitiveSet::QUADS);
                     }
                 }
@@ -1519,14 +1513,13 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
                 osg::getBinding(geom->getFogCoordArray())!=osg::Array::BIND_PER_PRIMITIVE_SET)
             {
 
-#if 1
                 bool doneCombine = false;
 
                 std::set<osg::PrimitiveSet*> toremove;
 
                 osg::Geometry::PrimitiveSetList& primitives = geom->getPrimitiveSetList();
-                unsigned int lhsNo=0;
-                unsigned int rhsNo=1;
+                std::uint32_t lhsNo=0;
+                std::uint32_t rhsNo=1;
                 while(rhsNo<primitives.size())
                 {
                     osg::PrimitiveSet* lhs = primitives[lhsNo].get();
@@ -1546,6 +1539,8 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
                         case(osg::PrimitiveSet::QUADS):
                             combine = true;
                             break;
+                            default:
+                                break;
                         }
 
                     }
@@ -1592,7 +1587,6 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
                     }
                 }
 
-    #if 1
                 if (doneCombine)
                 {
                     // now need to clean up primitiveset so it no longer contains the rhs combined primitives.
@@ -1601,77 +1595,12 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
                     primitives.swap(oldPrimitives);
 
                     // now add the active primitive sets
-                    for(osg::Geometry::PrimitiveSetList::iterator pitr = oldPrimitives.begin();
-                        pitr != oldPrimitives.end();
-                        ++pitr)
+                    for(auto & oldPrimitive : oldPrimitives)
                     {
-                        if (!toremove.count(*pitr)) primitives.push_back(*pitr);
+                        if (!toremove.contains(oldPrimitive)) primitives.push_back(oldPrimitive);
                     }
                 }
-    #endif
 
-#else
-
-                osg::Geometry::PrimitiveSetList& primitives = geom->getPrimitiveSetList();
-                unsigned int primNo=0;
-                while(primNo+1<primitives.size())
-                {
-                    osg::PrimitiveSet* lhs = primitives[primNo].get();
-                    osg::PrimitiveSet* rhs = primitives[primNo+1].get();
-
-                    bool combine = false;
-
-                    if (lhs->getType()==rhs->getType() &&
-                        lhs->getMode()==rhs->getMode())
-                    {
-
-                        switch(lhs->getMode())
-                        {
-                        case(osg::PrimitiveSet::POINTS):
-                        case(osg::PrimitiveSet::LINES):
-                        case(osg::PrimitiveSet::TRIANGLES):
-                        case(osg::PrimitiveSet::QUADS):
-                            combine = true;
-                            break;
-                        }
-
-                    }
-
-                    if (combine)
-                    {
-
-                        switch(lhs->getType())
-                        {
-                        case(osg::PrimitiveSet::DrawArraysPrimitiveType):
-                            combine = mergePrimitive(*(static_cast<osg::DrawArrays*>(lhs)),*(static_cast<osg::DrawArrays*>(rhs)));
-                            break;
-                        case(osg::PrimitiveSet::DrawArrayLengthsPrimitiveType):
-                            combine = mergePrimitive(*(static_cast<osg::DrawArrayLengths*>(lhs)),*(static_cast<osg::DrawArrayLengths*>(rhs)));
-                            break;
-                        case(osg::PrimitiveSet::DrawElementsUBytePrimitiveType):
-                            combine = mergePrimitive(*(static_cast<osg::DrawElementsUByte*>(lhs)),*(static_cast<osg::DrawElementsUByte*>(rhs)));
-                            break;
-                        case(osg::PrimitiveSet::DrawElementsUShortPrimitiveType):
-                            combine = mergePrimitive(*(static_cast<osg::DrawElementsUShort*>(lhs)),*(static_cast<osg::DrawElementsUShort*>(rhs)));
-                            break;
-                        case(osg::PrimitiveSet::DrawElementsUIntPrimitiveType):
-                            combine = mergePrimitive(*(static_cast<osg::DrawElementsUInt*>(lhs)),*(static_cast<osg::DrawElementsUInt*>(rhs)));
-                            break;
-                        default:
-                            break;
-                        }
-                    }
-                    if (combine)
-                    {
-                        primitives.erase(primitives.begin()+primNo+1);
-                    }
-
-                    if (!combine)
-                    {
-                        primNo++;
-                    }
-                }
-#endif
                 if (doneCombine && !geom->containsSharedArrays() && !containsSharedPrimitives(geom))
                 {
                     // prefer to use vbo for merged geometries as vbo uses less memory than display lists.
@@ -1693,6 +1622,8 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
     return false;
 }
 
+namespace
+{
 class MergeArrayVisitor : public osg::ArrayVisitor
 {
     protected:
@@ -1756,12 +1687,14 @@ class MergeArrayVisitor : public osg::ArrayVisitor
         void apply(osg::Vec3sArray& rhs) override { _merge(rhs); }
         void apply(osg::Vec4sArray& rhs) override { _merge(rhs); }
 };
+}
+
 
 bool Optimizer::MergeGeometryVisitor::mergeGeometry(osg::Geometry& lhs, osg::Geometry& rhs, const GeometryArraySizes& sizes)
 {
     MergeArrayVisitor merger;
     osg::VertexBufferObject* vbo = nullptr;
-    unsigned int base = 0;
+    std::uint32_t base = 0;
     if (lhs.getVertexArray() && rhs.getVertexArray())
     {
         base = lhs.getVertexArray()->getNumElements();
@@ -1815,7 +1748,7 @@ bool Optimizer::MergeGeometryVisitor::mergeGeometry(osg::Geometry& lhs, osg::Geo
     {
         if (lhs.getSecondaryColorArray()->referenceCount() > 1)
             lhs.setSecondaryColorArray(cloneArray(lhs.getSecondaryColorArray(), vbo, &lhs));
-        lhs.getSecondaryColorArray()->reserveArray(static_cast<unsigned>(sizes.mSecondaryColor));
+        lhs.getSecondaryColorArray()->reserveArray(static_cast<std::uint32_t>(sizes.mSecondaryColor));
         if (!merger.merge(lhs.getSecondaryColorArray(),rhs.getSecondaryColorArray()))
         {
             OSG_DEBUG << "MergeGeometry: secondary color array not merged. Some data may be lost." <<std::endl;
@@ -1842,7 +1775,7 @@ bool Optimizer::MergeGeometryVisitor::mergeGeometry(osg::Geometry& lhs, osg::Geo
     }
 
 
-    unsigned int unit;
+    std::uint32_t unit = 0;
     for(unit=0;unit<lhs.getNumTexCoordArrays();++unit)
     {
         if (!lhs.getTexCoordArray(unit)) continue;
@@ -1880,65 +1813,61 @@ bool Optimizer::MergeGeometryVisitor::mergeGeometry(osg::Geometry& lhs, osg::Geo
         {
         case(osg::PrimitiveSet::DrawElementsUBytePrimitiveType):
             {
-                osg::DrawElementsUByte* primitiveUByte = static_cast<osg::DrawElementsUByte*>(primitive);
-                unsigned int currentMaximum = 0;
-                for(osg::DrawElementsUByte::iterator eitr=primitiveUByte->begin();
-                    eitr!=primitiveUByte->end();
-                    ++eitr)
+                auto* primitiveUByte = static_cast<osg::DrawElementsUByte*>(primitive);
+                std::uint32_t currentMaximum = 0;
+                for(std::uint8_t & eitr : *primitiveUByte)
                 {
-                    currentMaximum = osg::maximum(currentMaximum,(unsigned int)*eitr);
+                    currentMaximum = osg::maximum(currentMaximum,static_cast<std::uint32_t>(eitr));
                 }
                 if ((base+currentMaximum)>=65536)
                 {
                     // must promote to a DrawElementsUInt
-                    osg::DrawElementsUInt* new_primitive = new osg::DrawElementsUInt(primitive->getMode());
+                    auto* new_primitive = new osg::DrawElementsUInt(primitive->getMode());
                     if (!ebo) ebo = new osg::ElementBufferObject;
                     new_primitive->setElementBufferObject(ebo);
                     std::copy(primitiveUByte->begin(),primitiveUByte->end(),std::back_inserter(*new_primitive));
-                    new_primitive->offsetIndices(base);
+                    new_primitive->offsetIndices(static_cast<std::int32_t>(base));
                     (*primItr) = new_primitive;
                 } else if ((base+currentMaximum)>=256)
                 {
                     // must promote to a DrawElementsUShort
-                    osg::DrawElementsUShort* new_primitive = new osg::DrawElementsUShort(primitive->getMode());
+                    auto* new_primitive = new osg::DrawElementsUShort(primitive->getMode());
                     if (!ebo) ebo = new osg::ElementBufferObject;
                     new_primitive->setElementBufferObject(ebo);
                     std::copy(primitiveUByte->begin(),primitiveUByte->end(),std::back_inserter(*new_primitive));
-                    new_primitive->offsetIndices(base);
+                    new_primitive->offsetIndices(static_cast<std::int32_t>(base));
                     (*primItr) = new_primitive;
                 }
                 else
                 {
                     (*primItr) = clonePrimitive(primitive, ebo, &lhs);
-                    (*primItr)->offsetIndices(base);
+                    (*primItr)->offsetIndices(static_cast<std::int32_t>(base));
                 }
             }
             break;
 
         case(osg::PrimitiveSet::DrawElementsUShortPrimitiveType):
             {
-                osg::DrawElementsUShort* primitiveUShort = static_cast<osg::DrawElementsUShort*>(primitive);
-                unsigned int currentMaximum = 0;
-                for(osg::DrawElementsUShort::iterator eitr=primitiveUShort->begin();
-                    eitr!=primitiveUShort->end();
-                    ++eitr)
+                auto* primitiveUShort = static_cast<osg::DrawElementsUShort*>(primitive);
+                std::uint32_t currentMaximum = 0;
+                for(std::uint16_t & eitr : *primitiveUShort)
                 {
-                    currentMaximum = osg::maximum(currentMaximum,(unsigned int)*eitr);
+                    currentMaximum = osg::maximum(currentMaximum,static_cast<std::uint32_t>(eitr));
                 }
                 if ((base+currentMaximum)>=65536)
                 {
                     // must promote to a DrawElementsUInt
-                    osg::DrawElementsUInt* new_primitive = new osg::DrawElementsUInt(primitive->getMode());
+                    auto* new_primitive = new osg::DrawElementsUInt(primitive->getMode());
                     if (!ebo) ebo = new osg::ElementBufferObject;
                     new_primitive->setElementBufferObject(ebo);
                     std::copy(primitiveUShort->begin(),primitiveUShort->end(),std::back_inserter(*new_primitive));
-                    new_primitive->offsetIndices(base);
+                    new_primitive->offsetIndices(static_cast<std::int32_t>(base));
                     (*primItr) = new_primitive;
                 }
                 else
                 {
                     (*primItr) = clonePrimitive(primitive, ebo, &lhs);
-                    (*primItr)->offsetIndices(base);
+                    (*primItr)->offsetIndices(static_cast<std::int32_t>(base));
                 }
             }
             break;
@@ -1948,7 +1877,7 @@ bool Optimizer::MergeGeometryVisitor::mergeGeometry(osg::Geometry& lhs, osg::Geo
         case(osg::PrimitiveSet::DrawElementsUIntPrimitiveType):
         default:
             (*primItr) = clonePrimitive(primitive, ebo, &lhs);
-            (*primItr)->offsetIndices(base);
+            (*primItr)->offsetIndices(static_cast<std::int32_t>(base));
             break;
         }
     }
@@ -1962,7 +1891,7 @@ bool Optimizer::MergeGeometryVisitor::mergeGeometry(osg::Geometry& lhs, osg::Geo
     lhs.dirtyDisplayList();
 
     if (osg::UserDataContainer* rhsUserData = rhs.getUserDataContainer())
-        for (unsigned int i=0; i<rhsUserData->getNumUserObjects(); ++i)
+        for (std::uint32_t i=0; i<rhsUserData->getNumUserObjects(); ++i)
             lhs.getOrCreateUserDataContainer()->addUserObject(rhsUserData->getUserObject(i));
 
     return true;
@@ -1980,7 +1909,7 @@ bool Optimizer::MergeGeometryVisitor::mergePrimitive(osg::DrawArrays& lhs,osg::D
 
 bool Optimizer::MergeGeometryVisitor::mergePrimitive(osg::DrawArrayLengths& lhs,osg::DrawArrayLengths& rhs)
 {
-    int lhs_count = std::accumulate(lhs.begin(),lhs.end(),0);
+    std::int32_t lhs_count = std::accumulate(lhs.begin(),lhs.end(),0);
 
     if (lhs.getFirst()+lhs_count==rhs.getFirst())
     {
@@ -2045,10 +1974,11 @@ void Optimizer::MergeGroupsVisitor::apply(osg::Group &group)
     {
         // Which group survives and the order its new children arrive in is the child order, not the address
         // order a std::set<osg::Group*> gave, which differed between processes.
-        typedef std::map<osg::StateSet*, std::size_t> GroupMap;
+        typedef std::map<osg::StateSet*, std::size_t, LessStateContent> GroupMap;
         GroupMap groupIndex;
         std::vector<std::vector<osg::Group*> > childOrder;
-        for (unsigned int i=0; i<group.getNumChildren(); ++i)
+        std::set<osg::Group*> named;
+        for (std::uint32_t i=0; i<group.getNumChildren(); ++i)
         {
             osg::Node* child = group.getChild(i);
             osg::Group* childGroup = child->asGroup();
@@ -2060,24 +1990,22 @@ void Optimizer::MergeGroupsVisitor::apply(osg::Group &group)
                     childOrder.push_back(std::vector<osg::Group*>());
 
                 // Named once however many times it is a child, or the merge below would empty it into itself
-                std::vector<osg::Group*>& sharing = childOrder[found.first->second];
-                if (std::find(sharing.begin(), sharing.end(), childGroup) == sharing.end())
-                    sharing.push_back(childGroup);
+                if (named.insert(childGroup).second)
+                    childOrder[found.first->second].push_back(childGroup);
             }
         }
 
-        for (std::vector<std::vector<osg::Group*> >::iterator it = childOrder.begin(); it != childOrder.end(); ++it)
+        for (auto & groupSet : childOrder)
         {
-            const std::vector<osg::Group*>& groupSet = *it;
             if (groupSet.size() <= 1)
                 continue;
             else
             {
                 osg::Group* first = *groupSet.begin();
-                for (std::vector<osg::Group*>::const_iterator groupIt = ++groupSet.begin(); groupIt != groupSet.end(); ++groupIt)
+                for (auto groupIt = ++groupSet.begin(); groupIt != groupSet.end(); ++groupIt)
                 {
                     osg::Group* toMerge = *groupIt;
-                    for (unsigned int i=0; i<toMerge->getNumChildren(); ++i)
+                    for (std::uint32_t i=0; i<toMerge->getNumChildren(); ++i)
                         first->addChild(toMerge->getChild(i));
                     toMerge->removeChildren(0, toMerge->getNumChildren());
                     group.removeChild(toMerge);

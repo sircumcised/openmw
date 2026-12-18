@@ -1,8 +1,9 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_REF_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_REF_H
+#pragma once
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <iterator>
 
 namespace DetourNavigator
@@ -42,7 +43,7 @@ namespace DetourNavigator
         T* mBegin;
         T* mEnd;
 
-        constexpr explicit Span(T* data, int size) noexcept
+        constexpr explicit Span(T* data, std::int32_t size) noexcept
             : mBegin(data)
             , mEnd(data + static_cast<std::size_t>(size))
         {
@@ -56,5 +57,3 @@ namespace DetourNavigator
         }
     };
 }
-
-#endif

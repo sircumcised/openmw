@@ -1,15 +1,15 @@
-﻿#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_SETTINGSUTILS_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_SETTINGSUTILS_H
+#pragma once
 
-#include "settings.hpp"
-#include "tilebounds.hpp"
-#include "tileposition.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 
 #include <osg/Vec2f>
 #include <osg/Vec3f>
 
-#include <algorithm>
-#include <cmath>
+#include "settings.hpp"
+#include "tilebounds.hpp"
+#include "tileposition.hpp"
 
 namespace DetourNavigator
 {
@@ -53,14 +53,14 @@ namespace DetourNavigator
         return static_cast<float>(settings.mTileSize) * settings.mCellSize;
     }
 
-    inline int getTilePosition(const RecastSettings& settings, float position)
+    inline std::int32_t getTilePosition(const RecastSettings& settings, float position)
     {
         const float v = std::floor(position / getTileSize(settings));
-        if (v < static_cast<float>(std::numeric_limits<int>::min()))
-            return std::numeric_limits<int>::min();
-        if (v > static_cast<float>(std::numeric_limits<int>::max() - 1))
-            return std::numeric_limits<int>::max() - 1;
-        return static_cast<int>(v);
+        if (v < static_cast<float>(std::numeric_limits<std::int32_t>::min()))
+            return std::numeric_limits<std::int32_t>::min();
+        if (v > static_cast<float>(std::numeric_limits<std::int32_t>::max() - 1))
+            return std::numeric_limits<std::int32_t>::max() - 1;
+        return static_cast<std::int32_t>(v);
     }
 
     // Returns integer tile position for position in navmesh coordinates
@@ -94,12 +94,12 @@ namespace DetourNavigator
 
     inline float getRealTileSize(const RecastSettings& settings)
     {
-        return settings.mTileSize * settings.mCellSize / settings.mRecastScaleFactor;
+        return static_cast<float>(settings.mTileSize) * settings.mCellSize / settings.mRecastScaleFactor;
     }
 
     inline float getMaxNavmeshAreaRadius(const Settings& settings)
     {
-        return std::floor(std::sqrt(settings.mMaxTilesNumber / osg::PIf)) - 1;
+        return std::floor(std::sqrt(static_cast<float>(settings.mMaxTilesNumber) / osg::PIf)) - 1;
     }
 
     // Returns tile bounds in real coordinates
@@ -114,5 +114,3 @@ namespace DetourNavigator
         return result;
     }
 }
-
-#endif

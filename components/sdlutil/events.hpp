@@ -1,5 +1,6 @@
-#ifndef _SFO_EVENTS_H
-#define _SFO_EVENTS_H
+#pragma once
+
+#include <cstdint>
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_stdinc.h>
@@ -21,8 +22,8 @@ namespace SDLUtil
 
     struct TouchEvent
     {
-        int mDevice;
-        int mFinger;
+        std::int32_t mDevice;
+        std::int32_t mFinger;
         float mX;
         float mY;
         float mPressure;
@@ -44,7 +45,7 @@ namespace SDLUtil
     class MouseListener
     {
     public:
-        virtual ~MouseListener() {}
+        virtual ~MouseListener() = default;
         virtual void mouseMoved(const MouseMotionEvent& arg) = 0;
         virtual void mousePressed(const SDL_MouseButtonEvent& arg, Uint8 id) = 0;
         virtual void mouseReleased(const SDL_MouseButtonEvent& arg, Uint8 id) = 0;
@@ -54,7 +55,7 @@ namespace SDLUtil
     class SensorListener
     {
     public:
-        virtual ~SensorListener() {}
+        virtual ~SensorListener() = default;
         virtual void sensorUpdated(const SDL_SensorEvent& arg) = 0;
         virtual void displayOrientationChanged() = 0;
     };
@@ -62,7 +63,7 @@ namespace SDLUtil
     class KeyListener
     {
     public:
-        virtual ~KeyListener() {}
+        virtual ~KeyListener() = default;
         virtual void textInput(const SDL_TextInputEvent& arg) {}
         virtual void keyPressed(const SDL_KeyboardEvent& arg) = 0;
         virtual void keyReleased(const SDL_KeyboardEvent& arg) = 0;
@@ -71,25 +72,25 @@ namespace SDLUtil
     class ControllerListener
     {
     public:
-        virtual ~ControllerListener() {}
+        virtual ~ControllerListener() = default;
 
-        virtual void buttonPressed(int deviceID, const SDL_GamepadButtonEvent& evt) = 0;
-        virtual void buttonReleased(int deviceID, const SDL_GamepadButtonEvent& evt) = 0;
+        virtual void buttonPressed(std::int32_t deviceID, const SDL_GamepadButtonEvent& evt) = 0;
+        virtual void buttonReleased(std::int32_t deviceID, const SDL_GamepadButtonEvent& evt) = 0;
 
-        virtual void axisMoved(int deviceID, const SDL_GamepadAxisEvent& arg) = 0;
+        virtual void axisMoved(std::int32_t deviceID, const SDL_GamepadAxisEvent& arg) = 0;
 
-        virtual void controllerAdded(int deviceID, const SDL_GamepadDeviceEvent& arg) = 0;
+        virtual void controllerAdded(std::int32_t deviceID, const SDL_GamepadDeviceEvent& arg) = 0;
         virtual void controllerRemoved(const SDL_GamepadDeviceEvent& arg) = 0;
 
-        virtual void touchpadMoved(int deviceId, const TouchEvent& arg) = 0;
-        virtual void touchpadPressed(int deviceId, const TouchEvent& arg) = 0;
-        virtual void touchpadReleased(int deviceId, const TouchEvent& arg) = 0;
+        virtual void touchpadMoved(std::int32_t deviceId, const TouchEvent& arg) = 0;
+        virtual void touchpadPressed(std::int32_t deviceId, const TouchEvent& arg) = 0;
+        virtual void touchpadReleased(std::int32_t deviceId, const TouchEvent& arg) = 0;
     };
 
     class WindowListener
     {
     public:
-        virtual ~WindowListener() {}
+        virtual ~WindowListener() = default;
 
         /** @remarks The window's visibility changed */
         virtual void windowVisibilityChange(bool visible) {}
@@ -97,16 +98,14 @@ namespace SDLUtil
         virtual void windowClosed() {}
 
         /** @remarks The window's drawable is now x by y pixels */
-        virtual void windowResized(int x, int y) {}
+        virtual void windowResized(std::int32_t x, std::int32_t y) {}
 
         /** @remarks The window is now width by height in the desktop's unit, which `SDL_GetWindowSize`
-         * answers: points on macOS and Wayland, pixels on Windows and X11 */
-        virtual void windowSized(int width, int height) {}
+         * answers: points on Wayland, pixels on Windows and X11 */
+        virtual void windowSized(std::int32_t width, std::int32_t height) {}
 
         /// The window went to another display, or its display's desktop mode or scale changed.
         virtual void windowDisplayChanged() {}
     };
 
 }
-
-#endif

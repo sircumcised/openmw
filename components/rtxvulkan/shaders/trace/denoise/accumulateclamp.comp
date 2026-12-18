@@ -6,10 +6,10 @@
 // The accumulator's anti-lag: the slow mean of the bounce held to what its fast mean says around the pixel,
 // after the accumulator and before the wavelet.
 //
-// **Why a slow mean drags.** The accumulator drops a history only where the surface changed. Where the
-// light changes on a surface that did not move — an actor's darkness dragged over a floor — its 32 frames
-// keep the old light, and the wavelet's feedback blurs it as it fades: a trail ten pixels long and more
-// behind a moving bar (`RtxBounceTrailTest`).
+// **Why a slow mean drags.** The accumulator drops a history only where the surface changed. Where the light
+// changes on a surface that did not move (an actor's darkness dragged over a floor) its 32 frames keep the
+// old light, and the wavelet's feedback blurs it as it fades: a trail ten pixels long and more behind a
+// moving bar (`RtxBounceTrailTest`).
 //
 // **Why the fast mean's neighbourhood and not the frame's sample.** A sample is one bounce, and one that
 // found a lit patch stands many deviations over the mean, so a box of samples would hold the slow mean to
@@ -26,8 +26,7 @@
 //
 // **And the variance the wavelet's brightness test reads**: a settled mean's own moments', and a short
 // history's, which its own cannot give yet (`ACCUMULATE_SETTLED`), that of the moments over the same 5×5
-// square, each tap by how nearly it is the pixel's surface, `shortHistoryVariance`, ReLAX's spatial
-// estimate.
+// square, each tap by how nearly it is the pixel's surface (`shortHistoryVariance`, ReLAX's spatial estimate).
 //
 // **The fill moves by the bounce's share.** `CHANNEL_FILL` is a share of the bounce, so the fill moves
 // toward its fast mean by the share the bounce's luma moved, as ReLAX moves a history's other data by its
@@ -67,6 +66,12 @@ layout(set = SET_PASS, binding = ACCUMULATE_CLAMP_BIND_FAST, ACCUMULATE_FAST) un
 layout(set = SET_PASS, binding = ACCUMULATE_CLAMP_BIND_SAMPLED) uniform readonly image2D sampled;
 layout(set = SET_PASS, binding = ACCUMULATE_CLAMP_BIND_SAMPLED_FILL) uniform readonly image2D sampledFill;
 
+/// What the frame before was shown at, which the accumulator held each sample under (`heldSampleShare`).
+layout(set = SET_PASS, binding = ACCUMULATE_CLAMP_BIND_EXPOSURE, scalar) readonly buffer Exposure
+{
+    float exposure;
+};
+
 /// The slow means as the accumulator blended them, in the bounce's `a` the deviation this writes — the
 /// square root of the variance, which the wavelet squares back (`atrous.comp` says why) — and in the fill's
 /// how many frames the mean holds: whether the ring holds it down, and whether its variance is its own or
@@ -100,12 +105,23 @@ const uint RING_SPAN = ACCUMULATE_WORKGROUP + 2u * uint(OUTER);
 /// How far inside the tile the clamp's square starts.
 const int INSET = OUTER - REACH;
 
-/// The fast mean at every pixel of the workgroup's ring, in YCoCg in `xyz` and its luminance in `w`, which
-/// is below nought where the pixel holds no surface; and over the clamp's square the samples of the bounce
-/// and the fill, and the first two moments of the slow mean's luminance, which a mixture sums.
-shared vec4 gFast[RING_SPAN][RING_SPAN];
+/// The fill's samples' square: a texel where the fill is the bounce whole (`ACCUMULATE_HOLDS_FILL`) and
+/// nothing reads it, since what a workgroup declares of shared memory is what lets another run beside it.
+const uint FILL_SPAN = ACCUMULATE_HOLDS_FILL ? SPAN : 1u;
+
+/// The fast mean's luminance at every pixel of the workgroup's ring, below nought where the pixel holds no
+/// surface, which is all the ring reads of it; and over the clamp's square the fast mean in YCoCg, likewise
+/// below nought where the pixel holds none, the samples of the bounce and the fill, and the first two moments
+/// of the slow mean's luminance, which a mixture sums.
+///
+/// **The ring's luminance apart from the square's colour**, 1024 bytes a workgroup less than both over the
+/// whole ring, and the square's taps one read each: read twice a tap, the luminance beside the colour, the
+/// clamp ran 2 to 3% longer where one read ran it 5 to 8% shorter
+/// (`docs/research/2026-11-13-amd-integrated-register-tiers.md`).
+shared float gFastLit[RING_SPAN][RING_SPAN];
+shared vec3 gFast[SPAN][SPAN];
 shared vec3 gSampled[SPAN][SPAN];
-shared vec3 gSampledFill[SPAN][SPAN];
+shared vec3 gSampledFill[FILL_SPAN][FILL_SPAN];
 shared vec2 gMoments[SPAN][SPAN];
 
 /// Over the clamp's square, the surface each pixel holds, as the short history's variance weighs
@@ -128,28 +144,32 @@ void main()
         const ivec2 pixel = origin - OUTER + ivec2(square);
         const ivec2 inside = clamp(pixel, ivec2(0), last);
         const ivec2 insideStored = storedAt(inside, frame.mEyes.mWorld.mWidth, fieldSwapOf(frame.mFrame));
-        const bool held = pixel == inside && imageLoad(surfaceChannel, insideStored).r != SURFACE_NO_NORMAL;
+        const vec2 surface = imageLoad(surfaceChannel, insideStored).rg;
+        const bool held = pixel == inside && surface.x != SURFACE_NO_NORMAL;
         const vec3 there = unpackRgb9e5(imageLoad(fast, insideStored).x);
-        gFast[square.y][square.x] = held ? vec4(ycocgOf(there), dot(there, LUMINANCE_WEIGHTS)) : vec4(-1.0);
-    }
-    barrier();
-    for (uint i = gl_LocalInvocationIndex; i < SPAN * SPAN; i += threads)
-    {
-        const uvec2 square = uvec2(i % SPAN, i / SPAN);
-        const ivec2 pixel = origin - REACH + ivec2(square);
-        const ivec2 inside = clamp(pixel, ivec2(0), last);
-        const ivec2 insideStored = storedAt(inside, frame.mEyes.mWorld.mWidth, fieldSwapOf(frame.mFrame));
-        const bool held = gFast[square.y + INSET][square.x + INSET].w >= 0.0;
-        gSampled[square.y][square.x] = held ? imageLoad(sampled, insideStored).rgb : vec3(0.0);
+        gFastLit[square.y][square.x] = held ? dot(there, LUMINANCE_WEIGHTS) : -1.0;
+
+        // **The clamp's square in the ring's loop**, of the surface the ring's flag was read off: a loop of its
+        // own behind a barrier read the flag back and loaded the surface again.
+        const uvec2 inner = square - uint(INSET);
+        if (!all(lessThan(inner, uvec2(SPAN))))
+            continue;
+
+        gFast[inner.y][inner.x] = held ? ycocgOf(there) : vec3(-1.0);
+        // **The samples as the accumulator blended them**, each held under the exposure's ceiling where it held
+        // them, so the push goes toward the means the slow and the fast ones are of: one firefly in the square
+        // otherwise set the push's direction for the whole of it.
+        const vec3 traced = imageLoad(sampled, insideStored).rgb;
+        const float kept = ACCUMULATE_RING ? heldSampleShare(dot(traced, LUMINANCE_WEIGHTS), exposure) : 1.0;
+        gSampled[inner.y][inner.x] = held ? traced * kept : vec3(0.0);
         if (ACCUMULATE_HOLDS_FILL)
-            gSampledFill[square.y][square.x] = held ? imageLoad(sampledFill, insideStored).rgb : vec3(0.0);
+            gSampledFill[inner.y][inner.x] = held ? imageLoad(sampledFill, insideStored).rgb * kept : vec3(0.0);
         const vec2 luminance = imageLoad(moments, insideStored).rg;
-        gMoments[square.y][square.x] = held ? vec2(luminance.x, secondMoment(luminance.x, luminance.y)) : vec2(0.0);
+        gMoments[inner.y][inner.x] = held ? vec2(luminance.x, secondMoment(luminance.x, luminance.y)) : vec2(0.0);
         // No surface is `SURFACE_NO_NORMAL`, whose normal of nought weighs nought in the variance.
-        const vec2 seen = held ? imageLoad(surfaceChannel, insideStored).rg : vec2(SURFACE_NO_NORMAL, 0.0);
-        gNormals[square.y][square.x] = unpackSurfaceNormal(seen.x);
-        gPositions[square.y][square.x]
-            = positionAlong(eyeOfPixel(seen.y, frame.mEyes), pixel, surfaceDistance(seen.y));
+        const vec2 seen = held ? surface : vec2(SURFACE_NO_NORMAL, 0.0);
+        gNormals[inner.y][inner.x] = unpackSurfaceNormal(seen.x);
+        gPositions[inner.y][inner.x] = positionAlong(eyeOfPixel(seen.y, frame.mEyes), pixel, surfaceDistance(seen.y));
     }
     barrier();
 
@@ -160,7 +180,7 @@ void main()
 
     const uvec2 fastPacked = imageLoad(fast, stored).xy;
     const ivec2 centre = ivec2(gl_LocalInvocationID.xy) + OUTER;
-    if (gFast[centre.y][centre.x].w < 0.0)
+    if (gFastLit[centre.y][centre.x] < 0.0)
     {
         RTX_STORE_WORDS(fastOut, stored, uvec4(fastPacked, 0u, 0u))
         return;
@@ -180,11 +200,13 @@ void main()
         {
             const ivec2 tap = centre + ivec2(x, y);
             const ivec2 sampledTap = tap - INSET;
-            const vec4 there = gFast[tap.y][tap.x];
-            const float weight = there.w >= 0.0 ? 1.0 : 0.0;
+            // A held pixel's luma is nought or more, so it says whether the pixel holds a surface: one
+            // read a tap.
+            const vec3 there = gFast[sampledTap.y][sampledTap.x];
+            const float weight = there.x >= 0.0 ? 1.0 : 0.0;
             count += weight;
-            fastSum += weight * there.xyz;
-            fastSquares += weight * there.xyz * there.xyz;
+            fastSum += weight * there;
+            fastSquares += weight * there * there;
             sampledSum += weight * gSampled[sampledTap.y][sampledTap.x];
             if (ACCUMULATE_HOLDS_FILL)
                 sampledFillSum += weight * gSampledFill[sampledTap.y][sampledTap.x];
@@ -202,7 +224,7 @@ void main()
         for (int y = -RING; y <= RING; ++y)
             for (int x = -RING; x <= RING; ++x)
             {
-                const float there = gFast[centre.y + y][centre.x + x].w;
+                const float there = gFastLit[centre.y + y][centre.x + x];
                 const float weight = there >= 0.0 && (abs(x) > HOLE || abs(y) > HOLE) ? 1.0 : 0.0;
                 ringCount += weight;
                 ringSum += weight * there;
@@ -243,10 +265,9 @@ void main()
     const vec3 followedFill = clamp(fastFillHere + pushed * towardFill, vec3(0.0), followed);
 
     // **A short history's variance is the square's moments, by how nearly each tap is this surface**
-    // (`facingWeights`, `coplanarWeight`), as ReLAX weighs its spatial estimate's taps and SVGF its
-    // bilateral one: a short history stands where something was uncovered, and a flat square mixed the
-    // occluder's moments into the uncovered surface's variance, which loosened the wavelet's brightness
-    // test where it matters.
+    // (`facingWeights`, `coplanarWeight`), as ReLAX weighs its spatial estimate's taps and SVGF its bilateral
+    // one: a short history stands where something was uncovered, and a flat square mixed the occluder's
+    // moments into the uncovered surface's variance, loosening the wavelet's brightness test where it matters.
     const ivec2 own = centre - INSET;
     const float deviation = imageLoad(moments, stored).g;
     float variance = deviation * deviation;
@@ -274,8 +295,8 @@ void main()
     vec4 bounceOut = vec4(held, sqrt(variance));
     vec4 fillOut = vec4(ACCUMULATE_HOLDS_FILL ? heldFill : vec3(0.0), frames);
     roundedToHalves(bounceOut, fillOut, rounding);
-    RTX_STORE_COUNTED(blended, stored, bounceOut)
-    RTX_STORE_COUNTED(fillBlended, stored, fillOut)
+    RTX_STORE_HISTORY(blended, stored, bounceOut)
+    RTX_STORE_HISTORY(fillBlended, stored, fillOut)
     RTX_STORE_WORDS(fastOut, stored,
         uvec4(packRgb9e5(followed), ACCUMULATE_HOLDS_FILL ? packRgb9e5(followedFill) : 0u, 0u, 0u))
 }

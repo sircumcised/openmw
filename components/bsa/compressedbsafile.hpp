@@ -23,9 +23,9 @@
 
  */
 
-#ifndef OPENMW_COMPONENTS_BSA_COMPRESSEDBSAFILE_HPP
-#define OPENMW_COMPONENTS_BSA_COMPRESSEDBSAFILE_HPP
+#pragma once
 
+#include <cstdint>
 #include <limits>
 #include <map>
 
@@ -90,28 +90,28 @@ namespace Bsa
 
         struct FileRecord
         {
-            std::uint64_t mHash;
+            std::uint64_t mHash{};
             std::vector<char> mName;
             std::uint32_t mSize{ 0u };
-            std::uint32_t mOffset{ std::numeric_limits<uint32_t>::max() };
+            std::uint32_t mOffset{ std::numeric_limits<std::uint32_t>::max() };
         };
 
         struct FolderRecord
         {
-            std::uint32_t mCount;
-            std::int64_t mOffset;
+            std::uint32_t mCount{};
+            std::int64_t mOffset{};
             std::string mName;
             std::map<std::uint64_t, FileRecord> mFiles;
         };
 
     private:
-        Header mHeader;
+        Header mHeader{};
         std::map<std::uint64_t, FolderRecord> mFolders;
 
         FileRecord getFileRecord(std::string_view str) const;
 
         /// \brief Normalizes given filename or folder and generates format-compatible hash.
-        static std::uint64_t generateHash(std::string_view stem, std::string_view extension);
+        static std::uint64_t generateHash(std::string_view str, std::string_view extension);
         Files::IStreamPtr getFile(const FileRecord& fileRecord);
 
     public:
@@ -121,7 +121,7 @@ namespace Bsa
         using BSAFile::open;
 
         CompressedBSAFile() = default;
-        virtual ~CompressedBSAFile() = default;
+        ~CompressedBSAFile() override = default;
 
         /// Read header information from the input source
         void readHeader(std::istream& input) override;
@@ -130,5 +130,3 @@ namespace Bsa
         void addFile(const std::string& filename, std::istream& file);
     };
 }
-
-#endif

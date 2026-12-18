@@ -24,9 +24,9 @@ struct HistoryFootprint
     vec2 mAcross;
 };
 
-/// **At the pixel's centre and not at where the ray went** (decision 1, the hybrid rule): a history texel
-/// holds a mean over many frames' samples, each through `i + 0.5 + jitter`, whose centre is `i + 0.5` — so
-/// it is fetched at `at + 0.5 + motion`, as NRD fetches its own.
+/// **At the pixel's centre and not at where the ray went**: a history texel holds a mean over many frames'
+/// samples, each through `i + 0.5 + jitter`, whose centre is `i + 0.5`, so it is fetched at
+/// `at + 0.5 + motion`, as NRD fetches its own.
 ///
 /// @param moved the pixel's `CHANNEL_MOTION`.
 HistoryFootprint historyFootprint(ivec2 at, vec3 moved)
@@ -79,11 +79,10 @@ float footprintAlong(Camera eye, float away)
 /// every texel any temporal filter takes is held to it by `heldSurfaceMatches`.
 struct HistoryPlane
 {
-    /// The eyes the history's texels were traced through, the world's and the arms': the previous basis,
-    /// the arms' at their spread, and the previous jitter, since a held surface is one frame's geometry
-    /// (`historyFootprint`).
-    Camera mWorldBefore;
-    Camera mArmsBefore;
+    /// The eyes the history's texels were traced through (`previousEye`), the world's and the arms' as
+    /// `eyeOfPixel` takes them: the previous basis, the arms' at their spread, and the previous jitter, since a
+    /// held surface is one frame's geometry (`historyFootprint`).
+    Eyes mBefore;
 
     vec3 mNormal;
 
@@ -124,10 +123,10 @@ Camera previousEye(HistoryConstants history, bool onArms)
 ///
 /// **Its point from the eye the history was measured from.** `CHANNEL_MOTION` says where it stood on the
 /// previous screen and how much farther from that eye, so it is rebuilt there and not at this frame's
-/// distance: compared from this frame's eye, an eye walking toward a surface found each frame's history a
-/// step off the plane, and the filter showed one frame's noise. **The ray through the previous basis at
-/// this frame's jitter**, since the motion is measured from the jittered point this frame's ray was aimed
-/// at (`reprojected`).
+/// distance: from this frame's eye, an eye walking toward a surface found each frame's history a step off the
+/// plane and the filter showed one frame's noise. **The ray goes through the previous basis at this frame's
+/// jitter**, since the motion is measured from the jittered point this frame's ray was aimed at
+/// (`reprojected`).
 ///
 /// @param moved the pixel's `CHANNEL_MOTION`.
 HistoryPlane historyPlane(HistoryConstants history, ivec2 at, vec2 seen, vec3 moved)
@@ -142,8 +141,8 @@ HistoryPlane historyPlane(HistoryConstants history, ivec2 at, vec2 seen, vec3 mo
     const vec3 anchor = ray.mOffset + ray.mDirection * (away + moved.z);
     const bool seenBefore = dot(history.mPrevious.mForward, history.mPrevious.mForward) > 0.0;
     const float tolerance = planeTolerance(eye, away, normal, rayAt(eye, vec2(at)).mDirection);
-    return HistoryPlane(
-        previousEye(history, false), previousEye(history, true), normal, anchor, seenBefore ? tolerance : -1.0);
+    return HistoryPlane(Eyes(previousEye(history, false), previousEye(history, true)), normal, anchor,
+        seenBefore ? tolerance : -1.0);
 }
 
 /// Whether the history texel at `tap`, whose surface the frame before's `CHANNEL_SURFACE` or
@@ -155,7 +154,7 @@ bool heldSurfaceMatches(vec2 was, ivec2 tap, HistoryPlane plane)
     if (was.x == SURFACE_NO_NORMAL)
         return false;
 
-    const Camera eye = surfaceOnArms(was.y) ? plane.mArmsBefore : plane.mWorldBefore;
+    const Camera eye = eyeOfPixel(was.y, plane.mBefore);
     const vec3 there = positionAlong(eye, tap, surfaceDistance(was.y));
     return dot(unpackSurfaceNormal(was.x), plane.mNormal) >= ACCUMULATE_FACING
         && abs(dot(plane.mNormal, there - plane.mAnchor)) <= plane.mTolerance;
@@ -200,70 +199,75 @@ ivec2 heldPixelAt(ivec2 stored, uint width, HistoryFields fields)
     return ivec2(pixelOf(uvec2(stored), fields.mHeldSwap, width));
 }
 
-/// What a history fetch takes of each of the four texels `footprint` spans, into a new `vec4` named
-/// `shares`: its bilinear share where it is on the screen, is the surface of `plane` (`heldSurfaceMatches`
-/// against `heldImage`, the frame before's surface channel, at the texel `fields` reads) and holds a
-/// history (`holds`, an expression that may name the tap as `historyAt`, where it is stored as
-/// `historyStored`, and its corner as `historyCorner`), and nought where it is refused.
+/// Which of the four texels `footprint` spans are the surface of `plane`, into a new `uint` named `matched`, a
+/// bit a corner (`historyTap`): each that weighs in the bilinear fetch, stands on the screen, both where the
+/// frame before stored it and as the pixel that texel holds, and whose surface matches (`heldSurfaceMatches`
+/// against `heldImage`, the frame before's surface channel, at the texel `fields` reads).
 ///
-/// **A kernel loads the texels it weighs again**, after `holds` loaded them to test them, and the driver
-/// does not merge the two (each binary 1 to 2% smaller with one load, off the pipelines' statistics).
+/// **One match for every temporal filter** (the accumulator's, which the shadow denoiser reads as
+/// `ACCUMULATE_MATCH`, the glossy filter's and the pane filter's), so they cannot come to refuse a tap by three
+/// rules.
 ///
-/// **One gather for every temporal filter**, so the accumulator, the shadow denoiser, the glossy filter and
-/// the pane filter cannot come to refuse a tap by four rules: written four times, the shadow's lost its
-/// test for a texel that held no history.
-#define RTX_HISTORY_SHARES(shares, footprint, extent, fields, heldImage, holds, plane)             \
-    vec4 shares = vec4(0.0);                                                                       \
+/// **The match first and the history after, in a loop of its own over the matched taps**
+/// (`RTX_HISTORY_GATHER`): the plane and its two eyes are then dead before a filter's sums are live, where one
+/// loop held both, a tier of registers on AMD's drivers for the accumulator and the glossy filter
+/// (`docs/research/2026-12-01-history-gathers.md`).
+#define RTX_HISTORY_MATCH(matched, footprint, extent, fields, heldImage, plane)                    \
+    uint matched = 0u;                                                                             \
     for (int historyCorner = 0; historyCorner < 4; ++historyCorner)                                \
     {                                                                                              \
-        const float historyBilinear = historyShare(footprint, historyCorner);                      \
         const ivec2 historyAt = historyTap(footprint, historyCorner);                              \
         const ivec2 historyStored = heldStoredAt(historyAt, (extent).x, fields);                   \
         const ivec2 historyPixel = heldPixelAt(historyStored, (extent).x, fields);                 \
-        if (historyBilinear <= 0.0 || outsideOf(historyAt, extent) || outsideOf(historyPixel, extent) \
-            || !heldSurfaceMatches(imageLoad(heldImage, historyStored).rg, historyPixel, plane)    \
-            || !(holds))                                                                           \
+        if (historyShare(footprint, historyCorner) <= 0.0 || outsideOf(historyAt, extent)          \
+            || outsideOf(historyPixel, extent)                                                     \
+            || !heldSurfaceMatches(imageLoad(heldImage, historyStored).rg, historyPixel, plane))   \
             continue;                                                                              \
-        shares[historyCorner] = historyBilinear;                                                   \
+        matched |= 1u << uint(historyCorner);                                                      \
     }
 
-/// Which corners `shares` took, a bit a corner: the match `ACCUMULATE_MATCH` hands on.
-uint historyMatchOf(vec4 shares)
+/// Whether `matched` holds the `corner`th texel of its footprint (`RTX_HISTORY_MATCH`).
+bool historyMatched(uint matched, int corner)
 {
-    return (shares.x > 0.0 ? 1u : 0u) | (shares.y > 0.0 ? 2u : 0u) | (shares.z > 0.0 ? 4u : 0u)
-        | (shares.w > 0.0 ? 8u : 0u);
+    return ((matched >> uint(corner)) & 1u) != 0u;
 }
 
-/// `RTX_HISTORY_SHARES` over the corners `matched` marks, the accumulator's match for the same
-/// footprint (`historyMatchOf`), so a later pass tests its own `holds` and not the surface again.
-/// The same shares to the bit, since the match was made of the same footprint and the same rule.
-#define RTX_MATCHED_SHARES(shares, footprint, extent, fields, matched, holds)                       \
-    vec4 shares = vec4(0.0);                                                                       \
+/// A history fetch over the texels of `footprint` that `matched` marks, summing into the caller's own sums
+/// and into a new `float` named `weight` the shares of the taps it took: for each, `load`, a statement that
+/// reads the tap's history where it is stored, `historyStored`; then, where `holds` (an expression over what
+/// `load` read, `true` for a filter that keeps every matched tap), `sum`, the statements that add it by its
+/// bilinear share, `historyBilinear`.
+///
+/// **One gather for every temporal filter** (the accumulator, the shadow denoiser, the glossy and the pane
+/// filters), so no kernel weighs a tap itself and none can come to lose its test of what it holds
+/// (`RtxSourceTreeTest`). **And each tap's history loaded once**: tested as the taps were matched, it was
+/// loaded again to be summed, and no driver merged the two.
+#define RTX_HISTORY_GATHER(weight, footprint, extent, fields, matched, load, holds, sum)           \
+    float weight = 0.0;                                                                            \
     for (int historyCorner = 0; historyCorner < 4; ++historyCorner)                                \
     {                                                                                              \
+        if (!historyMatched(matched, historyCorner))                                               \
+            continue;                                                                              \
         const ivec2 historyStored                                                                  \
             = heldStoredAt(historyTap(footprint, historyCorner), (extent).x, fields);              \
-        if ((((matched) >> uint(historyCorner)) & 1u) == 0u || !(holds))                           \
+        load;                                                                                      \
+        if (!(holds))                                                                              \
             continue;                                                                              \
-        shares[historyCorner] = historyShare(footprint, historyCorner);                            \
+        const float historyBilinear = historyShare(footprint, historyCorner);                      \
+        sum;                                                                                       \
+        weight += historyBilinear;                                                                 \
     }
-
-/// How much of a history's footprint its matched taps cover: the shares' sum.
-float historyCovered(vec4 shares)
-{
-    return shares.x + shares.y + shares.z + shares.w;
-}
 
 /// How nearly a tap faces the way the centre's surface does, as a weight: SVGF's normal test, the cosine to
 /// a power — the hundred and twenty-eighth for the wavelet's levels, the shadow's and the clamp's, the
 /// eighth for the history fix.
 ///
-/// **Clamped above as well as below.** A unit vector normalised in floats has a length just off one, so a
-/// dot with a normal that matches — the centre tap's with its own, above all — can pass one, and a hundred
-/// and twenty-eight powers of that is a weight too heavy.
+/// **Clamped above as well as below.** A unit vector normalised in floats has a length just off one, so a dot
+/// with a normal that matches (the centre tap's with its own, above all) can pass one, and a hundred and
+/// twenty-eight powers of that is a weight too heavy.
 ///
-/// **By squaring, and not by `pow`**, which is one of the operations the pin leaves to the device
-/// (`spirvpin.hpp`), where a product is rounded exactly by the specification.
+/// **By squaring, and not by `pow`**, which the pin leaves to the device (`spirvpin.hpp`), where a product is
+/// rounded exactly by the specification.
 struct FacingWeights
 {
     /// The history fix's, the eighth: NRD's `historyFixEdgeStoppingNormalPower`.

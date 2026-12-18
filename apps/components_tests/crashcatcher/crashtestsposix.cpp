@@ -1,7 +1,8 @@
-#include "crashtestssystem.hpp"
-
+#include <charconv>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -13,13 +14,15 @@
 #include <vector>
 
 #include <spawn.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include <components/crashcatcher/crash.hpp>
-#include <components/crashcatcher/crashnote.hpp>
+#include <components/crashcatcher/crashinstall.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/platform/process.hpp>
+#include <components/platform/processhold.hpp>
+
+#include "crashtestssystem.hpp"
 
 namespace CrashTests
 {
@@ -29,8 +32,10 @@ namespace CrashTests
         /// a fork copies, and the variable the keeper sets stands.
         bool kept()
         {
-            return std::getenv("OPENMW_IMAGE_KEPT") != nullptr
-                && contentsOf("/proc/" + std::to_string(getppid()) + "/cmdline") == contentsOf("/proc/self/cmdline");
+            if (std::getenv("OPENMW_IMAGE_KEPT") == nullptr)
+                return false;
+            const std::optional<std::string> parent = contentsOf("/proc/" + std::to_string(getppid()) + "/cmdline");
+            return parent.has_value() && parent == contentsOf("/proc/self/cmdline");
         }
 
         bool keptMode(std::string_view mode)
@@ -82,15 +87,20 @@ namespace CrashTests
             .mKept = true });
         // Under an image with the catcher turned off: nothing is kept, because no monitor starts.
         into.push_back({ "unkept-disabled", "", {}, "crash-tests lived on", false });
+        // **Reports where the configuration says**, with no folder named and the default one moved under the mode's,
+        // so the run writes nothing into the user's own.
+        into.push_back({ .mName = "configured-folder",
+            .mHeadline = "",
+            .mRaised = {},
+            .mFollows = "crash-tests lived on",
+            .mReports = false,
+            .mConfigured = true });
         into.push_back({ .mName = "kept-leaves",
             .mHeadline = "",
             .mRaised = {},
             .mFollows = "crash-tests lived on",
             .mReports = false,
             .mKept = true });
-        // **A fork that ends through `exit`**, which keeps the reporter's exit handler and not its thread:
-        // the handler has no report to wait out, and the child ends at once.
-        into.push_back({ "forked-child-exits", "", {}, "crash-tests lived on", false });
         // **A report folder that takes no report**, whose catcher refuses to start and says why:
         // one that Crashpad cannot open, and one that opens and takes no new report.
         into.push_back({ .mName = "folder-unopened",
@@ -108,14 +118,41 @@ namespace CrashTests
         // **Stopped past the limit by somebody else**, as a shell's Ctrl+Z or a debugger stops it:
         // no frame for twice the limit, and no hang, because the game was not what stood still.
         into.push_back({ "stopped-past-limit", "", {}, "crash-tests lived on", false });
-        // **Ended while its report is written**: End answered at once, so the monitor's kill would
-        // land while Crashpad still reads the game, and the hang's dump has to be there all the same.
+        // **Ended by its monitor**: End answered at once, after the hang's dump, which has to be there.
         // POSIX alone, where the end is a signal the run says.
-        into.push_back({ .mName = "ended-in-report",
+        into.push_back({ .mName = "ended-at-once",
             .mHeadline = "Hang: no frame for",
             .mRaised = {},
             .mFollows = "crash-tests stood still",
             .mMarked = ", which draws",
+            .mEndsBy = SIGKILL });
+        // **A crash whose dump could not be written**: the database's folder for new reports refused
+        // it. The session is packaged all the same, with the log alone, which says so. It ends by any
+        // failure: a sanitizer reports a crash its handler passed on as one of its own.
+        into.push_back({ .mName = "dump-unwritten",
+            .mHeadline = "Crash: ",
+            .mRaised = {},
+            .mFollows = "Crash: the game crashed, and no dump of it could be written",
+            .mReports = false,
+            .mLogAlone = true });
+        // **A monitor gone before the crash**: the crash ends the game at once and says it goes
+        // unreported, where Crashpad would hand it to no one; by any failure, as the one above.
+        into.push_back({ .mName = "monitor-killed",
+            .mHeadline = "Crash: ",
+            .mRaised = {},
+            .mFollows = "Crash: the crash catcher's monitor has ended, and this crash goes unreported: crash-tests "
+                        "gave up alone",
+            .mReports = false });
+        // **A handler another installs after the catcher is said**: the renderer's start logs each
+        // hook `Crash::lostHooks` names, and one that names none, or another, fails the mode.
+        into.push_back({ "hook-lost", "", {}, "crash-tests lost SIGSEGV alone", false });
+        // **Ended from outside**, past every handler, as an out-of-memory kill ends it: only the
+        // missing end word says so.
+        into.push_back({ .mName = "killed-from-outside",
+            .mHeadline = "",
+            .mRaised = {},
+            .mFollows = "The game ended without reaching its end and left no report",
+            .mReports = false,
             .mEndsBy = SIGKILL });
     }
 
@@ -130,7 +167,7 @@ namespace CrashTests
                 "APPDIR", std::filesystem::read_symlink("/proc/self/exe").parent_path());
         }
         if (mode == "kept-ignoring-children")
-            signal(SIGCHLD, SIG_IGN);
+            static_cast<void>(signal(SIGCHLD, SIG_IGN));
         // Read-only where Crashpad writes: the database's own folder, which it cannot then make its
         // folders in, or the folder a new report is written to.
         if (mode == "folder-unopened" || mode == "report-unwritable")
@@ -147,11 +184,18 @@ namespace CrashTests
             Platform::Process::setEnvironment("APPIMAGE", "crash-tests: no image, and no catcher to keep one for");
             Platform::Process::setEnvironment("OPENMW_DISABLE_CRASH_CATCHER", "1");
         }
+        if (mode == "configured-folder")
+        {
+            const std::filesystem::path folder
+                = std::filesystem::path(std::getenv("OPENMW_CRASH_REPORTS")).parent_path().parent_path();
+            Platform::Process::setEnvironmentPath("XDG_DATA_HOME", folder / "default");
+            unsetenv("OPENMW_CRASH_REPORTS"); // NOLINT(concurrency-mt-unsafe): before any thread starts
+        }
     }
 
-    std::optional<int> runModeOfThisSystem(std::string_view mode)
+    std::optional<std::int32_t> runModeOfThisSystem(std::string_view mode)
     {
-        if (mode == "folder-unopened" || mode == "report-unwritable")
+        if (mode == "folder-unopened" || mode == "report-unwritable" || mode == "configured-folder")
             return livedOn();
         if (mode == "unkept-disabled")
         {
@@ -192,26 +236,67 @@ namespace CrashTests
             for (;;)
                 pause();
         }
-        if (mode == "forked-child-exits")
+        if (mode == "dump-unwritten")
         {
-            const auto forked = std::chrono::steady_clock::now();
-            const pid_t child = fork();
-            if (child < 0)
+            // After the monitor probed it, which it must pass to watch at all.
+            const std::filesystem::path fresh = std::filesystem::path(std::getenv("OPENMW_CRASH_REPORTS")) / "new";
+            using std::filesystem::perms;
+            std::filesystem::permissions(fresh, perms::owner_write | perms::group_write | perms::others_write,
+                std::filesystem::perm_options::remove);
+            static_cast<void>(raise(SIGSEGV));
+            return 3;
+        }
+        if (mode == "monitor-killed")
+        {
+            // The monitor is the one process the log names as it, held before it is ended, so the
+            // signal and the wait reach it and never a process that took its id after: gone once its
+            // last thread has ended, and with it the monitor's end of the connection.
+            const std::optional<std::string> log
+                = contentsOf(std::filesystem::path(std::getenv("OPENMW_CRASH_REPORTS")).parent_path().parent_path()
+                    / "crash-tests.log");
+            if (!log.has_value())
                 return 3;
-            if (child == 0)
-                std::exit(0);
-
-            int ended = 0;
-            if (waitpid(child, &ended, 0) != child || !WIFEXITED(ended) || WEXITSTATUS(ended) != 0)
+            constexpr std::string_view named = "The crash catcher's monitor is process ";
+            const std::size_t at = log->find(named);
+            if (at == std::string::npos)
                 return 3;
-            // Past the limit a real report gets, which is what a handler waiting on no thread waits.
-            if (std::chrono::steady_clock::now() - forked >= Crash::sReportPatience)
+            std::uint32_t id = 0;
+            const char* const digits = log->data() + at + named.size();
+            if (std::from_chars(digits, log->data() + log->size(), id).ec != std::errc{})
                 return 3;
+            const Platform::ProcessHold monitor(id);
+            if (!monitor.isOpen() || monitor.end() != Platform::ProcessEnd::Ended
+                || !monitor.waitForEnd(std::chrono::seconds(10)))
+                return 3;
+            Crash::fatal("crash-tests gave up alone");
+        }
+        if (mode == "hook-lost")
+        {
+            if (!Crash::lostHooks().empty())
+                return 3;
+            struct sigaction ignored{};
+            ignored.sa_handler = SIG_IGN;
+            sigemptyset(&ignored.sa_mask);
+            struct sigaction kept{};
+            sigaction(SIGSEGV, &ignored, &kept);
+            const std::vector<std::string_view> lost = Crash::lostHooks();
+            sigaction(SIGSEGV, &kept, nullptr);
+            if (lost == std::vector<std::string_view>{ "SIGSEGV" } && Crash::lostHooks().empty())
+                Log(Debug::Info) << "crash-tests lost SIGSEGV alone";
             return livedOn();
+        }
+        if (mode == "killed-from-outside")
+        {
+            for (std::int32_t i = 0; i < 5; ++i)
+            {
+                Crash::heartbeat();
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+            static_cast<void>(raise(SIGKILL));
         }
         if (mode == "stopped-past-limit")
         {
-            for (int i = 0; i < 5; ++i)
+            for (std::int32_t i = 0; i < 5; ++i)
             {
                 Crash::heartbeat();
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -226,9 +311,9 @@ namespace CrashTests
             pid_t continuer = 0;
             if (posix_spawn(&continuer, "/bin/sh", nullptr, nullptr, arguments, environ) != 0)
                 return 3;
-            raise(SIGSTOP);
+            static_cast<void>(raise(SIGSTOP));
 
-            for (int i = 0; i < 20; ++i)
+            for (std::int32_t i = 0; i < 20; ++i)
             {
                 Crash::heartbeat();
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -248,10 +333,12 @@ namespace CrashTests
             if (const std::size_t at = line.find(sLeft); at != std::string::npos)
             {
                 const pid_t left = std::stoi(line.substr(at + sLeft.size()));
-                std::error_code gone;
-                const std::filesystem::path program
-                    = std::filesystem::read_symlink("/proc/" + std::to_string(left) + "/exe", gone);
-                if (gone || program.filename() != "sleep")
+                // By the name it was started as, `comm`, and not its executable: where coreutils is one program
+                // for every command, AlmaLinux's container among them, `sleep`'s executable is `coreutils`.
+                std::ifstream comm("/proc/" + std::to_string(left) + "/comm");
+                std::string name;
+                std::getline(comm, name);
+                if (name != "sleep")
                     return "the run lasted as long as the process it left, which neither the keeper nor the monitor "
                            "may wait for";
                 kill(left, SIGKILL);

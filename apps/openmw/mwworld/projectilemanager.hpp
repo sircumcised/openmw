@@ -1,18 +1,17 @@
-#ifndef OPENMW_MWWORLD_PROJECTILEMANAGER_H
-#define OPENMW_MWWORLD_PROJECTILEMANAGER_H
+#pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 
 #include <osg/PositionAttitudeTransform>
 #include <osg/ref_ptr>
 
+#include <apps/openmw/mwbase/soundmanager.hpp>
+#include <apps/openmw/mwmechanics/movingtarget.hpp>
 #include <components/esm3/effectlist.hpp>
 #include <components/vfs/pathutil.hpp>
-
-#include "../mwbase/soundmanager.hpp"
-
-#include "../mwmechanics/movingtarget.hpp"
 
 #include "ptr.hpp"
 
@@ -51,6 +50,9 @@ namespace MWWorld
     public:
         ProjectileManager(osg::Group* parent, Resource::ResourceSystem* resourceSystem,
             MWRender::RenderingManager* rendering, MWPhysics::PhysicsSystem* physics);
+        ~ProjectileManager() = default;
+        ProjectileManager(const ProjectileManager&) = delete;
+        ProjectileManager& operator=(const ProjectileManager&) = delete;
 
         /// If caster is an actor, the bolt is aimed at movingTarget if given, otherwise the actor's facing orientation
         /// is used. If caster is not an actor, fallbackDirection is used.
@@ -70,8 +72,8 @@ namespace MWWorld
         void clear();
 
         void write(ESM::ESMWriter& writer, Loading::Listener& progress) const;
-        bool readRecord(ESM::ESMReader& reader, uint32_t type);
-        size_t countSavedGameRecords() const;
+        bool readRecord(ESM::ESMReader& reader, std::uint32_t type);
+        std::size_t countSavedGameRecords() const;
         void saveLoaded(const ESM::ESMReader& reader);
 
     private:
@@ -97,8 +99,8 @@ namespace MWWorld
             // MW-id of an arrow projectile
             ESM::RefId mIdArrow;
 
-            int mProjectileId;
-            bool mToDelete;
+            std::int32_t mProjectileId{};
+            bool mToDelete{};
         };
 
         struct MagicBoltState : public State
@@ -110,7 +112,7 @@ namespace MWWorld
 
             ESM::EffectList mEffects;
 
-            float mSpeed;
+            float mSpeed{};
             // Refnum of the casting item
             ESM::RefNum mItem;
 
@@ -124,8 +126,8 @@ namespace MWWorld
             ESM::RefId mBowId;
 
             osg::Vec3f mVelocity;
-            float mAttackStrength;
-            float mAttackWindUp;
+            float mAttackStrength{};
+            float mAttackWindUp{};
         };
 
         std::vector<MagicBoltState> mMagicBolts;
@@ -135,17 +137,12 @@ namespace MWWorld
         void cleanupMagicBolt(MagicBoltState& state);
         void periodicCleanup(float dt);
 
-        void moveProjectiles(float dt);
-        void moveMagicBolts(float dt);
+        void moveProjectiles(float duration);
+        void moveMagicBolts(float duration);
 
         void createModel(State& state, VFS::Path::NormalizedView model, const osg::Vec3f& pos, const osg::Quat& orient,
             bool rotate, bool createLight, osg::Vec4 lightDiffuseColor, VFS::Path::NormalizedView texture = {});
         void update(State& state, float duration);
-
-        void operator=(const ProjectileManager&);
-        ProjectileManager(const ProjectileManager&);
     };
 
 }
-
-#endif

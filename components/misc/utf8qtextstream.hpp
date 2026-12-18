@@ -1,9 +1,7 @@
-#ifndef OPENMW_COMPONENTS_MISC_UTF8QTEXTSTREAM_HPP
-#define OPENMW_COMPONENTS_MISC_UTF8QTEXTSTREAM_HPP
-
-#include <QtGlobal>
+#pragma once
 
 #include <QTextStream>
+#include <QtGlobal>
 
 namespace Misc
 {
@@ -12,4 +10,3 @@ namespace Misc
         stream.setEncoding(QStringConverter::Utf8);
     }
 }
-#endif

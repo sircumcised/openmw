@@ -1,7 +1,12 @@
 #include "vfsbindings.hpp"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+
 #include <sol/object.hpp>
 
+#include <apps/openmw/mwbase/environment.hpp>
 #include <components/files/istreamptr.hpp>
 #include <components/lua/luastate.hpp>
 #include <components/resource/resourcesystem.hpp>
@@ -9,8 +14,6 @@
 #include <components/vfs/manager.hpp>
 #include <components/vfs/pathutil.hpp>
 #include <components/vfs/recursivedirectoryiterator.hpp>
-
-#include "../mwbase/environment.hpp"
 
 #include "context.hpp"
 
@@ -50,17 +53,17 @@ namespace MWLua
                 "Error when handling '" + self.mFileName + "': invalid seek direction: '" + std::string(whence) + "'.");
         }
 
-        size_t getBytesLeftInStream(Files::IStreamPtr& file)
+        std::size_t getBytesLeftInStream(Files::IStreamPtr& file)
         {
             auto oldPos = file->tellg();
             file->seekg(0, std::ios_base::end);
             auto newPos = file->tellg();
             file->seekg(oldPos, std::ios_base::beg);
 
-            return newPos - oldPos;
+            return static_cast<std::size_t>(newPos - oldPos);
         }
 
-        void printLargeDataMessage(FileHandle& file, size_t size)
+        void printLargeDataMessage(FileHandle& file, std::size_t size)
         {
             if (!file.mFilePtr || !Settings::lua().mLuaDebug || size < sFileSizeWarningThreshold)
                 return;
@@ -100,7 +103,7 @@ namespace MWLua
             return sol::nil;
         }
 
-        sol::object readCharactersFromFile(lua_State* lua, FileHandle& file, size_t count)
+        sol::object readCharactersFromFile(lua_State* lua, FileHandle& file, std::size_t count)
         {
             if (count <= 0 && file.mFilePtr->peek() != EOF)
                 return sol::make_object<std::string>(lua, std::string());
@@ -109,11 +112,10 @@ namespace MWLua
             if (bytesLeft <= 0)
                 return sol::nil;
 
-            if (count > bytesLeft)
-                count = bytesLeft;
+            count = std::min(count, bytesLeft);
 
             std::string result(count, '\0');
-            if (file.mFilePtr->read(&result[0], count))
+            if (file.mFilePtr->read(result.data(), static_cast<std::streamsize>(count)))
             {
                 printLargeDataMessage(file, result.size());
                 return sol::make_object<std::string>(lua, result);
@@ -174,7 +176,7 @@ namespace MWLua
             return "FileHandle{'" + self.mFileName + "'" + (!self.mFilePtr ? ", closed" : "") + "}";
         };
         fileHandle["seek"] = sol::overload(
-            [](sol::this_state lua, FileHandle& self, std::string_view whence, sol::optional<long> offset) {
+            [](sol::this_state lua, FileHandle& self, std::string_view whence, sol::optional<std::int64_t> offset) {
                 validateFile(self);
 
                 auto off = static_cast<std::streamoff>(offset.value_or(0));
@@ -182,14 +184,14 @@ namespace MWLua
 
                 return seek(lua, self, dir, off);
             },
-            [](sol::this_state lua, FileHandle& self, sol::optional<long> offset) {
+            [](sol::this_state lua, FileHandle& self, sol::optional<std::int64_t> offset) {
                 validateFile(self);
 
                 auto off = static_cast<std::streamoff>(offset.value_or(0));
 
                 return seek(lua, self, std::ios_base::cur, off);
             });
-        fileHandle["lines"] = [](sol::this_main_state lua, sol::main_object self) {
+        fileHandle["lines"] = [](sol::this_main_state lua, const sol::main_object& self) {
             if (!self.is<FileHandle*>())
                 throw std::runtime_error("self should be a file handle");
             return sol::as_function([lua, self]() -> sol::object {
@@ -251,12 +253,12 @@ namespace MWLua
             }
 
             bool success = true;
-            size_t i = 0;
+            std::size_t i = 0;
             for (i = 0; i < args.size() && success; i++)
             {
-                if (args[i].is<std::string_view>())
+                if (args[static_cast<std::ptrdiff_t>(i)].is<std::string_view>())
                 {
-                    auto format = args[i].as<std::string_view>();
+                    auto format = args[static_cast<std::ptrdiff_t>(i)].as<std::string_view>();
 
                     if (format == "*a" || format == "*all")
                     {
@@ -285,10 +287,10 @@ namespace MWLua
                     throw std::runtime_error("Error when handling '" + self.mFileName + "': bad argument #"
                         + std::to_string(i + 1) + " to 'read' (invalid format)");
                 }
-                else if (args[i].is<int>())
+                else if (args[static_cast<std::ptrdiff_t>(i)].is<std::int32_t>())
                 {
-                    int number = args[i].as<int>();
-                    auto result = readCharactersFromFile(lua, self, number);
+                    std::int32_t number = args[static_cast<std::ptrdiff_t>(i)].as<std::int32_t>();
+                    auto result = readCharactersFromFile(lua, self, static_cast<std::size_t>(number));
                     values.push_back(result);
                     if (result == sol::nil)
                         success = false;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdint>
 #include <cstring>
 #include <utility>
 
@@ -76,7 +77,7 @@ namespace
     class CameraUpdateGlobalCallback : public SceneUtil::NodeCallback<CameraUpdateGlobalCallback, osg::Camera*>
     {
     public:
-        CameraUpdateGlobalCallback(MWRender::GlMapOverlay* parent)
+        explicit CameraUpdateGlobalCallback(MWRender::GlMapOverlay* parent)
             : mRendered(false)
             , mParent(parent)
         {
@@ -105,10 +106,10 @@ namespace
     };
 
     /// A texture over `image`, clamped and filtered as every texture of the map is.
-    osg::ref_ptr<osg::Texture2D> textureOver(osg::ref_ptr<osg::Image> image)
+    osg::ref_ptr<osg::Texture2D> textureOver(const osg::ref_ptr<osg::Image>& image)
     {
         osg::ref_ptr<osg::Texture2D> texture(new osg::Texture2D);
-        texture->setImage(std::move(image));
+        texture->setImage(image);
         texture->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
         texture->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
         texture->setFilter(osg::Texture::MIN_FILTER, osg::Texture::LINEAR);
@@ -184,9 +185,9 @@ namespace MWRender
         mRoot->getParent(0)->removeChild(mRoot);
     }
 
-    void GlMapOverlay::requestOverlayTextureUpdate(int x, int y, int width, int height,
-        osg::ref_ptr<osg::Texture2D> texture, bool clear, bool cpuCopy, float srcLeft, float srcTop, float srcRight,
-        float srcBottom)
+    void GlMapOverlay::requestOverlayTextureUpdate(std::int32_t x, std::int32_t y, std::int32_t width,
+        std::int32_t height, const osg::ref_ptr<osg::Texture2D>& texture, bool clear, bool cpuCopy, float srcLeft,
+        float srcTop, float srcRight, float srcBottom)
     {
         osg::ref_ptr<osg::Camera> camera(new osg::Camera);
         camera->setNodeMask(Mask_RenderToTexture);
@@ -245,10 +246,10 @@ namespace MWRender
             {
                 osg::ref_ptr<osg::Vec2Array> texcoords = new osg::Vec2Array;
 
-                float x1 = x / static_cast<float>(mWidth);
-                float x2 = (x + width) / static_cast<float>(mWidth);
-                float y1 = y / static_cast<float>(mHeight);
-                float y2 = (y + height) / static_cast<float>(mHeight);
+                float x1 = static_cast<float>(x) / static_cast<float>(mWidth);
+                float x2 = static_cast<float>((x + width)) / static_cast<float>(mWidth);
+                float y1 = static_cast<float>(y) / static_cast<float>(mHeight);
+                float y2 = static_cast<float>((y + height)) / static_cast<float>(mHeight);
                 texcoords->push_back(osg::Vec2f(x1, y1));
                 texcoords->push_back(osg::Vec2f(x1, y2));
                 texcoords->push_back(osg::Vec2f(x2, y2));
@@ -273,13 +274,12 @@ namespace MWRender
     void GlMapOverlay::paintTile(const SceneUtil::ImageRegion& destination, std::shared_ptr<OffscreenView> tile)
     {
         // The seam counts rows from the bottom and the request from the top.
-        const int top = mHeight - destination.mY - destination.mHeight;
+        const std::int32_t top = mHeight - destination.mY - destination.mHeight;
 
         // Upstream's GlobalMap::exploreCell, handed the local map's texture: a tile this renderer
         // made is a GlTileView, whose texture is the one upstream's `getMapTexture` answered with.
         osg::ref_ptr<osg::Texture2D> texture = &static_cast<GlTileView&>(*tile).getColorTexture();
-        requestOverlayTextureUpdate(
-            destination.mX, top, destination.mWidth, destination.mHeight, std::move(texture), false, true);
+        requestOverlayTextureUpdate(destination.mX, top, destination.mWidth, destination.mHeight, texture, false, true);
     }
 
     void GlMapOverlay::paintImage(
@@ -287,14 +287,14 @@ namespace MWRender
     {
         // Upstream's GlobalMap::read, where the save's size or region differs: a camera draws the
         // image onto the overlay on the next frame, filtered, and the result is copied back.
-        const float imageWidth = static_cast<float>(image->s());
-        const float imageHeight = static_cast<float>(image->t());
-        const int top = mHeight - destination.mY - destination.mHeight;
+        const auto imageWidth = static_cast<float>(image->s());
+        const auto imageHeight = static_cast<float>(image->t());
+        const std::int32_t top = mHeight - destination.mY - destination.mHeight;
         const float srcTop = (imageHeight - static_cast<float>(source.mY + source.mHeight)) / imageHeight;
         const float srcBottom = (imageHeight - static_cast<float>(source.mY)) / imageHeight;
 
-        requestOverlayTextureUpdate(destination.mX, top, destination.mWidth, destination.mHeight,
-            textureOver(std::move(image)), true, true, static_cast<float>(source.mX) / imageWidth, srcTop,
+        requestOverlayTextureUpdate(destination.mX, top, destination.mWidth, destination.mHeight, textureOver(image),
+            true, true, static_cast<float>(source.mX) / imageWidth, srcTop,
             static_cast<float>(source.mX + source.mWidth) / imageWidth, srcBottom);
     }
 
@@ -303,7 +303,7 @@ namespace MWRender
         // Upstream's GlobalMap::read, where the save's size matches.
         mOverlayImage = image;
 
-        requestOverlayTextureUpdate(0, 0, mWidth, mHeight, textureOver(std::move(image)), true, false);
+        requestOverlayTextureUpdate(0, 0, mWidth, mHeight, textureOver(image), true, false);
     }
 
     void GlMapOverlay::clear()
@@ -322,9 +322,9 @@ namespace MWRender
         return *mGuiTexture;
     }
 
-    bool GlMapOverlay::copyResult(osg::Camera* camera, unsigned int frame)
+    bool GlMapOverlay::copyResult(osg::Camera* camera, std::uint32_t frame)
     {
-        ImageDestMap::iterator it = mPendingImageDest.find(camera);
+        auto it = mPendingImageDest.find(camera);
         if (it == mPendingImageDest.end())
             return true;
         else
@@ -347,7 +347,7 @@ namespace MWRender
 
     void GlMapOverlay::markForRemoval(osg::Camera* camera)
     {
-        CameraVector::iterator found = std::find(mActiveCameras.begin(), mActiveCameras.end(), camera);
+        auto found = std::find(mActiveCameras.begin(), mActiveCameras.end(), camera);
         if (found == mActiveCameras.end())
         {
             Log(Debug::Error) << "Error: GlobalMap trying to remove an inactive camera";

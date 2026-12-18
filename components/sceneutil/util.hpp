@@ -1,5 +1,7 @@
-#ifndef OPENMW_COMPONENTS_SCENEUTIL_UTIL_H
-#define OPENMW_COMPONENTS_SCENEUTIL_UTIL_H
+#pragma once
+
+#include <cstdint>
+#include <span>
 
 #include <osg/Camera>
 #include <osg/Matrixf>
@@ -7,6 +9,7 @@
 #include <osg/Vec4f>
 
 #include <components/resource/resourcesystem.hpp>
+#include <components/vfs/pathutil.hpp>
 
 #include "statesetupdater.hpp"
 
@@ -20,8 +23,9 @@ namespace SceneUtil
     class GlowUpdater : public SceneUtil::StateSetUpdater
     {
     public:
-        GlowUpdater(int texUnit, const osg::Vec4f& color, const std::vector<osg::ref_ptr<osg::Texture2D>>& textures,
-            osg::Node* node, float duration, Resource::ResourceSystem* resourcesystem);
+        GlowUpdater(std::int32_t texUnit, const osg::Vec4f& color,
+            const std::vector<osg::ref_ptr<osg::Texture2D>>& textures, osg::Node* node, float duration,
+            Resource::ResourceSystem* resourcesystem);
 
         void setDefaults(osg::StateSet* stateset) override;
 
@@ -36,8 +40,11 @@ namespace SceneUtil
 
         void setDuration(float duration);
 
+        std::int32_t getTexUnit() const { return mTexUnit; }
+        const std::vector<osg::ref_ptr<osg::Texture2D>>& getTextures() const { return mTextures; }
+
     private:
-        int mTexUnit;
+        std::int32_t mTexUnit;
         osg::Vec4f mColor;
         osg::Vec4f
             mOriginalColor; // for restoring the color of a permanent glow after a temporary glow on the object finishes
@@ -89,26 +96,29 @@ namespace SceneUtil
         bsphere._radius = sqrtf(bsphere._radius);
     }
 
-    osg::Vec4f colourFromRGB(unsigned int clr);
+    osg::Vec4f colourFromRGB(std::uint32_t clr);
 
-    osg::Vec4f colourFromRGBA(unsigned int value);
+    osg::Vec4f colourFromRGBA(std::uint32_t value);
 
-    float makeOsgColorComponent(unsigned int value, unsigned int shift);
+    float makeOsgColorComponent(std::uint32_t value, std::uint32_t shift);
 
     bool hasUserDescription(const osg::Node* node, std::string_view pattern);
 
-    osg::ref_ptr<GlowUpdater> addEnchantedGlow(osg::ref_ptr<osg::Node> node, Resource::ResourceSystem* resourceSystem,
-        const osg::Vec4f& glowColor, float glowDuration = -1);
+    /// The sheets `addEnchantedGlow` turns, in their order.
+    std::span<const VFS::Path::Normalized> getGlowTextureNames();
+
+    osg::ref_ptr<GlowUpdater> addEnchantedGlow(const osg::ref_ptr<osg::Node>& node,
+        Resource::ResourceSystem* resourceSystem, const osg::Vec4f& glowColor, float glowDuration = -1);
 
     // Alpha-to-coverage requires a multisampled framebuffer, so we need to set that up for RTTs
     void attachAlphaToCoverageFriendlyFramebufferToCamera(osg::Camera* camera, osg::Camera::BufferComponent buffer,
-        osg::Texture* texture, unsigned int level, unsigned int face, bool mipMapGeneration,
+        osg::Texture* texture, std::uint32_t level, std::uint32_t face, bool mipMapGeneration,
         bool addMSAAIntermediateTarget);
 
     class OperationSequence : public osg::Operation
     {
     public:
-        OperationSequence(bool keep);
+        explicit OperationSequence(bool keep);
 
         void operator()(osg::Object* object) override;
 
@@ -124,9 +134,8 @@ namespace SceneUtil
 
     // Recover the presumed texture type for the given texture unit
     // It may be set as a state attribute or it may come from the used texture's name
-    const std::string& getTextureType(const osg::StateSet& stateset, const osg::Texture& texture, unsigned int texUnit);
+    const std::string& getTextureType(
+        const osg::StateSet& stateset, const osg::Texture& texture, std::uint32_t texUnit);
 
     void disableFFPStateForRenderer(osgViewer::Renderer* renderer);
 }
-
-#endif

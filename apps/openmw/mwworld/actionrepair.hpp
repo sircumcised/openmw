@@ -1,5 +1,4 @@
-#ifndef GAME_MWWORLD_ACTIONREPAIR_H
-#define GAME_MWWORLD_ACTIONREPAIR_H
+#pragma once
 
 #include "action.hpp"
 
@@ -13,8 +12,6 @@ namespace MWWorld
 
     public:
         /// @param item repair hammer
-        ActionRepair(const Ptr& item, bool force = false);
+        explicit ActionRepair(const Ptr& item, bool force = false);
     };
 }
-
-#endif

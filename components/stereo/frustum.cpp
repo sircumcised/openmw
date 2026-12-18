@@ -1,26 +1,13 @@
-#include "multiview.hpp"
-
-#include <osg/DisplaySettings>
-#include <osg/Texture2D>
-#include <osg/Texture2DArray>
-#include <osg/Texture2DMultisample>
-#include <osg/io_utils>
-
-#include <osgUtil/CullVisitor>
-#include <osgUtil/RenderStage>
-
-#include <osgViewer/Renderer>
-#include <osgViewer/Viewer>
+#include "frustum.hpp"
 
 #include <map>
-#include <string>
 
-#include <components/sceneutil/color.hpp>
+#include <osgUtil/CullVisitor>
+#include <osgViewer/Renderer>
+
 #include <components/sceneutil/mwshadowtechnique.hpp>
 
-#include <components/settings/settings.hpp>
-
-#include "frustum.hpp"
+#include "multiview.hpp"
 
 namespace Stereo
 {
@@ -46,7 +33,7 @@ namespace Stereo
 
     struct ShadowFrustumCallback final : public SceneUtil::MWShadowTechnique::CustomFrustumCallback
     {
-        ShadowFrustumCallback(StereoFrustumManager* parent)
+        explicit ShadowFrustumCallback(StereoFrustumManager* parent)
             : mParent(parent)
         {
         }

@@ -1,10 +1,9 @@
-#ifndef MWLUA_LUABINDINGS_H
-#define MWLUA_LUABINDINGS_H
-
-#include <sol/forward.hpp>
+#pragma once
 
 #include <map>
 #include <string>
+
+#include <sol/forward.hpp>
 
 namespace MWLua
 {
@@ -29,5 +28,3 @@ namespace MWLua
     // Initialize Lua packages that are available for load scripts (in addition to common packages).
     std::map<std::string, sol::object> initLoadPackages(const Context& context);
 }
-
-#endif // MWLUA_LUABINDINGS_H

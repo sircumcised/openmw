@@ -1,9 +1,8 @@
 #include "ref.hpp"
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/world.hpp>
 #include <components/interpreter/runtime.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/world.hpp"
 
 #include "interpretercontext.hpp"
 
@@ -20,7 +19,7 @@ MWWorld::Ptr MWScript::ExplicitRef::operator()(Interpreter::Runtime& runtime, bo
 
 MWWorld::Ptr MWScript::ImplicitRef::operator()(Interpreter::Runtime& runtime, bool required, bool activeOnly) const
 {
-    MWScript::InterpreterContext& context = static_cast<MWScript::InterpreterContext&>(runtime.getContext());
+    auto& context = static_cast<MWScript::InterpreterContext&>(runtime.getContext());
 
     return context.getReference(required);
 }

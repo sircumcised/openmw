@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -14,6 +15,7 @@
 
 #include <components/rtx/frame/bluenoise.hpp>
 #include <components/rtx/shaders/scene.h>
+#include <components/rtx/tables/bluenoisemaker.hpp>
 
 namespace Rtx
 {
@@ -25,7 +27,7 @@ namespace Rtx
         /// One channel of the tile, as a plain field.
         std::vector<float> channel(std::uint32_t which)
         {
-            const std::span<const float> values = BlueNoise::shared().getValues();
+            const std::span<const float> values = sBlueNoise;
 
             std::vector<float> field(sCount);
             for (std::size_t i = 0; i < sCount; ++i)
@@ -34,18 +36,19 @@ namespace Rtx
             return field;
         }
 
-        /// How much of the field's power sits at each distance from the origin in frequency.
-        ///
-        /// The mean is taken out first, so the enormous zero-frequency term — which says only how
-        /// bright the field is on average and nothing about its arrangement — does not drown
-        /// everything else. Distances wrap, because the tile does.
-        ///
-        /// A plain O(n^2) transform over four thousand cells, which is sixteen million operations
-        /// and runs in well under a second. A fast one would be a second implementation to be right
-        /// about for no gain here.
+        /// How much of the field's power sits at each distance from the origin in frequency. The mean is taken
+        /// out first so the zero-frequency term does not drown the rest, and distances wrap, because the tile does.
+        /// A plain O(n^2) transform over four thousand cells: a fast one would be a second implementation to be
+        /// right about for no gain here. **Its twiddles are the tile's roots of unity, worked out once**: the phase of
+        /// a term is a whole number of `sExtent`ths of a turn, so the 16.8 million terms read `sExtent` of them.
         std::vector<double> radialPower(const std::vector<float>& field)
         {
             const double mean = std::accumulate(field.begin(), field.end(), 0.0) / static_cast<double>(sCount);
+
+            std::vector<std::complex<double>> roots(sExtent);
+            for (std::size_t k = 0; k < sExtent; ++k)
+                roots[k] = std::polar(
+                    1.0, -2.0 * std::numbers::pi_v<double> * static_cast<double>(k) / static_cast<double>(sExtent));
 
             std::vector<double> power(sExtent / 2 + 1, 0.0);
             std::vector<double> counts(sExtent / 2 + 1, 0.0);
@@ -56,11 +59,8 @@ namespace Rtx
                     std::complex<double> sum;
                     for (std::size_t y = 0; y < sExtent; ++y)
                         for (std::size_t x = 0; x < sExtent; ++x)
-                        {
-                            const double turns = static_cast<double>(u * x + v * y) / static_cast<double>(sExtent);
                             sum += (static_cast<double>(field[y * sExtent + x]) - mean)
-                                * std::polar(1.0, -2.0 * std::numbers::pi_v<double> * turns);
-                        }
+                                * roots[(u * x + v * y) % sExtent];
 
                     const std::size_t du = std::min(u, sExtent - u);
                     const std::size_t dv = std::min(v, sExtent - v);
@@ -98,6 +98,8 @@ namespace Rtx
         {
             std::vector<std::uint32_t> ranks(sCount);
             std::iota(ranks.begin(), ranks.end(), std::uint32_t{ 0 });
+            // The same sequence each run, on purpose.
+            // NOLINTNEXTLINE(bugprone-random-generator-seed)
             std::shuffle(ranks.begin(), ranks.end(), std::mt19937(12345));
 
             std::vector<float> field(sCount);
@@ -115,7 +117,7 @@ namespace Rtx
         /// it inherits that. A generator that lost or repeated a rank would still look like noise.
         TEST(RtxBlueNoiseTest, everyChannelIsAPermutationOfTheSameStratifiedValues)
         {
-            const std::span<const float> values = BlueNoise::shared().getValues();
+            const std::span<const float> values = sBlueNoise;
             ASSERT_EQ(values.size(), sCount * Shaders::RANDOM_STREAMS);
 
             for (std::uint32_t which = 0; which < Shaders::RANDOM_STREAMS; ++which)
@@ -137,28 +139,38 @@ namespace Rtx
             }
         }
 
-        /// The tile is the same tile on every toolchain: its first two pixels and its last, rank by
-        /// rank.
+        /// **The tile the build compiled in is the one the maker makes**, bit for bit: a table the
+        /// build kept from an older maker would trace other noise than the tests here hold to.
+        TEST(RtxBlueNoiseTest, theCompiledTileIsTheOneTheMakerMakes)
+        {
+            const std::vector<float> made = makeBlueNoise();
+            ASSERT_EQ(made.size(), sBlueNoiseValues);
+
+            const auto differs = std::ranges::mismatch(sBlueNoise, made, [](float compiled, float maker) {
+                return std::bit_cast<std::uint32_t>(compiled) == std::bit_cast<std::uint32_t>(maker);
+            }).in1;
+            EXPECT_EQ(differs, sBlueNoise.end()) << "the first value apart is " << (differs - sBlueNoise.begin());
+        }
+
+        /// The tile is the same tile on every toolchain: its first two pixels and its last, rank by rank.
         ///
-        /// **Pinned, because the seeds alone did not pin it.** The first arrangement was dealt by
-        /// `std::shuffle`, whose algorithm is each standard library's own, so libstdc++ and libc++
-        /// shuffled one seed into two tiles and two builds traced different noise. These are the
-        /// ranks the written-out shuffle deals, and a build with GCC and libstdc++, with Clang and
-        /// libstdc++ and with Clang and libc++ all dealt them.
+        /// **Pinned, because the seeds alone did not pin it.** `std::shuffle`'s algorithm is each standard
+        /// library's own, so one seed shuffled into two tiles. These are the ranks the written-out shuffle deals,
+        /// the same on GCC and Clang, libstdc++ and libc++.
         TEST(RtxBlueNoiseTest, theTileIsTheSameOnEveryToolchain)
         {
-            ASSERT_EQ(Shaders::RANDOM_STREAMS, 12u) << "the pinned ranks are twelve channels a pixel";
+            ASSERT_EQ(Shaders::RANDOM_STREAMS, 14u) << "the pinned ranks are fourteen channels a pixel";
 
-            const std::span<const float> values = BlueNoise::shared().getValues();
+            const std::span<const float> values = sBlueNoise;
             const auto rankAt = [&](std::size_t pixel, std::uint32_t which) {
                 return static_cast<std::uint32_t>(
                     std::lround(values[pixel * Shaders::RANDOM_STREAMS + which] * static_cast<float>(sCount) - 0.5f));
             };
 
-            constexpr std::array<std::array<std::uint32_t, 12>, 3> pinned{ {
-                { 2482, 1759, 429, 2938, 2345, 2700, 2500, 2014, 262, 2884, 2238, 1636 },
-                { 3266, 3057, 3117, 697, 2832, 2169, 187, 920, 3918, 2065, 1313, 2816 },
-                { 2081, 2646, 2559, 3383, 2957, 4082, 3350, 547, 2428, 928, 984, 692 },
+            constexpr std::array<std::array<std::uint32_t, 14>, 3> pinned{ {
+                { 2482, 1759, 429, 2938, 2345, 2700, 2500, 2014, 262, 2884, 2238, 1636, 3908, 2579 },
+                { 3266, 3057, 3117, 697, 2832, 2169, 187, 920, 3918, 2065, 1313, 2816, 2614, 2084 },
+                { 2081, 2646, 2559, 3383, 2957, 4082, 3350, 547, 2428, 928, 984, 692, 1772, 492 },
             } };
             const std::array<std::size_t, 3> pixels{ 0, 1, sCount - 1 };
             for (std::size_t at = 0; at < pixels.size(); ++at)
@@ -190,19 +202,13 @@ namespace Rtx
 
         /// The tile has next to no low-frequency power, and the same values shuffled have plenty.
         ///
-        /// **This is the whole claim, and it is only a claim about arrangement.** Both fields below
-        /// hold the identical four thousand values and are identically uniform; a test of their
-        /// histograms could not tell them apart. What differs is where the power sits: void-and-
-        /// cluster spends it all above the eighth of the spectrum measured here, and a shuffle
-        /// spreads it evenly, which puts a fifth of it underneath.
+        /// **This is a claim about arrangement only.** Both fields below hold the identical values, so a histogram
+        /// could not tell them apart: void-and-cluster spends its power above the eighth of the spectrum measured
+        /// here and a shuffle puts a fifth of it underneath. That fifth survives a denoiser, which cannot tell a
+        /// low-frequency blotch from smooth lighting.
         ///
-        /// It matters because that fifth is what survives a denoiser. Fine grain averages away
-        /// against its neighbours; a low-frequency blotch is indistinguishable from lighting that is
-        /// genuinely smooth, so a filter either keeps it or destroys the real thing beside it.
-        ///
-        /// The bar is a hundredth of the shuffle's share. Measured, the two are 0.01% against 20%,
-        /// so this passes by more than two orders and would fail the moment the search stopped
-        /// working — a mask left at its initial random arrangement lands on the shuffle's figure.
+        /// The bar is a hundredth of the shuffle's share. Measured, the two are 0.01% against 20%, and a mask left
+        /// at its initial random arrangement lands on the shuffle's figure.
         TEST(RtxBlueNoiseTest, theTileSpendsItsPowerHighWhereTheSameValuesShuffledSpreadItEvenly)
         {
             const double shuffled = lowFrequencyShare(shuffledSameValues());

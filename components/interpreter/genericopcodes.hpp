@@ -1,5 +1,6 @@
-#ifndef INTERPRETER_GENERICOPCODES_H_INCLUDED
-#define INTERPRETER_GENERICOPCODES_H_INCLUDED
+#pragma once
+
+#include <cstdint>
 
 #include "opcodes.hpp"
 #include "runtime.hpp"
@@ -9,7 +10,7 @@ namespace Interpreter
     class OpPushInt : public Opcode1
     {
     public:
-        void execute(Runtime& runtime, unsigned int arg0) override { runtime.push(static_cast<Type_Integer>(arg0)); }
+        void execute(Runtime& runtime, std::uint32_t arg0) override { runtime.push(static_cast<Type_Integer>(arg0)); }
     };
 
     class OpIntToFloat : public Opcode0
@@ -18,7 +19,7 @@ namespace Interpreter
         void execute(Runtime& runtime) override
         {
             Type_Integer data = runtime[0].mInteger;
-            Type_Float floatValue = static_cast<Type_Float>(data);
+            auto floatValue = static_cast<Type_Float>(data);
             runtime[0].mFloat = floatValue;
         }
     };
@@ -29,7 +30,7 @@ namespace Interpreter
         void execute(Runtime& runtime) override
         {
             Type_Float data = runtime[0].mFloat;
-            Type_Integer integerValue = static_cast<Type_Integer>(data);
+            auto integerValue = static_cast<Type_Integer>(data);
             runtime[0].mInteger = integerValue;
         }
     };
@@ -62,7 +63,7 @@ namespace Interpreter
         void execute(Runtime& runtime) override
         {
             Type_Integer data = runtime[1].mInteger;
-            Type_Float floatValue = static_cast<Type_Float>(data);
+            auto floatValue = static_cast<Type_Float>(data);
             runtime[1].mFloat = floatValue;
         }
     };
@@ -73,10 +74,8 @@ namespace Interpreter
         void execute(Runtime& runtime) override
         {
             Type_Float data = runtime[1].mFloat;
-            Type_Integer integerValue = static_cast<Type_Integer>(data);
+            auto integerValue = static_cast<Type_Integer>(data);
             runtime[1].mInteger = integerValue;
         }
     };
 }
-
-#endif

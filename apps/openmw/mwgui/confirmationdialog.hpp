@@ -1,5 +1,4 @@
-#ifndef MWGUI_CONFIRMATIONDIALOG_H
-#define MWGUI_CONFIRMATIONDIALOG_H
+#pragma once
 
 #include "windowbase.hpp"
 
@@ -21,9 +20,9 @@ namespace MWGui
         EventHandle_Void eventCancelClicked;
 
     private:
-        MyGUI::EditBox* mMessage;
-        MyGUI::Button* mOkButton;
-        MyGUI::Button* mCancelButton;
+        MyGUI::EditBox* mMessage{};
+        MyGUI::Button* mOkButton{};
+        MyGUI::Button* mCancelButton{};
 
         void onCancelButtonClicked(MyGUI::Widget* sender);
         void onOkButtonClicked(MyGUI::Widget* sender);
@@ -33,5 +32,3 @@ namespace MWGui
     };
 
 }
-
-#endif

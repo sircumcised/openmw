@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_BPTD_H
-#define ESM4_BPTD_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -90,9 +89,9 @@ namespace ESM4
 
             ESM::FormId32 sevImpactDataSet;
             ESM::FormId32 explImpactDataSet;
-            uint8_t sevDecalCount;
-            uint8_t explDecalCount;
-            uint16_t Unknown;
+            std::uint8_t sevDecalCount;
+            std::uint8_t explDecalCount;
+            std::uint16_t Unknown;
             float limbReplacementScale;
         };
 #pragma pack(pop)
@@ -103,7 +102,7 @@ namespace ESM4
             std::string mNodeName;
             std::string mVATSTarget;
             std::string mIKStartNode;
-            BPND mData;
+            BPND mData{};
             std::string mLimbReplacementModel;
             std::string mGoreEffectsTarget;
 
@@ -111,7 +110,7 @@ namespace ESM4
         };
 
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
         std::string mFullName;
@@ -126,5 +125,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_BPTD4;
     };
 }
-
-#endif // ESM4_BPTD_H

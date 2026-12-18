@@ -1,6 +1,6 @@
-#ifndef MISC_RESOURCEHELPERS_H
-#define MISC_RESOURCEHELPERS_H
+#pragma once
 
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
@@ -20,26 +20,31 @@ namespace ESM
 
 namespace Misc
 {
-    // Workarounds for messy resource handling in vanilla morrowind
+    // Workarounds for messy resource handling in vanilla games
     // The below functions are provided on a opt-in basis, instead of built into the VFS,
     // so we have the opportunity to use proper resource handling for content created in OpenMW-CS.
     namespace ResourceHelpers
     {
         bool changeExtensionToDds(std::string& path);
+
+        // Corrects the resource path by checking top-level directories and alternate extensions. A record's
+        // resource path can point at a subfolder or a different extension than what actually exists in VFS.
         VFS::Path::Normalized correctResourcePath(std::span<const VFS::Path::NormalizedView> topLevelDirectories,
-            VFS::Path::NormalizedView resPath, const VFS::Manager& vfs, VFS::Path::ExtensionView ext = {});
+            VFS::Path::NormalizedView resPath, const VFS::Manager& vfs,
+            std::span<const VFS::Path::ExtensionView> exts = {});
+
         VFS::Path::Normalized correctTexturePath(VFS::Path::NormalizedView resPath, const VFS::Manager& vfs);
         VFS::Path::Normalized correctIconPath(VFS::Path::NormalizedView resPath, const VFS::Manager& vfs);
         VFS::Path::Normalized correctBigIconPath(VFS::Path::NormalizedView resPath, const VFS::Manager& vfs);
         VFS::Path::Normalized correctBookartPath(VFS::Path::NormalizedView resPath, const VFS::Manager& vfs);
         VFS::Path::Normalized correctBookartPath(
-            VFS::Path::NormalizedView resPath, int width, int height, const VFS::Manager& vfs);
+            VFS::Path::NormalizedView resPath, std::int32_t width, std::int32_t height, const VFS::Manager& vfs);
         /// Use "xfoo.nif" instead of "foo.nif" if "xfoo.kf" is available
         /// Note that if "xfoo.nif" is actually unavailable, we can't fall back to "foo.nif". :(
         VFS::Path::Normalized correctActorModelPath(VFS::Path::NormalizedView resPath, const VFS::Manager* vfs);
         VFS::Path::Normalized correctMaterialPath(VFS::Path::NormalizedView resPath, const VFS::Manager& vfs);
 
-        // Prepends "meshes/".
+        // Prepends "meshes/", or "trees/" for SpeedTree models.
         VFS::Path::Normalized correctMeshPath(VFS::Path::NormalizedView resPath);
 
         // Prepends "sound/".
@@ -59,8 +64,6 @@ namespace Misc
         bool isHiddenMarker(const ESM::RefId& id);
 
         VFS::Path::Normalized getLODMeshName(ESM::GameFormat gameFormat, VFS::Path::NormalizedView resPath,
-            const VFS::Manager& vfs, unsigned char lod = 0);
+            const VFS::Manager& vfs, std::uint8_t lod = 0);
     }
 }
-
-#endif

@@ -4,16 +4,13 @@
 // Derived from the FidelityFX SDK (v1.1.4), `ffx_fsr3upscaler_callbacks_glsl.h`, whose notice follows.
 
 // What FSR 3.1 binds and reads, as the renderer hands it over: the SDK's callbacks, which is the file the
-// SDK has an integration write, and what this one changes.
-//
-// **The SDK's configuration, stated here for every pass rather than on a command line**: GLSL, full floats,
-// a frame in HDR radiance, motion vectors at the render extent and from the pixel's centre, a reversed
-// depth, and no sharpening.
-//
-// **Full floats where the SDK's own host takes halves on a device that has them**: with `FFX_HALF`, which
-// reaches the two pyramids' arithmetic and nothing else the upscaler computes, the upscale zone's median
-// fell from 0.364 to 0.320 ms on the default suite, and a still picture moved by 0.30 to 0.58 of a pixel
-// across its frames, against the quarter `aStillPictureHoldsStillThroughEveryUpscale` allows.
+// SDK has an integration write, and what this one changes. The SDK's configuration is stated here for every
+// pass rather than on a command line: GLSL, a frame in HDR radiance, motion vectors at the render extent
+// from the pixel's centre, a reversed depth, and no sharpening. Full floats where the SDK's host takes halves
+// (`FFX_HALF`): the upscale zone's median fell from 0.364 to 0.320 ms, but a still picture moved by 0.30 to
+// 0.58 of a pixel against the quarter `aStillPictureHoldsStillThroughEveryUpscale` allows. The two pyramids'
+// downsampler shares its lanes' texels through shared memory alone (`FFX_SPD_NO_WAVE_OPERATIONS`), as the mip chains'
+// does (`texture/mipchain.comp`).
 
 #define FFX_GPU 1
 #define FFX_GLSL 1
@@ -23,14 +20,18 @@
 #define FFX_FSR3UPSCALER_OPTION_JITTERED_MOTION_VECTORS 0
 #define FFX_FSR3UPSCALER_OPTION_INVERTED_DEPTH 1
 #define FFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING 0
+#define FFX_FSR3UPSCALER_OPTION_REPROJECT_USE_LANCZOS_TYPE 1
+#define FFX_SPD_NO_WAVE_OPERATIONS 1
 
 #include "camera.h"
 #include "shared/fsr.h"
+#include "shared/upscaleinputs.h"
 #include "gbuffer.h"
 #include "shared/sets.h"
 
 #include "lib/census.glsl"
 #include "lib/pixels.glsl"
+#include "lib/upscaledepth.glsl"
 
 #include "fsr3upscaler/ffx_fsr3upscaler_resources.h"
 
@@ -115,20 +116,18 @@ FfxFloat32x2 SampleSPDMipLevel(FfxFloat32x2 fUV, FfxUInt32 mipLevel)
 layout (set = SET_PASS, binding = FSR3UPSCALER_BIND_SRV_INPUT_DEPTH) uniform texture2D r_input_surface;
 layout (set = SET_PASS, binding = FSR_INPUTS_BIND_INPUTS, scalar) uniform cbInputs_t
 {
-    FsrInputConstants cbInputs;
+    UpscaleInputConstants cbInputs;
 };
 
-/// The device depth a rasterizer would have written at `iPxPos`, reversed and with its far plane at
-/// infinity, worked out from `CHANNEL_SURFACE`'s distance along the pixel's own ray: the view depth is that
-/// distance times the ray's cosine to the eye's forward axis, and the device depth the near plane over it.
-FfxFloat32 LoadInputDepth(FfxInt32x2 iPxPos)
+/// The depth every upscaler is handed (`upscaleDepth`), and nought off the frame: what the module that binds
+/// the surface answers `LoadInputDepth` with, off a tile it fills once (`fsrinputs.comp`).
+FfxFloat32 InputDepthAt(FfxInt32x2 iPxPos)
 {
     const InputPixel at = InputPixelOf(iPxPos);
     const ivec2 stored = channelAt(CHANNEL_SURFACE, at.mStored, uint(RenderSize().x), fieldSwapOf(cbInputs.mFrame));
     const vec2 seen = texelFetch(r_input_surface, stored, 0).rg;
-    const Camera eye = eyeOfPixel(seen.y, cbInputs.mEyes);
-    const float along = surfaceDistance(seen.y) * dot(rayAt(eye, vec2(at.mStored)).mDirection, eye.mBasis.mForward);
-    return !at.mOnFrame || seen.x == SURFACE_NO_NORMAL ? 0.0 : cbInputs.mNear / max(along, cbInputs.mNear);
+    const float depth = upscaleDepth(seen, at.mStored, cbInputs.mEyes, cbInputs.mNear);
+    return at.mOnFrame ? depth : 0.0;
 }
 #endif
 
@@ -519,11 +518,19 @@ FfxFloat32 Exposure()
 }
 #endif
 
-// The SDK's table of Lanczos weights, which the reference reprojection never reads and this binds
-// nowhere. A body all the same, because `Lanczos2_UseLUT` names it whether or not anything reaches it.
+// **The SDK's table of Lanczos weights**, which its host binds on devices of 32 to 64 lanes, every device
+// this renderer runs on: the reprojection reads sixteen weights a pixel, each two `sin`s in the reference.
+// Made by each workgroup that reads it from the SDK's own reference (`fsraccumulate.comp`) rather than bound,
+// and read with the lerp the SDK's linear sampler gives, so every device reads the same weights. A pass that
+// reprojects nothing makes none and reads none.
+const uint LANCZOS_TABLE_SIZE = 128u;
+shared FfxFloat32 lanczosTable[LANCZOS_TABLE_SIZE];
+
 FfxFloat32 SampleLanczos2Weight(FfxFloat32 x)
 {
-    return 0.0;
+    const FfxFloat32 place = clamp(x, 0.0, 2.0) * (0.5 * FfxFloat32(LANCZOS_TABLE_SIZE - 1u));
+    const uint below = min(uint(place), LANCZOS_TABLE_SIZE - 2u);
+    return mix(lanczosTable[below], lanczosTable[below + 1u], place - FfxFloat32(below));
 }
 
 #if defined(FSR3UPSCALER_BIND_SRV_DILATED_REACTIVE_MASKS)

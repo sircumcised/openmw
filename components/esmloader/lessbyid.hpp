@@ -1,9 +1,8 @@
-#ifndef OPENMW_COMPONENTS_CONTENT_LESSBYID_H
-#define OPENMW_COMPONENTS_CONTENT_LESSBYID_H
-
-#include <components/esm/refid.hpp>
+#pragma once
 
 #include <string_view>
+
+#include <components/esm/refid.hpp>
 
 namespace EsmLoader
 {
@@ -28,5 +27,3 @@ namespace EsmLoader
         }
     };
 }
-
-#endif

@@ -1,9 +1,9 @@
-#ifndef OPENMW_MECHANICS_LEVELLEDLIST_H
-#define OPENMW_MECHANICS_LEVELLEDLIST_H
+#pragma once
+
+#include <cstdint>
+#include <optional>
 
 #include <components/misc/rng.hpp>
-
-#include <optional>
 
 namespace ESM
 {
@@ -15,9 +15,7 @@ namespace MWMechanics
 {
 
     /// @return ID of resulting item, or empty if none
-    ESM::RefId getLevelledItem(
-        const ESM::LevelledListBase* levItem, bool creature, Misc::Rng::Generator& prng, std::optional<int> level = {});
+    ESM::RefId getLevelledItem(const ESM::LevelledListBase* levItem, bool creature, Misc::Rng::Generator& prng,
+        std::optional<std::int32_t> level = {});
 
 }
-
-#endif

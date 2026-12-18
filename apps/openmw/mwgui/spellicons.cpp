@@ -1,24 +1,22 @@
 #include "spellicons.hpp"
 
+#include <cstdint>
 #include <iomanip>
 #include <set>
 #include <sstream>
 
 #include <MyGUI_ImageBox.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwmechanics/creaturestats.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/esm3/loadmgef.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/settings/values.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/windowmanager.hpp"
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/creaturestats.hpp"
 
 #include "tooltips.hpp"
 
@@ -26,12 +24,13 @@ namespace MWGui
 {
     namespace
     {
-        MyGUI::ImageBox* createIcon(MyGUI::Widget& parent, std::string_view name, std::string_view icon, int size)
+        MyGUI::ImageBox* createIcon(
+            MyGUI::Widget& parent, std::string_view name, std::string_view icon, std::int32_t size)
         {
             const VFS::Manager& vfs = *MWBase::Environment::get().getResourceSystem()->getVFS();
 
             const MyGUI::IntCoord coord(0, 0, size, size);
-            MyGUI::ImageBox* widget = parent.createWidget<MyGUI::ImageBox>("ImageBox", coord, MyGUI::Align::Default);
+            auto* widget = parent.createWidget<MyGUI::ImageBox>("ImageBox", coord, MyGUI::Align::Default);
             widget->setImageTexture(Misc::ResourceHelpers::correctIconPath(VFS::Path::toNormalized(icon), vfs));
 
             ToolTipInfo tooltipInfo;
@@ -55,15 +54,15 @@ namespace MWGui
                 return result;
 
             MWBase::WindowManager& windowManager = *MWBase::Environment::get().getWindowManager();
-            const int minMagnitude = static_cast<int>(srcMinMagnitude);
-            const int maxMagnitude = static_cast<int>(srcMaxMagnitude);
+            const auto minMagnitude = static_cast<std::int32_t>(srcMinMagnitude);
+            const auto maxMagnitude = static_cast<std::int32_t>(srcMaxMagnitude);
             const std::string to = " " + std::string{ windowManager.getGameSettingString("sTo", {}) } + " ";
             if (displayType == ESM::MagicEffect::MDT_TimesInt)
             {
                 std::stringstream formatter;
-                formatter << std::fixed << std::setprecision(1) << " " << (minMagnitude / 10.0f);
+                formatter << std::fixed << std::setprecision(1) << " " << (static_cast<float>(minMagnitude) / 10.0f);
                 if (minMagnitude != maxMagnitude)
-                    formatter << to << (maxMagnitude / 10.0f);
+                    formatter << to << (static_cast<float>(maxMagnitude) / 10.0f);
                 result += formatter.str();
             }
             else
@@ -102,9 +101,9 @@ namespace MWGui
             widget->getUserData<ToolTipInfo>()->text.clear();
         }
 
-        int horizontalOffset = 2;
-        constexpr int verticalOffset = 2;
-        constexpr int size = 16;
+        std::int32_t horizontalOffset = 2;
+        constexpr std::int32_t verticalOffset = 2;
+        constexpr std::int32_t size = 16;
 
         const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
         static const float fadeTime = store.get<ESM::GameSetting>().find("fMagicStartIconBlink")->mValue.getFloat();
@@ -126,7 +125,7 @@ namespace MWGui
                 const ESM::MagicEffect& effect = *store.get<ESM::MagicEffect>().find(effectId);
                 const ESM::RefId arg = source.getSkillOrAttribute();
 
-                if (mWidgetMap.find(effectId) == mWidgetMap.end())
+                if (!mWidgetMap.contains(effectId))
                     mWidgetMap[effectId] = createIcon(*parent, effect.mName, effect.mIcon.getOriginal(), size);
 
                 MyGUI::ImageBox& widget = *mWidgetMap[effectId];
@@ -167,8 +166,8 @@ namespace MWGui
 
         if (adjustSize)
         {
-            const int newWidth = horizontalOffset > 2 ? horizontalOffset + 2 : 0;
-            const int diff = parent->getWidth() - newWidth;
+            const std::int32_t newWidth = horizontalOffset > 2 ? horizontalOffset + 2 : 0;
+            const std::int32_t diff = parent->getWidth() - newWidth;
             parent->setSize(newWidth, parent->getHeight());
             parent->setPosition(parent->getLeft() + diff, parent->getTop());
         }

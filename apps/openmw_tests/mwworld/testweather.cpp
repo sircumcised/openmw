@@ -1,9 +1,12 @@
+#include <cmath>
+#include <cstdint>
+
 #include <gtest/gtest.h>
 
-#include <cmath>
-
-#include "apps/openmw/mwworld/timestamp.hpp"
-#include "apps/openmw/mwworld/weather.hpp"
+#include <apps/openmw/mwworld/timestamp.hpp>
+#include <apps/openmw/mwworld/weather.hpp>
+#include <components/misc/rng.hpp>
+#include <components/vfs/pathutil.hpp>
 
 namespace MWWorld
 {
@@ -81,12 +84,13 @@ namespace MWWorld
             EXPECT_GE(moon.calculateState(after).mPhaseEighths, 1.0f) << "the new one, just begun";
 
             float last = moon.calculateState(TimeStamp()).mPhaseEighths;
-            for (int hour = 1; hour < 72 * 24; ++hour)
+            for (std::int32_t hour = 1; hour < 72 * 24; ++hour)
             {
                 TimeStamp at;
                 at += static_cast<float>(hour);
                 const MWRender::MoonState state = moon.calculateState(at);
-                EXPECT_EQ(static_cast<int>(state.mPhaseEighths), static_cast<int>(state.mPhase)) << "hour " << hour;
+                EXPECT_EQ(static_cast<std::int32_t>(state.mPhaseEighths), static_cast<std::int32_t>(state.mPhase))
+                    << "hour " << hour;
 
                 // A third of a phase a day at most, give or take where the change hour falls.
                 const float moved = std::fmod(state.mPhaseEighths - last + 8.0f, 8.0f);
@@ -835,12 +839,12 @@ namespace MWWorld
 
             // The moon appears an hour earlier for three consecutive days
             const float appearanceTimes[] = { 2.0f + 17.0f / 60.0f, 1.0f + 17.0f / 60.0f, 0.0f + 17.0f / 60.0f };
-            int day = 9;
+            std::int32_t day = 9;
             for (float hour : appearanceTimes)
             {
                 TimeStamp before, after;
-                before += (24.0f * day + hour - 1.5f / 60.0f);
-                after += (24.0f * day + hour + 1.5f / 60.0f);
+                before += (24.0f * static_cast<float>(day) + hour - 1.5f / 60.0f);
+                after += (24.0f * static_cast<float>(day) + hour + 1.5f / 60.0f);
 
                 EXPECT_LE(moon.calculateState(before).mMoonAlpha, 0.0f) << "day " << day;
                 EXPECT_GT(moon.calculateState(after).mMoonAlpha, 0.0f) << "day " << day;
@@ -1274,10 +1278,10 @@ namespace MWWorld
                     dailyIncrement, fadeStartAngle, fadeEndAngle, moonShadowEarlyFadeAngle, sunriseHour, sunsetHour);
 
             // A moon with negative non-zero speed never rises throughout the day.
-            for (int minute = 0; minute < 24 * 60; ++minute)
+            for (std::int32_t minute = 0; minute < 24 * 60; ++minute)
             {
                 TimeStamp time;
-                time += (24.0f * 3 + minute / 60.0f);
+                time += (24.0f * 3 + static_cast<float>(minute) / 60.0f);
                 EXPECT_LE(moon.calculateState(time).mMoonAlpha, 0.0f) << "minute " << minute;
             }
         }
@@ -1333,10 +1337,10 @@ namespace MWWorld
                     dailyIncrement, fadeStartAngle, fadeEndAngle, moonShadowEarlyFadeAngle, sunriseHour, sunsetHour);
 
             // An early fade angle > fade end angle leaves no unlit angle, so this moon is never fully transparent.
-            for (int minute = 0; minute < 24 * 60; ++minute)
+            for (std::int32_t minute = 0; minute < 24 * 60; ++minute)
             {
                 TimeStamp time;
-                time += (24.0f * 3 + minute / 60.0f);
+                time += (24.0f * 3 + static_cast<float>(minute) / 60.0f);
                 EXPECT_GT(moon.calculateState(time).mMoonAlpha, 0.0f) << "minute " << minute;
             }
         }
@@ -1367,6 +1371,49 @@ namespace MWWorld
 
             EXPECT_GT(moon.calculateState(midCrossing).mMoonAlpha, 0.0f);
             EXPECT_LE(moon.calculateState(pastTheHorizon).mMoonAlpha, 0.0f);
+        }
+
+        /// A weather blowing at `windSpeed`, with a rain effect where `rains`.
+        MWWorld::Weather windy(const float windSpeed, const bool rains)
+        {
+            MWWorld::Weather weather;
+            weather.blank();
+            weather.mWindSpeed = windSpeed;
+            if (rains)
+                weather.mRainEffect = VFS::Path::Normalized("meshes/raindrop.nif");
+            return weather;
+        }
+
+        /// **A paused frame steps no wind and draws nothing**, as it strikes no thunder; a frame that runs takes one
+        /// draw and steps the wind by it. A weather blowing at 5 gusts about 8 times that, 40, between half and twice
+        /// of it; rain halves the step; a still wind starts at the 40. Seed 16838's first draw is 0.378: a step of
+        /// -4.86 from 30 stays in the band, and from 20.5 would leave it.
+        TEST(MWWorldWeatherTest, aPausedFrameStepsNoWindAndDrawsNothing)
+        {
+            const MWWorld::Weather clear = windy(5.0f, false);
+            const Misc::Rng::Generator seeded(16838); // NOLINT(bugprone-random-generator-seed): the steps on record
+            Misc::Rng::Generator byHand = seeded;
+            const float u = Misc::Rng::rollClosedProbability(byHand);
+
+            Misc::Rng::Generator paused = seeded;
+            EXPECT_EQ(MWWorld::windSpeedAfter(clear, 30.0f, true, paused), 30.0f);
+            EXPECT_EQ(MWWorld::windSpeedAfter(clear, 0.0f, true, paused), 40.0f) << "a still wind starts at its gusts'";
+            EXPECT_EQ(paused, seeded) << "a paused frame drew from the world's generator";
+
+            Misc::Rng::Generator running = seeded;
+            const float stepped = MWWorld::windSpeedAfter(clear, 30.0f, false, running);
+            EXPECT_EQ(stepped, (u - 0.5f) * 1.0f * 40.0f + 30.0f);
+            EXPECT_NE(stepped, 30.0f);
+            EXPECT_EQ(running, byHand) << "a running frame draws once";
+
+            Misc::Rng::Generator rainy = seeded;
+            EXPECT_EQ(
+                MWWorld::windSpeedAfter(windy(5.0f, true), 30.0f, false, rainy), (u - 0.5f) * 0.5f * 40.0f + 30.0f);
+
+            Misc::Rng::Generator low = seeded;
+            EXPECT_EQ(MWWorld::windSpeedAfter(clear, 20.5f, false, low), 20.5f)
+                << "a step out of the band is not taken";
+            EXPECT_EQ(low, byHand);
         }
     }
 }

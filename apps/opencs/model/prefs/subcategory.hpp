@@ -1,10 +1,9 @@
-#ifndef OPENMW_APPS_OPENCS_MODEL_PREFS_SUBCATEGORY_H
-#define OPENMW_APPS_OPENCS_MODEL_PREFS_SUBCATEGORY_H
-
-#include "setting.hpp"
+#pragma once
 
 #include <string>
 #include <utility>
+
+#include "setting.hpp"
 
 namespace CSMPrefs
 {
@@ -24,5 +23,3 @@ namespace CSMPrefs
         void reset() override {}
     };
 }
-
-#endif

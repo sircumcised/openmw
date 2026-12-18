@@ -16,7 +16,7 @@ namespace
 
     struct AddScriptsVisitor
     {
-        AddScriptsVisitor(MWWorld::LocalScripts& scripts)
+        explicit AddScriptsVisitor(MWWorld::LocalScripts& scripts)
             : mScripts(scripts)
         {
         }
@@ -38,7 +38,7 @@ namespace
 
     struct AddContainerItemScriptsVisitor
     {
-        AddContainerItemScriptsVisitor(MWWorld::LocalScripts& scripts)
+        explicit AddContainerItemScriptsVisitor(MWWorld::LocalScripts& scripts)
             : mScripts(scripts)
         {
         }
@@ -100,8 +100,8 @@ void MWWorld::LocalScripts::add(const ESM::RefId& scriptName, const Ptr& ptr)
         {
             ptr.getRefData().setLocals(*script);
 
-            for (auto iter = mScripts.begin(); iter != mScripts.end(); ++iter)
-                if (iter->second == ptr)
+            for (auto& eachScript : mScripts)
+                if (eachScript.second == ptr)
                 {
                     Log(Debug::Warning) << "Error: tried to add local script twice for " << ptr.getCellRef().getRefId();
                     remove(ptr);

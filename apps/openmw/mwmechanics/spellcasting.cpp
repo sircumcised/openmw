@@ -1,26 +1,41 @@
 #include "spellcasting.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/soundmanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwrender/animation.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/containerstore.hpp> // IWYU pragma: keep: the store whole, which a Ptr hands out
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <components/esm/defs.hpp>
+#include <components/esm3/activespells.hpp>
+#include <components/esm3/loadalch.hpp>
 #include <components/esm3/loadench.hpp>
+#include <components/esm3/loadingr.hpp>
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadstat.hpp>
+#include <components/esm3/loadweap.hpp>
 #include <components/misc/constants.hpp>
+#include <components/misc/convert.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
 #include <components/misc/strings/format.hpp>
+#include <components/vfs/pathutil.hpp>
 
-#include "../mwbase/environment.hpp"
-#include "../mwbase/luamanager.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/soundmanager.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/containerstore.hpp"
-#include "../mwworld/esmstore.hpp"
-
-#include "../mwrender/animation.hpp"
-
+#include "activespells.hpp"
 #include "actorutil.hpp"
 #include "creaturestats.hpp"
 #include "spelleffects.hpp"
@@ -61,7 +76,7 @@ namespace MWMechanics
                           // a projectile enchantment or ExplodeSpell
 
             // Spawn the explosion orb effect
-            const ESM::Static* areaStatic;
+            const ESM::Static* areaStatic = nullptr;
             if (!effect->mArea.empty())
                 areaStatic = world->getStore().get<ESM::Static>().find(effect->mArea);
             else
@@ -84,15 +99,15 @@ namespace MWMechanics
             {
                 MWBase::SoundManager* sndMgr = MWBase::Environment::get().getSoundManager();
                 if (!effect->mAreaSound.empty())
-                    sndMgr->playSound3D(mHitPosition, effect->mAreaSound, 1.0f, 1.0f);
+                    sndMgr->playSound3D(Misc::Convert::toGlm(mHitPosition), effect->mAreaSound, 1.0f, 1.0f);
                 else
-                    sndMgr->playSound3D(mHitPosition,
+                    sndMgr->playSound3D(Misc::Convert::toGlm(mHitPosition),
                         world->getStore().get<ESM::Skill>().find(effect->mData.mSchool)->mSchool->mAreaSound, 1.0f,
                         1.0f);
             }
             // Get the actors in range of the effect
             std::vector<MWWorld::Ptr> objects;
-            static const int unitsPerFoot = static_cast<int>(std::ceil(Constants::UnitsPerFoot));
+            static const auto unitsPerFoot = static_cast<std::int32_t>(std::ceil(Constants::UnitsPerFoot));
             MWBase::Environment::get().getMechanicsManager()->getObjectsInRange(
                 mHitPosition, static_cast<float>(effectInfo.mData.mArea * unitsPerFoot), objects);
             for (const MWWorld::Ptr& affected : objects)
@@ -243,19 +258,19 @@ namespace MWMechanics
             ESM::WeaponType::Class weapclass = MWMechanics::getWeaponType(type)->mWeaponClass;
             isProjectile = (weapclass == ESM::WeaponType::Thrown || weapclass == ESM::WeaponType::Ammo);
         }
-        int type = enchantment->mData.mType;
+        std::int32_t type = enchantment->mData.mType;
 
         // Check if there's enough charge left
         if (!godmode
             && (type == ESM::Enchantment::WhenUsed || (!isProjectile && type == ESM::Enchantment::WhenStrikes)))
         {
-            int castCost = getEffectiveEnchantmentCastCost(*enchantment, mCaster);
+            std::int32_t castCost = getEffectiveEnchantmentCastCost(*enchantment, mCaster);
 
             if (item.getCellRef().getEnchantmentCharge() == -1)
                 item.getCellRef().setEnchantmentCharge(
                     static_cast<float>(MWMechanics::getEnchantmentCharge(*enchantment)));
 
-            if (item.getCellRef().getEnchantmentCharge() < castCost)
+            if (item.getCellRef().getEnchantmentCharge() < static_cast<float>(castCost))
             {
                 if (mCaster == getPlayer())
                 {
@@ -277,7 +292,8 @@ namespace MWMechanics
                 return false;
             }
             // Reduce charge
-            item.getCellRef().setEnchantmentCharge(item.getCellRef().getEnchantmentCharge() - castCost);
+            item.getCellRef().setEnchantmentCharge(
+                item.getCellRef().getEnchantmentCharge() - static_cast<float>(castCost));
         }
 
         if (type == ESM::Enchantment::WhenUsed)
@@ -349,7 +365,7 @@ namespace MWMechanics
                 // Check success
                 float successChance = getSpellSuccessChance(spell, mCaster, nullptr, true, false);
                 auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-                if (Misc::Rng::roll0to99(prng) >= successChance)
+                if (static_cast<float>(Misc::Rng::roll0to99(prng)) >= successChance)
                 {
                     if (mCaster == getPlayer())
                         MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicSkillFail}");
@@ -437,7 +453,7 @@ namespace MWMechanics
         {
             const auto effect = store.get<ESM::MagicEffect>().find(effectData.mData.mEffectID);
 
-            const ESM::Static* castStatic;
+            const ESM::Static* castStatic = nullptr;
 
             if (!effect->mCasting.empty())
                 castStatic = store.get<ESM::Static>().find(effect->mCasting);
@@ -516,7 +532,7 @@ namespace MWMechanics
         }
 
         // Add VFX
-        const ESM::Static* castStatic;
+        const ESM::Static* castStatic = nullptr;
         if (!magicEffect.mHit.empty())
             castStatic = store->get<ESM::Static>().find(magicEffect.mHit);
         else

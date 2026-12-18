@@ -1,41 +1,88 @@
 # The Vulkan backend: the device, its memory, its acceleration structures and its passes. What is
 # true of the content lives in `components/rtx`, which links no graphics API.
 
-find_program(OPENMW_GLSLC NAMES glslc HINTS "${Vulkan_GLSLC_EXECUTABLE}" REQUIRED
-    DOC "glslc, from shaderc — compiles the renderer's GLSL to SPIR-V")
-find_program(OPENMW_SPIRV_VAL NAMES spirv-val REQUIRED
-    DOC "spirv-val, from SPIRV-Tools — validates every module the build produces")
-find_program(OPENMW_SPIRV_OPT NAMES spirv-opt REQUIRED
-    DOC "spirv-opt, from SPIRV-Tools — takes the source out of the modules the driver is handed")
-find_path(OPENMW_SPIRV_HEADERS NAMES spirv/unified1/spirv.hpp HINTS ${Vulkan_INCLUDE_DIRS} REQUIRED
-    DOC "SPIRV-Headers, from Khronos — the opcodes every shader's float arithmetic is pinned by")
+find_program(
+    OPENMW_GLSLC
+    NAMES
+        glslc
+    HINTS
+        "${Vulkan_GLSLC_EXECUTABLE}"
+    REQUIRED
+    DOC "glslc, from shaderc — compiles the renderer's GLSL to SPIR-V"
+)
+find_program(
+    OPENMW_SPIRV_VAL
+    NAMES
+        spirv-val
+    REQUIRED
+    DOC "spirv-val, from SPIRV-Tools — validates every module the build produces"
+)
+find_program(
+    OPENMW_SPIRV_OPT
+    NAMES
+        spirv-opt
+    REQUIRED
+    DOC "spirv-opt, from SPIRV-Tools — takes the source out of the modules the driver is handed"
+)
+find_path(
+    OPENMW_SPIRV_HEADERS
+    NAMES
+        spirv/unified1/spirv.hpp
+    HINTS
+        ${Vulkan_INCLUDE_DIRS}
+    REQUIRED
+    DOC "SPIRV-Headers, from Khronos — the opcodes every shader's float arithmetic is pinned by"
+)
 # Headers without the fused multiply-add the pinning refuses by name fail here, not in
 # `spirv/spirvpin.cpp`; they carry no version to ask.
 file(STRINGS "${OPENMW_SPIRV_HEADERS}/spirv/unified1/spirv.hpp" _openmw_spirv_fma REGEX "CapabilityFMAKHR = ")
-if (NOT _openmw_spirv_fma)
-    message(FATAL_ERROR "${OPENMW_SPIRV_HEADERS}/spirv/unified1/spirv.hpp names no CapabilityFMAKHR, which "
-                        "the shaders' pinning refuses by name: SPIRV-Headers from the Vulkan SDK 1.4.329 on")
+if(NOT _openmw_spirv_fma)
+    message(
+        FATAL_ERROR
+        "${OPENMW_SPIRV_HEADERS}/spirv/unified1/spirv.hpp names no CapabilityFMAKHR, which "
+        "the shaders' pinning refuses by name: SPIRV-Headers from the Vulkan SDK 1.4.329 on"
+    )
 endif()
 unset(_openmw_spirv_fma)
 
-# The guard and the pinning every shader takes around the optimizer (`spirv/spirvpin.hpp`), and the
-# digest `omw kernels` names kernels by: a library the tests reach into, and tools the build runs.
-# They link nothing of the renderer's, which waits for the shaders, and stay out of every install.
-set(RTX_SPIRV_PIN_FILES spirv/spirvinterface.cpp spirv/spirvinterface.hpp spirv/spirvfile.cpp spirv/spirvfile.hpp
-    spirv/spirvpin.cpp spirv/spirvpin.hpp spirv/spirvdigest.cpp spirv/spirvdigest.hpp)
-add_library(openmw-rtx-spirv STATIC ${RTX_SPIRV_PIN_FILES})
+# The guard and the pinning every shader takes around the optimizer (`spirv/spirvpin.hpp`), the digest
+# `omw kernels` names kernels by, and a set of shaders read from a folder (`spirv/shaderfolder.hpp`): a
+# library the tests, the harness and `openmw-rtx-build` reach into. It links nothing of the renderer's,
+# which waits for the shaders, and stays out of every install.
+add_library(openmw-rtx-spirv STATIC)
+target_sources(
+    openmw-rtx-spirv
+    PRIVATE
+        spirv/spirvinterface.cpp
+        spirv/spirvfile.cpp
+        spirv/spirvpin.cpp
+        spirv/spirvdigest.cpp
+        spirv/shaderfolder.cpp
+    PUBLIC
+        FILE_SET HEADERS
+            BASE_DIRS
+                "${PROJECT_SOURCE_DIR}"
+            FILES
+                spirv/spirvinterface.hpp
+                spirv/spirvfile.hpp
+                spirv/spirvpin.hpp
+                spirv/spirvdigest.hpp
+                spirv/shaderfolder.hpp
+)
 # Public, because `spirvfile.hpp`'s one walk of a module's words names the opcodes in its interface.
 target_include_directories(openmw-rtx-spirv SYSTEM PUBLIC "${OPENMW_SPIRV_HEADERS}")
-target_link_libraries(openmw-rtx-spirv PRIVATE smhasher)
-add_executable(openmw-rtx-spirv-pin spirv/spirvpintool.cpp)
-target_link_libraries(openmw-rtx-spirv-pin PRIVATE openmw-rtx-spirv)
-set_target_properties(openmw-rtx-spirv-pin PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-add_executable(openmw-rtx-spirv-digest spirv/spirvdigesttool.cpp)
-target_link_libraries(openmw-rtx-spirv-digest PRIVATE openmw-rtx-spirv)
-set_target_properties(openmw-rtx-spirv-digest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-
+target_link_libraries(
+    openmw-rtx-spirv
+    PRIVATE
+        smhasher
+        openmw-platform-io
+        openmw-crash-notes
+)
 set(RTX_SHADERS
     shaders/digest.comp
+    shaders/notfinitefind.comp
+    shaders/notfinitegate.comp
+    shaders/notfinitekeep.comp
     shaders/display/bloomdown.comp
     shaders/display/bloomup.comp
     shaders/display/exposure.comp
@@ -58,9 +105,6 @@ set(RTX_SHADERS
     shaders/texture/groundcomposite.comp
     shaders/texture/mipchain.comp
     shaders/texture/normalspread.comp
-    shaders/texture/rgtcencode.comp
-    shaders/texture/shadingmap.comp
-    shaders/texture/shadingsum.comp
     shaders/texture/spritelight.comp
     shaders/trace/denoise/accumulate.comp
     shaders/trace/denoise/accumulateclamp.comp
@@ -73,6 +117,8 @@ set(RTX_SHADERS
     shaders/trace/denoise/shadowmask.comp
     shaders/trace/denoise/shadowtiles.comp
     shaders/trace/denoise/specular.comp
+    shaders/trace/denoise/splitblend.comp
+    shaders/upscale/rrguides.comp
     shaders/upscale/fsraccumulate.comp
     shaders/upscale/fsrchange.comp
     shaders/upscale/fsrchangepyramid.comp
@@ -85,8 +131,10 @@ set(RTX_SHADERS
     shaders/trace/fogdepth.rgen
     shaders/trace/fogintegrate.comp
     shaders/trace/fogscatter.rgen
+    shaders/trace/lamplists.comp
     shaders/trace/landing.comp
     shaders/trace/media.comp
+    shaders/trace/paint.comp
     shaders/trace/panes.comp
     shaders/trace/ripplecompose.comp
     shaders/trace/ripplestep.comp
@@ -102,8 +150,21 @@ set(RTX_SHADERS
 
 # The device-behaviour probes, only where tests run them: an assumption about the hardware fails as
 # a test rather than as a rendering mystery.
-set(RTX_SHADER_PROBES shaders/probes/halfmean.comp shaders/probes/halfstore.comp shaders/probes/pinning.comp shaders/probes/probe.comp shaders/probes/shadowmoments.comp shaders/probes/share.comp shaders/probes/sharedexponent.comp shaders/probes/traceprobe.rgen shaders/probes/unormmean.comp shaders/probes/unormround.comp)
-if (BUILD_COMPONENTS_TESTS)
+set(RTX_SHADER_PROBES
+    shaders/probes/halfmean.comp
+    shaders/probes/halfstore.comp
+    shaders/probes/pinning.comp
+    shaders/probes/probe.comp
+    shaders/probes/shadowmoments.comp
+    shaders/probes/share.comp
+    shaders/probes/sharedexponent.comp
+    shaders/probes/traceprobe.rgen
+    shaders/probes/unormmean.comp
+    shaders/probes/unormround.comp
+)
+# What the game ships, before the probes join the list.
+set(RTX_SHIPPED_SHADERS ${RTX_SHADERS})
+if(BUILD_TESTING)
     list(APPEND RTX_SHADERS ${RTX_SHADER_PROBES})
 endif()
 
@@ -115,97 +176,111 @@ set(RTX_SHADER_OUTPUTS)
 # alike in every folder; and the source root, from which a header in `shared/` spells the core's
 # headers, because C++ reads it too and finds nothing beside it of the core's.
 set(RTX_SHADER_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
-set(RTX_SHADER_INCLUDE "${OpenMW_SOURCE_DIR}/components/rtx/shaders")
+set(RTX_SHADER_INCLUDE "${PROJECT_SOURCE_DIR}/components/rtx/shaders")
 
 # AMD's FSR headers, which the upscaler's passes include unchanged: `extern/fidelityfx/README.md`.
-set(RTX_SHADER_VENDORED "${OpenMW_SOURCE_DIR}/extern/fidelityfx/gpu")
+set(RTX_SHADER_VENDORED "${PROJECT_SOURCE_DIR}/extern/fidelityfx/gpu")
 
 # `-g` always, into the source set, for Nsight's source view. The renderers' set strips it rather than
 # compiling twice, so the two differ in nothing else; both are pinned before validation, so the
 # validator reads what the driver gets.
 #
 # **Unoptimized by glslc, guarded, then optimized**, the same level for every flavour, so the debug
-# build that runs every test computes the arithmetic of the release build a figure is quoted from.
-# And the optimizer is handed the module guarded
-# (`Rtx::guardFloatArithmetic`), because what `glslc -O` optimized it folded first: arithmetic the
-# source does not state, before anything pinned it.
-set(RTX_GLSLC_FLAGS -g -O0)
+# build that runs every test computes the arithmetic of the release build a figure is quoted from. The
+# optimizer is handed the module guarded (`Rtx::guardFloatArithmetic`), because what `glslc -O`
+# optimized it folded first: arithmetic the source does not state, before anything pinned it.
+set(RTX_GLSLC_FLAGS
+    -g
+    -O0
+)
 
 # Every shader twice: the renderers' set, which carries no census, and the harness's, which counts
 # into it (`lib/census.glsl`, `RTX_CENSUS`). A specialization constant cannot take the census out,
-# because Vulkan holds a pipeline to every binding a module's code names, reached or not. And each
-# shader that reads a see-through candidate's dark map twice again, `<name>.dark.<stage>` reading it
-# (`lib/variants.glsl`, `RTX_DARK_ALPHA`).
-function(rtx_compile_shader shader census dark sourcedDir strippedDir)
-    get_filename_component(name "${shader}" NAME)
-    if (dark)
-        get_filename_component(base "${shader}" NAME_WE)
-        get_filename_component(stage "${shader}" LAST_EXT)
-        set(name "${base}.dark${stage}")
-    endif()
+# because Vulkan holds a pipeline to every binding a module's code names, reached or not.
+function(openmw_rtx_shader shader census sourcedDir strippedDir)
+    cmake_path(GET shader FILENAME name)
     set(compiled "${CMAKE_CURRENT_BINARY_DIR}/compiled/census${census}/${name}.spv")
     set(sourced "${sourcedDir}/${name}.spv")
     set(spv "${strippedDir}/${name}.spv")
     set(depfile "${CMAKE_CURRENT_BINARY_DIR}/${name}.census${census}.d")
 
+    # The invocation a census names where a module first stored a value not finite (`lib/census.glsl`): the
+    # stage's own, which only its stage declares. A vertex has no place on the frame, and an index into the
+    # frame's vertices outgrows the sixteen bits a place keeps, so its stage names none.
+    cmake_path(GET shader EXTENSION LAST_ONLY stage)
+    if(stage STREQUAL ".comp")
+        set(invocation "-DRTX_INVOCATION=gl_GlobalInvocationID.xy")
+    elseif(stage STREQUAL ".rgen")
+        set(invocation "-DRTX_INVOCATION=gl_LaunchIDEXT.xy")
+    elseif(stage STREQUAL ".frag")
+        set(invocation "-DRTX_INVOCATION=uvec2(gl_FragCoord.xy)")
+    elseif(stage STREQUAL ".vert")
+        set(invocation "")
+    else()
+        message(FATAL_ERROR "${shader}: a stage the census names no invocation of")
+    endif()
+
     add_custom_command(
         # The module glslc writes first, because it is the one its depfile names.
-        OUTPUT "${compiled}" "${sourced}" "${spv}"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${strippedDir}" "${sourcedDir}"
-                "${CMAKE_CURRENT_BINARY_DIR}/compiled/census${census}"
-        COMMAND "${OPENMW_GLSLC}" ${RTX_GLSLC_FLAGS} --target-env=vulkan1.4 -DRTX_CENSUS=${census} -DRTX_DARK_ALPHA=${dark}
-                -I "${RTX_SHADER_INCLUDE}" -I "${RTX_SHADER_ROOT}" -I "${RTX_SHADER_VENDORED}" -I "${OpenMW_SOURCE_DIR}"
-                -MD -MF "${depfile}" -o "${compiled}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/${shader}"
-        COMMAND openmw-rtx-spirv-pin --guard "${compiled}"
-        COMMAND "${OPENMW_SPIRV_OPT}" -O --target-env=vulkan1.4 --scalar-block-layout -o "${sourced}" "${compiled}"
-        COMMAND openmw-rtx-spirv-pin "${sourced}"
+        OUTPUT
+            "${compiled}"
+            "${sourced}"
+            "${spv}"
+        COMMAND
+            "${CMAKE_COMMAND}" -E make_directory "${strippedDir}" "${sourcedDir}"
+            "${CMAKE_CURRENT_BINARY_DIR}/compiled/census${census}"
+        COMMAND
+            "${OPENMW_GLSLC}" ${RTX_GLSLC_FLAGS} --target-env=vulkan1.4 -DRTX_CENSUS=${census} ${invocation} -I
+            "${RTX_SHADER_INCLUDE}" -I "${RTX_SHADER_ROOT}" -I "${RTX_SHADER_VENDORED}" -I "${PROJECT_SOURCE_DIR}" -MD
+            -MF "${depfile}" -o "${compiled}" "${CMAKE_CURRENT_SOURCE_DIR}/${shader}"
+        COMMAND
+            openmw-rtx-build guard "${compiled}"
+        COMMAND
+            "${OPENMW_SPIRV_OPT}" -O --target-env=vulkan1.4 --scalar-block-layout -o "${sourced}" "${compiled}"
+        COMMAND
+            openmw-rtx-build pin "${sourced}"
         # --scalar-block-layout because the shared C++/GLSL headers rely on the feature the
         # device enables; without the flag the validator applies std430 straddling rules.
-        COMMAND "${OPENMW_SPIRV_VAL}" --target-env vulkan1.4 --scalar-block-layout "${sourced}"
+        COMMAND
+            "${OPENMW_SPIRV_VAL}" --target-env vulkan1.4 --scalar-block-layout "${sourced}"
         # The validator has just read this module, so the optimizer need not read it again.
-        COMMAND "${OPENMW_SPIRV_OPT}" --skip-validation --strip-debug --strip-nonsemantic -o "${spv}" "${sourced}"
+        COMMAND
+            "${OPENMW_SPIRV_OPT}" --skip-validation --strip-debug --strip-nonsemantic -o "${spv}" "${sourced}"
         # The tool as well as the shader, so a change to what pinning does compiles every shader again.
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${shader}" openmw-rtx-spirv-pin
+        DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/${shader}"
+            openmw-rtx-build
+        # The shader, the tool and the includes glslc's depfile names are all it reads.
+        DEPENDS_EXPLICIT_ONLY
         DEPFILE "${depfile}"
         COMMENT "Compiling, guarding, optimizing, pinning and validating ${name}, census ${census}"
-        VERBATIM)
+        VERBATIM
+    )
 
-    set(RTX_SHADER_OUTPUTS ${RTX_SHADER_OUTPUTS} "${spv}" "${sourced}" PARENT_SCOPE)
+    set(RTX_SHADER_OUTPUTS
+        ${RTX_SHADER_OUTPUTS}
+        "${spv}"
+        "${sourced}"
+        PARENT_SCOPE
+    )
 endfunction()
 
-# The shaders whose shadow rays walk past a see-through candidate (`candidateStops`).
-set(RTX_DARK_ALPHA_SHADERS
-    shaders/trace/bounce.comp
-    shaders/trace/direct.comp
-    shaders/trace/fogdepth.rgen
-    shaders/trace/fogscatter.rgen
-    shaders/trace/landing.comp
-    shaders/trace/media.comp
-    shaders/trace/panes.comp
-    shaders/trace/spritecomposite.rgen
-    shaders/trace/spriteshelter.rgen
-    shaders/trace/unbounced.comp
-    shaders/trace/visibility.comp
-)
-
-foreach (shader ${RTX_SHADERS})
-    set(darks 0)
-    if (shader IN_LIST RTX_DARK_ALPHA_SHADERS)
-        list(APPEND darks 1)
-    endif()
-    foreach (dark ${darks})
-        rtx_compile_shader("${shader}" 0 ${dark} "${RTX_SPIRV_SOURCE_DIR}" "${RTX_SPIRV_DIR}")
-        rtx_compile_shader("${shader}" 1 ${dark} "${RTX_SPIRV_CENSUS_SOURCE_DIR}" "${RTX_SPIRV_CENSUS_DIR}")
-    endforeach()
+foreach(shader ${RTX_SHADERS})
+    openmw_rtx_shader("${shader}" 0 "${RTX_SPIRV_SOURCE_DIR}" "${RTX_SPIRV_DIR}")
+    openmw_rtx_shader("${shader}" 1 "${RTX_SPIRV_CENSUS_SOURCE_DIR}" "${RTX_SPIRV_CENSUS_DIR}")
 endforeach()
 
-# A module no listed shader makes is removed: a directory's digest (`Rtx::digestShaders`) names the
-# driver's cache of it.
-foreach (directory "${RTX_SPIRV_DIR}" "${RTX_SPIRV_SOURCE_DIR}" "${RTX_SPIRV_CENSUS_DIR}" "${RTX_SPIRV_CENSUS_SOURCE_DIR}")
+# A module no listed shader makes is removed: a folder's set is every module in it (`Rtx::ShaderFolder`).
+foreach(
+    directory
+    "${RTX_SPIRV_DIR}"
+    "${RTX_SPIRV_SOURCE_DIR}"
+    "${RTX_SPIRV_CENSUS_DIR}"
+    "${RTX_SPIRV_CENSUS_SOURCE_DIR}"
+)
     file(GLOB built "${directory}/*.spv")
-    foreach (module ${built})
-        if (NOT module IN_LIST RTX_SHADER_OUTPUTS)
+    foreach(module ${built})
+        if(NOT module IN_LIST RTX_SHADER_OUTPUTS)
             file(REMOVE "${module}")
         endif()
     endforeach()
@@ -213,7 +288,6 @@ endforeach()
 
 # The shaders' includes, named so an IDE lists them; glslc's depfile is what rebuilds on an edit.
 set(RTX_SHADER_LIB
-    shaders/lib/answer.glsl
     shaders/lib/basis.glsl
     shaders/lib/bindings.glsl
     shaders/lib/blocklevel.glsl
@@ -221,49 +295,59 @@ set(RTX_SHADER_LIB
     shaders/lib/bluenoise.glsl
     shaders/lib/bounced.glsl
     shaders/lib/census.glsl
-    shaders/lib/eyeshading.glsl
-    shaders/lib/compose.glsl
     shaders/lib/counts.glsl
     shaders/lib/finite.glsl
     shaders/lib/fog.glsl
-    shaders/lib/footprint.glsl
+    shaders/lib/fogfield.glsl
     shaders/lib/frame.glsl
     shaders/lib/froxel.glsl
+    shaders/lib/gather.glsl
     shaders/lib/geometry.glsl
     shaders/lib/gloss.glsl
     shaders/lib/ground.glsl
     shaders/lib/halfround.glsl
     shaders/lib/hash.glsl
     shaders/lib/historyclamp.glsl
+    shaders/lib/landing.glsl
     shaders/lib/lights.glsl
+    shaders/lib/material.glsl
     shaders/lib/medium.glsl
     shaders/lib/normaldecode.glsl
+    shaders/lib/pathend.glsl
     shaders/lib/peel.glsl
     shaders/lib/pixels.glsl
+    shaders/lib/puff.glsl
     shaders/lib/random.glsl
     shaders/lib/records.glsl
     shaders/lib/reproject.glsl
     shaders/lib/resolve.glsl
+    shaders/lib/response.glsl
     shaders/lib/runningmean.glsl
     shaders/lib/runs.glsl
-    shaders/lib/sharedexponent.glsl
     shaders/lib/sea.glsl
-    shaders/lib/shading.glsl
-    shaders/lib/share.glsl
     shaders/lib/shadowed.glsl
     shaders/lib/shadowword.glsl
+    shaders/lib/share.glsl
+    shaders/lib/sharedexponent.glsl
     shaders/lib/sky.glsl
+    shaders/lib/solid.glsl
     shaders/lib/spritelist.glsl
     shaders/lib/sprites.glsl
     shaders/lib/stage.glsl
+    shaders/lib/splitblend.glsl
+    shaders/lib/stagelist.glsl
     shaders/lib/stagerecord.glsl
+    shaders/lib/stagetiles.glsl
     shaders/lib/starfield.glsl
+    shaders/lib/surface.glsl
     shaders/lib/surfacematch.glsl
     shaders/lib/texturearray.glsl
     shaders/lib/texturing.glsl
     shaders/lib/traversal.glsl
     shaders/lib/turns.glsl
     shaders/lib/underwater.glsl
+    shaders/lib/upscaledepth.glsl
+    shaders/lib/upscalemasks.glsl
     shaders/lib/variants.glsl
     shaders/lib/water.glsl
     shaders/lib/wavelines.glsl
@@ -272,340 +356,431 @@ set(RTX_SHADER_LIB
     shaders/upscale/fsrcallbacks.glsl
 )
 
-add_custom_target(openmw-rtx-vulkan-shaders ALL DEPENDS ${RTX_SHADER_OUTPUTS}
-                  SOURCES ${RTX_SHADERS} ${RTX_SHADER_LIB})
-
-set(RTX_VULKAN_FILES
-    createrenderer.cpp
-    createrenderer.hpp
-    device/bindingtable.hpp
-    device/buffermarkers.cpp
-    device/buffermarkers.hpp
-    device/commands.cpp
-    device/commands.hpp
-    device/device.cpp
-    device/device.hpp
-    device/gputimer.cpp
-    device/gputimer.hpp
-    device/graveyard.cpp
-    device/graveyard.hpp
-    device/handles.cpp
-    device/handles.hpp
-    device/instance.cpp
-    device/instance.hpp
-    device/loaderlayers.cpp
-    device/loaderlayers.hpp
-    device/notfinitecensus.cpp
-    device/notfinitecensus.hpp
-    device/memory/accelerationstructure.cpp
-    device/memory/accelerationstructure.hpp
-    device/memory/barriers.cpp
-    device/memory/barriers.hpp
-    device/memory/blockedbuffer.cpp
-    device/memory/blockedbuffer.hpp
-    device/memory/blocklist.hpp
-    device/memory/buffer.cpp
-    device/memory/buffer.hpp
-    device/memory/bufferusage.hpp
-    device/memory/descriptorsets.cpp
-    device/memory/descriptorsets.hpp
-    device/memory/formats.cpp
-    device/memory/formats.hpp
-    device/memory/frameslots.hpp
-    device/memory/growablebuffer.cpp
-    device/memory/growablebuffer.hpp
-    device/memory/image.cpp
-    device/memory/image.hpp
-    device/memory/imagearena.cpp
-    device/memory/imagearena.hpp
-    device/memory/imageuse.hpp
-    device/memory/joinedblocks.cpp
-    device/memory/joinedblocks.hpp
-    device/memory/memory.cpp
-    device/memory/memory.hpp
-    device/memory/slottable.hpp
-    device/memory/structurestorage.cpp
-    device/memory/structurestorage.hpp
-    device/owned.hpp
-    device/physicaldevice.cpp
-    device/physicaldevice.hpp
-    device/pipelinecache.cpp
-    device/pipelinecache.hpp
-    device/pipelinecode.cpp
-    device/pipelinecode.hpp
-    device/readstamp.hpp
-    device/requirements.cpp
-    device/requirements.hpp
-    device/result.cpp
-    device/result.hpp
-    device/retiring.hpp
-    device/timeline.cpp
-    device/timeline.hpp
-    device/zonecounters.cpp
-    device/zonecounters.hpp
-    device/validation.cpp
-    device/validation.hpp
-    digestpass.cpp
-    digestpass.hpp
-    display/bloompass.cpp
-    display/bloompass.hpp
-    display/displaychain.cpp
-    display/displaychain.hpp
-    display/exposurepass.cpp
-    display/exposurepass.hpp
-    display/linepass.cpp
-    display/linepass.hpp
-    display/rainlenspass.cpp
-    display/rainlenspass.hpp
-    display/sunglarepass.cpp
-    display/sunglarepass.hpp
-    display/tonepass.cpp
-    display/tonepass.hpp
-    framering.cpp
-    framering.hpp
-    frametracer.cpp
-    frametracer.hpp
-    gui/guidrawer.cpp
-    gui/guidrawer.hpp
-    gui/guipass.cpp
-    gui/guipass.hpp
-    gui/guitextures.cpp
-    gui/guitextures.hpp
-    picturetracer.cpp
-    picturetracer.hpp
-    pipeline/computepipeline.cpp
-    pipeline/computepipeline.hpp
-    pipeline/dispatch.cpp
-    pipeline/dispatch.hpp
-    pipeline/graphicspipeline.cpp
-    pipeline/graphicspipeline.hpp
-    pipeline/pipeline.cpp
-    pipeline/pipeline.hpp
-    pipeline/shadercode.cpp
-    pipeline/shadercode.hpp
-    pipeline/tracepipeline.cpp
-    pipeline/tracepipeline.hpp
-    present/presentfence.cpp
-    present/presentfence.hpp
-    present/presenter.cpp
-    present/presenter.hpp
-    present/presenttarget.cpp
-    present/presenttarget.hpp
-    present/surface.cpp
-    present/surface.hpp
-    present/swapchain.cpp
-    present/swapchain.hpp
-    scene/bottomlevelstore.cpp
-    scene/bottomlevelstore.hpp
-    scene/devicescene.cpp
-    scene/devicescene.hpp
-    scene/placing.hpp
-    scene/sceneacceleration.cpp
-    scene/sceneacceleration.hpp
-    scene/scenebuffers.cpp
-    scene/scenebuffers.hpp
-    scene/scenepasses.hpp
-    scene/sceneslots.cpp
-    scene/sceneslots.hpp
-    scene/skinpass.cpp
-    scene/skinpass.hpp
-    scene/skintables.cpp
-    scene/skintables.hpp
-    scene/spritesource.hpp
-    scene/structurebuild.cpp
-    scene/structurebuild.hpp
-    scene/toplevelpackpass.cpp
-    scene/toplevelpackpass.hpp
-    shaders/shared/accumulate.h
-    shaders/shared/atrous.h
-    shaders/shared/bc7.h
-    shaders/shared/blockencode.h
-    shaders/shared/bindings.h
-    shaders/shared/bloom.h
-    shaders/shared/channeldigest.h
-    shaders/shared/composite.h
-    shaders/shared/counts.h
-    shaders/shared/exposure.h
-    shaders/shared/fields.h
-    shaders/shared/fogvolume.h
-    shaders/shared/fsr.h
-    shaders/shared/glare.h
-    shaders/shared/ground.h
-    shaders/shared/gui.h
-    shaders/shared/halfmean.h
-    shaders/shared/halfstore.h
-    shaders/shared/halving.h
-    shaders/shared/historyclamp.h
-    shaders/shared/line.h
-    shaders/shared/medium.h
-    shaders/shared/mipchain.h
-    shaders/shared/normalspread.h
-    shaders/shared/pane.h
-    shaders/shared/pinning.h
-    shaders/shared/probe.h
-    shaders/shared/rainlens.h
-    shaders/shared/rgtc.h
-    shaders/shared/ripple.h
-    shaders/shared/sets.h
-    shaders/shared/shading.h
-    shaders/shared/shadow.h
-    shaders/shared/shadowmoments.h
-    shaders/shared/share.h
-    shaders/shared/sharedexponent.h
-    shaders/shared/skin.h
-    shaders/shared/specular.h
-    shaders/shared/spritebin.h
-    shaders/shared/spritelight.h
-    shaders/shared/spriteshade.h
-    shaders/shared/stress.h
-    shaders/shared/tables.h
-    shaders/shared/tone.h
-    shaders/shared/toplevelpack.h
-    shaders/shared/traceconstants.h
-    shaders/shared/unormmean.h
-    shaders/shared/unormround.h
-    shaders/shared/wavetransform.h
-    texture/bc7encodepass.cpp
-    texture/bc7encodepass.hpp
-    texture/blockchain.hpp
-    texture/blockencode.cpp
-    texture/blockencode.hpp
-    texture/groundcompositepass.cpp
-    texture/groundcompositepass.hpp
-    texture/mipchainpass.cpp
-    texture/mipchainpass.hpp
-    texture/normalspreadpass.cpp
-    texture/normalspreadpass.hpp
-    texture/rgtcencodepass.cpp
-    texture/rgtcencodepass.hpp
-    texture/shadingpass.cpp
-    texture/shadingpass.hpp
-    texture/spritelightpass.cpp
-    texture/spritelightpass.hpp
-    texture/texture.cpp
-    texture/texture.hpp
-    texture/texturearrival.cpp
-    texture/texturearrival.hpp
-    texture/texturecost.cpp
-    texture/texturecost.hpp
-    texture/texturepasses.hpp
-    trace/denoise/accumulatepass.cpp
-    trace/denoise/accumulatepass.hpp
-    trace/denoise/atrouspass.cpp
-    trace/denoise/atrouspass.hpp
-    trace/denoise/compositepass.cpp
-    trace/denoise/compositepass.hpp
-    trace/denoise/denoised.hpp
-    trace/denoise/denoiseframe.hpp
-    trace/denoise/denoisehistory.cpp
-    trace/denoise/denoisehistory.hpp
-    trace/denoise/denoisepasses.cpp
-    trace/denoise/denoisepasses.hpp
-    trace/denoise/historyclamppass.cpp
-    trace/denoise/historyclamppass.hpp
-    trace/denoise/panepass.cpp
-    trace/denoise/panepass.hpp
-    trace/denoise/shadowpass.cpp
-    trace/denoise/shadowpass.hpp
-    trace/denoise/specularpass.cpp
-    trace/denoise/specularpass.hpp
-    trace/denoise/temporalturns.hpp
-    trace/fogvolume.cpp
-    trace/fogvolume.hpp
-    trace/framestep.hpp
-    trace/gbuffer.cpp
-    trace/gbuffer.hpp
-    trace/ripplepass.cpp
-    trace/ripplepass.hpp
-    trace/spritebin.cpp
-    trace/spritebin.hpp
-    trace/spritepasses.cpp
-    trace/spritepasses.hpp
-    trace/stresspass.cpp
-    trace/stresspass.hpp
-    trace/tracechain.cpp
-    trace/tracechain.hpp
-    trace/tracemedia.cpp
-    trace/tracemedia.hpp
-    trace/tracepasses.cpp
-    trace/tracepasses.hpp
-    trace/tracepast.hpp
-    trace/tracerecording.hpp
-    trace/tracesubject.hpp
-    trace/tuplequeue.cpp
-    trace/tuplequeue.hpp
-    trace/visibilitypass.cpp
-    trace/visibilitypass.hpp
-    trace/wavepass.cpp
-    trace/wavepass.hpp
-    upscale/fsrframe.cpp
-    upscale/fsrframe.hpp
-    upscale/upscaler.cpp
-    upscale/upscaler.hpp
-    vulkanrenderer.cpp
-    vulkanrenderer.hpp
+# **The game's shaders compiled into it** (`Rtx::shippedVulkanShaders`), without their source or the census:
+# no file to install, find or read at a start. The harness's other sets and the tests' stay folders
+# (`Rtx::ShaderFolder`), which only the tree that built them runs.
+set(RTX_SHIPPED_MODULES)
+foreach(shader ${RTX_SHIPPED_SHADERS})
+    cmake_path(GET shader FILENAME name)
+    list(APPEND RTX_SHIPPED_MODULES "${RTX_SPIRV_DIR}/${name}.spv")
+endforeach()
+set(RTX_SHIPPED_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/rtxshippedshaders.cpp")
+add_custom_command(
+    OUTPUT
+        "${RTX_SHIPPED_SOURCE}"
+    COMMAND
+        openmw-rtx-build embed "${RTX_SHIPPED_SOURCE}" ${RTX_SHIPPED_MODULES}
+    DEPENDS
+        ${RTX_SHIPPED_MODULES}
+        openmw-rtx-build
+    # What it names is all it reads: without this, Ninja holds it until every library `openmw-rtx-vulkan` links is
+    # built, and every object of the layer behind it, for a tool of 21 objects.
+    DEPENDS_EXPLICIT_ONLY
+    COMMENT "Compiling the shipped shaders into the program"
+    VERBATIM
 )
 
-add_library(openmw-rtx-vulkan STATIC ${RTX_VULKAN_FILES})
-source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" PREFIX "components\\rtxvulkan"
-    FILES ${RTX_VULKAN_FILES} ${RTX_SPIRV_PIN_FILES})
-
-include(FetchContent)
-
-# volk, which loads the Vulkan loader when the first instance is made rather than when the program
-# starts: no program imports it, so the game starts on a machine with no loader or an old one and says
-# why it cannot draw there, and the ray tracer refuses the loader by name (`Instance`). The system's
-# package if installed, the pinned release otherwise; the header alone, its body compiled in
-# `device/instance.cpp`. `SYSTEM`: its warnings are not ours. **A system's volk at the pinned header
-# version or later**, which volk's own version is: an older one lacks the Vulkan 1.4 entry points the
-# backend calls (`vkCmdPushDescriptorSet`), and would be taken and then fail to compile.
-set(VOLK_HEADERS_ONLY ON)
-set(VOLK_PULL_IN_VULKAN OFF)
-set(RTX_VOLK_VERSION 357)
-FetchContent_Declare(volk
-    URL https://github.com/zeux/volk/archive/refs/tags/vulkan-sdk-1.4.${RTX_VOLK_VERSION}.0.tar.gz
-    URL_HASH SHA512=44feaf57236d8f52d4bde05cf4ba59de5df4730b6c8dc38c278a3aa13d02d4bb48e11660832232f7122c2d55b65d60fe9b5f8fe6725ee63d5d5213e5275b7110
-    SOURCE_DIR fetched/volk
-    SYSTEM
-    FIND_PACKAGE_ARGS ${RTX_VOLK_VERSION} CONFIG QUIET
+add_custom_target(
+    openmw-rtx-vulkan-shaders
+    ALL
+    DEPENDS
+        ${RTX_SHADER_OUTPUTS}
+    SOURCES
+        ${RTX_SHADERS}
+        ${RTX_SHADER_LIB}
 )
-FetchContent_MakeAvailable(volk)
+
+add_library(openmw-rtx-vulkan STATIC)
+target_sources(
+    openmw-rtx-vulkan
+    PRIVATE
+        "${RTX_SHIPPED_SOURCE}"
+        createrenderer.cpp
+        device/buffermarkers.cpp
+        device/commands.cpp
+        device/device.cpp
+        device/extensionfilter.cpp
+        device/faultreport.cpp
+        device/driverprofile.cpp
+        device/gputimer.cpp
+        device/graveyard.cpp
+        device/handles.cpp
+        device/instance.cpp
+        device/loaderlayers.cpp
+        device/notfinitecensus.cpp
+        device/memory/accelerationstructure.cpp
+        device/memory/barriers.cpp
+        device/memory/batch.cpp
+        device/memory/blockedbuffer.cpp
+        device/memory/blockrun.cpp
+        device/memory/blocktable.cpp
+        device/memory/buffer.cpp
+        device/memory/descriptorsets.cpp
+        device/memory/formats.cpp
+        device/memory/growablebuffer.cpp
+        device/memory/image.cpp
+        device/memory/chunksupply.cpp
+        device/memory/contentarena.cpp
+        device/memory/imagearena.cpp
+        device/memory/joinedblocks.cpp
+        device/memory/memory.cpp
+        device/memory/memorybudget.cpp
+        device/memory/largestowed.cpp
+        device/memory/owedgrowth.cpp
+        device/memory/stagingring.cpp
+        device/memory/uploads.cpp
+        device/physicaldevice.cpp
+        device/pipelinecache.cpp
+        device/pipelinecode.cpp
+        device/pipelinereport.cpp
+        device/pipelinetally.cpp
+        device/requirements.cpp
+        device/result.cpp
+        device/timeline.cpp
+        device/zonecounters.cpp
+        device/validation.cpp
+        frame/digestimages.cpp
+        frame/digestpass.cpp
+        frame/notfinitekeep.cpp
+        display/bloompass.cpp
+        display/displaychain.cpp
+        display/exposurepass.cpp
+        display/linepass.cpp
+        display/rainlenspass.cpp
+        display/sunglarepass.cpp
+        display/tonepass.cpp
+        framering.cpp
+        frametracer.cpp
+        memorypricing.cpp
+        gui/guidrawer.cpp
+        gui/guipass.cpp
+        gui/guitextures.cpp
+        picturetracer.cpp
+        pipeline/computepipeline.cpp
+        pipeline/dispatch.cpp
+        pipeline/graphicspipeline.cpp
+        pipeline/pipeline.cpp
+        pipeline/pipelinelayout.cpp
+        pipeline/shadercode.cpp
+        pipeline/tracepipeline.cpp
+        present/presentfence.cpp
+        present/presenter.cpp
+        present/presenttarget.cpp
+        present/surface.cpp
+        present/swapchain.cpp
+        scene/bottomlevelstore.cpp
+        scene/devicescene.cpp
+        scene/sceneacceleration.cpp
+        scene/scenebuffers.cpp
+        scene/sceneslots.cpp
+        scene/skinpass.cpp
+        scene/skintables.cpp
+        scene/structurebuild.cpp
+        scene/toplevelpackpass.cpp
+        texture/bc7encodepass.cpp
+        texture/blockencode.cpp
+        texture/groundcompositepass.cpp
+        texture/mipchainpass.cpp
+        texture/normalspreadpass.cpp
+        texture/spritelightpass.cpp
+        texture/texture.cpp
+        texture/texturearrival.cpp
+        texture/texturecost.cpp
+        denoise/accumulatepass.cpp
+        denoise/atrouspass.cpp
+        denoise/compositepass.cpp
+        denoise/denoisehistory.cpp
+        denoise/denoisepasses.cpp
+        denoise/historyclamppass.cpp
+        denoise/shadowpass.cpp
+        denoise/splitblendpass.cpp
+        denoise/temporallayerpass.cpp
+        trace/fogvolume.cpp
+        frame/gbuffer.cpp
+        trace/ripplepass.cpp
+        trace/spritebin.cpp
+        trace/spritepasses.cpp
+        trace/stresspass.cpp
+        trace/spritetraces.cpp
+        trace/stages.cpp
+        trace/tracechain.cpp
+        trace/traceinputs.cpp
+        trace/tracekernels.cpp
+        trace/tracesubject.cpp
+        trace/tracetuple.cpp
+        trace/tracemedia.cpp
+        trace/tracepasses.cpp
+        trace/wavepass.cpp
+        upscale/fsrframe.cpp
+        upscale/fsrupscaler.cpp
+        upscale/upscaler.cpp
+        vulkanrenderer.cpp
+    PUBLIC
+        FILE_SET HEADERS
+            BASE_DIRS
+                "${PROJECT_SOURCE_DIR}"
+            FILES
+                createrenderer.hpp
+                device/bindingtable.hpp
+                device/buffermarkers.hpp
+                device/commands.hpp
+                device/device.hpp
+                upscale/dlssapplication.hpp
+                device/extensionfilter.hpp
+                device/faultreport.hpp
+                device/driverprofile.hpp
+                device/gputimer.hpp
+                device/graveyard.hpp
+                device/handles.hpp
+                device/instance.hpp
+                device/loaderlayers.hpp
+                device/markerring.hpp
+                device/notfinitecensus.hpp
+                device/memory/accelerationstructure.hpp
+                device/memory/barriers.hpp
+                device/memory/batch.hpp
+                device/memory/blockedbuffer.hpp
+                device/memory/blockrun.hpp
+                device/memory/blocktable.hpp
+                device/memory/buffer.hpp
+                device/memory/bufferusage.hpp
+                device/memory/descriptorsets.hpp
+                device/memory/formats.hpp
+                device/memory/frameslots.hpp
+                device/memory/growablebuffer.hpp
+                device/memory/image.hpp
+                device/memory/chunksupply.hpp
+                device/memory/contentarena.hpp
+                device/memory/contentcap.hpp
+                device/memory/imagearena.hpp
+                device/memory/imageuse.hpp
+                device/memory/joinedblocks.hpp
+                device/memory/largestowed.hpp
+                device/memory/memory.hpp
+                device/memory/memorybudget.hpp
+                device/memory/owedgrowth.hpp
+                device/memory/referencealignment.hpp
+                device/memory/slottable.hpp
+                device/memory/stagingring.hpp
+                device/memory/uploads.hpp
+                device/owned.hpp
+                device/physicaldevice.hpp
+                device/pipelinecache.hpp
+                device/pipelinecode.hpp
+                device/pipelinereport.hpp
+                device/pipelinetally.hpp
+                device/readstamp.hpp
+                device/requirements.hpp
+                device/result.hpp
+                device/timeline.hpp
+                device/zonecounters.hpp
+                device/validation.hpp
+                frame/digestimages.hpp
+                frame/digestpass.hpp
+                frame/notfinitekeep.hpp
+                display/bloompass.hpp
+                display/displaychain.hpp
+                display/exposurepass.hpp
+                display/linepass.hpp
+                display/rainlenspass.hpp
+                display/sunglarepass.hpp
+                display/tonepass.hpp
+                framering.hpp
+                frametracer.hpp
+                memorypricing.hpp
+                gui/guidrawer.hpp
+                gui/guipass.hpp
+                gui/guitextures.hpp
+                picturetracer.hpp
+                pipeline/computepipeline.hpp
+                pipeline/dispatch.hpp
+                pipeline/graphicspipeline.hpp
+                pipeline/pipeline.hpp
+                pipeline/pipelinelayout.hpp
+                pipeline/shadercode.hpp
+                pipeline/tracepipeline.hpp
+                present/presentfence.hpp
+                present/presenter.hpp
+                present/presentids.hpp
+                present/presenttarget.hpp
+                present/surface.hpp
+                present/swapchain.hpp
+                scene/bottomlevelstore.hpp
+                scene/devicescene.hpp
+                scene/placing.hpp
+                scene/sceneacceleration.hpp
+                scene/scenebuffers.hpp
+                scene/scenepasses.hpp
+                scene/sceneslots.hpp
+                scene/skinpass.hpp
+                scene/skintables.hpp
+                scene/spritesource.hpp
+                scene/structurebuild.hpp
+                scene/toplevelpackpass.hpp
+                scene/toplevelplan.hpp
+                shaders/shared/accumulate.h
+                shaders/shared/atrous.h
+                shaders/shared/bc7.h
+                shaders/shared/blockencode.h
+                shaders/shared/bindings.h
+                shaders/shared/bloom.h
+                shaders/shared/channeldigest.h
+                shaders/shared/composite.h
+                shaders/shared/counts.h
+                shaders/shared/dlss.h
+                shaders/shared/exposure.h
+                shaders/shared/fields.h
+                shaders/shared/fogvolume.h
+                shaders/shared/fsr.h
+                shaders/shared/glare.h
+                shaders/shared/ground.h
+                shaders/shared/gui.h
+                shaders/shared/halfmean.h
+                shaders/shared/halfstore.h
+                shaders/shared/historyclamp.h
+                shaders/shared/line.h
+                shaders/shared/medium.h
+                shaders/shared/mipchain.h
+                shaders/shared/normalspread.h
+                shaders/shared/notfinitekeep.h
+                shaders/shared/pinning.h
+                shaders/shared/probe.h
+                shaders/shared/rainlens.h
+                shaders/shared/ripple.h
+                shaders/shared/sets.h
+                shaders/shared/shadow.h
+                shaders/shared/shadowmoments.h
+                shaders/shared/share.h
+                shaders/shared/sharedexponent.h
+                shaders/shared/skin.h
+                shaders/shared/splitblend.h
+                shaders/shared/spritebin.h
+                shaders/shared/spritelight.h
+                shaders/shared/spriteshade.h
+                shaders/shared/stress.h
+                shaders/shared/tables.h
+                shaders/shared/temporallayer.h
+                shaders/shared/tone.h
+                shaders/shared/toplevelpack.h
+                shaders/shared/traceconstants.h
+                shaders/shared/unormmean.h
+                shaders/shared/unormround.h
+                shaders/shared/upscaleinputs.h
+                shaders/shared/wavetransform.h
+                texture/bc7encodepass.hpp
+                texture/blockchain.hpp
+                texture/blockencode.hpp
+                texture/groundcompositepass.hpp
+                texture/mipchainpass.hpp
+                texture/normalspreadpass.hpp
+                texture/spritelightpass.hpp
+                texture/texture.hpp
+                texture/texturearrival.hpp
+                texture/texturecost.hpp
+                texture/texturepasses.hpp
+                denoise/accumulatepass.hpp
+                denoise/atrouspass.hpp
+                denoise/compositepass.hpp
+                denoise/denoised.hpp
+                denoise/denoiseframe.hpp
+                denoise/denoisehistory.hpp
+                denoise/denoisepasses.hpp
+                denoise/historyclamppass.hpp
+                denoise/shadowpass.hpp
+                denoise/splitblendpass.hpp
+                denoise/temporallayerpass.hpp
+                denoise/temporalturns.hpp
+                trace/fogvolume.hpp
+                frame/framestep.hpp
+                frame/gbuffer.hpp
+                trace/ripplepass.hpp
+                trace/spritebin.hpp
+                trace/spritepasses.hpp
+                trace/stresspass.hpp
+                trace/chainshape.hpp
+                trace/spritetraces.hpp
+                trace/stage.hpp
+                trace/stages.hpp
+                trace/stagesteps.hpp
+                trace/tracechain.hpp
+                trace/traceinputs.hpp
+                trace/tracekernels.hpp
+                trace/tracetuple.hpp
+                trace/tracemedia.hpp
+                trace/tracepasses.hpp
+                frame/rendererfilter.hpp
+                frame/tracepast.hpp
+                trace/tracerecording.hpp
+                trace/tracesubject.hpp
+                trace/wavepass.hpp
+                upscale/dlssupscaler.hpp
+                upscale/featurebytes.hpp
+                upscale/fsrframe.hpp
+                upscale/fsrupscaler.hpp
+                upscale/noupscaler.hpp
+                upscale/upscaleinputs.hpp
+                upscale/upscaler.hpp
+                vulkanrenderer.hpp
+)
+
+target_sources(
+    openmw-rtx-vulkan
+    PRIVATE
+        upscale/dlssapplication.cpp
+        upscale/ngx.cpp
+        upscale/dlssupscaler.cpp
+    PUBLIC
+        FILE_SET HEADERS
+            BASE_DIRS
+                "${PROJECT_SOURCE_DIR}"
+            FILES
+                upscale/ngx.hpp
+                upscale/ngxlibrary.hpp
+)
+if(WIN32)
+    target_sources(openmw-rtx-vulkan PRIVATE upscale/ngxlibrarywin32.cpp)
+else()
+    target_sources(openmw-rtx-vulkan PRIVATE upscale/ngxlibraryposix.cpp)
+endif()
 
 # How everything that calls Vulkan reaches it: the headers' types and volk's function pointers, and
 # no prototypes, so a call that bypasses volk fails to compile rather than importing the loader. In
 # `namespace volk`, because a pointer named `vkCreateDevice` in C is a symbol a layer the loader opens
 # can bind its own import of that name to, where the game exports its symbols.
 add_library(openmw-rtx-vulkan-api INTERFACE)
-target_link_libraries(openmw-rtx-vulkan-api INTERFACE Vulkan::Headers volk::volk_headers)
-target_compile_definitions(openmw-rtx-vulkan-api INTERFACE VK_NO_PROTOTYPES VOLK_NAMESPACE)
+target_link_libraries(
+    openmw-rtx-vulkan-api
+    INTERFACE
+        Vulkan::Headers
+        volk::volk_headers
+)
+target_compile_definitions(
+    openmw-rtx-vulkan-api
+    INTERFACE
+        VK_NO_PROTOTYPES
+        VOLK_NAMESPACE
+)
 
 # Vulkan is private: a host reaches the backend through `createrenderer.hpp`, which names no Vulkan
 # type. The tests link Vulkan themselves. Windows is where a breach fails; Linux's headers hide it.
-target_link_libraries(openmw-rtx-vulkan PUBLIC components PRIVATE openmw-rtx-spirv openmw-rtx-vulkan-api SDL3::SDL3)
+target_link_libraries(
+    openmw-rtx-vulkan
+    PUBLIC
+        openmw-rtx
+    PRIVATE
+        openmw-rtx-spirv
+        openmw-rtx-vulkan-api
+        SDL3::SDL3
+)
+if(WIN32)
+    # `RegGetValueW`, which names the DriverStore folder NGX's core lives in.
+    target_link_libraries(openmw-rtx-vulkan PRIVATE advapi32)
+endif()
 
 add_dependencies(openmw-rtx-vulkan openmw-rtx-vulkan-shaders)
 
-# Vulkan Memory Allocator, behind `device/memory/memory.hpp`: the system's package if installed, the
-# pinned release otherwise, as `extern/` takes Bullet and MyGUI, and a system's only at the pinned
-# version or a later one of its major. `SYSTEM`: its warnings are not ours.
-set(RTX_VMA_VERSION 3.4.0)
-FetchContent_Declare(VulkanMemoryAllocator
-    URL https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/archive/refs/tags/v${RTX_VMA_VERSION}.tar.gz
-    URL_HASH SHA512=563acbcd8912d10d92c23715eba7acf0e7c1683af36021f415b36f359c2cce065f3906e395c32282a8410ec5c8179fbcb6412935c6629a49357475d4b4410e2a
-    SOURCE_DIR fetched/vma
-    SYSTEM
-    FIND_PACKAGE_ARGS ${RTX_VMA_VERSION} CONFIG QUIET
-)
-FetchContent_MakeAvailable(VulkanMemoryAllocator)
 target_link_libraries(openmw-rtx-vulkan PRIVATE GPUOpen::VulkanMemoryAllocator)
 
 # Object names cost one call per object, never per frame, and make a capture readable. 0 or 1, so
 # `Rtx::sDebugNames` needs no `#ifdef`.
 target_compile_definitions(openmw-rtx-vulkan PUBLIC OPENMW_RTX_DEBUG_NAMES=$<IF:$<CONFIG:Release>,0,1>)
-
-if (BUILD_WITH_CODE_COVERAGE)
-    foreach (target openmw-rtx-spirv openmw-rtx-spirv-pin openmw-rtx-spirv-digest openmw-rtx-vulkan)
-        target_compile_options(${target} PRIVATE --coverage)
-        target_link_libraries(${target} PRIVATE gcov)
-    endforeach()
-endif()

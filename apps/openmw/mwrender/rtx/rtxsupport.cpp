@@ -37,8 +37,8 @@ namespace MWRender
             = "This sets how the rasterizer merges distant objects. The ray tracer places each distant object whole.";
         constexpr std::string_view sAntialiasing = "The ray tracer's reconstruction resolves the edges.";
         constexpr std::string_view sCompanionMaps
-            = "The ray tracer reads every model's normal maps, and its specular maps in the layout [RTX] specular map "
-              "layout names.";
+            = "The ray tracer reads every model's normal maps and specular maps, each specular map in the layout its "
+              "channels show.";
         constexpr std::string_view sWater = "The ray tracer reflects and refracts each water surface by its own rays.";
 
         /// Every key the game's renderers read, the rasterizer's own and the shared files', and
@@ -100,8 +100,8 @@ namespace MWRender
             { "RTX", "bounce rays", {} },
             { "RTX", "distant land cells", {} },
             { "RTX", "indirect lighting", {} },
-            { "RTX", "specular map layout", {} },
             { "RTX", "upscale", {} },
+            { "RTX", "upscaler", {} },
             { "Shaders", "adjust coverage for alpha test", sAlphaTest },
             { "Shaders", "antialias alpha test", sAlphaTest },
             { "Shaders", "apply lighting to environment maps", {} },
@@ -163,17 +163,7 @@ namespace MWRender
             ModeSupport{ Render_Wireframe, "The ray tracer draws no wireframe." },
         };
 
-        constexpr std::array sRequests{
-            RequestSupport{ PictureRequest::ShaderReload,
-                "The ray tracer's kernels are compiled into the build, and a rebuild changes them." },
-            RequestSupport{ PictureRequest::LiveShaderReload,
-                "The ray tracer's kernels are compiled into the build, and a rebuild changes them." },
-            RequestSupport{ PictureRequest::StatsOverlay,
-                "The profiler and the statistics are OpenSceneGraph's overlays, which the rasterizer draws. The "
-                "ray tracer's frame rate and frame time are in the window's title." },
-        };
-
-        constexpr RenderSupport sSupport(sSettings, sModes, sRequests);
+        constexpr RenderSupport sSupport(sSettings, sModes);
     }
 
     const RenderSupport& rtxSupport()

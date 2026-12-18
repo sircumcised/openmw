@@ -1,5 +1,5 @@
-# A push of `rtx-v*` builds the `package` flavour on both systems and puts the archives and their
-# Breakpad symbols on a draft release. `ci.yml` runs whole on the tagged commit too, as a tag can
+# A push of `rtx-v*` builds the `release` flavour on both systems with link-time optimisation and puts
+# the archives and their Breakpad symbols on a draft release. `ci.yml` runs whole on the tagged commit too, as a tag can
 # name a commit CI never ran on, and an auto-merge was checked on its pull request's merge ref.
 #
 # Run by hand, it hands back the archives as artifacts and makes no release.
@@ -15,8 +15,11 @@ permissions: {}
 jobs:
   ci:
     uses: $/.github/workflows/ci.yml
+    # What CI's jobs ask, or GitHub refuses the run before it starts: `build` and `caches` ask `actions: write` to
+    # delete superseded caches, on master and with caches only, so a release's run deletes nothing.
     permissions:
       contents: read
+      actions: write
     with:
       cache: false
 
@@ -24,6 +27,8 @@ jobs:
     # No cache: a release ships what this run fetched and built.
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    # On the runner itself: `omw archive` builds Linux's in the release base's container, AlmaLinux 8, whose glibc
+    # is the AppImage's floor, and makes the symbols outside it, as `dump_syms` asks a newer glibc.
     permissions:
       contents: read
     timeout-minutes: 180
@@ -32,11 +37,11 @@ jobs:
       matrix:
         include:
           - name: linux-package
-            os: ubuntu-24.04
+            os: ubuntu-26.04
             # An AppImage is compressed already; the Windows folder is not.
             compression: 0
           - name: windows-package
-            os: windows-2025
+            os: windows-2025-vs2026
             compression: 6
     defaults:
       run:
@@ -45,6 +50,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The whole history and its tags: the build names its release and the upstream merge it is based on from
+          # them (`cmake/GitVersion.cmake`).
+          fetch-depth: 0
 
       - uses: $/.github/actions/openmw-deps
         with:
@@ -58,12 +66,12 @@ jobs:
         run: python omw archive "$ARCHIVE_NAME"
 
       - name: Archive
-        # `dist` whole, so the folder keeps its name inside the zip GitHub wraps around the
+        # `out/dist` whole, so the folder keeps its name inside the zip GitHub wraps around the
         # artifact.
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openmw-${{ env.ARCHIVE_NAME }}-${{ matrix.name }}
-          path: dist
+          path: out/dist
           if-no-files-found: error
           compression-level: ${{ matrix.compression }}
 
@@ -71,7 +79,7 @@ jobs:
     # The only job that can write, and only on a release tag.
     if: startsWith(github.ref, 'refs/tags/rtx-v')
     needs: [ci, package]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write
@@ -97,4 +105,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" --draft --verify-tag --title "$TAG" dist/*
+        # How to install, for a player who has never run a program from a download, then the libraries linked in, the
+        # LGPL's among them: the notes say where their source is.
+        run: |
+          gh release create "$TAG" --draft --verify-tag --title "$TAG" dist/* --notes-file - << 'NOTES'
+          ## How to install
+
+          You need Morrowind, from Steam or GOG, and a graphics card that can ray trace: an NVIDIA RTX 20 series or newer,
+          or an AMD Radeon RX 6000 series or newer. The Steam Deck works too.
+
+          **Windows**
+
+          1. Under **Assets** below, download the file ending in `windows-x64.zip`.
+          2. Right-click the downloaded file and choose **Extract All**.
+          3. Open the extracted folder and double-click `openmw-launcher.exe`. If Windows says it protected your PC, click
+             **More info**, then **Run anyway**.
+
+          **Linux and Steam Deck**
+
+          1. Under **Assets** below, download the file ending in `linux-x86_64.AppImage`. On the Steam Deck, switch to
+             Desktop Mode first.
+          2. Right-click the downloaded file, open **Properties**, and allow it to run as a program.
+          3. Double-click it.
+
+          **The first time it starts**, it offers to run the installation wizard: click **Run Installation Wizard**,
+          choose **Existing Installation**, and point it at the folder you installed Morrowind in. Then click
+          **Launch OpenMW** to play.
+
+          The `tools` and `symbols` files are for modders and for reading crash reports; you don't need them to play.
+
+          Third-party libraries, some under the LGPL, are built into the programs. This tag's `vcpkg.json`,
+          `vcpkg-configuration.json`, `vcpkg/` folder and `tools/omw/pins.py` pin their exact versions and how they are built.
+          Each archive's `licenses` folder holds their licences.
+          NOTES

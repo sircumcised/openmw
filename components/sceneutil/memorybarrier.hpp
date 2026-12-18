@@ -1,5 +1,4 @@
-#ifndef OPENMW_COMPONENTS_SCENEUTIL_MEMORYBARRIER_H
-#define OPENMW_COMPONENTS_SCENEUTIL_MEMORYBARRIER_H
+#pragma once
 
 #include <osg/Drawable>
 
@@ -7,7 +6,7 @@ namespace SceneUtil
 {
     struct MemoryBarrier : public osg::Drawable::DrawCallback
     {
-        MemoryBarrier(GLbitfield barriers)
+        explicit MemoryBarrier(GLbitfield barriers)
             : mBarriers(barriers)
         {
         }
@@ -20,5 +19,3 @@ namespace SceneUtil
         GLbitfield mBarriers;
     };
 }
-
-#endif

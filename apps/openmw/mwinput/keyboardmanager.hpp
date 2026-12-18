@@ -1,5 +1,4 @@
-#ifndef MWINPUT_MWKEYBOARDMANAGER_H
-#define MWINPUT_MWKEYBOARDMANAGER_H
+#pragma once
 
 #include <components/sdlutil/events.hpp>
 
@@ -14,7 +13,7 @@ namespace MWInput
     public:
         KeyboardManager(BindingsManager* bindingsManager, SDL_Window* window);
 
-        virtual ~KeyboardManager() = default;
+        ~KeyboardManager() override = default;
 
         void textInput(const SDL_TextInputEvent& arg) override;
         void keyPressed(const SDL_KeyboardEvent& arg) override;
@@ -25,4 +24,3 @@ namespace MWInput
         SDL_Window* mWindow;
     };
 }
-#endif

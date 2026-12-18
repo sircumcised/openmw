@@ -1,17 +1,16 @@
-#ifndef OPENMW_AICOMBAT_ACTION_H
-#define OPENMW_AICOMBAT_ACTION_H
+#pragma once
 
 #include <memory>
 
-#include "../mwworld/containerstore.hpp"
-#include "../mwworld/ptr.hpp"
+#include <apps/openmw/mwworld/containerstore.hpp>
+#include <apps/openmw/mwworld/ptr.hpp>
 
 namespace MWMechanics
 {
     class Action
     {
     public:
-        virtual ~Action() {}
+        virtual ~Action() = default;
         virtual void prepare(const MWWorld::Ptr& actor) = 0;
         virtual float getCombatRange(bool& isRanged) const = 0;
         virtual float getActionCooldown() const { return 0.f; }
@@ -35,7 +34,7 @@ namespace MWMechanics
     class ActionSpell : public Action
     {
     public:
-        ActionSpell(const ESM::RefId& spellId)
+        explicit ActionSpell(const ESM::RefId& spellId)
             : mSpellId(spellId)
         {
         }
@@ -50,7 +49,7 @@ namespace MWMechanics
     class ActionEnchantedItem : public Action
     {
     public:
-        ActionEnchantedItem(const MWWorld::ContainerStoreIterator& item)
+        explicit ActionEnchantedItem(const MWWorld::ContainerStoreIterator& item)
             : mItem(item)
         {
         }
@@ -66,7 +65,7 @@ namespace MWMechanics
     class ActionPotion : public Action
     {
     public:
-        ActionPotion(const MWWorld::Ptr& potion)
+        explicit ActionPotion(const MWWorld::Ptr& potion)
             : mPotion(potion)
         {
         }
@@ -88,7 +87,7 @@ namespace MWMechanics
 
     public:
         /// \a weapon may be empty for hand-to-hand combat
-        ActionWeapon(const MWWorld::Ptr& weapon, const MWWorld::Ptr& ammo = MWWorld::Ptr())
+        explicit ActionWeapon(const MWWorld::Ptr& weapon, const MWWorld::Ptr& ammo = MWWorld::Ptr())
             : mAmmunition(ammo)
             , mWeapon(weapon)
         {
@@ -101,12 +100,10 @@ namespace MWMechanics
 
     std::unique_ptr<Action> prepareNextAction(const MWWorld::Ptr& actor, const MWWorld::Ptr& enemy);
 
-    float getDistanceMinusHalfExtents(const MWWorld::Ptr& actor, const MWWorld::Ptr& enemy, bool minusZDist = false);
+    float getDistanceMinusHalfExtents(const MWWorld::Ptr& actor, const MWWorld::Ptr& actor2, bool minusZDist = false);
     float getMaxAttackDistance(const MWWorld::Ptr& actor);
     bool canFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& enemy);
 
     float vanillaRateFlee(const MWWorld::Ptr& actor, const MWWorld::Ptr& enemy);
     bool makeFleeDecision(const MWWorld::Ptr& actor, const MWWorld::Ptr& enemy, float antiFleeRating);
 }
-
-#endif

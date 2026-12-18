@@ -4,13 +4,10 @@
 #include <QMutexLocker>
 #include <QString>
 
-#include <components/settings/settings.hpp>
-
-#include <apps/opencs/model/prefs/setting.hpp>
-
-#include "../../view/widget/coloreditor.hpp"
+#include <apps/opencs/view/widget/coloreditor.hpp>
 
 #include "category.hpp"
+#include "setting.hpp"
 #include "state.hpp"
 
 CSMPrefs::ColourSetting::ColourSetting(
@@ -28,7 +25,7 @@ CSMPrefs::ColourSetting& CSMPrefs::ColourSetting::setTooltip(const std::string& 
 
 CSMPrefs::SettingWidgets CSMPrefs::ColourSetting::makeWidgets(QWidget* parent)
 {
-    QLabel* label = new QLabel(getLabel(), parent);
+    auto* label = new QLabel(getLabel(), parent);
 
     mWidget = new CSVWidget::ColorEditor(toColor(), parent);
 
@@ -52,7 +49,7 @@ void CSMPrefs::ColourSetting::updateWidget()
 
 void CSMPrefs::ColourSetting::valueChanged()
 {
-    CSVWidget::ColorEditor& widget = dynamic_cast<CSVWidget::ColorEditor&>(*sender());
+    auto& widget = dynamic_cast<CSVWidget::ColorEditor&>(*sender());
     setValue(widget.color().name().toStdString());
     getParent()->getState()->update(*this);
 }

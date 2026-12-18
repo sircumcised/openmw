@@ -1,11 +1,9 @@
-#ifndef CSV_WORLD_PREVIEWSUBVIEW_H
-#define CSV_WORLD_PREVIEWSUBVIEW_H
-
-#include "../doc/subview.hpp"
+#pragma once
 
 #include <string>
 
 #include <apps/opencs/model/world/universalid.hpp>
+#include <apps/opencs/view/doc/subview.hpp>
 
 namespace CSMDoc
 {
@@ -38,5 +36,3 @@ namespace CSVWorld
         void referenceableIdChanged(const std::string& id);
     };
 }
-
-#endif

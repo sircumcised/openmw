@@ -1,8 +1,8 @@
-#ifndef OPENMW_MWRENDER_ROTATECONTROLLER_H
-#define OPENMW_MWRENDER_ROTATECONTROLLER_H
+#pragma once
+
+#include <osg/Quat>
 
 #include <components/sceneutil/nodecallback.hpp>
-#include <osg/Quat>
 
 namespace osg
 {
@@ -18,7 +18,7 @@ namespace MWRender
     class RotateController : public SceneUtil::NodeCallback<RotateController, osg::MatrixTransform*>
     {
     public:
-        RotateController(osg::Node* relativeTo);
+        explicit RotateController(osg::Node* relativeTo);
 
         void setEnabled(bool enabled);
         void setOffset(const osg::Vec3f& offset);
@@ -40,5 +40,3 @@ namespace MWRender
     };
 
 }
-
-#endif

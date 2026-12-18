@@ -1,9 +1,9 @@
 #include "trace.h"
 
-#include <components/misc/convert.hpp>
-
 #include <BulletCollision/CollisionDispatch/btCollisionWorld.h>
 #include <BulletCollision/CollisionShapes/btConvexShape.h>
+
+#include <components/misc/convert.hpp>
 
 #include "actor.hpp"
 #include "actorconvexcallback.hpp"
@@ -12,32 +12,35 @@
 namespace MWPhysics
 {
 
-    ActorConvexCallback sweepHelper(const btCollisionObject* actor, const btVector3& from, const btVector3& to,
-        const btCollisionWorld* world, bool actorFilter)
+    namespace
     {
-        const btTransform& trans = actor->getWorldTransform();
-        btTransform transFrom(trans);
-        btTransform transTo(trans);
-        transFrom.setOrigin(from);
-        transTo.setOrigin(to);
+        ActorConvexCallback sweepHelper(const btCollisionObject* actor, const btVector3& from, const btVector3& to,
+            const btCollisionWorld* world, bool actorFilter)
+        {
+            const btTransform& trans = actor->getWorldTransform();
+            btTransform transFrom(trans);
+            btTransform transTo(trans);
+            transFrom.setOrigin(from);
+            transTo.setOrigin(to);
 
-        const btCollisionShape* shape = actor->getCollisionShape();
-        assert(shape->isConvex());
+            const btCollisionShape* shape = actor->getCollisionShape();
+            assert(shape->isConvex());
 
-        const btVector3 motion
-            = from - to; // FIXME: this is backwards; means ActorConvexCallback is doing dot product tests backwards too
-        ActorConvexCallback traceCallback(actor, motion, btScalar(0.0), world);
-        // Inherit the actor's collision group and mask
-        traceCallback.m_collisionFilterGroup = actor->getBroadphaseHandle()->m_collisionFilterGroup;
-        traceCallback.m_collisionFilterMask = actor->getBroadphaseHandle()->m_collisionFilterMask;
-        if (actorFilter)
-            traceCallback.m_collisionFilterMask &= ~CollisionType_Actor;
+            const btVector3 motion = from
+                - to; // FIXME: this is backwards; means ActorConvexCallback is doing dot product tests backwards too
+            ActorConvexCallback traceCallback(actor, motion, static_cast<btScalar>(0.0), world);
+            // Inherit the actor's collision group and mask
+            traceCallback.m_collisionFilterGroup = actor->getBroadphaseHandle()->m_collisionFilterGroup;
+            traceCallback.m_collisionFilterMask = actor->getBroadphaseHandle()->m_collisionFilterMask;
+            if (actorFilter)
+                traceCallback.m_collisionFilterMask &= ~CollisionType_Actor;
 
-        world->convexSweepTest(static_cast<const btConvexShape*>(shape), transFrom, transTo, traceCallback);
-        return traceCallback;
+            world->convexSweepTest(static_cast<const btConvexShape*>(shape), transFrom, transTo, traceCallback);
+            return traceCallback;
+        }
     }
 
-    void ActorTracer::doTrace(const btCollisionObject* actor, const osg::Vec3f& start, const osg::Vec3f& end,
+    void ActorTracer::doTrace(const btCollisionObject* actor, const osg::Vec3d& start, const osg::Vec3d& end,
         const btCollisionWorld* world, bool attemptShortTrace)
     {
         const btVector3 btstart = Misc::Convert::toBullet(start);
@@ -56,8 +59,7 @@ namespace MWPhysics
         // test. (Multiplying by 2 in 'square distance' units gives us about 1.4x the threshold length. In benchmarks
         // this was
         //  slightly better for the performance of normal scenes than 4.0, and just plain better than 1.0.)
-        if (attemptShortTrace
-            && (btend - btstart).length2() > static_cast<double>(fallbackLength * fallbackLength) * 2.0)
+        if (attemptShortTrace && (btend - btstart).length2() > fallbackLength * fallbackLength * 2.0)
         {
             btend = btstart + (btend - btstart).normalized() * fallbackLength;
             doingShortTrace = true;
@@ -70,9 +72,8 @@ namespace MWPhysics
         {
             mFraction = static_cast<float>(traceCallback.m_closestHitFraction);
             // ensure fraction is correct (covers intended distance traveled instead of actual distance traveled)
-            if (doingShortTrace && (end - start).length2() > 0.0f)
-                mFraction
-                    *= static_cast<float>((btend - btstart).length() / static_cast<double>((end - start).length()));
+            if (doingShortTrace && (end - start).length2() > 0.0)
+                mFraction *= static_cast<float>((btend - btstart).length() / (end - start).length());
             mPlaneNormal = Misc::Convert::toOsg(traceCallback.m_hitNormalWorld);
             mEndPos = (end - start) * mFraction + start;
             mHitPoint = Misc::Convert::toOsg(traceCallback.m_hitPointWorld);
@@ -105,7 +106,7 @@ namespace MWPhysics
     }
 
     void ActorTracer::findGround(
-        const Actor* actor, const osg::Vec3f& start, const osg::Vec3f& end, const btCollisionWorld* world)
+        const Actor* actor, const osg::Vec3d& start, const osg::Vec3d& end, const btCollisionWorld* world)
     {
         const auto traceCallback = sweepHelper(
             actor->getCollisionObject(), Misc::Convert::toBullet(start), Misc::Convert::toBullet(end), world, true);

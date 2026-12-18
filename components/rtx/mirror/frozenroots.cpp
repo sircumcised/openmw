@@ -1,7 +1,10 @@
 #include "frozenroots.hpp"
 
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <span>
+#include <utility>
 
 #include <osg/Group>
 
@@ -12,7 +15,7 @@ namespace Rtx
     FrozenRoots::Face FrozenRoots::Face::of(const osg::Node& root, const osg::Matrix& world, const std::size_t identity)
     {
         const osg::Group* group = root.asGroup();
-        const unsigned int children = group != nullptr ? group->getNumChildren() : 0;
+        const std::uint32_t children = group != nullptr ? group->getNumChildren() : 0;
         return Face{
             .mWorld = world,
             .mIdentity = identity,
@@ -64,7 +67,7 @@ namespace Rtx
         mUpdate = nullptr;
     }
 
-    void FrozenRoots::meet(Frozen& frozen, const unsigned int walk)
+    void FrozenRoots::meet(Frozen& frozen, const std::uint32_t walk)
     {
         if (mMetBy != walk)
         {
@@ -78,8 +81,8 @@ namespace Rtx
         }
     }
 
-    bool FrozenRoots::pass(
-        const osg::Node& root, const Face& face, const unsigned int walk, const Holders holders, ExtractionStats& stats)
+    bool FrozenRoots::pass(const osg::Node& root, const Face& face, const std::uint32_t walk, const Holders holders,
+        ExtractionStats& stats)
     {
         const auto known = mFrozen.find(&root);
         if (known == mFrozen.end())
@@ -115,7 +118,7 @@ namespace Rtx
         mRecorded.clear();
     }
 
-    void FrozenRoots::end(const osg::Node& root, const Face& face, const bool changeable, const unsigned int walk,
+    void FrozenRoots::end(const osg::Node& root, const Face& face, const bool changeable, const std::uint32_t walk,
         const Holders holders, const std::uint32_t instances)
     {
         mRecording = false;
@@ -138,15 +141,20 @@ namespace Rtx
             holders.mMaterials.hold(key.mMaterial);
         }
 
-        mPastRoom += known == mFrozen.end() && fillsRoom(mFrozen) ? 1u : 0u;
-        Frozen& held = known != mFrozen.end()
-            ? known->second
-            : mFrozen.emplace(osg::ref_ptr<const osg::Node>(&root), Frozen{}).first->second;
+        // A root no walk froze before waits apart until the walk ends, and the roots it left are
+        // thawed first (`thawUnmet`).
+        if (known == mFrozen.end())
+        {
+            mPastRoom += mArrived.size() == mArrived.capacity() ? 1u : 0u;
+            mArrived.emplace_back(osg::ref_ptr<const osg::Node>(&root), Frozen{});
+        }
+        Frozen& held = known != mFrozen.end() ? known->second : mArrived.back().second;
         held.mFace.become(face, holders.mReleased);
         held.mKeys = mKeys.allocate(std::span<const Key>(mRecorded));
         held.mInstances = instances - mRecordedFrom;
         held.mHolding = true;
-        meet(held, walk);
+        if (known != mFrozen.end())
+            meet(held, walk);
     }
 
     void FrozenRoots::thaw(Frozen& frozen, const Holders holders)
@@ -164,31 +172,52 @@ namespace Rtx
         frozen.mKeys = Run{};
     }
 
-    void FrozenRoots::thawUnmet(const unsigned int walk, const Holders holders)
+    void FrozenRoots::letGo(const osg::ref_ptr<const osg::Node>& root, Frozen& frozen, const Holders holders)
     {
-        if (mMetBy == walk && mMet == mFrozen.size())
-            return;
+        thaw(frozen, holders);
+        frozen.mFace.release(holders.mReleased);
+        holders.mReleased.keep(root);
+    }
 
-        boost::unordered::erase_if(mFrozen, [&](auto& frozen) {
-            if (frozen.second.mMet == walk)
-                return false;
+    void FrozenRoots::thawUnmet(const std::uint32_t walk, const Holders holders)
+    {
+        if (mMetBy != walk || mMet != mFrozen.size())
+            mFrozen.erase_if([&](auto& frozen) {
+                if (frozen.second.mMet == walk)
+                    return false;
 
-            thaw(frozen.second, holders);
-            frozen.second.mFace.release(holders.mReleased);
-            holders.mReleased.keep(frozen.first);
-            return true;
-        });
+                letGo(frozen.first, frozen.second, holders);
+                return true;
+            });
+
+        // Now that what the walk left is gone, what it froze first. What a walk that threw left here files with
+        // them, and the next walk thaws any of it that this one did not meet. `try_emplace` moves nothing where
+        // the root is filed already.
+        for (auto& [root, arrived] : mArrived)
+        {
+            const bool full = fillsRoom(mFrozen);
+            const auto [filed, fresh] = mFrozen.try_emplace(std::move(root), std::move(arrived));
+            // One root met twice, as a walk that threw left it and the walk after met it again, files once,
+            // and the other's holds go back: no new key, which is what takes room.
+            if (!fresh)
+            {
+                letGo(root, arrived, holders);
+                continue;
+            }
+            mPastRoom += full ? 1u : 0u;
+            meet(filed->second, walk);
+        }
+        mArrived.clear();
     }
 
     void FrozenRoots::thawAll(const Holders holders)
     {
-        for (auto& frozen : mFrozen)
-        {
-            thaw(frozen.second, holders);
-            frozen.second.mFace.release(holders.mReleased);
-            holders.mReleased.keep(frozen.first);
-        }
+        for (auto& [root, frozen] : mFrozen)
+            letGo(root, frozen, holders);
+        for (auto& [root, frozen] : mArrived)
+            letGo(root, frozen, holders);
         mFrozen.clear();
+        mArrived.clear();
         mMet = 0;
     }
 }

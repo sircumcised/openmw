@@ -1,5 +1,4 @@
-#ifndef COMPONENTS_FILES_COLLECTION_HPP
-#define COMPONENTS_FILES_COLLECTION_HPP
+#pragma once
 
 #include <filesystem>
 
@@ -13,7 +12,7 @@ namespace Files
         Collections();
 
         ///< Directories are listed with increasing priority.
-        Collections(const Files::PathContainer& directories);
+        explicit Collections(Files::PathContainer directories);
 
         ///< Return a file collection for the given extension.
         const MultiDirCollection& getCollection(std::string_view extension) const;
@@ -36,5 +35,3 @@ namespace Files
         mutable std::map<std::string, MultiDirCollection, Misc::StringUtils::CiComp> mCollections;
     };
 }
-
-#endif

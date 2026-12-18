@@ -24,11 +24,11 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_TREE_H
-#define ESM4_TREE_H
+#pragma once
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include <components/esm/defs.hpp>
 #include <components/esm/formid.hpp>
@@ -41,15 +41,34 @@ namespace ESM4
 
     struct Tree
     {
+        // SpeedTree parameters, TES4/FO3/FNV only
+        struct Data
+        {
+            float mLeafCurvature;
+            float mMinLeafAngle;
+            float mMaxLeafAngle;
+            float mBranchDimming;
+            float mLeafDimming;
+            std::int32_t mShadowRadius;
+            float mRockSpeed;
+            float mRustleSpeed;
+        };
+
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
         ESM::Path mModel;
 
-        float mBoundRadius;
+        float mBoundRadius{};
 
         std::string mLeafTexture;
+
+        // The fields below are TES4/FO3/FNV only, TES5 and FO4 reuse SNAM and CNAM for unrelated data
+        std::vector<std::uint32_t> mSpeedTreeSeeds;
+        Data mData{};
+        float mBillboardWidth = 0.f;
+        float mBillboardHeight = 0.f;
 
         void load(ESM4::Reader& reader);
         // void save(ESM4::Writer& writer) const;
@@ -58,5 +77,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_TREE4;
     };
 }
-
-#endif // ESM4_TREE_H

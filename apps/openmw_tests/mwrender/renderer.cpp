@@ -1,8 +1,10 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -14,6 +16,7 @@
 #include <MyGUI_ITexture.h>
 #include <SDL3/SDL_video.h>
 #include <osg/Camera>
+#include <osg/DisplaySettings>
 #include <osg/FrameStamp>
 #include <osg/Group>
 #include <osg/Image>
@@ -22,6 +25,7 @@
 #include <osg/Vec2i>
 #include <osg/ref_ptr>
 
+#include <apps/openmw/mwrender/framesaside.hpp>
 #include <apps/openmw/mwrender/ground.hpp>
 #include <apps/openmw/mwrender/mapoverlay.hpp>
 #include <apps/openmw/mwrender/offscreenview.hpp>
@@ -29,11 +33,14 @@
 #include <apps/openmw/mwrender/renderingmanager.hpp>
 #include <apps/openmw/mwrender/rendermode.hpp>
 #include <apps/openmw/mwrender/rendersupport.hpp>
+#include <apps/openmw/mwrender/rtx/rtxstart.hpp>
 #include <apps/openmw/mwrender/vismask.hpp>
+#include <apps/openmw_tests/settingscope.hpp>
 #include <components/misc/frameclock.hpp>
 #include <components/myguiplatform/myguiplatform.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/rtx/common/error.hpp>
+#include <components/rtx/frame/upscale.hpp>
 #include <components/sceneutil/unrefqueue.hpp>
 #include <components/sdlutil/vsyncmode.hpp>
 #include <components/settings/categories.hpp>
@@ -52,17 +59,22 @@ namespace MWRender
             { "RTX", "upscale", "no upscaler here" },
         });
         constexpr std::array sDeclaredModes{ ModeSupport{ Render_Wireframe, "no wireframe here" } };
-        constexpr std::array sDeclaredRequests{ RequestSupport{ PictureRequest::ShaderReload, "no shaders here" } };
-        constexpr RenderSupport sSupport(sDeclared, sDeclaredModes, sDeclaredRequests);
+        constexpr RenderSupport sSupport(sDeclared, sDeclaredModes);
 
         /// A renderer that draws nothing and records what the seam tells it about the world.
         class RecordingRenderer final : public Renderer
         {
         public:
+            /// Paced by `clock`, which outlives it, at `frameRateLimit`, nought for none.
+            explicit RecordingRenderer(Misc::LoopClock& clock, const float frameRateLimit = 0.0f)
+                : Renderer(RendererSpec{ .mClock = clock, .mFrameRateLimit = frameRateLimit })
+            {
+            }
+
             /// Whether the world was to be drawn, at each `applyWorldShown`.
             /// What each `applyWorldShown` left a frame to draw: the world's view mask, or nothing under
             /// a cover.
-            std::vector<unsigned int> mApplied;
+            std::vector<std::uint32_t> mApplied;
 
             /// The simulation time of each `advance`, and how many times the interface was drawn.
             std::vector<double> mAdvanced;
@@ -84,22 +96,25 @@ namespace MWRender
 
             void configureResources(Resource::ResourceSystem&) override {}
             SDL_Window* getWindow() const override { return nullptr; }
+            std::string_view functionKey(std::int32_t, SDLUtil::KeyChange) override { return {}; }
+            std::string_view reloadShaders() override { return {}; }
+            std::string_view setLiveShaderReload(bool) override { return {}; }
             std::unique_ptr<Ground> createGround(const GroundSpec&) override { return nullptr; }
             float getGroundReach() const override { return 0.0f; }
             osg::ref_ptr<osg::Group> createSceneRoot() override { return new osg::Group; }
             void advance(double simulationTime) override { mAdvanced.push_back(simulationTime); }
             void updateTraversal() override {}
-            void renderFrame(const SceneFrame&) override {}
             std::unique_ptr<OffscreenView> createWorldView(const OffscreenViewSpec&) override { return nullptr; }
             std::unique_ptr<SubjectView> createSubjectView(const OffscreenViewSpec&) override { return nullptr; }
             std::unique_ptr<MapOverlay> createMapOverlay(const MapOverlaySpec&) override { return nullptr; }
             MyGUI::ITexture& freezeFrame() override { throw std::logic_error("not asked"); }
             void renderGui() override { ++mGuiDrawn; }
-            void capture(osg::Image&, int, int) override {}
+            void capture(osg::Image&, std::int32_t, std::int32_t) override {}
             void saveScreenshot() override {}
             void setVSync(SDLUtil::VSyncMode) override {}
             osg::Timer_t getStartTick() const override { return 0; }
             const RenderSupport& support() const override { return sSupport; }
+            std::span<const Rtx::UpscalerChoice> getUpscalers() const override { return Rtx::offeredUpscalers(false); }
             std::unique_ptr<MyGUIPlatform::Platform> createGuiPlatform(
                 float, VFS::Path::NormalizedView, const std::filesystem::path&) override
             {
@@ -107,6 +122,7 @@ namespace MWRender
             }
 
         protected:
+            void drawFrame(const SceneFrame&, const AsideSpan&) override {}
             void onAttachWorld(RenderingManager&, osg::Group&, SceneUtil::UnrefQueue&) override { ++mAttached; }
             void onDetachWorld() override { ++mDetached; }
             void adoptTraversalRoot(osg::Group&) override {}
@@ -132,13 +148,12 @@ namespace MWRender
             EXPECT_FALSE(sSupport.namesSetting("RTX", "enabled"));
             EXPECT_EQ(sSupport.declinedMode(Render_Wireframe), "no wireframe here");
             EXPECT_EQ(sSupport.declinedMode(Render_Pathgrid), "");
-            EXPECT_EQ(sSupport.declinedRequest(PictureRequest::ShaderReload), "no shaders here");
-            EXPECT_EQ(sSupport.declinedRequest(PictureRequest::LiveShaderReload), "");
             EXPECT_EQ(notAvailable("Wireframe Rendering", sSupport.declinedMode(Render_Wireframe)),
                 "Wireframe Rendering -> not available under this renderer: no wireframe here")
                 << "what the console says in place of a state";
 
-            RecordingRenderer renderer;
+            Misc::LoopClock wall;
+            RecordingRenderer renderer(wall);
             renderer.processChangedSettings({ { "Water", "refraction" }, { "Water", "shader" }, { "RTX", "upscale" },
                 { "Camera", "field of view" } });
             renderer.processChangedSettings({ { "Water", "refraction" }, { "RTX", "upscale" } });
@@ -155,32 +170,33 @@ namespace MWRender
         /// window manager asks every frame.
         TEST(RendererTest, aCoverAndTwsAreTwoReasonsAndTwoAnswers)
         {
-            constexpr unsigned int hidden = ~sToggleWorldMask;
+            constexpr std::uint32_t hidden = ~sToggleWorldMask;
 
-            RecordingRenderer renderer;
+            Misc::LoopClock wall;
+            RecordingRenderer renderer(wall);
             EXPECT_EQ(renderer.worldViewMask(), ~0u);
 
             renderer.showWorld(false);
             renderer.showWorld(false);
             EXPECT_FALSE(renderer.isWorldShown());
             EXPECT_TRUE(renderer.isWorldToggled());
-            EXPECT_EQ(renderer.mApplied, (std::vector<unsigned int>{ 0u }));
+            EXPECT_EQ(renderer.mApplied, (std::vector<std::uint32_t>{ 0u }));
 
             EXPECT_FALSE(renderer.toggleRenderMode(Render_Scene));
             EXPECT_FALSE(renderer.isWorldToggled());
-            EXPECT_EQ(renderer.mApplied, (std::vector<unsigned int>{ 0u, 0u }));
+            EXPECT_EQ(renderer.mApplied, (std::vector<std::uint32_t>{ 0u, 0u }));
 
             renderer.showWorld(true);
             EXPECT_TRUE(renderer.isWorldShown());
-            EXPECT_EQ(renderer.mApplied, (std::vector<unsigned int>{ 0u, 0u, hidden }));
+            EXPECT_EQ(renderer.mApplied, (std::vector<std::uint32_t>{ 0u, 0u, hidden }));
 
             // The view mask's own word survives `tws`: the host's camera inside the player.
-            renderer.setViewMask(~static_cast<unsigned int>(Mask_Player));
-            EXPECT_EQ(renderer.worldViewMask(), hidden & ~static_cast<unsigned int>(Mask_Player));
+            renderer.setViewMask(~static_cast<std::uint32_t>(Mask_Player));
+            EXPECT_EQ(renderer.worldViewMask(), hidden & ~static_cast<std::uint32_t>(Mask_Player));
             renderer.setViewMask(~0u);
 
             EXPECT_TRUE(renderer.toggleRenderMode(Render_Scene));
-            EXPECT_EQ(renderer.mApplied, (std::vector<unsigned int>{ 0u, 0u, hidden, ~0u }));
+            EXPECT_EQ(renderer.mApplied, (std::vector<std::uint32_t>{ 0u, 0u, hidden, ~0u }));
 
             // The rest are the game's own nodes, and a renderer that has none says so.
             EXPECT_FALSE(renderer.toggleRenderMode(Render_Wireframe));
@@ -195,18 +211,15 @@ namespace MWRender
         {
             using Clock = std::chrono::steady_clock;
 
-            RecordingRenderer renderer;
-            const Clock::duration limit
-                = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(1.0f / 200.0f));
+            const auto limit = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(1.0f / 200.0f));
 
-            // The first frame after the limit was set, which nothing before it can have made late:
-            // on a Windows runner a 5 ms sleep came back 5.9 ms later, so a second frame measured
-            // after a first one had nothing left to sleep. **Bounded by the clock read around the
-            // limiter's making and the frame**, and never by a number of milliseconds: the limiter
-            // measures from its making, and an ASan runner held a frame 3.6 ms whose limiter it had
-            // made 1.4 ms before.
+            // The first frame after the limit was set, which nothing before it can have made late (a second
+            // frame after a first had nothing left to sleep). Bounded by the clock read around the limiter's
+            // making and the frame, never by a number of milliseconds: the limiter measures from its making,
+            // and an ASan runner held a frame 3.6 ms whose limiter it had made 1.4 ms before.
             const Clock::time_point made = Clock::now();
-            renderer.setFrameRateLimit(200.0f);
+            Misc::LoopClock wall;
+            RecordingRenderer renderer(wall, 200.0f);
             const Clock::time_point began = Clock::now();
             const Clock::duration stood = renderer.awaitFrame();
             const Clock::time_point ended = Clock::now();
@@ -218,53 +231,14 @@ namespace MWRender
             // **No limit is no sleep, and the wall is what stood**, bounded by the clock read around
             // the two frames and never by a number of milliseconds, which a loaded runner passes:
             // the limiter measures between its two reads, and both fall inside these.
-            renderer.setFrameRateLimit(0.0f);
+            RecordingRenderer free(wall);
             const Clock::time_point before = Clock::now();
-            renderer.awaitFrame();
+            static_cast<void>(free.awaitFrame());
             const Clock::time_point between = Clock::now();
-            const Clock::duration free = renderer.awaitFrame();
+            const Clock::duration stoodFree = free.awaitFrame();
             const Clock::time_point after = Clock::now();
-            EXPECT_LE(free, after - before) << "what stood is the wall between the frames, and not a limit";
-            EXPECT_LE(renderer.getLastHold(), after - between) << "nothing held it past its own call";
-        }
-
-        /// **A nested frame is opened as the loop opens its own**: held to the limit, and a wall
-        /// clock moved on by what it stood for, so a loading screen or a message box stamps and
-        /// steps the interface by its own time and not the outer frame's. At 200 frames a second the
-        /// hold is 5 ms, so the step is never less, and the frame answers the step the clock took.
-        /// How much more is the system's sleep: on a Windows runner, a frame held for 5 ms stood for 10.5.
-        ///
-        /// **A clock that states its step moves by the loop's frames alone**: a nested frame of a
-        /// measured run stands for nothing and leaves the clock where the loop put it, because how
-        /// many a run draws is the wall's answer.
-        TEST(RendererTest, aNestedFrameStepsAWallClockAndLeavesAStatedOne)
-        {
-            RecordingRenderer renderer;
-            renderer.setFrameRateLimit(200.0f);
-
-            Misc::LoopClock wall;
-            renderer.setLoopClock(wall);
-            renderer.awaitFrame();
-            const float step = renderer.openNestedFrame();
-            EXPECT_EQ(step, static_cast<float>(wall.getStep()));
-            EXPECT_GE(wall.getStep(), 0.005);
-
-            Misc::LoopClock stated(1.0f / 60.0f);
-            renderer.setLoopClock(stated);
-            EXPECT_EQ(renderer.openFrame(), static_cast<double>(1.0f / 60.0f))
-                << "the loop's frame takes the stated step";
-            const double now = stated.getNow();
-            EXPECT_EQ(now, static_cast<double>(1.0f / 60.0f));
-            EXPECT_EQ(renderer.openNestedFrame(), 0.0f);
-            EXPECT_EQ(stated.getNow(), now) << "a nested frame moved a clock whose steps are the loop's";
-
-            // **And whatever reads the clock inside the nested frame reads the same nought**: the
-            // interface stepped by the clock's step, which was still the loop frame's, once for
-            // every loading frame the wall happened to draw.
-            EXPECT_EQ(stated.getStep(), 0.0) << "the nested frame left the loop frame's step open";
-
-            EXPECT_EQ(renderer.openFrame(), static_cast<double>(1.0f / 60.0f));
-            EXPECT_EQ(stated.getNow(), 2.0 * static_cast<double>(1.0f / 60.0f));
+            EXPECT_LE(stoodFree, after - before) << "what stood is the wall between the frames, and not a limit";
+            EXPECT_LE(free.getLastHold(), after - between) << "nothing held it past its own call";
         }
 
         /// **A hidden window's interface frame draws nothing and ends as a drawn one does**: with the
@@ -272,15 +246,17 @@ namespace MWRender
         /// is numbered right whether or not the window is shown.
         TEST(RendererTest, aHiddenGuiFrameDrawsNothingAndAdvancesAsADrawnOne)
         {
-            RecordingRenderer renderer;
+            Misc::LoopClock wall;
+            RecordingRenderer renderer(wall);
             const osg::ref_ptr<osg::Camera> camera = new osg::Camera;
             const osg::ref_ptr<osg::FrameStamp> stamp = new osg::FrameStamp;
             const osg::ref_ptr<osg::Stats> stats = new osg::Stats("renderer test");
             renderer.adopt(*camera, *stamp, *stats);
             stamp->setSimulationTime(12.5);
-
+            static_cast<void>(renderer.openNestedFrame());
             renderer.renderGuiFrame();
             EXPECT_EQ(renderer.mGuiDrawn, 1u);
+            static_cast<void>(renderer.openNestedFrame());
             renderer.skipGuiFrame();
             EXPECT_EQ(renderer.mGuiDrawn, 1u) << "a hidden window's frame drew the interface";
             EXPECT_EQ(renderer.mAdvanced, (std::vector<double>{ 12.5, 12.5 }));
@@ -291,9 +267,10 @@ namespace MWRender
         /// height, 1280 × 1080 / 720 = 1920 wide, and (2560 − 1920) / 2 = 320 beside it.
         TEST(RendererTest, thePresentationIsAppliedWhenItMovesAndOnlyThen)
         {
-            Settings::video().mResolutionX.set(0);
-            Settings::video().mResolutionY.set(0);
-            RecordingRenderer renderer;
+            const TestingOpenMW::SettingScope<std::int32_t> width(Settings::video().mResolutionX, 0);
+            const TestingOpenMW::SettingScope<std::int32_t> height(Settings::video().mResolutionY, 0);
+            Misc::LoopClock wall;
+            RecordingRenderer renderer(wall);
 
             renderer.presentIn(osg::Vec2i(1920, 1080));
             renderer.presentIn(osg::Vec2i(1920, 1080));
@@ -316,9 +293,6 @@ namespace MWRender
             EXPECT_EQ(renderer.getPresentation().mFrame, osg::Vec2i(1280, 720)) << "the frame kept its size";
             EXPECT_EQ(renderer.getPresentation().mShownOrigin, osg::Vec2i(320, 0));
             EXPECT_EQ(renderer.getPresentation().mShownSize, osg::Vec2i(1920, 1080));
-
-            Settings::video().mResolutionX.set(0);
-            Settings::video().mResolutionY.set(0);
         }
 
         /// The storage a world would stand in, which none does: what `attachWorld` is handed where
@@ -337,7 +311,8 @@ namespace MWRender
         /// over it. A moved-from attachment detaches nothing.
         TEST(RendererTest, aWorldIsDetachedOnceByWhateverEndsItsAttachment)
         {
-            RecordingRenderer renderer;
+            Misc::LoopClock wall;
+            RecordingRenderer renderer(wall);
             UnbuiltWorld unbuilt;
             const osg::ref_ptr<osg::Group> root = new osg::Group;
             SceneUtil::UnrefQueue queue;
@@ -359,6 +334,8 @@ namespace MWRender
             {
                 WorldAttachment first = renderer.attachWorld(unbuilt.mWorld, *root, queue);
                 WorldAttachment moved = std::move(first);
+                // The test reads the moved-from object, whose state is what it checks.
+                // NOLINTNEXTLINE(bugprone-use-after-move)
                 first.reset();
                 EXPECT_EQ(renderer.mDetached, 1u) << "the moved-from attachment";
                 moved.reset();
@@ -376,6 +353,17 @@ namespace MWRender
             replaced = WorldAttachment();
             EXPECT_EQ(renderer.mDetached, 4u) << "an assignment over it";
             EXPECT_EQ(renderer.mAttached, 4u);
+        }
+
+        /// **A renderer states the one graphics context a window draws through**, whatever OpenSceneGraph was told
+        /// before it: every drawable, buffer object and texture made from then on keeps a list of one slot where
+        /// it kept 32.
+        TEST(RendererTest, aRendererStatesOneGraphicsContext)
+        {
+            osg::DisplaySettings::instance()->setMaxNumberOfGraphicsContexts(32);
+            Misc::LoopClock wall;
+            const RecordingRenderer renderer(wall);
+            EXPECT_EQ(osg::DisplaySettings::instance()->getMaxNumberOfGraphicsContexts(), 1u);
         }
 
         /// The two kinds by the words the log and a crash report have always named them by.
@@ -409,19 +397,20 @@ namespace MWRender
         /// of its own, each with `describeStartFailure`'s words; a ray tracer that starts is handed back.
         TEST(MWRenderStartFailureTest, everyFailureOfTheRayTracerEndsTheStart)
         {
-            int asked = 0;
+            std::int32_t asked = 0;
             const std::filesystem::path logs = "/home/player/logs";
-            const auto failing = [&asked](auto thrown) {
+            const auto failing = [&asked](const auto& thrown) {
                 return [&asked, thrown]() -> std::unique_ptr<Renderer> {
                     ++asked;
                     throw thrown;
                 };
             };
 
+            Misc::LoopClock wall;
             const std::unique_ptr<Renderer> started = startRenderer(
-                [&asked]() -> std::unique_ptr<Renderer> {
+                [&asked, &wall]() -> std::unique_ptr<Renderer> {
                     ++asked;
-                    return std::make_unique<RecordingRenderer>();
+                    return std::make_unique<RecordingRenderer>(wall);
                 },
                 logs);
             EXPECT_NE(started, nullptr);

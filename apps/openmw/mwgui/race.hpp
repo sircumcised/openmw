@@ -1,9 +1,12 @@
-#ifndef MWGUI_RACE_H
-#define MWGUI_RACE_H
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+
+#include <components/esm/refid.hpp>
 
 #include "windowbase.hpp"
-#include <components/esm/refid.hpp>
-#include <memory>
 
 namespace MWRender
 {
@@ -58,8 +61,8 @@ namespace MWGui
         EventHandle_WindowBase eventDone;
 
     protected:
-        void onPreviewScroll(MyGUI::Widget* sender, int delta);
-        void onHeadRotate(MyGUI::ScrollBar* sender, size_t position);
+        void onPreviewScroll(MyGUI::Widget* sender, std::int32_t delta);
+        void onHeadRotate(MyGUI::ScrollBar* scroll, std::size_t position);
 
         void onSelectPreviousGender(MyGUI::Widget* sender);
         void onSelectNextGender(MyGUI::Widget* sender);
@@ -70,8 +73,8 @@ namespace MWGui
         void onSelectPreviousHair(MyGUI::Widget* sender);
         void onSelectNextHair(MyGUI::Widget* sender);
 
-        void onSelectRace(MyGUI::ListBox* sender, size_t index);
-        void onAccept(MyGUI::ListBox* sender, size_t index);
+        void onSelectRace(MyGUI::ListBox* sender, std::size_t index);
+        void onAccept(MyGUI::ListBox* sender, std::size_t index);
 
         void onOkClicked(MyGUI::Widget* sender);
         void onBackClicked(MyGUI::Widget* sender);
@@ -83,24 +86,24 @@ namespace MWGui
         void updatePreview();
         void recountParts();
 
-        void getBodyParts(int part, std::vector<ESM::RefId>& out);
+        void getBodyParts(std::int32_t part, std::vector<ESM::RefId>& out);
 
         std::vector<ESM::RefId> mAvailableHeads;
         std::vector<ESM::RefId> mAvailableHairs;
 
-        MyGUI::ImageBox* mPreviewImage;
-        MyGUI::ListBox* mRaceList;
-        MyGUI::ScrollBar* mHeadRotate;
-        MyGUI::Button* mBackButton;
-        MyGUI::Button* mOkButton;
+        MyGUI::ImageBox* mPreviewImage{};
+        MyGUI::ListBox* mRaceList{};
+        MyGUI::ScrollBar* mHeadRotate{};
+        MyGUI::Button* mBackButton{};
+        MyGUI::Button* mOkButton{};
 
-        MyGUI::Widget* mSkillList;
+        MyGUI::Widget* mSkillList{};
         std::vector<MyGUI::Widget*> mSkillItems;
 
-        MyGUI::Widget* mSpellPowerList;
+        MyGUI::Widget* mSpellPowerList{};
         std::vector<MyGUI::Widget*> mSpellPowerItems;
 
-        size_t mGenderIndex, mFaceIndex, mHairIndex;
+        std::size_t mGenderIndex, mFaceIndex, mHairIndex;
 
         ESM::RefId mCurrentRaceId;
 
@@ -114,4 +117,3 @@ namespace MWGui
         bool onControllerThumbstickEvent(const SDL_GamepadAxisEvent& arg) override;
     };
 }
-#endif

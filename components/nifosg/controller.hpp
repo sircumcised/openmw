@@ -1,42 +1,34 @@
-#ifndef COMPONENTS_NIFOSG_CONTROLLER_H
-#define COMPONENTS_NIFOSG_CONTROLLER_H
+#pragma once
 
+#include <cstdint>
 #include <set>
 #include <type_traits>
 
+#include <osg/MatrixTransform>
 #include <osg/Texture2D>
 #include <osg/observer_ptr>
+#include <osgParticle/ParticleProcessor>
 
 #include <components/nif/controller.hpp>
 #include <components/nif/data.hpp>
 #include <components/nif/nifkey.hpp>
+#include <components/resource/heldbytes.hpp>
 #include <components/sceneutil/keyframe.hpp>
 #include <components/sceneutil/material.hpp>
+#include <components/sceneutil/morphgeometry.hpp>
 #include <components/sceneutil/nodecallback.hpp>
 #include <components/sceneutil/statesetupdater.hpp>
 
-namespace osg
-{
-    class MatrixTransform;
-}
-
-namespace osgParticle
-{
-    class ParticleProcessor;
-}
+#include "matrixtransform.hpp"
 
 namespace SceneUtil
 {
     class CopyOp;
-    class MorphGeometry;
     class Material;
 }
 
 namespace NifOsg
 {
-
-    class MatrixTransform;
-
     // interpolation of keyframes
     template <typename MapT>
     class ValueInterpolator
@@ -66,13 +58,13 @@ namespace NifOsg
 
         ValueInterpolator() = default;
 
-        template <class T,
-            typename = std::enable_if_t<
-                std::conjunction_v<std::disjunction<std::is_same<ValueT, float>, std::is_same<ValueT, osg::Vec3f>,
-                                       std::is_same<ValueT, bool>, std::is_same<ValueT, osg::Vec4f>>,
-                    std::is_same<decltype(T::mDefaultValue), ValueT>>,
-                T>>
+        template <class T>
+        // An interpolator converts from the NIF data it reads.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         ValueInterpolator(const T* interpolator)
+            requires(std::conjunction_v<std::disjunction<std::is_same<ValueT, float>, std::is_same<ValueT, osg::Vec3f>,
+                                            std::is_same<ValueT, bool>, std::is_same<ValueT, osg::Vec4f>>,
+                std::is_same<decltype(T::mDefaultValue), ValueT>>)
             : mDefaultVal(interpolator->mDefaultValue)
         {
             if (interpolator->mData.empty())
@@ -85,7 +77,8 @@ namespace NifOsg
             }
         }
 
-        ValueInterpolator(std::shared_ptr<const MapT> keys, ValueT defaultVal = ValueT())
+        // NOLINTNEXTLINE(google-explicit-constructor)
+        ValueInterpolator(const std::shared_ptr<const MapT>& keys, const ValueT& defaultVal = ValueT())
             : mKeys(keys)
             , mDefaultVal(defaultVal)
         {
@@ -94,6 +87,14 @@ namespace NifOsg
                 mLastLowKey = mKeys->mKeys.end();
                 mLastHighKey = mKeys->mKeys.end();
             }
+        }
+
+        /// The heap its key list takes, at the list's capacity, where `seen` meets the list for the first time.
+        std::uint64_t getKeyBytes(Resource::SeenBlocks& seen) const
+        {
+            if (!seen.meets(mKeys.get()))
+                return 0;
+            return sizeof(MapT) + std::uint64_t{ mKeys->mKeys.capacity() } * sizeof(typename MapT::MapType::value_type);
         }
 
         ValueT interpKey(float time) const
@@ -106,7 +107,7 @@ namespace NifOsg
             if (time <= keys.front().first)
                 return keys.front().second.mValue;
 
-            typename MapT::MapType::const_iterator it = retrieveKey(time);
+            auto it = retrieveKey(time);
 
             // now do the actual interpolation
             if (it != keys.end())
@@ -133,7 +134,7 @@ namespace NifOsg
     private:
         template <typename ValueType>
         ValueType interpolate(
-            const Nif::KeyT<ValueType>& a, const Nif::KeyT<ValueType>& b, float fraction, unsigned int type) const
+            const Nif::KeyT<ValueType>& a, const Nif::KeyT<ValueType>& b, float fraction, std::uint32_t type) const
         {
             switch (type)
             {
@@ -155,14 +156,14 @@ namespace NifOsg
                     const float b2 = -2.f * t3 + 3.f * t2;
                     const float b3 = t3 - 2.f * t2 + t;
                     const float b4 = t3 - t2;
-                    return a.mValue * b1 + b.mValue * b2 + a.mOutTan * b3 + b.mInTan * b4;
+                    return static_cast<ValueType>(a.mValue * b1 + b.mValue * b2 + a.mOutTan * b3 + b.mInTan * b4);
                 }
                 default:
-                    return a.mValue + ((b.mValue - a.mValue) * fraction);
+                    return static_cast<ValueType>(a.mValue + ((b.mValue - a.mValue) * fraction));
             }
         }
         osg::Quat interpolate(
-            const Nif::KeyT<osg::Quat>& a, const Nif::KeyT<osg::Quat>& b, float fraction, unsigned int type) const
+            const Nif::KeyT<osg::Quat>& a, const Nif::KeyT<osg::Quat>& b, float fraction, std::uint32_t type) const
         {
             switch (type)
             {
@@ -202,7 +203,7 @@ namespace NifOsg
         Nif::NiTimeController::ExtrapolationMode mExtrapolationMode;
 
     public:
-        ControllerFunction(const Nif::NiTimeController* ctrl);
+        explicit ControllerFunction(const Nif::NiTimeController* ctrl);
 
         float calculate(float value) const override;
 
@@ -210,16 +211,19 @@ namespace NifOsg
     };
 
     class GeomMorpherController : public SceneUtil::Controller,
-                                  public SceneUtil::NodeCallback<GeomMorpherController, SceneUtil::MorphGeometry*>
+                                  public SceneUtil::NodeCallback<GeomMorpherController, SceneUtil::MorphGeometry*>,
+                                  public Resource::HeldBytes
     {
     public:
-        GeomMorpherController(const Nif::NiGeomMorpherController* ctrl);
+        explicit GeomMorpherController(const Nif::NiGeomMorpherController* ctrl);
         GeomMorpherController();
         GeomMorpherController(const GeomMorpherController& copy, const osg::CopyOp& copyop);
 
         META_Object(NifOsg, GeomMorpherController)
 
         void operator()(SceneUtil::MorphGeometry*, osg::NodeVisitor*);
+
+        std::uint64_t getHeldBytes(Resource::SeenBlocks& seen) const override;
 
     private:
         std::vector<FloatInterpolator> mKeyFrames;
@@ -235,12 +239,13 @@ namespace NifOsg
 #pragma warning(disable : 4250)
 #endif
     class KeyframeController : public SceneUtil::KeyframeController,
-                               public SceneUtil::NodeCallback<KeyframeController, NifOsg::MatrixTransform*>
+                               public SceneUtil::NodeCallback<KeyframeController, NifOsg::MatrixTransform*>,
+                               public Resource::HeldBytes
     {
     public:
         KeyframeController();
         KeyframeController(const KeyframeController& copy, const osg::CopyOp& copyop);
-        KeyframeController(const Nif::NiKeyframeController* keyctrl);
+        explicit KeyframeController(const Nif::NiKeyframeController* keyctrl);
 
         META_Object(NifOsg, KeyframeController)
 
@@ -250,6 +255,8 @@ namespace NifOsg
         KfTransform getCurrentTransformation(osg::NodeVisitor* nv) override;
 
         void operator()(NifOsg::MatrixTransform*, osg::NodeVisitor*);
+
+        std::uint64_t getHeldBytes(Resource::SeenBlocks& seen) const override;
 
     private:
         QuaternionInterpolator mRotations;
@@ -269,69 +276,78 @@ namespace NifOsg
 #pragma warning(pop)
 #endif
 
-    class UVController : public SceneUtil::StateSetUpdater, public SceneUtil::Controller
+    class UVController : public SceneUtil::StateSetUpdater, public SceneUtil::Controller, public Resource::HeldBytes
     {
     public:
         UVController() = default;
         UVController(const UVController&, const osg::CopyOp&);
-        UVController(const Nif::NiUVData* data, const std::set<unsigned int>& textureUnits);
+        UVController(const Nif::NiUVData* data, const std::set<std::uint32_t>& textureUnits);
 
         META_Object(NifOsg, UVController)
 
         void setDefaults(osg::StateSet* stateset) override;
         void apply(osg::StateSet* stateset, osg::NodeVisitor* nv) override;
 
+        std::uint64_t getHeldBytes(Resource::SeenBlocks& seen) const override;
+
     private:
         FloatInterpolator mUTrans;
         FloatInterpolator mVTrans;
         FloatInterpolator mUScale;
         FloatInterpolator mVScale;
-        std::set<unsigned int> mTextureUnits;
+        std::set<std::uint32_t> mTextureUnits;
     };
 
-    class VisController : public SceneUtil::NodeCallback<VisController>, public SceneUtil::Controller
+    class VisController : public SceneUtil::NodeCallback<VisController>,
+                          public SceneUtil::Controller,
+                          public Resource::HeldBytes
     {
     private:
         std::shared_ptr<std::vector<std::pair<float, bool>>> mData;
         BoolInterpolator mInterpolator;
-        unsigned int mMask{ 0u };
+        std::uint32_t mMask{ 0u };
 
         bool calculate(float time) const;
 
     public:
-        VisController(const Nif::NiVisController* ctrl, unsigned int mask);
+        VisController(const Nif::NiVisController* ctrl, std::uint32_t mask);
         VisController();
         VisController(const VisController& copy, const osg::CopyOp& copyop);
 
         META_Object(NifOsg, VisController)
 
         void operator()(osg::Node* node, osg::NodeVisitor* nv);
+
+        std::uint64_t getHeldBytes(Resource::SeenBlocks& seen) const override;
     };
 
     class RollController : public SceneUtil::NodeCallback<RollController, osg::MatrixTransform*>,
-                           public SceneUtil::Controller
+                           public SceneUtil::Controller,
+                           public Resource::HeldBytes
     {
     private:
         FloatInterpolator mData;
         double mStartingTime{ 0 };
 
     public:
-        RollController(const Nif::NiRollController* interpolator);
+        explicit RollController(const Nif::NiRollController* ctrl);
         RollController() = default;
         RollController(const RollController& copy, const osg::CopyOp& copyop);
 
         void operator()(osg::MatrixTransform* node, osg::NodeVisitor* nv);
 
+        std::uint64_t getHeldBytes(Resource::SeenBlocks& seen) const override;
+
         META_Object(NifOsg, RollController)
     };
 
-    class AlphaController : public SceneUtil::StateSetUpdater, public SceneUtil::Controller
+    class AlphaController : public SceneUtil::StateSetUpdater, public SceneUtil::Controller, public Resource::HeldBytes
     {
     private:
         FloatInterpolator mData;
 
     public:
-        AlphaController(const Nif::NiAlphaController* ctrl);
+        explicit AlphaController(const Nif::NiAlphaController* ctrl);
         AlphaController();
         AlphaController(const AlphaController& copy, const osg::CopyOp& copyop);
 
@@ -339,10 +355,14 @@ namespace NifOsg
 
         void apply(osg::StateSet* stateset, osg::NodeVisitor* nv) override;
 
+        std::uint64_t getHeldBytes(Resource::SeenBlocks& seen) const override;
+
         META_Object(NifOsg, AlphaController)
     };
 
-    class MaterialColorController : public SceneUtil::StateSetUpdater, public SceneUtil::Controller
+    class MaterialColorController : public SceneUtil::StateSetUpdater,
+                                    public SceneUtil::Controller,
+                                    public Resource::HeldBytes
     {
     public:
         MaterialColorController(const Nif::NiMaterialColorController* ctrl, const SceneUtil::Material* baseMaterial);
@@ -355,6 +375,8 @@ namespace NifOsg
 
         void apply(osg::StateSet* stateset, osg::NodeVisitor* nv) override;
 
+        std::uint64_t getHeldBytes(Resource::SeenBlocks& seen) const override;
+
     private:
         Vec3Interpolator mData;
         Nif::NiMaterialColorController::TargetColor mTargetColor{
@@ -363,25 +385,28 @@ namespace NifOsg
         osg::ref_ptr<const SceneUtil::Material> mBaseMaterial;
     };
 
-    class FlipController : public SceneUtil::StateSetUpdater, public SceneUtil::Controller
+    class FlipController : public SceneUtil::StateSetUpdater, public SceneUtil::Controller, public Resource::HeldBytes
     {
     private:
-        int mTexSlot{ 0 };
+        std::int32_t mTexSlot{ 0 };
         float mDelta{ 0.f };
         std::vector<osg::ref_ptr<osg::Texture2D>> mTextures;
         FloatInterpolator mData;
 
     public:
         FlipController(const Nif::NiFlipController* ctrl, const std::vector<osg::ref_ptr<osg::Texture2D>>& textures);
-        FlipController(int texSlot, float delta, const std::vector<osg::ref_ptr<osg::Texture2D>>& textures);
+        FlipController(std::int32_t texSlot, float delta, const std::vector<osg::ref_ptr<osg::Texture2D>>& textures);
         FlipController() = default;
         FlipController(const FlipController& copy, const osg::CopyOp& copyop);
 
         META_Object(NifOsg, FlipController)
 
         std::vector<osg::ref_ptr<osg::Texture2D>>& getTextures() { return mTextures; }
+        std::int32_t getTexSlot() const { return mTexSlot; }
 
         void apply(osg::StateSet* stateset, osg::NodeVisitor* nv) override;
+
+        std::uint64_t getHeldBytes(Resource::SeenBlocks& seen) const override;
     };
 
     class ParticleSystemController
@@ -389,7 +414,7 @@ namespace NifOsg
           public SceneUtil::Controller
     {
     public:
-        ParticleSystemController(const Nif::NiParticleSystemController* ctrl);
+        explicit ParticleSystemController(const Nif::NiParticleSystemController* ctrl);
         ParticleSystemController() = default;
         ParticleSystemController(const ParticleSystemController& copy, const osg::CopyOp& copyop);
 
@@ -403,10 +428,11 @@ namespace NifOsg
     };
 
     class PathController : public SceneUtil::NodeCallback<PathController, NifOsg::MatrixTransform*>,
-                           public SceneUtil::Controller
+                           public SceneUtil::Controller,
+                           public Resource::HeldBytes
     {
     public:
-        PathController(const Nif::NiPathController* ctrl);
+        explicit PathController(const Nif::NiPathController* ctrl);
         PathController() = default;
         PathController(const PathController& copy, const osg::CopyOp& copyop);
 
@@ -414,10 +440,12 @@ namespace NifOsg
 
         void operator()(NifOsg::MatrixTransform*, osg::NodeVisitor*);
 
+        std::uint64_t getHeldBytes(Resource::SeenBlocks& seen) const override;
+
     private:
         Vec3Interpolator mPath;
         FloatInterpolator mPercent;
-        int mFlags{ 0 };
+        std::int32_t mFlags{ 0 };
 
         float getPercent(float time) const;
     };
@@ -426,7 +454,7 @@ namespace NifOsg
                              public SceneUtil::Controller
     {
     public:
-        LookAtController(const Nif::NiLookAtController& ctrl);
+        explicit LookAtController(const Nif::NiLookAtController& ctrl);
         LookAtController() = default;
         LookAtController(const LookAtController& copy, const osg::CopyOp& copyop);
 
@@ -439,10 +467,8 @@ namespace NifOsg
         void remapTargets(const SceneUtil::CopyOp& copyop) override;
 
     private:
-        uint16_t mFlags{ 0 };
+        std::uint16_t mFlags{ 0 };
         osg::observer_ptr<osg::Group> mTarget;
     };
 
 }
-
-#endif

@@ -1,19 +1,18 @@
 #include "hosted.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <ostream>
 #include <set>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
-
-#include <osg/Vec2i>
 
 #include <apps/openmw/engine.hpp>
 #include <apps/rtxtool/model/benchrun.hpp>
 #include <apps/rtxtool/model/stopdescription.hpp>
-#include <apps/rtxtool/runfolder.hpp>
 #include <components/crashcatcher/crashinstall.hpp>
 #include <components/debug/debugging.hpp>
 #include <components/fallback/fallback.hpp>
@@ -24,6 +23,7 @@
 #include <components/toutf8/toutf8.hpp>
 
 #include "harnessfolder.hpp"
+#include "runfolder.hpp"
 #include "session.hpp"
 #include "toolline.hpp"
 
@@ -36,27 +36,36 @@ namespace RtxTool
         struct FramesEnd
         {
             ~FramesEnd() { Crash::setHangLimit(std::chrono::seconds(0)); }
+            FramesEnd() = default;
+            FramesEnd(const FramesEnd&) = delete;
+            FramesEnd& operator=(const FramesEnd&) = delete;
         };
 
         /// Everything a hosted run writes into the settings before the engine reads them: the
-        /// window it is presented in.
+        /// window it is presented in, and the cells' preloading and the physics' threads where the run asks for the
+        /// game's own.
         ///
-        /// **These are settings and not a second command line**, because both binaries have to
-        /// reach one engine configured one way. What the *trace* and the *mirror* are configured by
-        /// travels in the `RunSetup` the renderer is made with — `SessionRequest::mSetup` — and
-        /// never through the registry, which is the player's.
-        void applyHostedSettings(const WindowRequest& window)
+        /// These are settings and not a second command line, because both binaries have to reach one engine
+        /// configured one way. What the trace and the mirror are configured by travels in the `RunSetup`
+        /// (`SessionRequest::mSetup`) and never through the registry, which is the player's. **The one place a
+        /// hosted run writes the registry.**
+        void applyHostedSettings(const HostedRun& run)
         {
-            window.writeSettings();
+            run.mWindow.writeSettings();
+            Settings::groundcover().mEnabled.set(run.mAsks.mGroundcover);
+            if (const std::optional<HostAsks::MenuBounces>& bounces = run.mAsks.mMenuBounces)
+            {
+                Settings::rtx().mIndirectLighting.set(bounces->mIndirectLighting);
+                Settings::rtx().mBounceRays.set(bounces->mBounceRays);
+            }
+            if (run.mPreload.has_value())
+                run.mPreload->writeSettings();
 
-            // **Physics on the frame's own thread, so a run is the same run twice.** A physics
-            // worker refreshes the AI's line-of-sight cache after each step
-            // (`PhysicsTaskScheduler::refreshLOSCache`) while the AI on the main thread reads it,
-            // and whether a refresh landed before or after a read is the worker's timing: an actor
-            // that saw or did not see its target walks elsewhere from the next frame on. The step
-            // is one physics step a frame either way, so nothing about the simulation changes but
-            // who runs it and when the cache is read.
-            Settings::physics().mAsyncNumThreads.set(0);
+            // Physics on the frame's own thread, so a run is the same run twice: a physics worker refreshes the
+            // AI's line-of-sight cache after each step (`PhysicsTaskScheduler::refreshLOSCache`) while the AI
+            // reads it, and whether a refresh landed before a read is the worker's timing, which sends an actor
+            // that saw or did not see its target elsewhere.
+            Settings::physics().mAsyncNumThreads.set(run.mPhysicsThreads.value_or(0));
         }
 
         /// **The shipped file's names for the content's companion maps**, which
@@ -66,19 +75,38 @@ namespace RtxTool
         void applyShippedMapNames(const ShippedDefaults& shipped)
         {
             Settings::ShadersCategory& shaders = Settings::shaders();
-            shaders.mNormalMapPattern.set(shipped.get<std::string>("Shaders", "normal map pattern"));
-            shaders.mNormalHeightMapPattern.set(shipped.get<std::string>("Shaders", "normal height map pattern"));
-            shaders.mSpecularMapPattern.set(shipped.get<std::string>("Shaders", "specular map pattern"));
+            shaders.mNormalMapPattern.set(shipped.get(shaders.mNormalMapPattern));
+            shaders.mNormalHeightMapPattern.set(shipped.get(shaders.mNormalHeightMapPattern));
+            shaders.mSpecularMapPattern.set(shipped.get(shaders.mSpecularMapPattern));
+        }
+
+        /// What the line asks of the process itself. Throws where the system would not take the process off huge
+        /// pages it was asked to run without.
+        void askOfProcess(const HostAsks& asks)
+        {
+            if (asks.mHugePages == TransparentHugePages::Off && !Platform::Process::refuseTransparentHugePages())
+                throw std::runtime_error(
+                    "--transparent-huge-pages=off: the system would not take the process off them");
+            if (asks.mHangLimit.has_value())
+                Crash::setHangLimit(*asks.mHangLimit);
+        }
+
+        /// A run that failed before the engine ran it: no place, no report, no picture.
+        SessionResult failedBeforeItRan()
+        {
+            SessionResult result;
+            result.mExitStatus = ExitStatus::Failed;
+            return result;
         }
     }
 
-    int runHosted(const Command& command, const Framed& framed, SessionRequest request)
+    SessionResult runHosted(const Command& command, HostedRun run)
     {
         const ToolLine& line = command.mLine;
         const ToolLine::Game& game = line.mGame;
         Files::ConfigurationManager& config = command.mConfig;
         const std::filesystem::path& resources = line.mResources;
-        const WindowRequest& window = framed.mWindow;
+        SessionRequest& request = run.mRequest;
 
         std::ostream& out = Debug::getRawStdout();
 
@@ -87,24 +115,26 @@ namespace RtxTool
         {
             out << "no content file given: name one with --content, or point openmw.cfg at an "
                    "installation.\n";
-            return 1;
+            return failedBeforeItRan();
         }
 
-        applyHostedSettings(window);
-        // The window at the frame's size, so the frame is shown pixel for pixel.
-        request.mSetup.mWindowPixels = osg::Vec2i(static_cast<int>(window.mWidth), static_cast<int>(window.mHeight));
-        request.mSaves = ownSavesFolder(config);
-        if (request.mMaps.has_value())
+        askOfProcess(run.mAsks);
+        applyHostedSettings(run);
+        for (const std::filesystem::path& folder : run.mFolders)
+            std::filesystem::create_directories(folder);
+        request.mSaves = ownSavesFolder(command.mOwnDirectory);
+        if (!request.mPlayed)
             applyShippedMapNames(command.mShipped);
 
         // **Whether the run was meant to end on its own**, which is what says an empty report is a
         // failure. A window somebody closes has finished no stop and owes no numbers.
-        const bool scheduled = request.mQuitAtEnd;
+        const Flies* const flies = std::get_if<Flies>(&request.mPurpose);
+        const bool scheduled = flies != nullptr && flies->mQuitAtEnd;
 
         // Taken before the request is handed to the session that owns it from here on.
         const bool played = request.mPlayed;
 
-        const unsigned int seed = request.mRandomSeed;
+        const std::uint32_t seed = request.mRandomSeed;
 
         // **Built before the engine and read after it.** A run that ends its last stop and a window
         // somebody closes both have to be reported, and only the first ever reaches `finish` — so
@@ -131,13 +161,11 @@ namespace RtxTool
 
             config.filterOutNonExistingPaths(dataDirs);
 
-            // **The keys exist where somebody plays the run** — `VerbPolicy::mPlayed`, and not
-            // wherever there is a window: a bench shows one, and a key pressed there moved the
-            // clock, the hour or the weather under a measurement that recorded none of it. A played
-            // run answers the brackets, the comma, the full stop, the slash and the page keys with
-            // the weather and the clock, through the Lua scripts under the harness's own data
-            // directory, Home with where it stands and End with what the renderer holds, through
-            // the session; the played game names neither the directory nor the file.
+            // The keys exist where somebody plays the run (`VerbPolicy::mPlayed`), not wherever there is a
+            // window: a bench shows one, and a key pressed there moved the clock, hour or weather under a
+            // measurement that recorded none of it. A played run answers the brackets, comma, full stop, slash
+            // and page keys with the weather and the clock through Lua scripts under the harness's own data
+            // directory, Home and End through the session; the played game names neither.
             if (played)
                 dataDirs.push_back(keysDirectory());
 
@@ -159,7 +187,7 @@ namespace RtxTool
                 if (!once.insert(file).second)
                 {
                     out << "content file specified more than once: " << file << '\n';
-                    return 1;
+                    return failedBeforeItRan();
                 }
 
                 engine.addContentFile(file);
@@ -177,10 +205,9 @@ namespace RtxTool
             engine.setSaveGameFile(line.mPlaces.mSave.u8string());
             engine.setRandomSeed(seed);
 
-            // **No sound, and no mouse where nobody plays.** A run measured with an audio device open
-            // measures the mixer as well, and a grabbed pointer in a run nobody plays is a pointer
-            // somebody has to get back. A played one looks around as the game does: ungrabbed, it
-            // went without relative mode and turned the camera by warps, which Wayland lets no
+            // No sound, and no mouse where nobody plays: an open audio device measures the mixer too, and a
+            // grabbed pointer in an unplayed run has to be got back. A played one looks around as the game does,
+            // as ungrabbed it went without relative mode and turned the camera by warps, which Wayland lets no
             // window make.
             engine.setSoundUsage(false);
             engine.setGrabMouse(played);
@@ -193,7 +220,7 @@ namespace RtxTool
             session.endedEarly();
         }
 
-        const SessionResult result = session.describe();
+        SessionResult result = session.conclude();
 
         out << result.mReport;
 
@@ -207,9 +234,9 @@ namespace RtxTool
         if (scheduled && result.mPlaces.empty())
         {
             out << "\nnothing was measured: the run ended before a stop finished\n";
-            return 1;
+            result.mExitStatus = worseOf(result.mExitStatus, ExitStatus::Failed);
         }
 
-        return result.mExitStatus;
+        return result;
     }
 }

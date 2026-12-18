@@ -1,5 +1,6 @@
-#ifndef LANGUAGESELECTIONPAGE_HPP
-#define LANGUAGESELECTIONPAGE_HPP
+#pragma once
+
+#include <cstdint>
 
 #include <QString>
 #include <QWizard>
@@ -17,13 +18,11 @@ namespace Wizard
     {
         Q_OBJECT
     public:
-        LanguageSelectionPage(QWidget* parent);
+        explicit LanguageSelectionPage(QWidget* parent);
 
-        int nextId() const override;
+        std::int32_t nextId() const override;
 
     private:
         MainWizard* mWizard;
     };
 }
-
-#endif // LANGUAGESELECTIONPAGE_HPP

@@ -56,7 +56,7 @@ namespace
                     = VFS::Path::NormalizedView("textures/landscape/ground/commonwealthdefault01_n.dds");
                 break;
             case ESM::GameFormat::FO3:
-            case ESM::GameFormat::FONV:
+            case ESM::GameFormat::FNV:
                 land.mDefaultDiffuseMap = VFS::Path::NormalizedView("textures/landscape/dirtwasteland01.dds");
                 land.mDefaultNormalMap = VFS::Path::NormalizedView("textures/landscape/dirtwasteland01_n.dds");
                 break;
@@ -97,8 +97,8 @@ void ESM4::Land::load(ESM4::Reader& reader)
     assignDefaultTextures(*this);
 
     layer.texture.formId = 0;
-    for (int i = 0; i < 4; ++i)
-        mTextures[i].base.formId = 0;
+    for (auto& texture : mTextures)
+        texture.base.formId = 0;
 
     while (reader.getSubRecordHeader())
     {
@@ -130,7 +130,7 @@ void ESM4::Land::load(ESM4::Reader& reader)
             }
             case ESM::fourCC("BTXT"):
             {
-                BTXT base;
+                BTXT base{};
                 if (reader.getExact(base))
                 {
                     if (base.quadrant >= 4)
@@ -163,7 +163,7 @@ void ESM4::Land::load(ESM4::Reader& reader)
                 if (layer.texture.quadrant >= 4)
                     throw std::runtime_error("ESM4::LAND additional texture quadrant index error");
 
-                currentAddQuad = layer.texture.quadrant;
+                currentAddQuad = static_cast<std::int8_t>(layer.texture.quadrant);
                 break;
             }
             case ESM::fourCC("VTXT"):
@@ -217,6 +217,6 @@ void ESM4::Land::load(ESM4::Reader& reader)
     {
         // not sure if it happens here as well, if so just ignore
         Log(Debug::Verbose) << "ESM4::Land VTXT empty layer " << layer.texture.layerIndex << " quad "
-                            << static_cast<unsigned>(layer.texture.quadrant);
+                            << static_cast<std::uint32_t>(layer.texture.quadrant);
     }
 }

@@ -1,10 +1,13 @@
 #include "actorconvexcallback.hpp"
-#include "collisiontype.hpp"
-#include "contacttestwrapper.h"
+
+#include <cstdint>
 
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
+
 #include <components/misc/convert.hpp>
 
+#include "collisiontype.hpp"
+#include "contacttestwrapper.h"
 #include "projectile.hpp"
 
 namespace MWPhysics
@@ -16,22 +19,24 @@ namespace MWPhysics
             bool mOverlapping = false;
 
             btScalar addSingleResult(btManifoldPoint& cp, const btCollisionObjectWrapper* /*colObj0Wrap*/,
-                int /*partId0*/, int /*index0*/, const btCollisionObjectWrapper* /*colObj1Wrap*/, int /*partId1*/,
-                int /*index1*/) override
+                std::int32_t /*partId0*/, std::int32_t /*index0*/, const btCollisionObjectWrapper* /*colObj1Wrap*/,
+                std::int32_t /*partId1*/, std::int32_t /*index1*/) override
             {
-                if (cp.getDistance() <= 0.0)
+                if (cp.getDistance() <= 0.0f)
                     mOverlapping = true;
                 return 1;
             }
         };
     }
 
+    bool ActorConvexCallback::needsCollision(btBroadphaseProxy* proxy) const
+    {
+        return proxy->m_clientObject != mMe && ClosestConvexResultCallback::needsCollision(proxy);
+    }
+
     btScalar ActorConvexCallback::addSingleResult(
         btCollisionWorld::LocalConvexResult& convexResult, bool normalInWorldSpace)
     {
-        if (convexResult.m_hitCollisionObject == mMe)
-            return 1;
-
         // override data for actor-actor collisions
         // vanilla Morrowind seems to make overlapping actors collide as though they are both cylinders with a diameter
         // of the distance between them For some reason this doesn't work as well as it should when using capsules, but

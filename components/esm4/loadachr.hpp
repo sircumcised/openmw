@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_ACHR_H
-#define ESM4_ACHR_H
+#pragma once
 
 #include <cstdint>
 
@@ -45,7 +44,7 @@ namespace ESM4
         ESM::FormId mId; // from the header
         ESM::RefId mParent; // cell FormId , from the loading sequence
                             // NOTE: for exterior cells it will be the dummy cell FormId
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
         std::string mFullName;
@@ -72,5 +71,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::REC_ACRE4;
     };
 }
-
-#endif // ESM4_ACHR_H

@@ -1,12 +1,11 @@
-#ifndef OPENMW_COMPONENTS_OSGAEXTENSION_RIGGEOMETRY_H
-#define OPENMW_COMPONENTS_OSGAEXTENSION_RIGGEOMETRY_H
+#pragma once
 
 #include <array>
+#include <cstdint>
 
 #include <osg/Drawable>
-#include <osgAnimation/RigGeometry>
-
 #include <osg/NodeVisitor>
+#include <osgAnimation/RigGeometry>
 
 namespace SceneUtil
 {
@@ -16,9 +15,12 @@ namespace SceneUtil
     public:
         OsgaRigGeometry();
 
-        OsgaRigGeometry(const osgAnimation::RigGeometry& copy, const osg::CopyOp& copyop = osg::CopyOp::SHALLOW_COPY);
+        explicit OsgaRigGeometry(
+            const osgAnimation::RigGeometry& copy, const osg::CopyOp& copyop = osg::CopyOp::SHALLOW_COPY);
 
         OsgaRigGeometry(const OsgaRigGeometry& copy, const osg::CopyOp& copyop = osg::CopyOp::SHALLOW_COPY);
+        ~OsgaRigGeometry() override = default;
+        OsgaRigGeometry& operator=(const OsgaRigGeometry&) = delete;
 
         META_Object(SceneUtil, OsgaRigGeometry)
 
@@ -38,14 +40,14 @@ namespace SceneUtil
 
         META_Object(SceneUtil, RigGeometryHolder)
 
-        void setSourceRigGeometry(osg::ref_ptr<OsgaRigGeometry> sourceRigGeometry);
+        void setSourceRigGeometry(const osg::ref_ptr<OsgaRigGeometry>& sourceRigGeometry);
         osg::ref_ptr<OsgaRigGeometry> getSourceRigGeometry() const;
 
         /// @brief Modified rig update, code based on osgAnimation::UpdateRigGeometry : public
         /// osg::Drawable::UpdateCallback
         void updateRigGeometry(OsgaRigGeometry* geom, osg::NodeVisitor* nv);
 
-        OsgaRigGeometry* getGeometry(int geometry);
+        OsgaRigGeometry* getGeometry(std::int32_t geometry);
 
         void accept(osg::NodeVisitor& nv) override;
         void accept(osg::PrimitiveFunctor&) const override;
@@ -60,14 +62,12 @@ namespace SceneUtil
         osg::MatrixTransform* mBackToOrigin; // This is used to move riggeometries from their slot locations to skeleton
                                              // origin in order to get correct deformations for bodyparts
 
-        unsigned int mLastFrameNumber;
+        std::uint32_t mLastFrameNumber;
         bool mIsBodyPart;
 
         void updateBackToOriginTransform(OsgaRigGeometry* geometry);
 
-        OsgaRigGeometry* getRigGeometryPerFrame(unsigned int frame) const;
+        OsgaRigGeometry* getRigGeometryPerFrame(std::uint32_t frame) const;
     };
 
 }
-
-#endif

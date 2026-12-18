@@ -18,9 +18,6 @@
 #include <components/misc/result.hpp>
 #include <components/rtx/common/finite.hpp>
 #include <components/rtx/image/colour.hpp>
-#include <components/rtx/image/textureencoding.hpp>
-#include <components/rtx/mirror/lightbuilder.hpp>
-#include <components/rtx/mirror/surfacedescription.hpp>
 #include <components/rtx/preprocess/threadcontent.hpp>
 #include <components/rtx/scene/mesh.hpp>
 #include <components/rtx/scene/refusal.hpp>
@@ -32,10 +29,11 @@
 #include <components/rtx/shaders/look.h>
 #include <components/rtx/shaders/scene.h>
 #include <components/sceneutil/embeddedimage.hpp>
-#include <components/vfs/pathutil.hpp>
 
 #include "extractionstats.hpp"
+#include "lightbuilder.hpp"
 #include "shading.hpp"
+#include "surfacedescription.hpp"
 
 namespace Rtx
 {
@@ -59,7 +57,7 @@ namespace Rtx
         /// The image `shading` draws a system's sprites with, described into `described`: null for
         /// a surface that names none, which draws untextured, or why it names one this cannot draw —
         /// a system the game draws and this renderer leaves out.
-        Misc::Result<const osg::Image*, std::string_view> readSprite(
+        Result<const osg::Image*, std::string_view> readSprite(
             std::span<const Shading> shading, SurfaceDescription& described)
         {
             // **Nothing describing the surface is OpenGL's own state**: no texture and no material,
@@ -75,7 +73,7 @@ namespace Rtx
                 return sprite;
 
             if (SceneUtil::EmbeddedImage::nameOf(*sprite).empty())
-                return Misc::Err{ "its image is neither a file nor a model's own stamped image" };
+                return Err{ "its image is neither a file nor a model's own stamped image" };
 
             return sprite;
         }
@@ -88,7 +86,7 @@ namespace Rtx
         // this cannot name a sprite for draws nothing.
         SurfaceDescription described;
         const TextureUse& use = described.getTextureUse(SurfaceMap::Diffuse);
-        const Misc::Result<const osg::Image*, std::string_view> read = readSprite(shading, described);
+        const Result<const osg::Image*, std::string_view> read = readSprite(shading, described);
         if (!read.isOk())
             mScene.refusals().refuse(Refused::Emitter, particles.getName(), read.error());
         const osg::Image* sprite = read.isOk() ? read.value() : nullptr;
@@ -105,6 +103,7 @@ namespace Rtx
         // animates may: the slots for the old one go back and the new one's are taken. Unnamed
         // in between, or `retire` would give a slot back twice for a system that lost its sprite.
         releaseSprite(held);
+        mLetGo.keep(held.mSprite);
         held.mSprite = sprite;
         held.mWrap = use.mWrap;
         held.mFacts = nullptr;
@@ -115,17 +114,17 @@ namespace Rtx
 
     void EmitterResolver::takeSprite(const osgParticle::ParticleSystem& particles, HeldSprite& held)
     {
-        const std::uint64_t freed = mScene.textures().getFreedCount();
-        if (held.mRefused.stands(sSpriteTake, freed))
+        const std::uint64_t room = mScene.textures().getRoomMade();
+        if (held.mRefused.stands(sSpriteTake, room))
             return;
 
         // Held, because nothing else can name them. An emitter is a placement and is thrown
         // away every frame, so this entry is the only lasting thing that says the sprite is in
         // use; the scene frees the slots when the sweep lets go of them.
-        held.mSlot = mScene.takeTexture(mThread.pathOf(*held.mSprite), *held.mSprite, held.mWrap);
+        held.mSlot = mScene.takeReading(mThread.pathOf(*held.mSprite), *held.mSprite, held.mWrap);
         if (held.mSlot.empty())
         {
-            held.mRefused.refuse(sSpriteTake, freed);
+            held.mRefused.refuse(sSpriteTake, room);
             mScene.refusals().refuse(
                 Refused::Emitter, particles.getName(), "the texture array has no room for its image");
             return;
@@ -136,21 +135,21 @@ namespace Rtx
 
     void EmitterResolver::takeLighting(HeldSprite& held)
     {
-        const std::uint64_t freed = mScene.textures().getFreedCount();
-        if (held.mRefused.stands(sLightingTake, freed))
+        const std::uint64_t room = mScene.textures().getRoomMade();
+        if (held.mRefused.stands(sLightingTake, room))
             return;
 
-        // The bake is keyed on the file, so two emitters drawing with one texture share one
-        // bake, and it is made when the texture is opened for upload — `SceneTextures`. Only
+        // The bake is keyed on the sprite's own slot, so two emitters drawing with one texture share one
+        // bake, and it is made when the texture is opened for upload — `Residency`. Only
         // where the sprite stands, because the bake is of its alpha.
-        const Index bake = mScene.textures().addSpriteLight(mThread.pathOf(*held.mSprite));
-        if (bake == sNoIndex)
+        const TextureIndex bake = mScene.textures().addSpriteLight(held.mSlot.get());
+        if (bake == sNoRow)
         {
-            held.mRefused.refuse(sLightingTake, freed);
+            held.mRefused.refuse(sLightingTake, room);
             return;
         }
 
-        held.mLighting = mScene.holdTexture(bake);
+        held.mLighting = mScene.holdReading(bake);
     }
 
     void EmitterResolver::releaseSprite(HeldSprite& held)
@@ -160,7 +159,7 @@ namespace Rtx
     }
 
     void EmitterResolver::add(const osgParticle::ParticleSystem& particles, std::span<const Shading> shading,
-        const osg::Matrixf& place, const std::optional<std::size_t> glow)
+        const osg::Matrixf& place, const std::optional<std::size_t> glow, const bool firstPerson)
     {
         // Registered the first time the emitter is seen and not the first time it has a particle
         // alive, or a flame that lights up two hundred frames later would add a texture on a frame
@@ -175,6 +174,11 @@ namespace Rtx
         if (arrived || animatedThrough(shading) || key != held.mKey.get())
         {
             describeSprite(particles, held, shading);
+            if (held.mKey != nullptr && held.mKey.get() != key)
+            {
+                mLetGo.keep(held.mKey);
+                ++mKeysLetGo;
+            }
             held.mKey = key;
         }
         else if (held.mSprite != nullptr && held.mSlot.empty())
@@ -198,6 +202,7 @@ namespace Rtx
             .mFalls = mPass.mFalls,
             .mGlow = glow,
             .mFade = shading.empty() ? 1.0f : shading.back().mFade.mPlacement,
+            .mFirstPerson = firstPerson,
         });
     }
 
@@ -255,20 +260,18 @@ namespace Rtx
         // and draws nothing — no size, no alpha, an axis folded flat — draws nothing in the game
         // either.
         const auto readParticle
-            = [&](const osgParticle::Particle& particle) -> Misc::Result<std::optional<Sprite>, std::string_view> {
+            = [&](const osgParticle::Particle& particle) -> Result<std::optional<Sprite>, std::string_view> {
             const float radius = particle.getCurrentSize() * scale;
             if (!std::isfinite(radius))
-                return Misc::Err{ "a particle's size is not a finite number" };
+                return Err{ "a particle's size is not a finite number" };
             if (!(radius > 0.0f))
                 return std::nullopt;
 
-            // `getCurrentColor`'s alpha and `getCurrentAlpha` are two separate ramps and the
-            // rasterizer multiplies them; `ParticleColorAffector` forces the first to one, and
-            // multiplying both keeps that a fact about the data. Both are the vertex's, and the
-            // material's mode says whether the vertex is read at all — `HeldSprite::mVertexColour`.
-            // A blend that adds whole reads no alpha at all, so its sprite is all there whatever
-            // its ramps say — one file in the game — and what it adds is its texture's colour,
-            // with the texture's alpha unread too (`EMITTER_ADD_WHOLE`).
+            // `getCurrentColor`'s alpha and `getCurrentAlpha` are two separate ramps and the rasterizer multiplies
+            // them; `ParticleColorAffector` forces the first to one, and multiplying both keeps that a fact about the
+            // data. Both are the vertex's, and the material's mode says whether the vertex is read at all
+            // (`HeldSprite::mVertexColour`). A blend that adds whole reads no alpha at all, so its sprite is all there
+            // whatever its ramps say, and what it adds is its texture's colour (`EMITTER_ADD_WHOLE`).
             const bool tinted = held.mVertexColour == VertexColour::Tint || held.mVertexColour == VertexColour::Diffuse;
             const osg::Vec4f vertex = particle.getCurrentColor();
             const osg::Vec3f colour = tinted ? decodeColour(vertex) : held.mDiffuseColour;
@@ -278,13 +281,13 @@ namespace Rtx
             const float opacity = tinted ? vertex.a() * particle.getCurrentAlpha() * held.mOpacity : held.mOpacity;
             const float alpha = held.mBlend == BlendKind::AddWhole ? 1.0f : opacity * pending.mFade;
             if (!std::isfinite(alpha) || !isFinite(colour))
-                return Misc::Err{ "a particle's colour is not a finite number" };
+                return Err{ "a particle's colour is not a finite number" };
             if (!(alpha > 0.0f))
                 return std::nullopt;
 
             const osg::Vec3f stood = particle.getPosition() * place;
             if (!isFinite(stood))
-                return Misc::Err{ "a particle's place is not a finite number" };
+                return Err{ "a particle's place is not a finite number" };
 
             if (particle.getAngle() != angle)
             {
@@ -294,7 +297,7 @@ namespace Rtx
 
             const float along = axis.length2();
             if (!std::isfinite(along))
-                return Misc::Err{ "a particle's axis is not a finite number" };
+                return Err{ "a particle's axis is not a finite number" };
             if (oriented && !(along > 0.0f))
                 return std::nullopt;
 
@@ -312,8 +315,8 @@ namespace Rtx
         std::string_view refused;
 
         mSpriteScratch.clear();
-        const int alive = particles.numParticles();
-        for (int at = 0; at < alive; ++at)
+        const std::int32_t alive = particles.numParticles();
+        for (std::int32_t at = 0; at < alive; ++at)
         {
             const osgParticle::Particle* particle = particles.getParticle(at);
 
@@ -322,7 +325,7 @@ namespace Rtx
             if (!particle->isAlive())
                 continue;
 
-            const Misc::Result<std::optional<Sprite>, std::string_view> sprite = readParticle(*particle);
+            const Result<std::optional<Sprite>, std::string_view> sprite = readParticle(*particle);
             if (!sprite.isOk())
             {
                 if (refused.empty())
@@ -340,8 +343,14 @@ namespace Rtx
 
         // An untextured system is the white texel coloured by its particles, as the rasterizer
         // draws one, and lit as a flat card, having no alpha to bake.
-        const Index texture = held.mUntextured ? Shaders::TEXTURE_NEUTRAL : held.mSlot.get();
-        mScene.addEmitter(mSpriteScratch, texture, held.mBlend, width, held.mLighting.get(), pending.mFalls);
+        const TextureIndex texture = held.mUntextured ? TextureIndex(Shaders::TEXTURE_NEUTRAL) : held.mSlot.get();
+        mScene.addEmitter(mSpriteScratch,
+            EmitterSpec{ .mTexture = texture,
+                .mBlend = held.mBlend,
+                .mWidth = width,
+                .mLighting = held.mLighting.get(),
+                .mFalls = pending.mFalls,
+                .mFirstPerson = pending.mFirstPerson });
 
         ++stats.mEmitters;
         stats.mSprites += static_cast<std::uint32_t>(mSpriteScratch.size());
@@ -358,13 +367,12 @@ namespace Rtx
                 if (held.mFacts == nullptr)
                     held.mFacts = &mThread.factsOf(*held.mSprite);
 
-                glows[*pending.mGlow].addSprites(
-                    emitter, mSpriteScratch, meanUnder(mThread.meanOf(*held.mFacts, *held.mSprite), held.mBlend));
+                glows[*pending.mGlow].addSprites(emitter, mSpriteScratch, meanUnder(held.mFacts->mMean, held.mBlend));
             }
         }
     }
 
-    void EmitterResolver::retire(Released& released)
+    std::uint32_t EmitterResolver::retire(Released& released)
     {
         // After the flush, because a pending emitter points into the map this erases from.
         assert(mPending.empty() && "a sweep with emitters noted and not yet placed");
@@ -372,11 +380,13 @@ namespace Rtx
         // The sprite's own references go back with the emitter that took them, which is what makes
         // an emitter leaving enough to free its textures — a frame where no mesh and no material
         // died is exactly the frame the mirror's sweep returns from without looking.
-        mHeld.retire(released, [&](HeldSprite& gone) {
+        released.keepAll(mLetGo);
+        const std::uint32_t systemsGone = mHeld.retire(released, [&](HeldSprite& gone) {
             releaseSprite(gone);
             released.keep(gone.mSprite);
             released.keep(gone.mKey);
         });
+        return std::exchange(mKeysLetGo, 0u) + systemsGone;
     }
 
     EmitterResolver::~EmitterResolver()

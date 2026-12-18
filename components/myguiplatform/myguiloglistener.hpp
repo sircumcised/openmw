@@ -1,9 +1,10 @@
-#ifndef OPENMW_COMPONENTS_MYGUIPLATFORM_LOGLISTENER_H
-#define OPENMW_COMPONENTS_MYGUIPLATFORM_LOGLISTENER_H
+#pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 
 #include <MyGUI_ConsoleLogListener.h>
 #include <MyGUI_ILogListener.h>
@@ -19,19 +20,19 @@ namespace MyGUIPlatform
     class CustomLogListener : public MyGUI::ILogListener
     {
     public:
-        CustomLogListener(const std::filesystem::path& name)
-            : mFileName(name)
+        explicit CustomLogListener(std::filesystem::path name)
+            : mFileName(std::move(name))
         {
         }
 
-        ~CustomLogListener() {}
+        ~CustomLogListener() override {}
 
         void open() override;
         void close() override;
         void flush() override;
 
         void log(std::string_view section, MyGUI::LogLevel level, const struct tm* time, std::string_view message,
-            std::string_view file, int line) override;
+            std::string_view file, std::int32_t line) override;
 
     private:
         std::ofstream mStream;
@@ -67,5 +68,3 @@ namespace MyGUIPlatform
     };
 
 }
-
-#endif

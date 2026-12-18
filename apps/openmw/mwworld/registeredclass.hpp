@@ -1,5 +1,6 @@
-#ifndef GAME_MWWORLD_REGISTEREDCLASS_H
-#define GAME_MWWORLD_REGISTEREDCLASS_H
+#pragma once
+
+#include <cstdint>
 
 #include "class.hpp"
 
@@ -15,12 +16,12 @@ namespace MWWorld
             Base::registerClass(instance);
         }
 
-    protected:
-        explicit RegisteredClass(unsigned type)
+    private:
+        friend Derived;
+
+        explicit RegisteredClass(std::uint32_t type)
             : Base(type)
         {
         }
     };
 }
-
-#endif

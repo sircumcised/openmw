@@ -1,5 +1,4 @@
-#ifndef OPENMW_ESM_FOGSTATE_H
-#define OPENMW_ESM_FOGSTATE_H
+#pragma once
 
 #include <cstdint>
 #include <vector>
@@ -11,7 +10,7 @@ namespace ESM
 
     struct FogTexture
     {
-        int32_t mX, mY; // Only used for interior cells
+        std::int32_t mX{}, mY{}; // Only used for interior cells
         std::vector<char> mImageData;
 
         // Saves at or below MaxOldFogOfWarFormatVersion stored these as TGA, newer ones
@@ -25,16 +24,16 @@ namespace ESM
     struct FogState
     {
         // Only used for interior cells
-        float mNorthMarkerAngle;
+        float mNorthMarkerAngle{};
         struct Bounds
         {
             float mMinX;
             float mMinY;
             float mMaxX;
             float mMaxY;
-        } mBounds;
-        float mCenterX;
-        float mCenterY;
+        } mBounds{};
+        float mCenterX{};
+        float mCenterY{};
 
         std::vector<FogTexture> mFogTextures;
 
@@ -42,5 +41,3 @@ namespace ESM
         void save(ESMWriter& esm, bool interiorCell) const;
     };
 }
-
-#endif

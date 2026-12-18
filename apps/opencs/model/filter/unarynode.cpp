@@ -1,10 +1,13 @@
 #include "unarynode.hpp"
 
-#include <apps/opencs/model/filter/node.hpp>
+#include <cstdint>
+#include <utility>
 
-CSMFilter::UnaryNode::UnaryNode(std::shared_ptr<Node> child, const std::string& name)
+#include "node.hpp"
+
+CSMFilter::UnaryNode::UnaryNode(std::shared_ptr<Node> child, std::string name)
     : mChild(std::move(child))
-    , mName(name)
+    , mName(std::move(name))
 {
 }
 
@@ -18,7 +21,7 @@ CSMFilter::Node& CSMFilter::UnaryNode::getChild()
     return *mChild;
 }
 
-std::vector<int> CSMFilter::UnaryNode::getReferencedColumns() const
+std::vector<std::int32_t> CSMFilter::UnaryNode::getReferencedColumns() const
 {
     return mChild->getReferencedColumns();
 }

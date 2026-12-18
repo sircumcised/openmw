@@ -7,6 +7,8 @@
 
 #include <vulkan/vulkan_core.h>
 
+#include <components/misc/nouniqueaddress.hpp>
+
 #include "result.hpp"
 
 namespace Rtx
@@ -40,7 +42,11 @@ namespace Rtx
         }
 
         /// For an ending that needs nothing but the handle: `Root`.
-        explicit Handled(Handle handle) requires std::is_empty_v<Ending> : mHandle(handle) {}
+        explicit Handled(Handle handle)
+            requires std::is_empty_v<Ending>
+            : mHandle(handle)
+        {
+        }
 
         ~Handled() { reset(); }
 
@@ -77,7 +83,7 @@ namespace Rtx
         static Handled make(const Ending& ending, Create create, const Info& info, const char* call)
         {
             Handle made = VK_NULL_HANDLE;
-            checkVk(create(ending.parent(), &info, nullptr, &made), call);
+            ending.check(create(ending.parent(), &info, nullptr, &made), call);
             return Handled(ending, made);
         }
 
@@ -90,7 +96,7 @@ namespace Rtx
         }
 
     private:
-        [[no_unique_address]] Ending mEnding{};
+        OMW_NO_UNIQUE_ADDRESS Ending mEnding{};
         Handle mHandle = VK_NULL_HANDLE;
     };
 
@@ -99,6 +105,8 @@ namespace Rtx
     struct Buried
     {
         /// Implicit, so an owner is made from the device it belongs to.
+        // A device converts to the burial its handles wait in.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         Buried(const Device& device)
             : mDevice(&device)
         {
@@ -107,6 +115,9 @@ namespace Rtx
         Buried() = default;
 
         VkDevice parent() const { return vulkanHandleOf(*mDevice); }
+
+        /// What a create answered, as a call on the device it belongs to.
+        void check(VkResult result, const char* call) const { checkVk(*mDevice, result, call); }
 
         void end(Handle handle) const { buryHandle(*mDevice, &endNow, std::bit_cast<std::uint64_t>(handle)); }
 
@@ -125,6 +136,8 @@ namespace Rtx
         EndedWith() = default;
 
         /// Implicit, so an owner is made from the parent it belongs to.
+        // A destroyer converts from the parent it destroys through.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         EndedWith(Parent parent, Destroy destroy = {})
             : mParent(parent)
             , mDestroy(destroy)
@@ -132,6 +145,10 @@ namespace Rtx
         }
 
         Parent parent() const { return mParent; }
+
+        /// What a create answered, about a handle the device itself must outlive, which holds no
+        /// device to say a loss through.
+        void check(VkResult result, const char* call) const { checkVkWithoutDevice(result, call); }
 
         void end(Handle handle) const { mDestroy(mParent, handle, nullptr); }
 
@@ -158,16 +175,14 @@ namespace Rtx
         void end(Handle handle) const { Destroy(handle, nullptr); }
     };
 
-    /// A Vulkan handle and the device it belongs to, ended through the device's graveyard: the one
-    /// place `vkDestroyX(device, handle, allocator)` is spelled, so the classes holding one default
-    /// their moves, and so no owner has to know whether a submit still reads what it lets go of.
-    /// `RtxSourceTreeTest` is what makes the next class adopt it, and names the calls this shape
-    /// cannot take.
+    /// A Vulkan handle and the device it belongs to, ended through the device's graveyard: the one place
+    /// `vkDestroyX(device, handle, allocator)` is spelled, so the classes holding one default their moves
+    /// and no owner has to know whether a submit still reads what it lets go of. `RtxSourceTreeTest` makes
+    /// the next class adopt it, and names the calls this shape cannot take.
     ///
-    /// **Deferred and never immediate**, because a handle a command buffer can name may be let go
-    /// of while the queue still runs that command buffer: a resize replacing its targets, a scene
-    /// replaced, a pipeline a failed compile leaves half made. What the device itself must outlive
-    /// is `Immediate`.
+    /// **Deferred and never immediate**, because a handle a command buffer can name may be let go of while
+    /// the queue still runs it: a resize replacing its targets, a scene replaced, a pipeline a failed
+    /// compile leaves half made. What the device itself must outlive is `Immediate`.
     ///
     /// @tparam Destroy the function that ends it: a reference, because volk's entry points are
     ///         pointers it fills when the loader is loaded, and are read at the call.

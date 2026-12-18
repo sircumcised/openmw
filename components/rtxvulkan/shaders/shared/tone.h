@@ -30,8 +30,7 @@ namespace Rtx::Shaders
     const uint TONE_BIND_BLOOM = 4;
     const uint TONE_BIND_SUN_GLARE = 5;
     const uint TONE_BIND_SURFACE = 6;
-    const uint TONE_BIND_LIFT = 7;
-    const uint TONE_BINDINGS = 8;
+    const uint TONE_BINDINGS = 7;
 
 /// What the curve writes the picture as: bytes a display understands. `PresentTarget` makes its
 /// image in it.
@@ -58,12 +57,11 @@ namespace Rtx::Shaders
     /// What the display pass is told: the size of the picture, and what is drawn on it that the
     /// trace could not draw.
     ///
-    /// **Its own pass rather than the composite's last line, and the split is what upscaling
-    /// needs.** An upscaler reconstructs from scene-referred radiance across several frames; a
-    /// picture already squeezed through a display curve has had its highlights flattened into each
-    /// other, and no amount of reconstruction gets them back. So the curve has to come after
-    /// whatever upscales, at that pass's resolution and not the trace's — which is also why the
-    /// sky's point sources are drawn here.
+    /// **Its own pass rather than the composite's last line, and the split is what upscaling needs.** An
+    /// upscaler reconstructs from scene-referred radiance across several frames, and a picture already
+    /// squeezed through a display curve has had its highlights flattened into each other beyond recovery, so
+    /// the curve comes after whatever upscales, at that pass's resolution and not the trace's, which is also
+    /// why the sky's point sources are drawn here.
     struct ToneConstants
     {
         /// The frame's sprite tile list and what its tiles can meet, `VisibilityConstants::mTables`'s:
@@ -82,10 +80,10 @@ namespace Rtx::Shaders
 
         /// The trace's own extent, which is what `Channel::Backdrop` is written at.
         ///
-        /// **Two extents because an upscaler stands between them**, and the other is the camera's.
-        /// What this pass writes is one pixel of the picture; what it asks about a pixel — how much
-        /// of the backdrop is left in front of what is drawn there — was answered at whatever the
-        /// trace ran at, and at `performance` that is a quarter as many pixels.
+        /// **Two extents because an upscaler stands between them**, and the other is the camera's. What this
+        /// pass writes is one pixel of the picture; what it asks about a pixel, how much of the backdrop is left
+        /// in front of what is drawn there, was answered at whatever the trace ran at, a quarter as many pixels
+        /// at `performance`.
         uint mTracedWidth;
         uint mTracedHeight;
 
@@ -104,20 +102,19 @@ namespace Rtx::Shaders
         /// The frame's camera at *this* pass's extent, with no jitter — and so the extent the pass
         /// covers.
         ///
-        /// **The same basis and a different grid.** `rayAt` divides by the camera's own extent, so a
-        /// camera carrying the output's is what turns an output pixel into the ray it shows. The
-        /// jitter is the trace's: it moves a sample inside its pixel so an upscaler can accumulate
-        /// several, and a pass that draws once at the resolution it is shown at wants the centre.
+        /// **The same basis and a different grid.** `rayAt` divides by the camera's own extent, so a camera
+        /// carrying the output's turns an output pixel into the ray it shows. The jitter is the trace's, moving a
+        /// sample inside its pixel so an upscaler can accumulate several; a pass that draws once at the
+        /// resolution it is shown at wants the centre.
         Camera mCamera;
 
         /// How much of the bloom pyramid is left in the picture, and one texel of its finest level.
         ///
-        /// **The lens is applied here because everything before this pass is the trace's own
-        /// frame.** A veil written back over the radiance image would be a measurement nobody could
-        /// hand compute, and would make the composite mean one thing with an upscaler in the frame
-        /// and another without one. `BloomPass` builds the pyramid and this spreads its finest
-        /// level over the picture — which also saves the full-resolution pass a separate blend
-        /// would cost.
+        /// **The lens is applied here because everything before this pass is the trace's own frame.** A veil
+        /// written back over the radiance image would be a measurement nobody could hand compute, and would make
+        /// the composite mean one thing with an upscaler in the frame and another without. `BloomPass` builds the
+        /// pyramid and this spreads its finest level over the picture, which also saves the full-resolution pass
+        /// a separate blend would cost.
         ///
         /// Nought is no lens, which is what a doll and a map tile are drawn with: the pyramid is the
         /// frame's and neither of those is a frame. The shader samples nothing at all where this is
@@ -127,10 +124,12 @@ namespace Rtx::Shaders
 
         /// The star field, drawn here rather than by the trace.
         ///
-        /// **A point source is what a temporal upscaler removes**: a star one traced pixel wide is
-        /// averaged away across frames, and one the traced grid misses is never there. So the field is drawn where it
-        /// is shown, and the trace draws the rest of the sky — and hands this pass `Channel::Backdrop`, because a moon,
-        /// a deck, a pane, the water and the air all stand between the field and the eye and none of them is here.
+        /// **A point source is what a temporal upscaler removes**: a star one traced pixel wide is averaged
+        /// away across frames, and one the traced grid misses is never there. So the field is drawn where it is
+        /// shown, and the trace draws the rest of the sky and hands this pass `Channel::Backdrop`, because a
+        /// moon, a deck, a pane, the water and the air all stand between the field and the eye and none of them
+        /// is here.
+
         StarField mStars;
 
         /// The sun glare fader's wash: its colour, and how much of it this frame lays over the
@@ -145,19 +144,6 @@ namespace Rtx::Shaders
         /// it lifts are still float and do not band. One for a picture inside the interface, which
         /// keeps the interface's values as the interface drawn over the frame does.
         float mInverseGamma;
-
-        /// What Night-Eye adds to the ambient, in the engine's colour values, as the rasterizer adds
-        /// it to every fragment it lights: `0.7 × magnitude / 100`. Laid over the picture in display
-        /// values after the curve, by `CHANNEL_LIFT`, so the meter never sees it. Nought for a
-        /// picture inside the interface, which the rasterizer lights by a light of its own.
-        vec3 mNightEye;
-
-        /// Where `CHANNEL_LIFT` is read for a pixel of the picture, in traced pixels past where the
-        /// pixel's centre lands on the traced grid. **The jitter taken back off where an upscaler
-        /// reconstructed the picture at the pixels' centres**, since the trace's samples stand at
-        /// the jitter inside theirs; and nought where the picture is the trace's own composite,
-        /// whose pixels are those samples.
-        vec2 mLiftOffset;
 
         /// The frame's count, `VisibilityConstants::mFrame`, which turns the dither as the trace's
         /// draws turn.
@@ -174,12 +160,16 @@ namespace Rtx::Shaders
         /// can, and then the puffs' composite did not run and the frame's alpha is nobody's: every
         /// pixel reads as one let through, which is what the composite would have written.
         uint mPuffs;
+
+        /// Nothing: what rounds the block up to the eight its addresses align it to, named so that both
+        /// compilers see the same size.
+        uint mPadding RTX_ZERO;
     };
 
     // Pinned for the reason `scene.h` gives: the side that writes these bytes and the side that
     // reads them are different compilers.
 #ifdef RTX_HOST
-    static_assert(sizeof(ToneConstants) == 224, "ToneConstants must be scalar-packed on every side");
+    static_assert(sizeof(ToneConstants) == 208, "ToneConstants must be scalar-packed on every side");
 #endif
 
 #ifdef RTX_HOST

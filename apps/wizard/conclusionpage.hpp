@@ -1,5 +1,6 @@
-#ifndef CONCLUSIONPAGE_HPP
-#define CONCLUSIONPAGE_HPP
+#pragma once
+
+#include <cstdint>
 
 #include "ui_conclusionpage.h"
 
@@ -11,9 +12,9 @@ namespace Wizard
     {
         Q_OBJECT
     public:
-        ConclusionPage(QWidget* parent);
+        explicit ConclusionPage(QWidget* parent);
 
-        int nextId() const override;
+        std::int32_t nextId() const override;
 
     private:
         MainWizard* mWizard;
@@ -23,5 +24,3 @@ namespace Wizard
     };
 
 }
-
-#endif // CONCLUSIONPAGE_HPP

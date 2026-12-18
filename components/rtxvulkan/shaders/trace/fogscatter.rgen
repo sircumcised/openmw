@@ -3,46 +3,24 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_shader_image_load_formatted : require
 #extension GL_EXT_ray_tracing : require
+#extension GL_EXT_control_flow_attributes : require
 
 // What the weather's air holds at one froxel, and what lights it there.
 //
-// **A ray generation launch and not a compute dispatch, for one reason: what a ray query answers is only
-// repeatable inside one.** With another process on the card, the same froxel's sun and ambient rays
-// answered differently from run to run — a candidate counted twice or not at all, where the scene, the
-// constants, the history and every table were byte-identical — and only in this pass and `fogdepth.rgen`,
-// never in the trace's own shadow and ambient rays, which ask the same questions through the same functions
-// from inside a launch. The one thing that separates the two is how the card interrupts them: a compute
-// dispatch is preempted mid-instruction, a traversal in flight with it, and a launch is not.
+// A ray generation launch and not a compute dispatch: what a ray query answers is only repeatable inside one.
+// With another process on the card the same froxel's sun and ambient rays answered differently from run to
+// run on identical inputs, only in this pass and `fogdepth.rgen`; a compute dispatch is preempted
+// mid-instruction with a traversal in flight, and a launch is not.
 //
-// **A thread to a froxel, and every question asked where the answer is used.** This pass and
-// `fogintegrate.comp` are the two halves of one march: this one computes the properties of a *point* — how
-// much air, what reaches it, what stands in the way — and that one carries the transmittance down the
-// column, which is the only part that has to be a scan.
+// A thread to a froxel: this pass computes the properties of a point, `fogintegrate.comp` carries the
+// transmittance down the column. Every sample is jittered inside its froxel and averaged with where it stood
+// last frame (`fogWasScatter`, `fogWasSunward`), without which the grid draws a column-wide staircase across
+// every shadow edge. What the lamps deliver is an exact integral and is not averaged, so a flickering lantern
+// flickers in the air on the frame it does on the wall.
 //
-// **The split is what the estimator needs, and the thread count is what it buys.** One thread to a column
-// has a single probe answer for eight slices at once: drawn anywhere along fourteen hundred units, it
-// decides whether a lamp three hundred units across is seen, and paints that coin over a block of the
-// frame.
-//
-// **Every sample is jittered inside its froxel and averaged with where it stood last frame.** That pairing
-// is the whole of what makes a grid this coarse invisible, and it is what every shipping froxel volumetric
-// does: without it the grid draws its own column-wide staircase across every shadow edge in the air.
-// `fogWasScatter` and `fogWasSunward` are the half of it this reads.
-//
-// **What the lamps deliver is not averaged with anything.** It is an integral over the froxel and exact
-// every frame, so a lantern that flickers in a doorway flickers in the air on the frame it flickers on the
-// wall. What is filtered is the *seeing*, which is the half that carries the draw.
-//
-// **And nothing behind a surface is a sample of the air.** A froxel that straddles the ground, or the sea,
-// holds air on one side of the surface and something else on the other, and what a pixel wants of it is the
-// air alone: the pixel's ray ends at the surface, and a ray that passes over the surface passes through the
-// air part. `fogdepth.rgen` says what the alternative drew.
-//
-// **A froxel standing wholly past the surface is drawn over its whole slice, every frame.** The column's
-// ray is one of its block's, and a pixel beside the surface that sees past it reads the air there
-// (`fogintegrate.comp`). Kept instead, the froxel held the light of the last frame this column's ray
-// reached it, and under a clock run fast that is an hour's light, laid round every silhouette the width of
-// a column.
+// Nothing behind a surface is a sample of the air (`fogdepth.rgen`), but a froxel wholly past the surface is
+// drawn over its whole slice every frame: pixels beside the surface read it (`fogintegrate.comp`), and a kept
+// history would lay the light of an old frame round every silhouette.
 
 #include "camera.h"
 #include "look.h"
@@ -58,23 +36,22 @@
 #include "lib/lights.glsl"
 #include "lib/random.glsl"
 #include "lib/reproject.glsl"
-#include "lib/shading.glsl"
+#include "lib/pathend.glsl"
 #include "lib/traversal.glsl"
 #include "lib/variants.glsl"
 
-/// How far the blue-noise tile is turned between one slice and the next.
-///
-/// **The tile arranges draws across a screen and has no third axis to arrange.** Two froxels behind each
-/// other would read one texel of it and jitter in step, which is the correlation down a column this pass
-/// exists to break. A shift of the tile moves which froxel holds which number and leaves the arrangement's
-/// spectrum where it was, and two odd steps coprime with the tile's own width carry every slice to a place
-/// of its own.
+/// How far the blue-noise tile is turned between one slice and the next. The tile has no third axis, so two
+/// froxels behind each other would read one texel and jitter in step; a shift moves which froxel holds which
+/// number and keeps the spectrum, and two odd steps coprime with the tile's width give every slice its place.
 const uvec2 FOG_SLICE_TURN = uvec2(13u, 7u);
 
 /// Where a point `fromEye` in front of this eye stood in the previous frame's grid, or a coordinate
-/// outside it where there is no answer.
+/// outside it where there is no answer: none in a volume the frame before did not trace (`AIR_HISTORY`).
 vec3 fogVolumeWas(vec3 fromEye)
 {
+    if ((frame.mAir & AIR_HISTORY) == 0u)
+        return vec3(-1.0);
+
     const vec3 was = fromEye + frame.mCameraMotion;
 
     const PreviousScreen screen = previousScreen(was);
@@ -89,6 +66,50 @@ vec3 fogVolumeWas(vec3 fromEye)
     return vec3(at, fogDepthInverse(length(was)));
 }
 
+/// The froxel's rays, a turn each at one traversal site (`main`): to the lamp a puff's reservoir held and to the
+/// one the eye's held (`lampsInAir`), to the sun, to the moon its draw named, and the ambient's.
+const uint FOG_RAY_LAMP = 0u;
+const uint FOG_RAY_EYE_LAMP = 1u;
+const uint FOG_RAY_SUN = 2u;
+const uint FOG_RAY_MOON = 3u;
+const uint FOG_RAY_AMBIENT = 4u;
+const uint FOG_RAYS = 5u;
+
+/// The froxel's draws on the sky's sources: the ray's pair for the sun, the ray's pair for the moon, and the
+/// moon's pick.
+struct FogSkyDraws
+{
+    vec2 mSun;
+    vec2 mMoon;
+    float mMoonPick;
+};
+
+/// The sky's draws of the froxel keyed `key`, **at a fixed place in its sequence**, ahead of the lamps', which
+/// `state` is left standing at: the same five numbers whoever asks, the froxel's start and a ray at its turn.
+FogSkyDraws fogSkyDraws(uint key, out uint state)
+{
+    state = randomSeed(key + SEED_LAMPS_FOG);
+    const vec2 sun = vec2(randomNext(state), randomNext(state));
+    const vec2 moon = vec2(randomNext(state), randomNext(state));
+    return FogSkyDraws(sun, moon, randomNext(state));
+}
+
+/// The same, for an asker of the draws alone.
+FogSkyDraws fogSkyDraws(uint key)
+{
+    uint state;
+    return fogSkyDraws(key, state);
+}
+
+/// What the froxel of `column` keyed `key` is to do about the sky's lights (`FogSources`), of the column's moon
+/// terms read again and its own pick: for an asker that holds none of it through a traversal.
+FogSources froxelSources(ivec2 column, uint key)
+{
+    return fogSourcesFrom(
+        MoonTerms(imageLoad(fogColumnMoons, ivec3(column, 0)).xyz, imageLoad(fogColumnMoons, ivec3(column, 1)).xyz),
+        fogSkyDraws(key).mMoonPick);
+}
+
 void main()
 {
     const ivec3 froxel = ivec3(gl_LaunchIDEXT);
@@ -96,11 +117,8 @@ void main()
     const ivec2 column = froxel.xy;
     const uint slice = uint(froxel.z);
 
-    // **No air is still a frame with light in it.** With the extinction at nought every froxel's density is
-    // nought and the integrate pass adds nothing to any pixel, which is what the tests that measure
-    // radiance turn the fog off for — but the sources a froxel holds are what a puff of smoke is lit by,
-    // and a candle's smoke in a fog-free room is not dark. So the rays below are cast whatever the air
-    // weighs, and only the density says there is none.
+    // No air is still a frame with light in it: with the extinction at nought every density is nought, but the
+    // sources a froxel holds are what a puff of smoke is lit by, so the rays are cast whatever the air weighs.
 
     // **Two draws, and they turn at different rates on purpose.** `fogColumnRay` moves the column's ray
     // inside its own block of pixels, and that draw is the column's for every slice of it, so the froxels
@@ -112,11 +130,9 @@ void main()
     const vec3 origin = frame.mOrigin + ray.mOffset;
     const vec3 direction = ray.mDirection;
 
-    // **And the block's own middle, which is the ray the lamps are integrated along.** What a lamp delivers
-    // is smooth, so it wants no jitter and gets no filter — the trace's own trilinear read across columns
-    // is what carries it from one column to the next. Integrated along the jittered ray instead, it would
-    // move by however much an inverse square changes across a block, every frame, with nothing averaging
-    // it: a lantern's glow that boils where the lantern is steady.
+    // The block's own middle is the ray the lamps are integrated along. What a lamp delivers is smooth, so it
+    // wants no jitter and no filter (the trace's trilinear read across columns carries it); along the jittered ray
+    // it would move with the inverse square every frame, unaveraged, and a steady lantern's glow would boil.
     const Ray middle = fogColumnRayAt(uvec2(column), vec2(0.5));
     const vec3 fromMiddle = frame.mOrigin + middle.mOffset;
 
@@ -143,142 +159,161 @@ void main()
     const float along = behind + alongJitter * (clear - behind);
     const vec3 position = origin + direction * along;
 
+    // The froxel's own middle is what reprojects, not the point drawn inside it: the history holds this froxel's
+    // running average, so read at the sample the fetch would land up to half a texel off its centre and blur the
+    // grid against itself. Read past the rays, which carry the place alone.
+    const vec3 was = fogVolumeWas(middle.mDirection * froxelMiddle(slice));
+    const bool reprojected = all(greaterThanEqual(was, vec3(0.0))) && all(lessThanEqual(was, vec3(1.0)));
+
+    // Every lamp reaching this froxel, integrated over the air it holds, and one of them traced to: the sum is
+    // the mean irradiance over the stretch and carries no draw (`lampsInAir` says why the single ray is unbiased).
+    // The ray leaves from the jittered point, so a shadow's edge is a gradient across frames, not a column-wide
+    // step. Over the stretch short of the surface, not the whole slice.
+    //
+    // Every froxel asks every question, a clear one too (a third are clear, below `FOG_CLEARING`): a froxel that
+    // stored an answer only on frames it holds air would run two filters, with a bias that grows with depth and
+    // is drawn as the grid's own shells.
+    const uint key = froxelKey(uvec2(column), slice);
+
+    // **The sky's draws first, at a fixed place in the sequence** (`fogSkyDraws`), and the lamps' after them.
+    uint lampState;
+    fogSkyDraws(key, lampState);
+
+    Reservoir lamps = noLamps();
+    Reservoir eyeLamps = noLamps();
+    float lampPhase;
+    const vec3 lampScatter
+        = lampsInAir(lamps, eyeLamps, lampState, fromMiddle, middle.mDirection, behind, lampsClear, lampPhase)
+        / (lampsClear - behind);
+
+    // **What the lamps deliver written ahead of the rays**, which answer none of it and then carry none of it.
+    RTX_STORE_COUNTED(fogLampsTarget, froxel, vec4(lampScatter, lampPhase))
+
+    // **Each ray asked at its turn, at one traversal site**, of what the froxel keeps of it and no more: the
+    // held lamp by its row, the sky's sources read again (`froxelSources`) and their draws off the sequence again
+    // (`fogSkyDraws`). Asked ahead and traced one after another, the first ray's traversal carried every later
+    // ray's ask and the history's two texels, 43 registers of the 94 the launch held under a sun and both moons
+    // (`docs/research/2026-11-15-fog-scatter-turns.md`). The turn is the same in every lane, so which ray a
+    // turn traces is a branch the whole wave takes, and a lane with no such ray waits out that one traversal.
+    //
+    // What a lamp is worth and where to ask whether it is seen are two questions: the froxel weighs its lamps
+    // over its whole stretch, then asks whether the froxel is shadowed from a point drawn anywhere inside, which
+    // over frames walks the froxel, so a shadow's edge lands between two froxels as something the filter averages.
+    //
+    // **Nought where no lamp reaches.** The lamp's ray is asked only of a reservoir that holds a lamp, and what
+    // an empty one stores is read by the neighbours the integrate pass averages over — a one there handed full
+    // sight of a lamp to the froxel beside it, and a lantern behind a lid lit the air in front of it after all.
+    //
+    // The sun's ray whenever there is a sun, not only where the air's own shaft is worth it: a puff in the same
+    // froxel is lit by the sun whatever way the eye looks (`puffLight`), and a shadow it does not have is a
+    // splash under a canton lip lit as though in the open. `skyAsk` draws the ray across the disc, so the air
+    // in a shadow is as dark as the ground in it. One path and not two: skipping both rays in a frame with no puff
+    // would cost a flag, a second history channel and a second way of forming the beam, for little.
+    //
+    // The ambient's, which the air never asked and a puff does: the air scatters the fog colour unshadowed, a
+    // puff is lit by the frame's ambient as a surface is, over the whole sphere (`ambientRayOf`), and so is a
+    // layer past the layers' own rays (`seenInAirOf`). Only in a frame something reads it in, `AIR_LIGHTS`.
+    //
+    // The eye's lamp's and the moon's only where the air scatters (`AIR_SCATTERS`): each feeds the eye's column
+    // alone. The held lamp's in every frame, though a puff or a layer alone reads it: its history starts from a
+    // lamp unseen, and cast only once a reader came it left that reader dark while the history filled.
+    const uint lampRow = lamps.mWeight > 0.0 ? lamps.mLamp : LAMP_LIST_NONE;
+    const uint eyeLampRow = eyeLamps.mWeight > 0.0 ? eyeLamps.mLamp : LAMP_LIST_NONE;
+    float lampsSeen = 0.0;
+    float eyeLampSeen = 0.0;
+    float visible = 1.0;
+    float lunar = 1.0;
+    float ambientSeen = 1.0;
+    [[dont_unroll]] for (uint turn = 0u; turn < FOG_RAYS; ++turn)
+    {
+        RayAsk ask = noRay();
+        AmbientRay ambientRay = noAmbientRay();
+        if (turn == FOG_RAY_LAMP)
+        {
+            if (lampRow != LAMP_LIST_NONE)
+                ask = lampRowAsk(
+                    lampRow, position, vec3(0.0), vec2(randomNext(lampState), randomNext(lampState)), false);
+        }
+        else if (turn == FOG_RAY_EYE_LAMP)
+        {
+            if (eyeLampRow != LAMP_LIST_NONE && (frame.mAir & AIR_SCATTERS) != 0u)
+                ask = lampRowAsk(
+                    eyeLampRow, position, vec3(0.0), vec2(randomNext(lampState), randomNext(lampState)), false);
+        }
+        else if (turn == FOG_RAY_SUN)
+        {
+            if (sunUp())
+                ask = skyAsk(skySourceAt(SKY_SOURCE_SUN), position, vec3(0.0), fogSkyDraws(key).mSun, false);
+        }
+        else if (turn == FOG_RAY_MOON)
+        {
+            const FogSources sources = froxelSources(column, key);
+            if (sources.mMoonlit && (frame.mAir & AIR_SCATTERS) != 0u)
+                ask = skyAsk(sources.mDrawnSky, position, vec3(0.0), fogSkyDraws(key).mMoon, false);
+        }
+        else if ((frame.mAir & AIR_LIGHTS) != 0u)
+        {
+            ambientRay = ambientRayOf(position, vec3(0.0), vec3(0.0), 0.0, 0.0, key + SEED_AMBIENT_FOG);
+            ask = ambientRay.mRay;
+        }
+
+        const RayAnswer answered = answerAsked(ask);
+        if (turn == FOG_RAY_LAMP)
+            lampsSeen = lampRow != LAMP_LIST_NONE ? throughAnswered(answered) : 0.0;
+        else if (turn == FOG_RAY_EYE_LAMP)
+            eyeLampSeen = eyeLampRow != LAMP_LIST_NONE ? throughAnswered(answered) : 0.0;
+        else if (turn == FOG_RAY_SUN)
+            visible = throughAnswered(answered);
+        else if (turn == FOG_RAY_MOON)
+            lunar = throughAnswered(answered);
+        else if ((frame.mAir & AIR_LIGHTS) != 0u)
+            ambientSeen = ambientAnswered(ambientRay, answered);
+    }
+
     // The field's level from where the sample stands and not from the slice's own stride, which is
     // the same number at the slice's middle and a different one everywhere else in it.
     const float density = fogDensityAt(position, froxelStrideAt(along));
 
-    // **The froxel's own middle is what reprojects, and not the point drawn inside it.** What the history
-    // holds is this froxel's running average, so what has to be found in the previous frame is this froxel
-    // — where it stood, not where this frame's sample happens to have landed. Read at the sample instead,
-    // the fetch lands up to half a texel off its own centre in every axis and takes that much of each
-    // neighbour, differently every frame: a blur of the grid against itself, and a second draw laid over
-    // the one the jitter was there to average away.
-    const vec3 was = fogVolumeWas(middle.mDirection * froxelMiddle(slice));
-    const bool reprojected = all(greaterThanEqual(was, vec3(0.0))) && all(lessThanEqual(was, vec3(1.0)));
-    const vec4 wasScatter = reprojected ? textureLod(fogWasScatter, was, 0.0) : vec4(0.0);
-    const vec4 wasSunward = reprojected ? textureLod(fogWasSunward, was, 0.0) : vec4(0.0);
+    // Whatever the moons deliver, whether or not they were worth a ray: `mMoonlit` gates the shadow and nothing
+    // else, since gating the energy with it stepped both moons out of the frame when their share crossed
+    // `FOG_SHAFT_FLOOR`. `lunar` stands at one where no ray was cast, so the light arrives unshadowed.
+    const vec3 moons = moonsUp() ? moonsInAir(position, froxelSources(column, key), lunar) : vec3(0.0);
 
-    // **Every lamp reaching this froxel, integrated over the air it holds, and one of them traced to.** The
-    // sum is the mean irradiance over the stretch and carries no draw at all; what carries one is which
-    // lamp the single ray goes to, and `lampsInAir` says why that is unbiased. The ray leaves from the
-    // jittered point rather than from where the walk weighed the lamp, so a shadow's edge crossing this
-    // froxel is a gradient across frames rather than a step across a column.
+    // Everything below is a property of this point and of nothing along the ray, which is what lets it be
+    // reprojected and averaged; the transmittance is the integrate pass's.
     //
-    // **Every froxel asks every question, and a clear one asks them too.** A third of them are clear — the
-    // coverage band lets nothing through below `FOG_CLEARING` — and skipping their rays looks free, since
-    // the integrate pass weighs a froxel by an extinction of nought. A froxel that stores an answer on the
-    // frames it holds air and holds or drops it on the frames it does not is running two filters, and which
-    // of them it runs turns on where inside itself this frame's sample fell: a bias that grows with the
-    // stride, and so with depth, drawn as the grid's own shells.
-    //
-    // **Over the stretch short of the surface and not over the slice**, so a froxel the ground stands
-    // inside holds the mean over its air: the surface the middle ray met, since the stretch is the middle
-    // ray's.
-    const uint key = froxelKey(uvec2(column), slice);
-    uint lampState = randomSeed(key + SEED_LAMPS_FOG);
-
-    // **The sky's draws first, at a fixed place in the sequence**: the ray's pair for the sun, the ray's
-    // pair for the moon, and the moon's pick.
-    const vec2 sunDraw = vec2(randomNext(lampState), randomNext(lampState));
-    const vec2 moonDraw = vec2(randomNext(lampState), randomNext(lampState));
-    const float moonPick = randomNext(lampState);
-
-    Reservoir lamps = noLamps();
-    const vec3 lampScatter
-        = lampsInAir(lamps, lampState, fromMiddle, middle.mDirection, behind, lampsClear) / (lampsClear - behind);
-
-    // **What a lamp is worth and where to ask whether it is seen are two questions.** The froxel weighs its
-    // lamps over the whole of its stretch, where a share is an integral and the point that carries most of
-    // it is the closest approach — and then asks whether *the froxel* is shadowed, which is best put from a
-    // point drawn anywhere inside. Over frames that point walks the froxel, so a shadow's edge crossing one
-    // lands between two froxels as something the filter averages rather than as a step a column wide.
-    lamps.mFrom = position;
-
-    const MoonTerms terms = MoonTerms(
-        imageLoad(fogColumnMoons, ivec3(column, 0)).xyz, imageLoad(fogColumnMoons, ivec3(column, 1)).xyz);
-
-    const FogSources sources = fogSourcesFrom(terms, moonPick);
-
-    // **Nought where no lamp reaches.** `lampVisible` is asked only of a reservoir that holds a lamp
-    // (`lampAsk`), and what an empty one stores is read by the neighbours the integrate pass averages over
-    // — a one there handed full sight of a lamp to the froxel beside it, and a lantern behind a lid lit the
-    // air in front of it after all.
-    const float lampsSeen
-        = lamps.mWeight > 0.0 ? lampVisible(lamps, vec3(0.0), vec2(randomNext(lampState), randomNext(lampState))) : 0.0;
-
-    // **The sun's ray whenever there is a sun, and not only where the air's own shaft is worth it.** The
-    // air throws the sun forward so hard that looking away from it there is nothing to shadow, and for the
-    // air alone the ray would stop at `FOG_SHAFT_FLOOR` the way the moons' does. A puff of smoke standing
-    // in the same froxel is lit by the sun at a card's worth whatever way the eye looks — `puffLight` — and
-    // a shadow it does not have is a splash under a canton lip lit as though in the open.
-    //
-    // **The question a surface asks, asked here too.** `skyVisible` draws the ray across the disc, so the
-    // air in a shadow is as dark as the ground in it, and so is every puff that reads this froxel.
-    //
-    // **One path and not two.** A frame with no puff in it could skip both rays below, and the flag, the
-    // second history channel and the second way of forming the sun's beam it takes to save that are not
-    // worth the little they save.
-    float visible = 1.0;
-    float lunar = 1.0;
-    if (sources.mSunlit)
-        visible = skyVisible(skySourceAt(SKY_SOURCE_SUN), position, vec3(0.0), sunDraw);
-    if (sources.mMoonlit)
-        lunar = skyVisible(sources.mDrawnSky, position, vec3(0.0), moonDraw);
-
-    // **And the ambient's, which the air never asked and a puff does.** The air scatters the weather's fog
-    // colour unshadowed, which is Morrowind's convention for it; a puff is lit by the frame's ambient the
-    // way a surface is, and what it sees of that is a question about the point. Over the whole sphere,
-    // because the air has no side — `ambientReaching` says what that means in a room and out of one.
-    //
-    // **And only in a frame a puff reads it in**, `mPuffsInFrame`, because nothing else does.
-    const float ambientSeen = frame.mPuffsInFrame != 0u
-        ? ambientReaching(position, vec3(0.0), vec3(0.0), 0.0, 0.0, key + SEED_AMBIENT_FOG)
-        : 1.0;
-
-    // **Whatever the moons deliver, whether or not they were worth a ray.** `mMoonlit` gates the shadow and
-    // nothing else: gating the energy with it stepped both moons out of the frame the moment their share of
-    // the sky's term crossed `FOG_SHAFT_FLOOR`, where what the threshold is for is a shaft nobody can see
-    // cut out of light that faint. `lunar` stands at one where no ray was cast, so the light arrives
-    // unshadowed rather than not at all.
-    const vec3 moons = HAS_MOONS ? moonsInAir(position, sources, lunar) : vec3(0.0);
-
-    // Everything below is a property of this *point* and of nothing along the ray, which is what lets it be
-    // reprojected and averaged. The transmittance is the integrate pass's.
-    //
-    // **The weather's own fog colour is what the air scatters, and that is the one place the sky is a
-    // different light from the one the surfaces bounce off.** A surface escapes to `skyGlow` and ends its
-    // path at `mAmbient`; a puff reads `mAmbient` through this froxel; the air reads Morrowind's record of
-    // what its air looks like, which the game authored per weather and per hour and which is the horizon's
-    // own colour at the horizon. Scattering the sky's mean here instead is a look decision, and it is
-    // deliberately not taken: the content states a colour, and a number the game states beats one derived
-    // here.
-    //
-    // **Stored times the density, as the sun's transport is below** (`FogSlice` says why): what the history
-    // and the tent average is what the integrate pass integrates.
+    // The air scatters the weather's own fog colour, Morrowind's record of what its air looks like per weather and
+    // hour, not a mean of the sky: a number the game states beats one derived here. Stored times the density, as
+    // the sun's transport is below (`FogSlice`): what the history and the tent average is what the integrate pass
+    // integrates.
     vec3 source = density * (frame.mFogColour + moons);
     float held = density;
 
     // **The sun without its irradiance and without its phase**, which is the whole of what the second image
     // is for: both are functions of the direction alone, so they factor out of the integral exactly and the
     // trace puts them back at the pixel's own angle rather than the column's.
-    float transport = sources.mSunlit ? sunInAir(position, visible) : 0.0;
+    float transport = sunUp() ? sunInAir(position, visible) : 0.0;
     float sunSource = density * transport;
 
-    // **The lamps' seeing and the ambient's ride beside the sun's transport**, because the three are
-    // filtered alike and for one reason: each is what a ray found, nought or one at an edge the grid cannot
-    // resolve, and each wants its neighbours averaged in.
+    // **The lamps' seeing and the ambient's ride beside the sun's transport**, because they are filtered alike
+    // over frames and for one reason: each is what a ray found, nought or one at an edge the grid cannot
+    // resolve. The integrate pass averages the sun's and the ambient's over neighbours too, and the lamps' not
+    // (`fogintegrate.comp` says why).
     float seen = lampsSeen;
+    float eyeSeen = eyeLampSeen;
     float ambient = ambientSeen;
 
     if (reprojected)
     {
-        const FogPoint was = unpackFogPoint(wasScatter, wasSunward);
-        source = mix(source, was.mSource, FOG_VOLUME_HISTORY);
-        held = mix(held, was.mDensity, FOG_VOLUME_HISTORY);
-        transport = mix(transport, was.mSeeing.mTransport, FOG_VOLUME_HISTORY);
-        sunSource = mix(sunSource, was.mSeeing.mSunSource, FOG_VOLUME_HISTORY);
-        seen = mix(seen, was.mSeeing.mLampsSeen, FOG_VOLUME_HISTORY);
-        ambient = mix(ambient, was.mSeeing.mAmbientSeen, FOG_VOLUME_HISTORY);
+        const FogPoint before
+            = unpackFogPoint(textureLod(fogWasScatter, was, 0.0), textureLod(fogWasSunward, was, 0.0));
+        source = mix(source, before.mSource, FOG_VOLUME_HISTORY);
+        held = mix(held, before.mDensity, FOG_VOLUME_HISTORY);
+        transport = mix(transport, before.mSeeing.mTransport, FOG_VOLUME_HISTORY);
+        sunSource = mix(sunSource, before.mSeeing.mSunSource, FOG_VOLUME_HISTORY);
+        seen = mix(seen, before.mSeeing.mLampsSeen, FOG_VOLUME_HISTORY);
+        eyeSeen = mix(eyeSeen, textureLod(fogWasEyeSeeing, was, 0.0).x, FOG_VOLUME_HISTORY);
+        ambient = mix(ambient, before.mSeeing.mAmbientSeen, FOG_VOLUME_HISTORY);
     }
 
     // Rounded at random into the halves they are kept in, each by a sequence of its own:
@@ -292,5 +327,7 @@ void main()
         FOG_HISTORY_ROUNDED_AT_RANDOM ? roundedToHalf(scatter, scatterRounding) : scatter)
     RTX_STORE_COUNTED(fogSunwardTarget, froxel,
         FOG_HISTORY_ROUNDED_AT_RANDOM ? roundedToHalf(sunward, sunwardRounding) : sunward)
-    RTX_STORE_COUNTED(fogLampsTarget, froxel, vec4(lampScatter, 0.0))
+    uint eyewardRounding = randomSeed(key + SEED_FOG_EYE_SEEING_ROUNDING);
+    RTX_STORE_COUNTED(fogEyeSeeingTarget, froxel,
+        vec4(FOG_HISTORY_ROUNDED_AT_RANDOM ? roundedToHalf(eyeSeen, randomWord(eyewardRounding)) : eyeSeen))
 }

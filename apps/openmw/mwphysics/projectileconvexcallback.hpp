@@ -1,5 +1,4 @@
-#ifndef OPENMW_MWPHYSICS_PROJECTILECONVEXCALLBACK_H
-#define OPENMW_MWPHYSICS_PROJECTILECONVEXCALLBACK_H
+#pragma once
 
 #include <BulletCollision/CollisionDispatch/btCollisionWorld.h>
 
@@ -21,6 +20,7 @@ namespace MWPhysics
         {
         }
 
+        bool needsCollision(btBroadphaseProxy* proxy) const override;
         btScalar addSingleResult(btCollisionWorld::LocalConvexResult& result, bool normalInWorldSpace) override;
 
     private:
@@ -29,5 +29,3 @@ namespace MWPhysics
         Projectile& mProjectile;
     };
 }
-
-#endif

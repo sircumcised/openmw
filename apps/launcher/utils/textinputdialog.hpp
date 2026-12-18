@@ -1,5 +1,6 @@
-#ifndef TEXTINPUTDIALOG_HPP
-#define TEXTINPUTDIALOG_HPP
+#pragma once
+
+#include <cstdint>
 
 #include <QDialog>
 
@@ -20,12 +21,10 @@ namespace Launcher
         inline LineEdit* lineEdit() { return mLineEdit; }
         void setOkButtonEnabled(bool enabled);
 
-        int exec() override;
+        std::int32_t exec() override;
 
     private:
         QDialogButtonBox* mButtonBox;
         LineEdit* mLineEdit;
     };
 }
-
-#endif // TEXTINPUTDIALOG_HPP

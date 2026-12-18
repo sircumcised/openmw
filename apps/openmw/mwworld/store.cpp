@@ -1,20 +1,117 @@
 #include "store.hpp"
 
+#include <algorithm>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
 
-#include <components/crashcatcher/crash.hpp>
 #include <components/debug/debuglog.hpp>
-
-#include <components/esm/records.hpp>
+#include <components/esm/attr.hpp>
+#include <components/esm/defs.hpp>
+#include <components/esm/esmbridge.hpp>
+#include <components/esm/esmcommon.hpp>
+#include <components/esm/exteriorcelllocation.hpp>
+#include <components/esm/formid.hpp>
+#include <components/esm/generatedrefid.hpp>
+#include <components/esm/path.hpp>
+#include <components/esm/refid.hpp>
+#include <components/esm3/cellref.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
-
+#include <components/esm3/loadacti.hpp>
+#include <components/esm3/loadalch.hpp>
+#include <components/esm3/loadappa.hpp>
+#include <components/esm3/loadarmo.hpp>
+#include <components/esm3/loadbody.hpp>
+#include <components/esm3/loadbook.hpp>
+#include <components/esm3/loadbsgn.hpp>
+#include <components/esm3/loadcell.hpp>
+#include <components/esm3/loadclas.hpp>
+#include <components/esm3/loadclot.hpp>
+#include <components/esm3/loadcont.hpp>
+#include <components/esm3/loadcrea.hpp>
+#include <components/esm3/loaddial.hpp>
+#include <components/esm3/loaddoor.hpp>
+#include <components/esm3/loadench.hpp>
+#include <components/esm3/loadfact.hpp>
+#include <components/esm3/loadglob.hpp>
+#include <components/esm3/loadgmst.hpp>
+#include <components/esm3/loadingr.hpp>
+#include <components/esm3/loadland.hpp>
+#include <components/esm3/loadlevlist.hpp>
+#include <components/esm3/loadligh.hpp>
+#include <components/esm3/loadlock.hpp>
+#include <components/esm3/loadltex.hpp>
+#include <components/esm3/loadmgef.hpp>
+#include <components/esm3/loadmisc.hpp>
+#include <components/esm3/loadnpc.hpp>
+#include <components/esm3/loadpgrd.hpp>
+#include <components/esm3/loadprob.hpp>
+#include <components/esm3/loadrace.hpp>
+#include <components/esm3/loadregn.hpp>
+#include <components/esm3/loadrepa.hpp>
+#include <components/esm3/loadscpt.hpp>
+#include <components/esm3/loadskil.hpp>
+#include <components/esm3/loadsndg.hpp>
+#include <components/esm3/loadsoun.hpp>
+#include <components/esm3/loadspel.hpp>
+#include <components/esm3/loadsscr.hpp>
+#include <components/esm3/loadstat.hpp>
+#include <components/esm3/loadweap.hpp>
+#include <components/esm4/common.hpp>
+#include <components/esm4/loadachr.hpp>
+#include <components/esm4/loadacti.hpp>
+#include <components/esm4/loadalch.hpp>
+#include <components/esm4/loadammo.hpp>
+#include <components/esm4/loadarma.hpp>
+#include <components/esm4/loadarmo.hpp>
+#include <components/esm4/loadaspc.hpp>
+#include <components/esm4/loadbook.hpp>
+#include <components/esm4/loadclot.hpp>
+#include <components/esm4/loadcont.hpp>
+#include <components/esm4/loadcrea.hpp>
+#include <components/esm4/loaddoor.hpp>
+#include <components/esm4/loadeyes.hpp>
+#include <components/esm4/loadflor.hpp>
+#include <components/esm4/loadfurn.hpp>
+#include <components/esm4/loadhair.hpp>
+#include <components/esm4/loadhdpt.hpp>
+#include <components/esm4/loadimod.hpp>
+#include <components/esm4/loadingr.hpp>
+#include <components/esm4/loadland.hpp>
+#include <components/esm4/loadligh.hpp>
+#include <components/esm4/loadltex.hpp>
+#include <components/esm4/loadlvlc.hpp>
+#include <components/esm4/loadlvli.hpp>
+#include <components/esm4/loadlvln.hpp>
+#include <components/esm4/loadmisc.hpp>
+#include <components/esm4/loadmstt.hpp>
+#include <components/esm4/loadnpc.hpp>
+#include <components/esm4/loadotft.hpp>
+#include <components/esm4/loadrace.hpp>
+#include <components/esm4/loadrefr.hpp>
+#include <components/esm4/loadscol.hpp>
+#include <components/esm4/loadsndr.hpp>
+#include <components/esm4/loadsopm.hpp>
+#include <components/esm4/loadsoun.hpp>
+#include <components/esm4/loadstat.hpp>
+#include <components/esm4/loadterm.hpp>
+#include <components/esm4/loadtree.hpp>
+#include <components/esm4/loadtxst.hpp>
+#include <components/esm4/loadweap.hpp>
+#include <components/esm4/loadwrld.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
 #include <components/misc/rng.hpp>
 
-#include "../mwworld/cell.hpp"
+#include "cell.hpp"
 
 namespace
 {
@@ -32,10 +129,7 @@ namespace
     }
 
     template <class T>
-    concept HasRecordFlags = requires
-    {
-        T::mRecordFlags;
-    };
+    concept HasRecordFlags = requires { T::mRecordFlags; };
 }
 
 namespace MWWorld
@@ -71,7 +165,7 @@ namespace MWWorld
         mStatic.insert_or_assign(idx, std::move(record));
     }
     template <typename T>
-    size_t IndexedStore<T>::getSize() const
+    std::size_t IndexedStore<T>::getSize() const
     {
         return mStatic.size();
     }
@@ -80,7 +174,7 @@ namespace MWWorld
     {
     }
     template <typename T>
-    const T* IndexedStore<T>::search(int index) const
+    const T* IndexedStore<T>::search(std::int32_t index) const
     {
         typename Static::const_iterator it = mStatic.find(index);
         if (it != mStatic.end())
@@ -88,7 +182,7 @@ namespace MWWorld
         return nullptr;
     }
     template <typename T>
-    const T* IndexedStore<T>::find(int index) const
+    const T* IndexedStore<T>::find(std::int32_t index) const
     {
         const T* ptr = search(index);
         if (ptr == nullptr)
@@ -116,18 +210,18 @@ namespace MWWorld
     {
         // remove the dynamic part of mShared
         assert(mShared.size() >= mStatic.size());
-        mShared.erase(mShared.begin() + mStatic.size(), mShared.end());
+        mShared.erase(mShared.begin() + static_cast<std::ptrdiff_t>(mStatic.size()), mShared.end());
         mDynamic.clear();
     }
 
     template <class T, class Id>
     const T* TypedDynamicStore<T, Id>::search(const Id& id) const
     {
-        typename Dynamic::const_iterator dit = mDynamic.find(id);
+        auto dit = mDynamic.find(id);
         if (dit != mDynamic.end())
             return &dit->second;
 
-        typename Static::const_iterator it = mStatic.find(id);
+        auto it = mStatic.find(id);
         if (it != mStatic.end())
             return &(it->second);
 
@@ -136,7 +230,7 @@ namespace MWWorld
     template <class T, class Id>
     const T* TypedDynamicStore<T, Id>::searchStatic(const Id& id) const
     {
-        typename Static::const_iterator it = mStatic.find(id);
+        auto it = mStatic.find(id);
         if (it != mStatic.end())
             return &(it->second);
 
@@ -146,7 +240,7 @@ namespace MWWorld
     template <class T, class Id>
     bool TypedDynamicStore<T, Id>::isDynamic(const Id& id) const
     {
-        typename Dynamic::const_iterator dit = mDynamic.find(id);
+        auto dit = mDynamic.find(id);
         return (dit != mDynamic.end());
     }
     template <class T, class Id>
@@ -236,13 +330,13 @@ namespace MWWorld
     }
 
     template <class T, class Id>
-    size_t TypedDynamicStore<T, Id>::getSize() const
+    std::size_t TypedDynamicStore<T, Id>::getSize() const
     {
         return mShared.size();
     }
 
     template <class T, class Id>
-    size_t TypedDynamicStore<T, Id>::getDynamicSize() const
+    std::size_t TypedDynamicStore<T, Id>::getDynamicSize() const
     {
         return mDynamic.size();
     }
@@ -250,7 +344,7 @@ namespace MWWorld
     void TypedDynamicStore<T, Id>::listIdentifier(std::vector<Id>& list) const
     {
         list.reserve(list.size() + getSize());
-        typename std::vector<T*>::const_iterator it = mShared.begin();
+        auto it = mShared.begin();
         for (; it != mShared.end(); ++it)
         {
             list.push_back((*it)->mId);
@@ -286,13 +380,13 @@ namespace MWWorld
     template <class T, class Id>
     bool TypedDynamicStore<T, Id>::eraseStatic(const Id& id)
     {
-        typename Static::iterator it = mStatic.find(id);
+        auto it = mStatic.find(id);
 
         if (it != mStatic.end())
         {
             // delete from the static part of mShared
-            typename std::vector<T*>::iterator sharedIter = mShared.begin();
-            typename std::vector<T*>::iterator end = sharedIter + mStatic.size();
+            auto sharedIter = mShared.begin();
+            auto end = sharedIter + static_cast<std::ptrdiff_t>(mStatic.size());
 
             while (sharedIter != mShared.end() && sharedIter != end)
             {
@@ -317,7 +411,7 @@ namespace MWWorld
 
         // have to reinit the whole shared part
         assert(mShared.size() >= mStatic.size());
-        mShared.erase(mShared.begin() + mStatic.size(), mShared.end());
+        mShared.erase(mShared.begin() + static_cast<std::ptrdiff_t>(mStatic.size()), mShared.end());
         for (auto it = mDynamic.begin(); it != mDynamic.end(); ++it)
         {
             mShared.push_back(&it->second);
@@ -374,7 +468,7 @@ namespace MWWorld
     //=========================================================================
     Store<ESM::LandTexture>::Store() = default;
 
-    const ESM::Path* Store<ESM::LandTexture>::search(std::uint32_t index, int plugin) const
+    const ESM::Path* Store<ESM::LandTexture>::search(std::uint32_t index, std::int32_t plugin) const
     {
         auto mapping = mMappings.find(PluginIndex{ plugin, index });
         if (mapping == mMappings.end())
@@ -385,14 +479,14 @@ namespace MWWorld
         return &texture->second;
     }
 
-    size_t Store<ESM::LandTexture>::getSize() const
+    std::size_t Store<ESM::LandTexture>::getSize() const
     {
         return mStatic.size();
     }
 
     RecordId Store<ESM::LandTexture>::load(ESM::ESMReader& esm)
     {
-        const int plugin = esm.getIndex();
+        const std::int32_t plugin = esm.getIndex();
 
         ESM::LandTexture lt;
         bool isDeleted = false;
@@ -417,7 +511,7 @@ namespace MWWorld
     // Land
     //=========================================================================
     Store<ESM::Land>::~Store() = default;
-    size_t Store<ESM::Land>::getSize() const
+    std::size_t Store<ESM::Land>::getSize() const
     {
         return mStatic.size();
     }
@@ -429,14 +523,14 @@ namespace MWWorld
     {
         return iterator(mStatic.end());
     }
-    const ESM::Land* Store<ESM::Land>::search(int x, int y) const
+    const ESM::Land* Store<ESM::Land>::search(std::int32_t x, std::int32_t y) const
     {
-        std::pair<int, int> comp(x, y);
+        std::pair<std::int32_t, std::int32_t> comp(x, y);
         if (auto it = mStatic.find(comp); it != mStatic.end() && it->mX == x && it->mY == y)
             return &*it;
         return nullptr;
     }
-    const ESM::Land* Store<ESM::Land>::find(int x, int y) const
+    const ESM::Land* Store<ESM::Land>::find(std::int32_t x, std::int32_t y) const
     {
         const ESM::Land* ptr = search(x, y);
         if (ptr == nullptr)
@@ -511,14 +605,14 @@ namespace MWWorld
             if (!moved)
                 continue;
 
-            ESM::Cell* cellAlt = const_cast<ESM::Cell*>(searchOrCreate(cMRef.mTarget[0], cMRef.mTarget[1]));
+            auto* cellAlt = const_cast<ESM::Cell*>(searchOrCreate(cMRef.mTarget[0], cMRef.mTarget[1]));
 
             // Add data required to make reference appear in the correct cell.
             // We should not need to test for duplicates, as this part of the code is pre-cell merge.
             cell->mMovedRefs.push_back(cMRef);
 
             // But there may be duplicates here!
-            ESM::CellRefTracker::iterator iter = std::find_if(
+            auto iter = std::find_if(
                 cellAlt->mLeasedRefs.begin(), cellAlt->mLeasedRefs.end(), ESM::CellRefTrackerPredicate(ref.mRefNum));
             if (iter == cellAlt->mLeasedRefs.end())
                 cellAlt->mLeasedRefs.emplace_back(std::move(ref), deleted);
@@ -532,13 +626,13 @@ namespace MWWorld
     }
     const ESM::Cell* Store<ESM::Cell>::search(std::string_view name) const
     {
-        DynamicInt::const_iterator it = mInt.find(name);
+        auto it = mInt.find(name);
         if (it != mInt.end())
         {
             return it->second;
         }
 
-        DynamicInt::const_iterator dit = mDynamicInt.find(name);
+        auto dit = mDynamicInt.find(name);
         if (dit != mDynamicInt.end())
         {
             return dit->second;
@@ -546,34 +640,34 @@ namespace MWWorld
 
         return nullptr;
     }
-    const ESM::Cell* Store<ESM::Cell>::search(int x, int y) const
+    const ESM::Cell* Store<ESM::Cell>::search(std::int32_t x, std::int32_t y) const
     {
-        std::pair<int, int> key(x, y);
-        DynamicExt::const_iterator it = mExt.find(key);
+        std::pair<std::int32_t, std::int32_t> key(x, y);
+        auto it = mExt.find(key);
         if (it != mExt.end())
             return it->second;
 
-        DynamicExt::const_iterator dit = mDynamicExt.find(key);
+        auto dit = mDynamicExt.find(key);
         if (dit != mDynamicExt.end())
             return dit->second;
 
         return nullptr;
     }
-    const ESM::Cell* Store<ESM::Cell>::searchStatic(int x, int y) const
+    const ESM::Cell* Store<ESM::Cell>::searchStatic(std::int32_t x, std::int32_t y) const
     {
-        DynamicExt::const_iterator it = mExt.find(std::make_pair(x, y));
+        auto it = mExt.find(std::make_pair(x, y));
         if (it != mExt.end())
             return (it->second);
         return nullptr;
     }
-    const ESM::Cell* Store<ESM::Cell>::searchOrCreate(int x, int y)
+    const ESM::Cell* Store<ESM::Cell>::searchOrCreate(std::int32_t x, std::int32_t y)
     {
-        std::pair<int, int> key(x, y);
-        DynamicExt::const_iterator it = mExt.find(key);
+        std::pair<std::int32_t, std::int32_t> key(x, y);
+        auto it = mExt.find(key);
         if (it != mExt.end())
             return (it->second);
 
-        DynamicExt::const_iterator dit = mDynamicExt.find(key);
+        auto dit = mDynamicExt.find(key);
         if (dit != mDynamicExt.end())
             return dit->second;
 
@@ -612,7 +706,7 @@ namespace MWWorld
         }
         return ptr;
     }
-    const ESM::Cell* Store<ESM::Cell>::find(int x, int y) const
+    const ESM::Cell* Store<ESM::Cell>::find(std::int32_t x, std::int32_t y) const
     {
         const ESM::Cell* ptr = search(x, y);
         if (ptr == nullptr)
@@ -631,8 +725,8 @@ namespace MWWorld
             mCells.erase(cell->mId);
         mDynamicInt.clear();
 
-        mSharedInt.erase(mSharedInt.begin() + mInt.size(), mSharedInt.end());
-        mSharedExt.erase(mSharedExt.begin() + mExt.size(), mSharedExt.end());
+        mSharedInt.erase(mSharedInt.begin() + static_cast<std::ptrdiff_t>(mInt.size()), mSharedInt.end());
+        mSharedExt.erase(mSharedExt.begin() + static_cast<std::ptrdiff_t>(mExt.size()), mSharedExt.end());
     }
     RecordId Store<ESM::Cell>::load(ESM::ESMReader& esm)
     {
@@ -696,9 +790,7 @@ namespace MWWorld
                     {
                         if (movedRef.mTarget[0] != itOld->mTarget[0] || movedRef.mTarget[1] != itOld->mTarget[1])
                         {
-                            ESM::Cell* wipecell
-                                = Crash::notNull(const_cast<ESM::Cell*>(search(itOld->mTarget[0], itOld->mTarget[1])),
-                                    "a moved reference's old cell that handleMovedCellRefs did not create");
+                            auto* wipecell = const_cast<ESM::Cell*>(search(itOld->mTarget[0], itOld->mTarget[1]));
                             auto itLease = std::find_if(wipecell->mLeasedRefs.begin(), wipecell->mLeasedRefs.end(),
                                 ESM::CellRefTrackerPredicate(movedRef.mRefNum));
                             if (itLease != wipecell->mLeasedRefs.end())
@@ -737,15 +829,15 @@ namespace MWWorld
     {
         return iterator(mSharedExt.end());
     }
-    size_t Store<ESM::Cell>::getSize() const
+    std::size_t Store<ESM::Cell>::getSize() const
     {
         return mSharedInt.size() + mSharedExt.size();
     }
-    size_t Store<ESM::Cell>::getExtSize() const
+    std::size_t Store<ESM::Cell>::getExtSize() const
     {
         return mSharedExt.size();
     }
-    size_t Store<ESM::Cell>::getIntSize() const
+    std::size_t Store<ESM::Cell>::getIntSize() const
     {
         return mSharedInt.size();
     }
@@ -768,17 +860,17 @@ namespace MWWorld
         ESM::Cell* insertedCell = &mCells.emplace(cell.mId, cell).first->second;
         if (cell.isExterior())
         {
-            std::pair<int, int> key(cell.getGridX(), cell.getGridY());
+            std::pair<std::int32_t, std::int32_t> key(cell.getGridX(), cell.getGridY());
 
             // duplicate insertions are avoided by search(ESM::Cell &)
-            DynamicExt::iterator result = mDynamicExt.emplace(key, insertedCell).first;
+            auto result = mDynamicExt.emplace(key, insertedCell).first;
             mSharedExt.push_back(result->second);
             return result->second;
         }
         else
         {
             // duplicate insertions are avoided by search(ESM::Cell &)
-            DynamicInt::iterator result = mDynamicInt.emplace(cell.mName, insertedCell).first;
+            auto result = mDynamicInt.emplace(cell.mName, insertedCell).first;
             mSharedInt.push_back(result->second);
             return result->second;
         }
@@ -830,7 +922,7 @@ namespace MWWorld
 
         return RecordId(ESM::RefId(), isDeleted);
     }
-    size_t Store<ESM::Pathgrid>::getSize() const
+    std::size_t Store<ESM::Pathgrid>::getSize() const
     {
         return mStatic.size();
     }
@@ -955,7 +1047,7 @@ namespace MWWorld
 
     const ESM::Dialogue* Store<ESM::Dialogue>::search(const ESM::RefId& id) const
     {
-        typename Static::const_iterator it = mStatic.find(id);
+        auto it = mStatic.find(id);
         if (it != mStatic.end())
             return &(it->second);
 
@@ -984,7 +1076,7 @@ namespace MWWorld
         return mShared.end();
     }
 
-    size_t Store<ESM::Dialogue>::getSize() const
+    std::size_t Store<ESM::Dialogue>::getSize() const
     {
         return mShared.size();
     }
@@ -997,7 +1089,7 @@ namespace MWWorld
 
         dialogue.loadId(esm);
 
-        Static::iterator found = mStatic.find(dialogue.mId);
+        auto found = mStatic.find(dialogue.mId);
         if (found == mStatic.end())
         {
             dialogue.loadData(esm, isDeleted);
@@ -1056,7 +1148,7 @@ namespace MWWorld
     ESM4::Cell* Store<ESM4::Cell>::insert(const ESM4::Cell& item, bool overrideOnly)
     {
         auto cellPtr = TypedDynamicStore<ESM4::Cell>::insert(item, overrideOnly);
-        insertCell(Crash::notNull(cellPtr, "an override-only insert of an ESM4 cell, which no caller makes"));
+        insertCell(cellPtr);
         return cellPtr;
     }
 
@@ -1171,6 +1263,7 @@ template class MWWorld::TypedDynamicStore<ESM4::Reference, ESM::FormId>;
 template class MWWorld::TypedDynamicStore<ESM4::ActorCharacter, ESM::FormId>;
 template class MWWorld::TypedDynamicStore<ESM4::ActorCreature, ESM::FormId>;
 
+template class MWWorld::TypedDynamicStore<ESM4::AcousticSpace>;
 template class MWWorld::TypedDynamicStore<ESM4::Activator>;
 template class MWWorld::TypedDynamicStore<ESM4::Ammunition>;
 template class MWWorld::TypedDynamicStore<ESM4::Armor>;
@@ -1181,6 +1274,7 @@ template class MWWorld::TypedDynamicStore<ESM4::Clothing>;
 template class MWWorld::TypedDynamicStore<ESM4::Container>;
 template class MWWorld::TypedDynamicStore<ESM4::Creature>;
 template class MWWorld::TypedDynamicStore<ESM4::Door>;
+template class MWWorld::TypedDynamicStore<ESM4::Eyes>;
 template class MWWorld::TypedDynamicStore<ESM4::Flora>;
 template class MWWorld::TypedDynamicStore<ESM4::Furniture>;
 template class MWWorld::TypedDynamicStore<ESM4::Hair>;
@@ -1200,6 +1294,7 @@ template class MWWorld::TypedDynamicStore<ESM4::Outfit>;
 template class MWWorld::TypedDynamicStore<ESM4::Potion>;
 template class MWWorld::TypedDynamicStore<ESM4::Race>;
 template class MWWorld::TypedDynamicStore<ESM4::Sound>;
+template class MWWorld::TypedDynamicStore<ESM4::SoundOutputModel>;
 template class MWWorld::TypedDynamicStore<ESM4::SoundReference>;
 template class MWWorld::TypedDynamicStore<ESM4::Static>;
 template class MWWorld::TypedDynamicStore<ESM4::StaticCollection>;

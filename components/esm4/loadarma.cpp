@@ -29,7 +29,7 @@
 #include <stdexcept>
 
 #include "reader.hpp"
-//#include "writer.hpp"
+// #include "writer.hpp"
 
 #include <components/debug/debuglog.hpp>
 
@@ -48,18 +48,23 @@ void ESM4::ArmorAddon::load(ESM4::Reader& reader)
                 reader.getZString(mEditorId);
                 break;
             case ESM::fourCC("MOD2"):
-                reader.getZString(mModelMale);
+                if (mGameFormat == ESM::GameFormat::FO3 || mGameFormat == ESM::GameFormat::FNV)
+                    reader.getZString(mModelMaleWorld);
+                else
+                    reader.getZString(mModelMale);
                 break;
             case ESM::fourCC("MOD3"):
                 reader.getZString(mModelFemale);
                 break;
             case ESM::fourCC("MOD4"):
-            case ESM::fourCC("MOD5"):
-            {
-                std::string model;
-                reader.getZString(model);
+                if (mGameFormat == ESM::GameFormat::FO3 || mGameFormat == ESM::GameFormat::FNV)
+                    reader.getZString(mModelFemaleWorld);
+                else
+                    reader.skipSubRecordData(); // TES5, FO4: male 1st-person model
                 break;
-            }
+            case ESM::fourCC("MOD5"):
+                reader.skipSubRecordData(); // TES5, FO4: female 1st-person model
+                break;
             case ESM::fourCC("NAM0"):
                 reader.getFormId(mTextureMale);
                 break;
@@ -70,13 +75,25 @@ void ESM4::ArmorAddon::load(ESM4::Reader& reader)
                 reader.getFormId(mRacePrimary);
                 break;
             case ESM::fourCC("MODL"):
-                if (mGameFormat == ESM::GameFormat::TES5 && subHdr.dataSize == 4)
-                    reader.getFormId(mRaces.emplace_back());
-                else
+                switch (mGameFormat)
                 {
-                    Log(Debug::Warning) << "ESM4::ARMA::load - Invalid MODL, game format: " << mGameFormat
-                                        << ", size: " << subHdr.dataSize;
-                    reader.skipSubRecordData(); // FIXME: this should be mModelMale for FO3/FONV
+                    case ESM::GameFormat::FO3:
+                    case ESM::GameFormat::FNV:
+                        reader.getZString(mModelMale);
+                        break;
+                    case ESM::GameFormat::TES5:
+                    case ESM::GameFormat::FO4:
+                        if (subHdr.dataSize == 4)
+                        {
+                            reader.getFormId(mRaces.emplace_back());
+                            break;
+                        }
+                        [[fallthrough]];
+                    default:
+                        Log(Debug::Warning) << "ESM4::ARMA::load - Invalid MODL, game format: " << mGameFormat
+                                            << ", size: " << subHdr.dataSize;
+                        reader.skipSubRecordData();
+                        break;
                 }
                 break;
             case ESM::fourCC("BODT"): // body template
@@ -101,8 +118,8 @@ void ESM4::ArmorAddon::load(ESM4::Reader& reader)
             case ESM::fourCC("DNAM"):
                 if (subHdr.dataSize == 12)
                 {
-                    std::uint16_t unknownInt16;
-                    std::uint8_t unknownInt8;
+                    std::uint16_t unknownInt16 = 0;
+                    std::uint8_t unknownInt8 = 0;
                     reader.get(mMalePriority);
                     reader.get(mFemalePriority);
                     reader.get(mWeightSliderMale);

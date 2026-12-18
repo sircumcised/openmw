@@ -1,11 +1,11 @@
-#ifndef OPENMW_ESM_ENCH_H
-#define OPENMW_ESM_ENCH_H
+#pragma once
 
 #include <cstdint>
 #include <string>
 
-#include "components/esm/defs.hpp"
-#include "components/esm/refid.hpp"
+#include <components/esm/defs.hpp>
+#include <components/esm/refid.hpp>
+
 #include "effectlist.hpp"
 
 namespace ESM
@@ -40,15 +40,15 @@ namespace ESM
 
         struct ENDTstruct
         {
-            int32_t mType;
-            int32_t mCost;
-            int32_t mCharge;
-            int32_t mFlags;
+            std::int32_t mType;
+            std::int32_t mCost;
+            std::int32_t mCharge;
+            std::int32_t mFlags;
         };
 
-        uint32_t mRecordFlags;
+        std::uint32_t mRecordFlags{};
         RefId mId;
-        ENDTstruct mData;
+        ENDTstruct mData{};
         EffectList mEffects;
 
         void load(ESMReader& esm, bool& isDeleted);
@@ -58,4 +58,3 @@ namespace ESM
         ///< Set record to default state (does not touch the ID).
     };
 }
-#endif

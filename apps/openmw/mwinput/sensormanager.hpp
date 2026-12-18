@@ -1,11 +1,9 @@
-#ifndef MWINPUT_MWSENSORMANAGER_H
-#define MWINPUT_MWSENSORMANAGER_H
+#pragma once
 
 #include <array>
 
 #include <SDL3/SDL_sensor.h>
 #include <SDL3/SDL_video.h>
-
 #include <osg/Matrixf>
 #include <osg/Vec3f>
 
@@ -29,7 +27,9 @@ namespace MWInput
     public:
         explicit SensorManager(SDL_Window* window);
 
-        virtual ~SensorManager();
+        ~SensorManager() override;
+        SensorManager(const SensorManager&) = delete;
+        SensorManager& operator=(const SensorManager&) = delete;
 
         void init();
 
@@ -54,4 +54,3 @@ namespace MWInput
         SDL_Window* mWindow;
     };
 }
-#endif

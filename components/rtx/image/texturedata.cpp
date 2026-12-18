@@ -61,42 +61,20 @@ namespace Rtx
 
     bool TextureData::levelsFit() const
     {
-        if (mLevels.empty())
-            return true;
-
         const TexelLayout layout = layoutOf(mFormat);
+        const std::size_t run = mBytes.size();
         return std::ranges::all_of(mLevels, [&](const MipLevel& level) {
-            return level.mOffset <= mBytes.size()
-                && layout.levelBytes(level.mWidth, level.mHeight) <= mBytes.size() - level.mOffset;
+            return level.mOffset <= run && layout.levelBytes(level.mWidth, level.mHeight) <= run - level.mOffset;
         });
     }
 
-    bool TextureData::wantsCompletedChain() const
+    std::size_t TextureData::bytesFrom(const std::uint32_t level) const
     {
-        return mLevels.size() == 1 && std::size_t{ mWidth } * mHeight > 1;
-    }
-
-    bool TextureData::encodesChain() const
-    {
-        return std::max(mWidth, mHeight) > sLargestLooseChainSide;
-    }
-
-    TextureFormat TextureData::encodedChainFormat() const
-    {
-        // **BC4 and BC5 hold no curve**, so a file of one channel or two read as a colour stays BC7
-        // in sRGB, as its loose chain is sampled: kept as BC4, its red read as linear light.
-        if (isSrgb(mFormat))
-            return TextureFormat::Bc7Srgb;
-
-        switch (mHeld)
-        {
-            case HeldChannels::Red:
-                return TextureFormat::Bc4Unorm;
-            case HeldChannels::RedGreen:
-                return TextureFormat::Bc5Unorm;
-            case HeldChannels::All:
-                break;
-        }
-        return TextureFormat::Bc7Unorm;
+        assert(level < mLevels.size() && "a level past the end of the chain");
+        const TexelLayout layout = layoutOf(mFormat);
+        std::size_t bytes = 0;
+        for (const MipLevel& from : mLevels.subspan(level))
+            bytes += layout.levelBytes(from.mWidth, from.mHeight);
+        return bytes;
     }
 }

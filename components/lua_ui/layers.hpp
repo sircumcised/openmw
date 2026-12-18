@@ -1,12 +1,12 @@
-#ifndef OPENMW_LUAUI_LAYERS
-#define OPENMW_LUAUI_LAYERS
+#pragma once
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 
 #include <MyGUI_LayerManager.h>
 #include <MyGUI_OverlappedLayer.h>
-#include <osg/Vec2f>
+#include <glm/vec2.hpp>
 
 namespace LuaUi
 {
@@ -15,18 +15,18 @@ namespace LuaUi
     class Layer
     {
     public:
-        Layer(size_t index)
+        explicit Layer(std::size_t index)
             : mName(at(index)->getName())
             , mCachedIndex(index)
         {
         }
 
         const std::string& name() const noexcept { return mName; }
-        const osg::Vec2f size()
+        glm::vec2 size()
         {
             MyGUI::ILayer* p = refresh();
             MyGUI::IntSize size = p->getSize();
-            return osg::Vec2f(static_cast<float>(size.width), static_cast<float>(size.height));
+            return glm::vec2(static_cast<float>(size.width), static_cast<float>(size.height));
         }
 
         struct Options
@@ -34,14 +34,14 @@ namespace LuaUi
             bool mInteractive;
         };
 
-        static size_t count() { return MyGUI::LayerManager::getInstance().getLayerCount(); }
+        static std::size_t count() { return MyGUI::LayerManager::getInstance().getLayerCount(); }
 
-        static size_t indexOf(std::string_view name);
+        static std::size_t indexOf(std::string_view name);
 
-        static void insert(size_t index, std::string_view name, Options options);
+        static void insert(std::size_t index, std::string_view name, Options options);
 
     private:
-        static MyGUI::ILayer* at(size_t index)
+        static MyGUI::ILayer* at(std::size_t index)
         {
             if (index >= count())
                 throw std::logic_error("Invalid layer index");
@@ -59,8 +59,6 @@ namespace LuaUi
             return p;
         }
         std::string mName;
-        size_t mCachedIndex;
+        std::size_t mCachedIndex;
     };
 }
-
-#endif // OPENMW_LUAUI_LAYERS

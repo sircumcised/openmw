@@ -1,10 +1,8 @@
-#ifndef CSM_WOLRD_RESOURCESMANAGER_H
-#define CSM_WOLRD_RESOURCESMANAGER_H
+#pragma once
 
 #include <map>
 
-#include <apps/opencs/model/world/resources.hpp>
-
+#include "resources.hpp"
 #include "universalid.hpp"
 
 namespace VFS
@@ -37,5 +35,3 @@ namespace CSMWorld
         const Resources& get(UniversalId::Type type) const;
     };
 }
-
-#endif

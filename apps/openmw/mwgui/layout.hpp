@@ -1,12 +1,14 @@
-#ifndef OPENMW_MWGUI_LAYOUT_H
-#define OPENMW_MWGUI_LAYOUT_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 
+#include <MyGUI_ScrollView.h>
 #include <MyGUI_Widget.h>
 
 #include <components/debug/debuglog.hpp>
+#include <components/widgets/list.hpp>
 
 namespace MWGui
 {
@@ -16,7 +18,7 @@ namespace MWGui
     class Layout
     {
     public:
-        Layout(std::string_view layout)
+        explicit Layout(std::string_view layout)
             : mMainWidget(nullptr)
         {
             initialise(layout);
@@ -34,6 +36,8 @@ namespace MWGui
                 Log(Debug::Error) << "Error in the destructor: " << e.what();
             }
         }
+        Layout(const Layout&) = delete;
+        Layout& operator=(const Layout&) = delete;
 
         MyGUI::Widget* getWidget(std::string_view name) const;
 
@@ -58,7 +62,7 @@ namespace MWGui
         void shutdown();
 
     public:
-        void setCoord(int x, int y, int w, int h);
+        void setCoord(std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h);
 
         virtual void setVisible(bool b);
 
@@ -75,4 +79,3 @@ namespace MWGui
         MyGUI::VectorWidgetPtr mListWindowRoot;
     };
 }
-#endif

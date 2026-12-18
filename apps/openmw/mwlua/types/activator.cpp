@@ -1,12 +1,8 @@
-#include "types.hpp"
-
-#include "usertypeutil.hpp"
-
 #include <components/esm3/loadacti.hpp>
-#include <components/lua/luastate.hpp>
-#include <components/lua/util.hpp>
 #include <components/misc/resourcehelpers.hpp>
-#include <components/resource/resourcesystem.hpp>
+
+#include "types.hpp"
+#include "usertypeutil.hpp"
 
 namespace sol
 {

@@ -1,5 +1,6 @@
-#ifndef OPENMW_ESSIMPORT_IMPORTCNTC_H
-#define OPENMW_ESSIMPORT_IMPORTCNTC_H
+#pragma once
+
+#include <cstdint>
 
 #include "importinventory.hpp"
 
@@ -14,7 +15,7 @@ namespace ESSImport
     /// Changed container contents
     struct CNTC
     {
-        int32_t mIndex;
+        std::int32_t mIndex{};
 
         Inventory mInventory;
 
@@ -22,4 +23,3 @@ namespace ESSImport
     };
 
 }
-#endif

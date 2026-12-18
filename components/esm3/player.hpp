@@ -1,6 +1,6 @@
-#ifndef OPENMW_ESM_PLAYER_H
-#define OPENMW_ESM_PLAYER_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 
 #include <components/esm/attr.hpp>
@@ -20,15 +20,15 @@ namespace ESM
     {
         NpcState mObject;
         RefId mCellId;
-        float mLastKnownExteriorPosition[3];
-        unsigned char mHasMark;
-        bool mSetWerewolfAcrobatics;
+        float mLastKnownExteriorPosition[3]{};
+        std::uint8_t mHasMark{};
+        bool mSetWerewolfAcrobatics{};
         Position mMarkedPosition;
         RefId mMarkedCell;
         ESM::RefId mBirthsign;
 
-        int32_t mCurrentCrimeId;
-        int32_t mPaidCrimeId;
+        std::int32_t mCurrentCrimeId{};
+        std::int32_t mPaidCrimeId{};
 
         std::map<ESM::RefId, float> mSaveAttributes;
         std::map<ESM::RefId, float> mSaveSkills;
@@ -39,5 +39,3 @@ namespace ESM
         void save(ESMWriter& esm) const;
     };
 }
-
-#endif

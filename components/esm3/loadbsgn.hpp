@@ -1,5 +1,4 @@
-#ifndef OPENMW_ESM_BSGN_H
-#define OPENMW_ESM_BSGN_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -23,7 +22,7 @@ namespace ESM
         /// Return a string descriptor for this record type. Currently used for debugging / error logs only.
         static std::string_view getRecordType() { return "BirthSign"; }
 
-        uint32_t mRecordFlags;
+        std::uint32_t mRecordFlags{};
         RefId mId;
         std::string mName, mDescription;
         Path mTexture;
@@ -38,4 +37,3 @@ namespace ESM
         ///< Set record to default state (does not touch the ID/index).
     };
 }
-#endif

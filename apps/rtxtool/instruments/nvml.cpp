@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 
 namespace RtxTool
@@ -10,15 +11,15 @@ namespace RtxTool
     namespace
     {
         /// The driver's own words for how a call went, from `nvml.h`.
-        constexpr int sSuccess = 0;
-        constexpr int sNotSupported = 3;
-        constexpr int sNotFound = 6;
-        constexpr int sInsufficientSize = 7;
+        constexpr std::int32_t sSuccess = 0;
+        constexpr std::int32_t sNotSupported = 3;
+        constexpr std::int32_t sNotFound = 6;
+        constexpr std::int32_t sInsufficientSize = 7;
 
         /// `nvmlClockType_t` and `nvmlTemperatureSensors_t`.
-        constexpr int sGraphicsClock = 0;
-        constexpr int sMemoryClock = 2;
-        constexpr int sGpuSensor = 0;
+        constexpr std::int32_t sGraphicsClock = 0;
+        constexpr std::int32_t sMemoryClock = 2;
+        constexpr std::int32_t sGpuSensor = 0;
 
         /// The two names the driver ships the one library under.
         constexpr std::array<const char*, 2> sLibraryNames{ "libnvidia-ml.so.1", "nvml.dll" };
@@ -49,9 +50,8 @@ namespace RtxTool
             return;
         }
 
-        // The versioned names, which are what the header maps the plain ones to, and the event
-        // reasons under the name that replaced `ThrottleReasons` or under that one where the
-        // driver is older.
+        // The versioned names the header maps the plain ones to; event reasons under the newer name, or the older
+        // one on an older driver.
         if (!load(mLibrary, mInit, "nvmlInit_v2") || !load(mLibrary, mShutdown, "nvmlShutdown")
             || !load(mLibrary, mHandleByBusId, "nvmlDeviceGetHandleByPciBusId_v2")
             || !load(mLibrary, mClockInfo, "nvmlDeviceGetClockInfo")
@@ -89,11 +89,13 @@ namespace RtxTool
         // The samples already held are the point to count from: one a process, the latest, at
         // whatever clock it was taken.
         mScratch.resize(sSamplesReserved);
-        unsigned count = 0;
+        std::uint32_t count = 0;
+        // A prime that failed leaves no point to count from, so every sample the driver holds would count.
         const Return primed = fetch(count);
-        if (primed == sNotSupported)
+        if (primed != sSuccess)
         {
-            mUnsampled = "the driver keeps no process samples for this device";
+            mUnsampled = primed == sNotSupported ? "the driver keeps no process samples for this device"
+                                                 : "the driver refused the first read of its process samples";
             mProcessUtilization = nullptr;
             return;
         }
@@ -107,16 +109,15 @@ namespace RtxTool
         if (!isOpen())
             return GpuClock{};
 
-        // **The core clock is the reading, and each other field is what its own call answered**:
-        // `GpuClock` keeps the memory clock, the temperature and the reasons apart because one
-        // instrument reads what another cannot, and a call the driver refused is no reason to lose
-        // the clock the frame times are read against.
-        unsigned core = 0;
+        // Each field but the core clock is what its own call answered: a refused call must not lose the core clock
+        // the frame times are read against.
+        std::uint32_t core = 0;
         if (mClockInfo(mDevice, sGraphicsClock, &core) != sSuccess)
             return GpuClock{};
 
-        unsigned memory = 0;
-        unsigned temperature = 0;
+        std::uint32_t memory = 0;
+        std::uint32_t temperature = 0;
+        // NOLINTNEXTLINE(google-runtime-int): NVML's type
         unsigned long long reasons = 0;
         const bool memoryRead = mClockInfo(mDevice, sMemoryClock, &memory) == sSuccess;
         const bool temperatureRead = mTemperature(mDevice, sGpuSensor, &temperature) == sSuccess;
@@ -126,9 +127,9 @@ namespace RtxTool
             reasonsRead ? std::optional<std::uint64_t>(reasons) : std::nullopt);
     }
 
-    Nvml::Return Nvml::fetch(unsigned& count)
+    Nvml::Return Nvml::fetch(std::uint32_t& count)
     {
-        count = static_cast<unsigned>(mScratch.size());
+        count = static_cast<std::uint32_t>(mScratch.size());
         Return went = mProcessUtilization(mDevice, mScratch.data(), &count, mCursor);
 
         // Asked once more with the room it wanted, which is the one growth this ever pays.
@@ -157,7 +158,7 @@ namespace RtxTool
         if (mProcessUtilization == nullptr)
             return;
 
-        unsigned count = 0;
+        std::uint32_t count = 0;
         if (fetch(count) != sSuccess)
             return;
 
@@ -166,9 +167,8 @@ namespace RtxTool
         {
             const RawSample& raw = mScratch[at];
 
-            // Asked for what is newer than the cursor and told what is; the driver has handed
-            // back the sample at the cursor itself, so the read the cursor came from is not
-            // counted twice.
+            // The driver hands back the sample at the cursor itself; skipping it keeps the read the cursor came
+            // from from being counted twice.
             if (raw.mStamp <= mCursor)
                 continue;
 
@@ -182,8 +182,8 @@ namespace RtxTool
     void Nvml::nameProcess(const std::uint32_t pid, std::string& into) const
     {
         std::array<char, 512> name{};
-        if (mProcessName == nullptr || mProcessName(pid, name.data(), static_cast<unsigned>(name.size())) != sSuccess
-            || name[0] == '\0')
+        if (mProcessName == nullptr
+            || mProcessName(pid, name.data(), static_cast<std::uint32_t>(name.size())) != sSuccess || name[0] == '\0')
         {
             into = std::format("pid {}", pid);
             return;

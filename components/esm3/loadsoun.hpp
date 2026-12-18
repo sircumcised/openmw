@@ -1,10 +1,10 @@
-#ifndef OPENMW_ESM_SOUN_H
-#define OPENMW_ESM_SOUN_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 
-#include "components/esm/defs.hpp"
-#include "components/esm/refid.hpp"
+#include <components/esm/defs.hpp>
+#include <components/esm/refid.hpp>
 
 namespace ESM
 {
@@ -14,7 +14,7 @@ namespace ESM
 
     struct SOUNstruct
     {
-        unsigned char mVolume, mMinRange, mMaxRange;
+        std::uint8_t mVolume, mMinRange, mMaxRange;
     };
 
     struct Sound
@@ -24,8 +24,8 @@ namespace ESM
         /// Return a string descriptor for this record type. Currently used for debugging / error logs only.
         static std::string_view getRecordType() { return "Sound"; }
 
-        SOUNstruct mData;
-        uint32_t mRecordFlags;
+        SOUNstruct mData{};
+        std::uint32_t mRecordFlags{};
         std::string mSound;
         RefId mId;
 
@@ -36,4 +36,3 @@ namespace ESM
         ///< Set record to default state (does not touch the ID/index).
     };
 }
-#endif

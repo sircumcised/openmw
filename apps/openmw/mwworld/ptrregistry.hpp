@@ -1,11 +1,10 @@
-#ifndef OPENMW_APPS_OPENMW_MWWORLD_PTRREGISTRY_H
-#define OPENMW_APPS_OPENMW_MWWORLD_PTRREGISTRY_H
-
-#include "ptr.hpp"
-
-#include "components/esm3/cellref.hpp"
+#pragma once
 
 #include <unordered_map>
+
+#include <components/esm3/cellref.hpp>
+
+#include "ptr.hpp"
 
 namespace MWWorld
 {
@@ -89,5 +88,3 @@ namespace MWWorld
         const PtrRegistry* mPtr;
     };
 }
-
-#endif

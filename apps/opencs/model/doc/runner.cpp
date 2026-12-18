@@ -1,5 +1,6 @@
 #include "runner.hpp"
 
+#include <cstdint>
 #include <utility>
 
 #include <QCoreApplication>
@@ -13,6 +14,7 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/files/qtconversion.hpp>
+#include <components/platform/process.hpp>
 
 #include "operationholder.hpp"
 
@@ -21,7 +23,7 @@ CSMDoc::Runner::Runner(std::filesystem::path projectPath)
     , mStartup(nullptr)
     , mProjectPath(std::move(projectPath))
 {
-    connect(&mProcess, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this, &Runner::finished);
+    connect(&mProcess, qOverload<std::int32_t, QProcess::ExitStatus>(&QProcess::finished), this, &Runner::finished);
 
     connect(&mProcess, &QProcess::readyReadStandardOutput, this, &Runner::readyReadStandardOutput);
 
@@ -53,17 +55,8 @@ void CSMDoc::Runner::start(bool delayed)
         mLog.clear();
 
         QString path = "openmw";
-#ifdef Q_OS_WIN
-        path.append(QLatin1String(".exe"));
-#endif
+        path.append(QString::fromUtf8(Platform::Process::executableSuffix()));
         QDir dir(QCoreApplication::applicationDirPath());
-#ifdef Q_OS_MAC
-        // the CS and engine are in separate .app directories
-        dir.cdUp();
-        dir.cdUp();
-        dir.cdUp();
-        path.prepend("OpenMW.app/Contents/MacOS/");
-#endif
         path = dir.absoluteFilePath(path);
 
         mStartup = new QTemporaryFile(this);
@@ -140,7 +133,7 @@ void CSMDoc::Runner::configure(const ESM::DebugProfile& profile, const std::vect
     mStartupInstruction = startupInstruction;
 }
 
-void CSMDoc::Runner::finished(int exitCode, QProcess::ExitStatus exitStatus)
+void CSMDoc::Runner::finished(std::int32_t exitCode, QProcess::ExitStatus exitStatus)
 {
     mRunning = false;
     emit runStateChanged();
@@ -163,7 +156,7 @@ CSMDoc::SaveWatcher::SaveWatcher(Runner* runner, OperationHolder* operation)
     connect(operation, &OperationHolder::done, this, &SaveWatcher::saveDone);
 }
 
-void CSMDoc::SaveWatcher::saveDone(int type, bool failed)
+void CSMDoc::SaveWatcher::saveDone(std::int32_t type, bool failed)
 {
     if (failed)
         mRunner->stop();

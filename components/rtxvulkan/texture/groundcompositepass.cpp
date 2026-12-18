@@ -31,9 +31,11 @@ namespace Rtx
     }
 
     GroundCompositePass::GroundCompositePass(const Device& device, const SetLayout& textures)
-        : mPipeline(device, sBindings, SharedSetLayouts{ .mTextures = &textures }, "groundcomposite.comp.spv",
-            "ground composite")
+        : mLayout(computeLayout<Shaders::GroundCompositeConstants>(
+              device, sBindings, SharedSetLayouts{ .mTextures = &textures }))
+        , mPipeline(device, { .mLayout = mLayout, .mModule = "groundcomposite.comp.spv", .mName = "ground composite" })
         , mEncode(device)
+        , mMips(device)
         , mNoTarget(makeStandIn(
               device, toVulkanFormat(TEXTURE_WRITTEN_FORMAT), VK_IMAGE_USAGE_STORAGE_BIT, "no ground target"))
     {
@@ -80,15 +82,14 @@ namespace Rtx
 
         // The chains, box filtered in light through each image's own format, which is the filter
         // the sum was made for.
-        Image::buildMips(commands, std::span<const Image* const>(written.data(), count));
+        mMips.record(commands, std::span<const Image* const>(written.data(), count));
     }
 
-    Misc::Result<Image, std::string_view> GroundCompositePass::makeCanvas(
-        const Device& device, const bool gloss, std::string_view name)
+    Image GroundCompositePass::makeCanvas(const Device& device, const bool gloss, std::string_view name)
     {
         constexpr std::uint32_t extent = Shaders::GROUND_COMPOSITE_EXTENT;
         constexpr VkFormat stored = toVulkanFormat(TEXTURE_WRITTEN_FORMAT);
-        return Image::tryMake(MemoryUse::Texture, device,
+        return Image(MemoryUse::Essential, device,
             ImageDescription{ .mWidth = extent,
                 .mHeight = extent,
                 .mFormat = gloss ? stored : withCurve(stored),
@@ -98,10 +99,10 @@ namespace Rtx
             name);
     }
 
-    Misc::Result<Buffer, std::string_view> GroundCompositePass::makeBlocks(const Device& device, std::string_view name)
+    Buffer GroundCompositePass::makeBlocks(const Device& device, std::string_view name)
     {
         constexpr std::uint32_t extent = Shaders::GROUND_COMPOSITE_EXTENT;
-        return Buffer::tryMake(MemoryUse::Texture, device, BufferKind::DeviceLocal,
+        return Buffer::make(MemoryUse::Essential, device, BufferKind::DeviceLocal,
             BlockChain::of(extent, extent, levelsTo1x1(extent, extent), Shaders::BC7_BLOCK_BYTES).mBytes,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, name);
     }

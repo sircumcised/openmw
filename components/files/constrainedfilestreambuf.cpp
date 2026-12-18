@@ -1,23 +1,46 @@
 #include "constrainedfilestreambuf.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <filesystem>
-#include <limits>
+#include <ios>
+#include <memory>
+#include <string>
+#include <system_error>
+#include <utility>
+
+#include <components/misc/result.hpp>
 
 namespace Files
 {
     namespace File = Platform::File;
 
-    ConstrainedFileStreamBuf::ConstrainedFileStreamBuf(
-        const std::filesystem::path& fname, std::size_t start, std::size_t length)
-        : mOrigin(start)
+    namespace
     {
-        mFile = File::open(fname);
-        mSize = length != std::numeric_limits<std::size_t>::max() ? length : File::size(mFile) - start;
+        /// `File::readAt`, its failure thrown: a stream's reader is a parser layers away, which hears of a read that
+        /// failed as it hears of any other, by the exception the stream turns into its bad bit.
+        std::size_t readOrThrow(
+            const File::Handle file, const std::size_t offset, char* const into, const std::size_t size)
+        {
+            const Result<std::size_t, std::error_code> got = File::readAt(file, offset, into, size);
+            if (!got.isOk())
+                throw std::system_error(got.error(),
+                    "An attempt to read " + std::to_string(size) + " bytes at " + std::to_string(offset) + " failed");
+            return got.value();
+        }
+    }
 
-        if (start != 0)
-            File::seek(mFile, start);
+    SharedFile openSharedFile(const std::filesystem::path& path)
+    {
+        File::ScopedHandle handle = File::open(path);
+        return std::make_shared<const File::ScopedHandle>(std::move(handle));
+    }
 
+    ConstrainedFileStreamBuf::ConstrainedFileStreamBuf(SharedFile file, std::size_t start, std::size_t length)
+        : mFile(std::move(file))
+        , mOrigin(start)
+        , mSize(length)
+    {
         setg(nullptr, nullptr, nullptr);
     }
 
@@ -25,11 +48,11 @@ namespace Files
     {
         if (gptr() == egptr())
         {
-            const std::size_t toRead = std::min((mOrigin + mSize) - (File::tell(mFile)), sizeof(mBuffer));
-            // Read in the next chunk of data, and set the read pointers on success
-            // Failure will throw exception.
-            const std::size_t got = File::read(mFile, mBuffer, toRead);
-            setg(mBuffer, mBuffer, mBuffer + got);
+            const std::size_t toRead = std::min(mSize - mPosition, mBuffer.size());
+            // A file cut short since the entry was indexed reads as the entry's end.
+            const std::size_t got = toRead == 0 ? 0 : readOrThrow(*mFile, mOrigin + mPosition, mBuffer.data(), toRead);
+            mPosition += got;
+            setg(mBuffer.data(), mBuffer.data(), mBuffer.data() + got);
         }
         if (gptr() == egptr())
             return traits_type::eof();
@@ -37,52 +60,58 @@ namespace Files
         return traits_type::to_int_type(*gptr());
     }
 
+    std::streamsize ConstrainedFileStreamBuf::xsgetn(char* const into, const std::streamsize count)
+    {
+        const std::streamsize buffered = std::min<std::streamsize>(egptr() - gptr(), count);
+        if (buffered > 0)
+        {
+            std::copy_n(gptr(), buffered, into);
+            // At most the buffer's 8 KiB, which an int holds.
+            gbump(static_cast<std::int32_t>(buffered));
+        }
+        const std::streamsize rest = count - buffered;
+        if (std::cmp_less(rest, mBuffer.size()))
+            return buffered + std::streambuf::xsgetn(into + buffered, rest);
+
+        const std::size_t wanted = std::min(static_cast<std::size_t>(rest), mSize - mPosition);
+        const std::size_t got = wanted == 0 ? 0 : readOrThrow(*mFile, mOrigin + mPosition, into + buffered, wanted);
+        mPosition += got;
+        // Nothing buffered past the read: the next read fetches from where this one ended.
+        setg(nullptr, nullptr, nullptr);
+        return buffered + static_cast<std::streamsize>(got);
+    }
+
     std::streambuf::pos_type ConstrainedFileStreamBuf::seekoff(
         off_type offset, std::ios_base::seekdir whence, std::ios_base::openmode mode)
     {
-        if ((mode & std::ios_base::out) || !(mode & std::ios_base::in))
-            return traits_type::eof();
-
-        // new file position, relative to mOrigin
-        size_t newPos;
         switch (whence)
         {
             case std::ios_base::beg:
-                newPos = offset;
-                break;
+                return seekTo(offset, mode);
             case std::ios_base::cur:
-                newPos = (File::tell(mFile) - mOrigin - (egptr() - gptr())) + offset;
-                break;
+                return seekTo(static_cast<std::streamoff>(mPosition) - (egptr() - gptr()) + offset, mode);
             case std::ios_base::end:
-                newPos = mSize + offset;
-                break;
+                return seekTo(static_cast<std::streamoff>(mSize) + offset, mode);
             default:
-                return traits_type::eof();
+                return static_cast<pos_type>(static_cast<off_type>(-1));
         }
-
-        if (newPos > mSize)
-            return traits_type::eof();
-
-        File::seek(mFile, mOrigin + newPos);
-
-        // Clear read pointers so underflow() gets called on the next read attempt.
-        setg(nullptr, nullptr, nullptr);
-
-        return newPos;
     }
 
     std::streambuf::pos_type ConstrainedFileStreamBuf::seekpos(pos_type pos, std::ios_base::openmode mode)
     {
-        if ((mode & std::ios_base::out) || !(mode & std::ios_base::in))
-            return traits_type::eof();
+        return seekTo(pos, mode);
+    }
 
-        if (static_cast<std::size_t>(pos) > mSize)
-            return traits_type::eof();
+    std::streambuf::pos_type ConstrainedFileStreamBuf::seekTo(std::streamoff position, std::ios_base::openmode mode)
+    {
+        // A position before the start is refused as one past the end is.
+        if ((mode & std::ios_base::out) || !(mode & std::ios_base::in) || position < 0
+            || std::cmp_greater(position, mSize))
+            return static_cast<pos_type>(static_cast<off_type>(-1));
 
-        File::seek(mFile, mOrigin + pos);
-
-        // Clear read pointers so underflow() gets called on the next read attempt.
+        mPosition = static_cast<std::size_t>(position);
+        // The next read fetches from the new position.
         setg(nullptr, nullptr, nullptr);
-        return pos;
+        return position;
     }
 }

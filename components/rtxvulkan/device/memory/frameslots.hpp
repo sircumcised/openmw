@@ -48,21 +48,28 @@ namespace Rtx
     class PerSlot
     {
     public:
-        /// `sFrameSlots` default-made, every one live, for a member that is `open`ed later.
-        PerSlot() = default;
+        /// Each default-made, `count` of them live: as many as a scene keeps, at least one and at most all of them,
+        /// which is what a holder that says nothing keeps.
+        explicit PerSlot(const std::uint32_t count = sFrameSlots)
+            : mCount(count)
+        {
+            assert(count >= 1 && "more frames in flight than there are copies");
+            assert(count <= sFrameSlots && "more frames in flight than there are copies");
+        }
 
-        /// One per slot, each `make(slot)`, every one live: for a `T` that has no empty state.
-        template <class Make, class = std::enable_if_t<std::is_invocable_v<Make&, FrameSlot>>>
+        /// The same, each `make(slot)`: for a `T` that has no empty state.
+        template <class Make>
         explicit PerSlot(Make&& make)
-            : PerSlot(make, std::make_index_sequence<sFrameSlots>{})
+            requires(std::is_invocable_v<Make&, FrameSlot>)
+            : PerSlot(sFrameSlots, make)
         {
         }
 
-        /// Says how many of them a scene keeps: at least one, at most all of them.
-        void open(const std::uint32_t count)
+        template <class Make>
+        PerSlot(const std::uint32_t count, Make&& make)
+            requires(std::is_invocable_v<Make&, FrameSlot>)
+            : PerSlot(count, make, std::make_index_sequence<sFrameSlots>{})
         {
-            assert(count >= 1 && count <= sFrameSlots && "more frames in flight than there are copies");
-            mCount = count;
         }
 
         std::uint32_t count() const { return mCount; }
@@ -85,13 +92,16 @@ namespace Rtx
 
     private:
         template <class Make, std::size_t... I>
-        PerSlot(Make& make, std::index_sequence<I...>)
+        PerSlot(const std::uint32_t count, Make& make, std::index_sequence<I...>)
             : mItems{ make(FrameSlot{ static_cast<std::uint32_t>(I) })... }
+            , mCount(count)
         {
+            assert(count >= 1 && "more frames in flight than there are copies");
+            assert(count <= sFrameSlots && "more frames in flight than there are copies");
         }
 
         std::array<T, sFrameSlots> mItems{};
-        std::uint32_t mCount = sFrameSlots;
+        std::uint32_t mCount;
     };
 
     /// What one copy of a double-buffered table still has to be told. Two frames in flight is two
@@ -99,16 +109,19 @@ namespace Rtx
     /// behind: it owes the rows that frame changed and the rows this one does. The debt is those
     /// rows — or everything, where the copy was just made — and writing the copy is what settles
     /// it. A frame owes its rows to every copy and settles the one it uses.
+    ///
+    /// @tparam I the table's row (`RowIndex`).
+    template <class I>
     class RowDebt
     {
     public:
         /// Names `rows`, each of them once however often it is named.
-        void owe(std::span<const Index> rows)
+        void owe(std::span<const I> rows)
         {
             if (mEverything)
                 return;
 
-            for (const Index at : rows)
+            for (const I at : rows)
                 mRows.addMakingRoom(at);
         }
 
@@ -117,7 +130,7 @@ namespace Rtx
         bool owesEverything() const { return mEverything; }
         bool owesAnything() const { return mEverything || !mRows.empty(); }
 
-        std::span<const Index> getRows() const { return mRows.getSlots(); }
+        std::span<const I> getRows() const { return mRows.getSlots(); }
 
         void settle()
         {
@@ -132,6 +145,6 @@ namespace Rtx
         /// not a vector, because a value settled in two steps writes its row twice before either
         /// copy is paid, and a debt that searched itself on every write would cost the square of
         /// the rows a frame touches.
-        SlotSet mRows;
+        SlotSet<I> mRows;
     };
 }

@@ -1,20 +1,18 @@
 #include "pathgridselectionmode.hpp"
 
-#include <QAction>
-#include <QMenu>
-
 #include <vector>
 
+#include <QAction>
+#include <QMenu>
 #include <osg/ref_ptr>
 
-#include "../../model/world/commandmacro.hpp"
-
 #include <apps/opencs/model/doc/document.hpp>
-#include <apps/opencs/view/render/mask.hpp>
-#include <apps/opencs/view/render/selectionmode.hpp>
-#include <apps/opencs/view/render/tagbase.hpp>
+#include <apps/opencs/model/world/commandmacro.hpp>
 
+#include "mask.hpp"
 #include "pathgrid.hpp"
+#include "selectionmode.hpp"
+#include "tagbase.hpp"
 #include "worldspacewidget.hpp"
 
 namespace CSVWidget
@@ -51,9 +49,9 @@ namespace CSVRender
     {
         std::vector<osg::ref_ptr<TagBase>> selection = getWorldspaceWidget().getSelection(Mask_Pathgrid);
 
-        for (std::vector<osg::ref_ptr<TagBase>>::iterator it = selection.begin(); it != selection.end(); ++it)
+        for (auto& selectedTag : selection)
         {
-            if (PathgridTag* tag = dynamic_cast<PathgridTag*>(it->get()))
+            if (auto* tag = dynamic_cast<PathgridTag*>(selectedTag.get()))
             {
                 QUndoStack& undoStack = getWorldspaceWidget().getDocument().getUndoStack();
                 QString description = "Remove selected nodes";
@@ -68,9 +66,9 @@ namespace CSVRender
     {
         std::vector<osg::ref_ptr<TagBase>> selection = getWorldspaceWidget().getSelection(Mask_Pathgrid);
 
-        for (std::vector<osg::ref_ptr<TagBase>>::iterator it = selection.begin(); it != selection.end(); ++it)
+        for (auto& selectedTag : selection)
         {
-            if (PathgridTag* tag = dynamic_cast<PathgridTag*>(it->get()))
+            if (auto* tag = dynamic_cast<PathgridTag*>(selectedTag.get()))
             {
                 QUndoStack& undoStack = getWorldspaceWidget().getDocument().getUndoStack();
                 QString description = "Remove edges between selected nodes";

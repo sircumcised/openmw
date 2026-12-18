@@ -2,25 +2,24 @@
 
 #include <cstdint>
 
+#include <components/rtx/frame/reconstruction.hpp>
+#include <components/rtx/frame/renderprofile.hpp>
 #include <components/rtx/frame/upscale.hpp>
-#include <components/rtx/scene/specularlayout.hpp>
 
 #include "mirrorknobs.hpp"
 
 namespace MWRender
 {
-    /// The ray tracer's settings as values, before anything reads their meaning. Two sources fill
-    /// one: the player's registry for a played session, and a harness's own for a run — its
-    /// command line, the player's registry for a watched window, the shipped defaults for a
-    /// measured one. The sources stay apart and the meaning is `RtxSettings::derive`'s alone.
-    ///
-    /// The upscaler and the map layout arrive read: each source parses its own text where it
-    /// enters, the registry at load.
+    /// The ray tracer's settings as values, before anything reads their meaning. The player's registry fills
+    /// one for a played session, and a harness's own sources for a run; the meaning is `RtxSettings::derive`'s
+    /// alone. The upscaler and the map layout arrive parsed, each source parsing its own text where it enters.
     struct RtxSettingValues
     {
-        Rtx::Upscale mUpscale = Rtx::Upscale::Off;
+        /// A mode an upscaler runs at, never `Off`: no upscaler is `mUpscaler`'s to say.
+        Rtx::Upscale mUpscale = Rtx::Upscale::Balanced;
+        Rtx::UpscalerChoice mUpscaler = Rtx::UpscalerChoice::Fsr;
         bool mIndirectLighting = true;
-        int mBounceRays = 1;
+        std::int32_t mBounceRays = 1;
         float mDistantLandCells = 0.0f;
         float mViewingDistance = 0.0f;
         bool mObjectPaging = true;
@@ -29,8 +28,7 @@ namespace MWRender
         float mGroundcoverDistance = 0.0f;
         float mGroundcoverDensity = 0.0f;
         bool mGroundcoverPointLighting = true;
-        Rtx::SpecularLayout mSpecularMapLayout = Rtx::SpecularLayout::Classic;
-        int mAnisotropy = 0;
+        std::int32_t mAnisotropy = 0;
         float mGamma = 1.0f;
         bool mLitEnvironmentMaps = false;
 
@@ -43,7 +41,12 @@ namespace MWRender
     /// What those values mean for a ray tracer: the one derivation, for both hosts.
     struct RtxSettings
     {
-        Rtx::Upscale mUpscale = Rtx::Upscale::Off;
+        /// The mode the upscaler runs at, never `Off`: `RenderProfile::mUpscale` under an upscaler, and
+        /// waiting under none.
+        Rtx::Upscale mUpscale = Rtx::Upscale::Balanced;
+
+        /// `RenderProfile::mUpscaler`: the setting.
+        Rtx::UpscalerChoice mUpscaler = Rtx::UpscalerChoice::Fsr;
 
         /// `SamplingSwitches::mIndirect`: the setting.
         bool mIndirectLighting = true;
@@ -66,5 +69,9 @@ namespace MWRender
         /// a count of bounce rays outside one to `Shaders::MAX_BOUNCE_RAYS`: a setting refused rather than
         /// defaulted, so a typo is said at once and not traced under for a session.
         static RtxSettings derive(const RtxSettingValues& values);
+
+        /// Writes what the settings decide of a profile into `profile`, and nothing else of it: the
+        /// one mapping both hosts make, the game at its start and the harness over its own line.
+        void applyTo(Rtx::RenderProfile& profile) const;
     };
 }

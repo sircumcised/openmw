@@ -1,5 +1,6 @@
 #include "genericcreator.hpp"
 
+#include <cstdint>
 #include <memory>
 #include <utility>
 
@@ -10,13 +11,11 @@
 #include <QPushButton>
 #include <QUndoStack>
 
+#include <apps/opencs/model/world/commands.hpp>
+#include <apps/opencs/model/world/data.hpp>
+#include <apps/opencs/model/world/idtable.hpp>
 #include <apps/opencs/model/world/universalid.hpp>
-
 #include <components/misc/strings/lower.hpp>
-
-#include "../../model/world/commands.hpp"
-#include "../../model/world/data.hpp"
-#include "../../model/world/idtable.hpp"
 
 #include "idvalidator.hpp"
 
@@ -127,7 +126,7 @@ void CSVWorld::GenericCreator::updateNamespace()
 
     mValidator->setNamespace(namespaceName);
 
-    int index = mId->text().indexOf("::");
+    std::int32_t index = static_cast<std::int32_t>(mId->text().indexOf("::"));
 
     if (index == -1)
     {
@@ -145,15 +144,15 @@ void CSVWorld::GenericCreator::updateNamespace()
 
 void CSVWorld::GenericCreator::addScope(const QString& name, CSMWorld::Scope scope, const QString& tooltip)
 {
-    mScope->addItem(name, static_cast<int>(scope));
+    mScope->addItem(name, static_cast<std::int32_t>(scope));
     mScope->setItemData(mScope->count() - 1, tooltip, Qt::ToolTipRole);
 }
 
 CSVWorld::GenericCreator::GenericCreator(
-    CSMWorld::Data& worldData, QUndoStack& undoStack, const CSMWorld::UniversalId& id, bool relaxedIdRules)
+    CSMWorld::Data& worldData, QUndoStack& undoStack, CSMWorld::UniversalId id, bool relaxedIdRules)
     : mData(worldData)
     , mUndoStack(undoStack)
-    , mListId(id)
+    , mListId(std::move(id))
     , mLocked(false)
     , mClonedType(CSMWorld::UniversalId::Type_None)
     , mScopes(CSMWorld::Scope_Content)
@@ -194,7 +193,7 @@ CSVWorld::GenericCreator::GenericCreator(
     connect(&mData, &CSMWorld::Data::idListChanged, this, &GenericCreator::dataIdListChanged);
 }
 
-void CSVWorld::GenericCreator::setEditorMaxLength(int length)
+void CSVWorld::GenericCreator::setEditorMaxLength(std::int32_t length)
 {
     mId->setMaxLength(length);
 }
@@ -249,12 +248,11 @@ void CSVWorld::GenericCreator::create()
         if (mCloneMode)
         {
             command = std::make_unique<CSMWorld::CloneCommand>(
-                dynamic_cast<CSMWorld::IdTable&>(*mData.getTableModel(mListId)), mClonedId, id, mClonedType);
+                mData.getTableModel<CSMWorld::IdTable>(mListId), mClonedId, id, mClonedType);
         }
         else
         {
-            command = std::make_unique<CSMWorld::CreateCommand>(
-                dynamic_cast<CSMWorld::IdTable&>(*mData.getTableModel(mListId)), id);
+            command = std::make_unique<CSMWorld::CreateCommand>(mData.getTableModel<CSMWorld::IdTable>(mListId), id);
         }
 
         configureCreateCommand(*command);
@@ -277,10 +275,10 @@ void CSVWorld::GenericCreator::touch(const std::vector<CSMWorld::UniversalId>& i
     // Combine multiple touch commands into one "macro" command
     mUndoStack.beginMacro("Touch Records");
 
-    CSMWorld::IdTable& table = dynamic_cast<CSMWorld::IdTable&>(*mData.getTableModel(mListId));
+    auto& table = mData.getTableModel<CSMWorld::IdTable>(mListId);
     for (const CSMWorld::UniversalId& uid : ids)
     {
-        CSMWorld::TouchCommand* touchCmd = new CSMWorld::TouchCommand(table, uid.getId());
+        auto* touchCmd = new CSMWorld::TouchCommand(table, uid.getId());
         mUndoStack.push(touchCmd);
     }
 
@@ -295,11 +293,11 @@ void CSVWorld::GenericCreator::focus()
     mId->setFocus();
 }
 
-void CSVWorld::GenericCreator::setScope(unsigned int scope)
+void CSVWorld::GenericCreator::setScope(std::uint32_t scope)
 {
     mScopes = scope;
-    int count = (mScopes & CSMWorld::Scope_Content) + (mScopes & CSMWorld::Scope_Project)
-        + (mScopes & CSMWorld::Scope_Session);
+    auto count = static_cast<std::int32_t>((mScopes & CSMWorld::Scope_Content) + (mScopes & CSMWorld::Scope_Project)
+        + (mScopes & CSMWorld::Scope_Session));
 
     // scope selector widget
     if (count > 1)
@@ -322,7 +320,7 @@ void CSVWorld::GenericCreator::setScope(unsigned int scope)
                 "Record will be created in the reserved namespace \"session\".<p>"
                 "Record is not available when running OpenMW via OpenCS.");
 
-        connect(mScope, qOverload<int>(&QComboBox::currentIndexChanged), this, &GenericCreator::scopeChanged);
+        connect(mScope, qOverload<std::int32_t>(&QComboBox::currentIndexChanged), this, &GenericCreator::scopeChanged);
 
         mScopeLabel = new QLabel("Scope", this);
         insertAtBeginning(mScopeLabel, false);
@@ -341,7 +339,7 @@ void CSVWorld::GenericCreator::setScope(unsigned int scope)
     updateNamespace();
 }
 
-void CSVWorld::GenericCreator::scopeChanged(int index)
+void CSVWorld::GenericCreator::scopeChanged(std::int32_t index)
 {
     update();
     updateNamespace();

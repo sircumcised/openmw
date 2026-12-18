@@ -1,20 +1,22 @@
 #include "importer.hpp"
 
-#include <components/esm3/esmreader.hpp>
-#include <components/files/conversion.hpp>
-#include <components/misc/strings/algorithm.hpp>
-#include <components/misc/strings/lower.hpp>
-#include <components/misc/timeconvert.hpp>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+
+#include <components/esm3/esmreader.hpp>
+#include <components/files/conversion.hpp>
+#include <components/misc/strings/algorithm.hpp>
+#include <components/misc/timeconvert.hpp>
 
 namespace
 {
     // from configfileparser.cpp
     std::string trim_ws(const std::string& s)
     {
-        std::string::size_type n, n2;
+        std::string::size_type n = 0, n2 = 0;
         n = s.find_first_not_of(" \t\r\n");
         if (n == std::string::npos)
             return std::string();
@@ -271,12 +273,12 @@ MwIniImporter::MwIniImporter()
         nullptr
     };
 
-    for (int i = 0; map[i][0]; i++)
+    for (std::int32_t i = 0; map[i][0]; i++)
     {
         mMergeMap.insert(std::make_pair<std::string, std::string>(map[i][0], map[i][1]));
     }
 
-    for (int i = 0; fallback[i]; i++)
+    for (std::int32_t i = 0; fallback[i]; i++)
     {
         mMergeFallback.emplace_back(fallback[i]);
     }
@@ -315,7 +317,7 @@ MwIniImporter::multistrmap MwIniImporter::loadIniFile(const std::filesystem::pat
 
         if (utf8[0] == '[')
         {
-            int pos = static_cast<int>(utf8.find(']'));
+            auto pos = static_cast<std::int32_t>(utf8.find(']'));
             if (pos < 2)
             {
                 std::cout << "Warning: ini file wrongly formatted (" << utf8 << "). Line ignored." << std::endl;
@@ -332,14 +334,14 @@ MwIniImporter::multistrmap MwIniImporter::loadIniFile(const std::filesystem::pat
             utf8 = utf8.substr(0, commentPos);
         }
 
-        int pos = static_cast<int>(utf8.find('='));
+        auto pos = static_cast<std::int32_t>(utf8.find('='));
         if (pos < 1)
         {
             continue;
         }
 
-        std::string key(section + ":" + std::string(utf8.substr(0, pos)));
-        const std::string_view value(utf8.substr(pos + 1));
+        std::string key(section + ":" + std::string(utf8.substr(0, static_cast<std::size_t>(pos))));
+        const std::string_view value(utf8.substr(static_cast<std::size_t>(pos) + 1));
         if (value.empty())
         {
             std::cout << "Warning: ignored empty value for key '" << key << "'." << std::endl;
@@ -378,18 +380,18 @@ MwIniImporter::multistrmap MwIniImporter::loadCfgFile(const std::filesystem::pat
             continue;
         }
 
-        int pos = static_cast<int>(line.find('='));
+        auto pos = static_cast<std::int32_t>(line.find('='));
         if (pos < 1)
         {
             continue;
         }
 
-        std::string key(line.substr(0, pos));
-        std::string value(line.substr(pos + 1));
+        std::string key(line.substr(0, static_cast<std::size_t>(pos)));
+        std::string value(line.substr(static_cast<std::size_t>(pos) + 1));
         key = trim_ws(key);
         value = trim_ws(value);
 
-        if (map.find(key) == map.end())
+        if (!map.contains(key))
         {
             map.insert(std::make_pair(key, std::vector<std::string>()));
         }
@@ -402,14 +404,15 @@ MwIniImporter::multistrmap MwIniImporter::loadCfgFile(const std::filesystem::pat
 void MwIniImporter::merge(multistrmap& cfg, const multistrmap& ini) const
 {
     multistrmap::const_iterator iniIt;
-    for (strmap::const_iterator it = mMergeMap.begin(); it != mMergeMap.end(); ++it)
+    for (const auto& entry : mMergeMap)
     {
-        if ((iniIt = ini.find(it->second)) != ini.end())
+        iniIt = ini.find(entry.second);
+        if (iniIt != ini.end())
         {
-            for (std::vector<std::string>::const_iterator vc = iniIt->second.begin(); vc != iniIt->second.end(); ++vc)
+            for (const auto& vc : iniIt->second)
             {
-                cfg.erase(it->first);
-                insertMultistrmap(cfg, it->first, *vc);
+                cfg.erase(entry.first);
+                insertMultistrmap(cfg, entry.first, vc);
             }
         }
     }
@@ -420,16 +423,17 @@ void MwIniImporter::mergeFallback(multistrmap& cfg, const multistrmap& ini) cons
     cfg.erase("fallback");
 
     multistrmap::const_iterator iniIt;
-    for (std::vector<std::string>::const_iterator it = mMergeFallback.begin(); it != mMergeFallback.end(); ++it)
+    for (const auto& entry : mMergeFallback)
     {
-        if ((iniIt = ini.find(*it)) != ini.end())
+        iniIt = ini.find(entry);
+        if (iniIt != ini.end())
         {
-            for (std::vector<std::string>::const_iterator vc = iniIt->second.begin(); vc != iniIt->second.end(); ++vc)
+            for (const auto& vc : iniIt->second)
             {
-                std::string value(*it);
+                std::string value(entry);
                 std::replace(value.begin(), value.end(), ' ', '_');
                 std::replace(value.begin(), value.end(), ':', '_');
-                value.append(",").append(vc->substr(0, vc->length()));
+                value.append(",").append(vc.substr(0, vc.length()));
                 insertMultistrmap(cfg, "fallback", value);
             }
         }
@@ -452,7 +456,7 @@ void MwIniImporter::importArchives(multistrmap& cfg, const multistrmap& ini) con
 
     // Search archives listed in ini file
     auto it = ini.begin();
-    for (int i = 0; it != ini.end(); i++)
+    for (std::int32_t i = 0; it != ini.end(); i++)
     {
         std::string archive("Archives:Archive " + std::to_string(i));
 
@@ -462,9 +466,9 @@ void MwIniImporter::importArchives(multistrmap& cfg, const multistrmap& ini) con
             break;
         }
 
-        for (std::vector<std::string>::const_iterator entry = it->second.begin(); entry != it->second.end(); ++entry)
+        for (const auto& entry : it->second)
         {
-            archives.push_back(*entry);
+            archives.push_back(entry);
         }
     }
 
@@ -475,9 +479,9 @@ void MwIniImporter::importArchives(multistrmap& cfg, const multistrmap& ini) con
     // does not appears in the ini file
     cfg["fallback-archive"].push_back("Morrowind.bsa");
 
-    for (auto iter = archives.begin(); iter != archives.end(); ++iter)
+    for (auto& archive : archives)
     {
-        cfg["fallback-archive"].push_back(*iter);
+        cfg["fallback-archive"].push_back(archive);
     }
 }
 
@@ -538,16 +542,16 @@ void MwIniImporter::importGameFiles(
     ToUTF8::Utf8Encoder encoder(mEncoding);
 
     std::vector<std::filesystem::path> dataPaths;
-    if (cfg.count("data"))
+    if (cfg.contains("data"))
         addPaths(dataPaths, cfg["data"]);
 
-    if (cfg.count("data-local"))
+    if (cfg.contains("data-local"))
         addPaths(dataPaths, cfg["data-local"]);
 
     dataPaths.push_back(iniFilename.parent_path() /= "Data Files");
 
     auto it = ini.begin();
-    for (int i = 0; it != ini.end(); i++)
+    for (std::int32_t i = 0; it != ini.end(); i++)
     {
         std::string gameFile("Game Files:GameFile" + std::to_string(i));
 
@@ -609,12 +613,12 @@ void MwIniImporter::importGameFiles(
 
         if (bloodmoonIter != sortedFiles.end() && tribunalIter != sortedFiles.end())
         {
-            size_t bloodmoonIndex = std::distance(sortedFiles.begin(), bloodmoonIter);
-            size_t tribunalIndex = std::distance(sortedFiles.begin(), tribunalIter);
+            auto bloodmoonIndex = static_cast<std::size_t>(std::distance(sortedFiles.begin(), bloodmoonIter));
+            auto tribunalIndex = static_cast<std::size_t>(std::distance(sortedFiles.begin(), tribunalIter));
             if (bloodmoonIndex < tribunalIndex)
                 tribunalIndex++;
             sortedFiles.insert(bloodmoonIter, *tribunalIter);
-            sortedFiles.erase(sortedFiles.begin() + tribunalIndex);
+            sortedFiles.erase(sortedFiles.begin() + static_cast<std::ptrdiff_t>(tribunalIndex));
         }
     }
 
@@ -625,11 +629,11 @@ void MwIniImporter::importGameFiles(
 void MwIniImporter::writeToFile(std::ostream& out, const multistrmap& cfg)
 {
 
-    for (multistrmap::const_iterator it = cfg.begin(); it != cfg.end(); ++it)
+    for (const auto& each : cfg)
     {
-        for (auto entry = it->second.begin(); entry != it->second.end(); ++entry)
+        for (auto entry = each.second.begin(); entry != each.second.end(); ++entry)
         {
-            out << (it->first) << "=" << (*entry) << std::endl;
+            out << (each.first) << "=" << (*entry) << std::endl;
         }
     }
 }

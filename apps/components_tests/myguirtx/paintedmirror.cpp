@@ -9,6 +9,7 @@
 #include <osg/ref_ptr>
 
 #include <apps/components_tests/rtx/support/countingrenderer.hpp>
+#include <apps/components_tests/rtx/support/image.hpp>
 #include <components/myguirtx/paintedmirror.hpp>
 #include <components/rtx/renderer/guirenderer.hpp>
 #include <components/sceneutil/imageregion.hpp>
@@ -18,11 +19,10 @@ namespace MyGUIRtx
 {
     namespace
     {
-        osg::ref_ptr<osg::Image> makePicture(const int width, const int height)
+        osg::ref_ptr<osg::Image> makePicture(const std::int32_t width, const std::int32_t height)
         {
-            osg::ref_ptr<osg::Image> image = new osg::Image;
-            image->allocateImage(width, height, 1, GL_RGBA, GL_UNSIGNED_BYTE);
-            for (unsigned int at = 0; at < image->getTotalSizeInBytes(); ++at)
+            osg::ref_ptr<osg::Image> image = Rtx::Testing::makeImage("", width, height);
+            for (std::uint32_t at = 0; at < image->getTotalSizeInBytes(); ++at)
                 image->data()[at] = static_cast<std::uint8_t>(at);
             return image;
         }

@@ -1,62 +1,69 @@
 #include "scalinglayer.hpp"
 
-#include <MyGUI_RenderManager.h>
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+
+#include <MyGUI_RenderManager.h>
 
 namespace MyGUIPlatform
 {
 
-    /// @brief the ProxyRenderTarget allows to adjust the pixel scale and offset for a "source" render target.
-    class ProxyRenderTarget : public MyGUI::IRenderTarget
+    namespace
     {
-    public:
-        /// @param target The target to render to.
-        /// @param viewSize The size of the underlying layer node to render.
-        /// @param hoffset The horizontal rendering offset, specified as an offset from the left screen edge in range
-        /// 0-1.
-        /// @param voffset The vertical rendering offset, specified as an offset from the top screen edge in range 0-1.
-        ProxyRenderTarget(MyGUI::IRenderTarget* target, MyGUI::IntSize viewSize, float hoffset, float voffset)
-            : mTarget(target)
-            , mViewSize(viewSize)
-            , mHOffset(hoffset)
-            , mVOffset(voffset)
+        /// @brief the ProxyRenderTarget allows to adjust the pixel scale and offset for a "source" render target.
+        class ProxyRenderTarget : public MyGUI::IRenderTarget
         {
-        }
+        public:
+            /// @param target The target to render to.
+            /// @param viewSize The size of the underlying layer node to render.
+            /// @param hoffset The horizontal rendering offset, specified as an offset from the left screen edge in
+            /// range 0-1.
+            /// @param voffset The vertical rendering offset, specified as an offset from the top screen edge in range
+            /// 0-1.
+            ProxyRenderTarget(MyGUI::IRenderTarget* target, MyGUI::IntSize viewSize, float hoffset, float voffset)
+                : mTarget(target)
+                , mViewSize(viewSize)
+                , mHOffset(hoffset)
+                , mVOffset(voffset)
+            {
+            }
 
-        void begin() override { mTarget->begin(); }
+            void begin() override { mTarget->begin(); }
 
-        void end() override { mTarget->end(); }
+            void end() override { mTarget->end(); }
 
-        void doRender(MyGUI::IVertexBuffer* buffer, MyGUI::ITexture* texture, size_t count) override
-        {
-            mTarget->doRender(buffer, texture, count);
-        }
+            void doRender(MyGUI::IVertexBuffer* buffer, MyGUI::ITexture* texture, std::size_t count) override
+            {
+                mTarget->doRender(buffer, texture, count);
+            }
 
-        const MyGUI::RenderTargetInfo& getInfo() const override
-        {
-            mInfo = mTarget->getInfo();
-            mInfo.hOffset = mHOffset;
-            mInfo.vOffset = mVOffset;
-            mInfo.pixScaleX = 1.f / mViewSize.width;
-            mInfo.pixScaleY = 1.f / mViewSize.height;
-            return mInfo;
-        }
+            const MyGUI::RenderTargetInfo& getInfo() const override
+            {
+                mInfo = mTarget->getInfo();
+                mInfo.hOffset = mHOffset;
+                mInfo.vOffset = mVOffset;
+                mInfo.pixScaleX = 1.f / static_cast<float>(mViewSize.width);
+                mInfo.pixScaleY = 1.f / static_cast<float>(mViewSize.height);
+                return mInfo;
+            }
 
-    private:
-        MyGUI::IRenderTarget* mTarget;
-        MyGUI::IntSize mViewSize;
-        float mHOffset, mVOffset;
-        mutable MyGUI::RenderTargetInfo mInfo;
-    };
+        private:
+            MyGUI::IRenderTarget* mTarget;
+            MyGUI::IntSize mViewSize;
+            float mHOffset, mVOffset;
+            mutable MyGUI::RenderTargetInfo mInfo;
+        };
+    }
 
-    MyGUI::ILayerItem* ScalingLayer::getLayerItemByPoint(int left, int top) const
+    MyGUI::ILayerItem* ScalingLayer::getLayerItemByPoint(std::int32_t left, std::int32_t top) const
     {
         screenToLayerCoords(left, top);
 
         return OverlappedLayer::getLayerItemByPoint(left, top);
     }
 
-    void ScalingLayer::screenToLayerCoords(int& left, int& top) const
+    void ScalingLayer::screenToLayerCoords(std::int32_t& left, std::int32_t& top) const
     {
         float scale = getScaleFactor(mViewSize);
         if (scale <= 0.f)
@@ -67,8 +74,8 @@ namespace MyGUIPlatform
         left -= globalViewSize.width / 2;
         top -= globalViewSize.height / 2;
 
-        left = static_cast<int>(left / scale);
-        top = static_cast<int>(top / scale);
+        left = static_cast<std::int32_t>(static_cast<float>(left) / scale);
+        top = static_cast<std::int32_t>(static_cast<float>(top) / scale);
 
         left += mViewSize.width / 2;
         top += mViewSize.height / 2;
@@ -81,15 +88,15 @@ namespace MyGUIPlatform
 
     float ScalingLayer::getScaleFactor(const MyGUI::IntSize& viewSize, const MyGUI::IntSize& layerViewSize)
     {
-        float w = static_cast<float>(viewSize.width);
-        float h = static_cast<float>(viewSize.height);
+        auto w = static_cast<float>(viewSize.width);
+        auto h = static_cast<float>(viewSize.height);
 
-        float heightScale = (h / layerViewSize.height);
-        float widthScale = (w / layerViewSize.width);
+        float heightScale = (h / static_cast<float>(layerViewSize.height));
+        float widthScale = (w / static_cast<float>(layerViewSize.width));
         return std::min(widthScale, heightScale);
     }
 
-    MyGUI::IntPoint ScalingLayer::getPosition(int left, int top) const
+    MyGUI::IntPoint ScalingLayer::getPosition(std::int32_t left, std::int32_t top) const
     {
         screenToLayerCoords(left, top);
         return MyGUI::IntPoint(left, top);
@@ -100,13 +107,15 @@ namespace MyGUIPlatform
         MyGUI::IntSize globalViewSize = MyGUI::RenderManager::getInstance().getViewSize();
         MyGUI::IntSize viewSize = globalViewSize;
         float scale = getScaleFactor(mViewSize);
-        viewSize.width = static_cast<int>(viewSize.width / scale);
-        viewSize.height = static_cast<int>(viewSize.height / scale);
+        viewSize.width = static_cast<std::int32_t>(static_cast<float>(viewSize.width) / scale);
+        viewSize.height = static_cast<std::int32_t>(static_cast<float>(viewSize.height) / scale);
 
-        float hoffset = (globalViewSize.width - mViewSize.width * getScaleFactor(mViewSize)) / 2.f
-            / static_cast<float>(globalViewSize.width);
-        float voffset = (globalViewSize.height - mViewSize.height * getScaleFactor(mViewSize)) / 2.f
-            / static_cast<float>(globalViewSize.height);
+        float hoffset = (static_cast<float>(globalViewSize.width)
+                            - static_cast<float>(mViewSize.width) * getScaleFactor(mViewSize))
+            / 2.f / static_cast<float>(globalViewSize.width);
+        float voffset = (static_cast<float>(globalViewSize.height)
+                            - static_cast<float>(mViewSize.height) * getScaleFactor(mViewSize))
+            / 2.f / static_cast<float>(globalViewSize.height);
 
         ProxyRenderTarget proxy(target, viewSize, hoffset, voffset);
 

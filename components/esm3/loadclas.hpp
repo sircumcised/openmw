@@ -1,12 +1,12 @@
-#ifndef OPENMW_ESM_CLAS_H
-#define OPENMW_ESM_CLAS_H
+#pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
-#include "components/esm/defs.hpp"
-#include "components/esm/refid.hpp"
+#include <components/esm/defs.hpp>
+#include <components/esm/refid.hpp>
 
 namespace ESM
 {
@@ -37,20 +37,20 @@ namespace ESM
         struct CLDTstruct
         {
             std::array<ESM::RefId, 2> mAttribute; // Attributes that get class bonus
-            int32_t mSpecialization; // 0 = Combat, 1 = Magic, 2 = Stealth
+            std::int32_t mSpecialization{}; // 0 = Combat, 1 = Magic, 2 = Stealth
             std::array<ESM::RefId, 5> mMinorSkills;
             std::array<ESM::RefId, 5> mMajorSkills;
-            bool mIsPlayable; // Playable class
-            int32_t mServices;
+            bool mIsPlayable{}; // Playable class
+            std::int32_t mServices{};
 
-            ESM::RefId& getSkill(int index, bool major);
+            ESM::RefId& getSkill(std::size_t index, bool major);
             ///< Throws an exception for invalid values of \a index.
 
-            ESM::RefId getSkill(int index, bool major) const;
+            ESM::RefId getSkill(std::size_t index, bool major) const;
             ///< Throws an exception for invalid values of \a index.
         }; // 60 bytes
 
-        uint32_t mRecordFlags;
+        std::uint32_t mRecordFlags{};
         std::string mName, mDescription;
         RefId mId;
         CLDTstruct mData;
@@ -62,4 +62,3 @@ namespace ESM
         ///< Set record to default state (does not touch the ID/index).
     };
 }
-#endif

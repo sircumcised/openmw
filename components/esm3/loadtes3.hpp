@@ -1,11 +1,12 @@
-#ifndef COMPONENT_ESM_TES3_H
-#define COMPONENT_ESM_TES3_H
+#pragma once
 
+#include <cstdint>
 #include <vector>
 
-#include "components/esm/common.hpp"
-#include "components/esm/esmcommon.hpp"
-#include "components/esm3/formatversion.hpp"
+#include <components/esm/common.hpp>
+#include <components/esm/esmcommon.hpp>
+
+#include "formatversion.hpp"
 
 namespace ESM
 {
@@ -14,11 +15,11 @@ namespace ESM
 
     struct Data
     {
-        ESM::ESMVersion version;
-        int32_t type; // 0=esp, 1=esm, 32=ess (unused)
+        ESM::ESMVersion version{};
+        std::int32_t type{}; // 0=esp, 1=esm, 32=ess (unused)
         std::string author; // Author's name
         std::string desc; // File description
-        int32_t records; // Number of records
+        std::int32_t records{}; // Number of records
     };
 
     struct GMDT
@@ -26,9 +27,9 @@ namespace ESM
         float mCurrentHealth;
         float mMaximumHealth;
         float mHour;
-        unsigned char unknown1[12];
+        std::uint8_t unknown1[12];
         NAME64 mCurrentCell;
-        unsigned char unknown2[4];
+        std::uint8_t unknown2[4];
         NAME32 mPlayerName;
     };
 
@@ -39,15 +40,15 @@ namespace ESM
         struct MasterData
         {
             std::string name;
-            uint64_t size;
+            std::uint64_t size{};
         };
 
-        GMDT mGameData; // Used in .ess savegames only
-        std::vector<unsigned char> mSCRD; // Used in .ess savegames only, unknown
-        std::vector<unsigned char> mSCRS; // Used in .ess savegames only, screenshot
+        GMDT mGameData{}; // Used in .ess savegames only
+        std::vector<std::uint8_t> mSCRD; // Used in .ess savegames only, unknown
+        std::vector<std::uint8_t> mSCRS; // Used in .ess savegames only, screenshot
 
         Data mData;
-        FormatVersion mFormatVersion;
+        FormatVersion mFormatVersion{};
         std::vector<MasterData> mMaster;
 
         void blank();
@@ -57,5 +58,3 @@ namespace ESM
     };
 
 }
-
-#endif

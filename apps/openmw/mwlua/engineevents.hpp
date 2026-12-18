@@ -1,14 +1,13 @@
-#ifndef MWLUA_ENGINEEVENTS_H
-#define MWLUA_ENGINEEVENTS_H
+#pragma once
 
+#include <cstdint>
 #include <variant>
 
-#include <osg/Vec3f>
+#include <glm/vec3.hpp>
 
+#include <apps/openmw/mwworld/cellstore.hpp>
 #include <components/esm3/cellref.hpp> // defines RefNum that is used as a unique id
 #include <components/lua/utilpackage.hpp>
-
-#include "../mwworld/cellstore.hpp"
 
 namespace MWLua
 {
@@ -73,7 +72,7 @@ namespace MWLua
         {
             ESM::RefNum mActor;
             std::string mSkill;
-            int useType;
+            std::int32_t useType;
             float scale;
         };
         struct OnSkillLevelUp
@@ -85,20 +84,20 @@ namespace MWLua
         struct OnJailTimeServed
         {
             ESM::RefNum mActor;
-            int mDays;
+            std::int32_t mDays;
         };
         struct OnDropped
         {
             ESM::RefNum mObject;
             ESM::RefNum mActor;
-            osg::Vec3f mPosition;
+            glm::vec3 mPosition;
             LuaUtil::TransformQ mRotation;
         };
         struct OnPlaced
         {
             ESM::RefNum mObject;
             ESM::RefNum mActor;
-            osg::Vec3f mPosition;
+            glm::vec3 mPosition;
             LuaUtil::TransformQ mRotation;
         };
         using Event = std::variant<OnActive, OnInactive, OnConsume, OnActivate, OnUseItem, OnNewExterior, OnTeleported,
@@ -116,5 +115,3 @@ namespace MWLua
     };
 
 }
-
-#endif // MWLUA_ENGINEEVENTS_H

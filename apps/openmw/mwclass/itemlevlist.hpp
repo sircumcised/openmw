@@ -1,7 +1,6 @@
-#ifndef GAME_MWCLASS_ITEMLEVLIST_H
-#define GAME_MWCLASS_ITEMLEVLIST_H
+#pragma once
 
-#include "../mwworld/registeredclass.hpp"
+#include <apps/openmw/mwworld/registeredclass.hpp>
 
 namespace MWClass
 {
@@ -19,5 +18,3 @@ namespace MWClass
         ///< @return true if this object has a tooltip when focused (default implementation: true)
     };
 }
-
-#endif

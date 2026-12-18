@@ -1,3 +1,18 @@
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <limits>
+#include <memory>
+#include <numeric>
+#include <random>
+#include <sstream>
+#include <vector>
+
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
+
 #include <components/esm/fourcc.hpp>
 #include <components/esm3/aipackage.hpp>
 #include <components/esm3/aisequence.hpp>
@@ -5,6 +20,7 @@
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
 #include <components/esm3/loadbook.hpp>
+#include <components/esm3/loadcell.hpp>
 #include <components/esm3/loadclas.hpp>
 #include <components/esm3/loadcont.hpp>
 #include <components/esm3/loadcrea.hpp>
@@ -21,17 +37,6 @@
 #include <components/esm3/player.hpp>
 #include <components/esm3/quickkeys.hpp>
 #include <components/esm3/ragdollstate.hpp>
-
-#include <gmock/gmock.h>
-#include <gtest/gtest.h>
-
-#include <algorithm>
-#include <array>
-#include <iterator>
-#include <limits>
-#include <memory>
-#include <numeric>
-#include <random>
 
 namespace ESM
 {
@@ -60,42 +65,45 @@ namespace ESM
         }
     }
 
-    inline bool operator==(const ESM::ContItem& lhs, const ESM::ContItem& rhs)
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
+    static bool operator==(const ESM::ContItem& lhs, const ESM::ContItem& rhs)
     {
         return tie(lhs) == tie(rhs);
     }
 
-    inline std::ostream& operator<<(std::ostream& stream, const ESM::ContItem& value)
+    static std::ostream& operator<<(std::ostream& stream, const ESM::ContItem& value)
     {
         return stream << "ESM::ContItem {.mCount = " << value.mCount << ", .mItem = '" << value.mItem << "'}";
     }
 
-    inline bool operator==(const ESM::Region::SoundRef& lhs, const ESM::Region::SoundRef& rhs)
+    static bool operator==(const ESM::Region::SoundRef& lhs, const ESM::Region::SoundRef& rhs)
     {
         return tie(lhs) == tie(rhs);
     }
 
-    inline std::ostream& operator<<(std::ostream& stream, const ESM::Region::SoundRef& value)
+    static std::ostream& operator<<(std::ostream& stream, const ESM::Region::SoundRef& value)
     {
-        return stream << "ESM::Region::SoundRef {.mSound = '" << value.mSound << "', .mChance = " << value.mChance
-                      << "}";
+        return stream << "ESM::Region::SoundRef {.mSound = '" << value.mSound
+                      << "', .mChance = " << static_cast<std::uint32_t>(value.mChance) << "}";
     }
 
-    inline bool operator==(const ESM::QuickKeys::QuickKey& lhs, const ESM::QuickKeys::QuickKey& rhs)
+    static bool operator==(const ESM::QuickKeys::QuickKey& lhs, const ESM::QuickKeys::QuickKey& rhs)
     {
         return tie(lhs) == tie(rhs);
     }
 
-    inline std::ostream& operator<<(std::ostream& stream, const ESM::QuickKeys::QuickKey& value)
+    static std::ostream& operator<<(std::ostream& stream, const ESM::QuickKeys::QuickKey& value)
     {
         return stream << "ESM::QuickKeys::QuickKey {.mType = '" << static_cast<std::uint32_t>(value.mType)
                       << "', .mId = " << value.mId << "}";
     }
 
-    inline bool operator==(const ESM::Path& lhs, const ESM::Path& rhs)
+    static bool operator==(const ESM::Path& lhs, const ESM::Path& rhs)
     {
         return lhs.getOriginal() == rhs.getOriginal();
     }
+    // NOLINTEND(misc-use-anonymous-namespace)
 
     namespace
     {
@@ -116,10 +124,7 @@ namespace ESM
         constexpr std::uint32_t fakeRecordId = fourCC("FAKE");
 
         template <class T>
-        concept HasSave = requires(T v, ESMWriter& w)
-        {
-            v.save(w);
-        };
+        concept HasSave = requires(T v, ESMWriter& w) { v.save(w); };
 
         template <class T>
         concept NotHasSave = !HasSave<T>;
@@ -155,16 +160,10 @@ namespace ESM
         }
 
         template <class T>
-        concept HasLoad = requires(T v, ESMReader& r)
-        {
-            v.load(r);
-        };
+        concept HasLoad = requires(T v, ESMReader& r) { v.load(r); };
 
         template <class T>
-        concept HasLoadWithDelete = requires(T v, ESMReader& r, bool& d)
-        {
-            v.load(r, d);
-        };
+        concept HasLoadWithDelete = requires(T v, ESMReader& r, bool& d) { v.load(r, d); };
 
         template <class T>
         concept NotHasLoad = !HasLoad<T> && !HasLoadWithDelete<T>;
@@ -216,10 +215,12 @@ namespace ESM
             load(reader, result);
         }
 
+        // The same sequence each run, on purpose.
+        // NOLINTNEXTLINE(bugprone-random-generator-seed)
         struct Esm3SaveLoadRecordTest : public TestWithParam<FormatVersion>
         {
             std::minstd_rand mRandom;
-            std::uniform_int_distribution<short> mRefIdDistribution{ 'a', 'z' };
+            std::uniform_int_distribution<std::int16_t> mRefIdDistribution{ 'a', 'z' };
 
             std::string generateRandomString(std::size_t size)
             {
@@ -240,9 +241,9 @@ namespace ESM
 
             void generateBytes(auto iterator, std::size_t count)
             {
-                std::uniform_int_distribution<unsigned short> distribution{ 0,
-                    std::numeric_limits<unsigned char>::max() };
-                std::generate_n(iterator, count, [&] { return static_cast<unsigned char>(distribution(mRandom)); });
+                std::uniform_int_distribution<std::uint16_t> distribution{ 0,
+                    std::numeric_limits<std::uint8_t>::max() };
+                std::generate_n(iterator, count, [&] { return static_cast<std::uint8_t>(distribution(mRandom)); });
             }
 
             void generateStrings(auto iterator, std::size_t count)
@@ -311,6 +312,8 @@ namespace ESM
             // Player state is not saved to vanilla ESM format.
             if (GetParam() == CurrentContentFormatVersion)
                 return;
+            // The same sequence each run, on purpose.
+            // NOLINTNEXTLINE(bugprone-random-generator-seed)
             std::minstd_rand random;
             Player record{};
             record.mObject.blank();
@@ -346,18 +349,18 @@ namespace ESM
         {
             CellRef record;
             record.blank();
-            record.mRefNum.mIndex = std::numeric_limits<unsigned>::max();
-            record.mRefNum.mContentFile = std::numeric_limits<int>::max();
+            record.mRefNum.mIndex = std::numeric_limits<std::uint32_t>::max();
+            record.mRefNum.mContentFile = std::numeric_limits<std::int32_t>::max();
             record.mRefID = generateRandomRefId();
             record.mScale = 2;
             record.mOwner = generateRandomRefId();
             record.mGlobalVariable = generateRandomString(100);
             record.mSoul = generateRandomRefId();
             record.mFaction = generateRandomRefId();
-            record.mFactionRank = std::numeric_limits<int>::max();
-            record.mChargeInt = std::numeric_limits<int>::max();
+            record.mFactionRank = std::numeric_limits<std::int32_t>::max();
+            record.mChargeInt = std::numeric_limits<std::int32_t>::max();
             record.mEnchantmentCharge = std::numeric_limits<float>::max();
-            record.mCount = std::numeric_limits<int>::max();
+            record.mCount = std::numeric_limits<std::int32_t>::max();
             record.mTeleport = true;
             generateArray(record.mDoorDest.pos);
             generateArray(record.mDoorDest.rot);
@@ -366,7 +369,7 @@ namespace ESM
             record.mIsLocked = true;
             record.mKey = generateRandomRefId();
             record.mTrap = generateRandomRefId();
-            record.mReferenceBlocked = std::numeric_limits<signed char>::max();
+            record.mReferenceBlocked = std::numeric_limits<std::int8_t>::max();
             generateArray(record.mPos.pos);
             generateArray(record.mPos.rot);
             CellRef result;
@@ -392,6 +395,62 @@ namespace ESM
             EXPECT_EQ(record.mTrap, result.mTrap);
             EXPECT_EQ(record.mReferenceBlocked, result.mReferenceBlocked);
             EXPECT_EQ(record.mPos, result.mPos);
+        }
+
+        /// **A reference whose number names a master its plugin does not list is read past**, moved or not: a plugin
+        /// of no masters holds its own 1 and 2, and between them 0x0107355E, master 1's 0x07355E, and a move of master
+        /// 1's 5. No reference number holds them, so both readers answer 1 and 2 alone, each the plugin's own.
+        TEST(Esm3CellRefTest, aReferenceNamingAMasterThePluginDoesNotListIsReadPast)
+        {
+            const auto reference = [](std::uint32_t index, std::int32_t master) {
+                CellRef ref;
+                ref.blank();
+                ref.mRefNum.mIndex = index;
+                ref.mRefNum.mContentFile = master;
+                ref.mRefID = ESM::RefId::stringRefId("flora_kreshweed_03");
+                return ref;
+            };
+            const auto stream = [&] {
+                ESMWriter writer;
+                auto made = std::make_unique<std::stringstream>();
+                writer.setFormatVersion(DefaultFormatVersion);
+                writer.save(*made);
+                writer.startRecord(fakeRecordId);
+                reference(1, 0).save(writer);
+                reference(0x07355E, 1).save(writer);
+                writer.writeHNT("MVRF", std::uint32_t{ 0x01000005 });
+                reference(5, 1).save(writer);
+                reference(2, 0).save(writer);
+                writer.endRecord(fakeRecordId);
+                return made;
+            };
+            const auto readAll = [&](auto&& next) {
+                ESMReader reader;
+                reader.open(stream(), "MFR_Grass.esp");
+                reader.getRecName();
+                reader.getRecHeader();
+                std::vector<std::uint32_t> read;
+                CellRef ref;
+                while (next(reader, ref))
+                {
+                    EXPECT_EQ(ref.mRefNum.mContentFile, reader.getIndex()) << ref.mRefNum.mIndex;
+                    read.push_back(ref.mRefNum.mIndex);
+                }
+                return read;
+            };
+
+            EXPECT_EQ(readAll([](ESMReader& reader, CellRef& ref) {
+                bool deleted = false;
+                return Cell::getNextRef(reader, ref, deleted);
+            }),
+                (std::vector<std::uint32_t>{ 1, 2 }));
+            EXPECT_EQ(readAll([](ESMReader& reader, CellRef& ref) {
+                bool deleted = false;
+                bool moved = false;
+                MovedCellRef movedRef;
+                return Cell::getNextRef(reader, ref, deleted, movedRef, moved);
+            }),
+                (std::vector<std::uint32_t>{ 1, 2 }));
         }
 
         TEST_P(Esm3SaveLoadRecordTest, creatureStatsShouldNotChange)
@@ -602,7 +661,7 @@ namespace ESM
                 .mServices = 5,
             };
 
-            AIData result;
+            AIData result{};
             saveAndLoadRecord(record, GetParam(), result);
 
             EXPECT_EQ(result.mHello, record.mHello);
@@ -753,7 +812,7 @@ namespace ESM
             EXPECT_EQ(result.mFactionLess, record.mFactionLess);
             EXPECT_EQ(result.mQuestStatus, record.mQuestStatus);
             EXPECT_EQ(result.mSelects.size(), record.mSelects.size());
-            for (size_t i = 0; i < result.mSelects.size(); ++i)
+            for (std::size_t i = 0; i < result.mSelects.size(); ++i)
             {
                 const auto& resultS = result.mSelects[i];
                 const auto& recordS = record.mSelects[i];
@@ -873,10 +932,6 @@ namespace ESM
 
         TEST_P(Esm3SaveLoadRecordTest, creatureShouldNotChange)
         {
-#if !defined(__clang__) && defined(__GNUC__)
-            _Pragma("GCC diagnostic push");
-            _Pragma("GCC diagnostic ignored \"-Wmaybe-uninitialized\"");
-#endif
             Creature record = {
                 .mData = {
                     .mAttributes = {
@@ -922,9 +977,6 @@ namespace ESM
                 .mAiPackage{},
                 .mTransport{},
             };
-#if !defined(__clang__) && defined(__GNUC__)
-            _Pragma("GCC diagnostic pop");
-#endif
 
             Creature result;
             saveAndLoadRecord(record, GetParam(), result);
@@ -939,7 +991,7 @@ namespace ESM
             EXPECT_EQ(result.mData.mCombat, record.mData.mCombat);
             EXPECT_EQ(result.mData.mMagic, record.mData.mMagic);
             EXPECT_EQ(result.mData.mStealth, record.mData.mStealth);
-            for (size_t i = 0; i < std::size(result.mData.mAttack); ++i)
+            for (std::size_t i = 0; i < std::size(result.mData.mAttack); ++i)
                 EXPECT_EQ(result.mData.mAttack[i], record.mData.mAttack[i]);
             EXPECT_EQ(result.mData.mGold, record.mData.mGold);
             EXPECT_EQ(result.mBloodType, record.mBloodType);
@@ -988,7 +1040,7 @@ namespace ESM
             EXPECT_EQ(result.mName, record.mName);
             EXPECT_EQ(result.mId, record.mId);
             EXPECT_EQ(result.mData.mAttribute, record.mData.mAttribute);
-            for (size_t i = 0; i < result.mData.mRankData.size(); ++i)
+            for (std::size_t i = 0; i < result.mData.mRankData.size(); ++i)
             {
                 EXPECT_EQ(result.mData.mRankData[i].mAttribute1, record.mData.mRankData[i].mAttribute1);
                 EXPECT_EQ(result.mData.mRankData[i].mAttribute2, record.mData.mRankData[i].mAttribute2);
@@ -1003,10 +1055,6 @@ namespace ESM
 
         TEST_P(Esm3SaveLoadRecordTest, npcShouldNotChange)
         {
-#if !defined(__clang__) && defined(__GNUC__)
-            _Pragma("GCC diagnostic push");
-            _Pragma("GCC diagnostic ignored \"-Wmaybe-uninitialized\"");
-#endif
             NPC record = {
                 .mNpdtType = NPC::NPC_DEFAULT,
                 .mNpdt = {
@@ -1056,9 +1104,6 @@ namespace ESM
                 .mHair = generateRandomRefId(32),
                 .mHead = generateRandomRefId(32),
             };
-#if !defined(__clang__) && defined(__GNUC__)
-            _Pragma("GCC diagnostic pop");
-#endif
 
             NPC result;
             saveAndLoadRecord(record, GetParam(), result);
@@ -1094,10 +1139,6 @@ namespace ESM
 
         TEST_P(Esm3SaveLoadRecordTest, raceShouldNotChange)
         {
-#if !defined(__clang__) && defined(__GNUC__)
-            _Pragma("GCC diagnostic push");
-            _Pragma("GCC diagnostic ignored \"-Wmaybe-uninitialized\"");
-#endif
             Race record = {
                 .mData = {
                     .mBonus = { { { .mSkill = Skill::Athletics, .mBonus = 10 }, {}, {}, {}, {}, {}, {} } },
@@ -1114,14 +1155,11 @@ namespace ESM
                 .mId = generateRandomRefId(32),
                 .mPowers{},
             };
-#if !defined(__clang__) && defined(__GNUC__)
-            _Pragma("GCC diagnostic pop");
-#endif
 
             Race result;
             saveAndLoadRecord(record, GetParam(), result);
 
-            for (size_t i = 0; i < result.mData.mBonus.size(); ++i)
+            for (std::size_t i = 0; i < result.mData.mBonus.size(); ++i)
             {
                 EXPECT_EQ(result.mData.mBonus[i].mSkill, record.mData.mBonus[i].mSkill);
                 EXPECT_EQ(result.mData.mBonus[i].mBonus, record.mData.mBonus[i].mBonus);

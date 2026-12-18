@@ -75,7 +75,7 @@ namespace LuaUtil
 
     void LuaStorage::Section::throwIfCallbackRecursionIsTooDeep()
     {
-        if (mStorage->mRunningCallbacks.count(this) > 0)
+        if (mStorage->mRunningCallbacks.contains(this))
             throw std::runtime_error(
                 "Storage handler shouldn't change the storage section it handles (leads to an infinite recursion)");
         if (mStorage->mRunningCallbacks.size() > 10)
@@ -299,7 +299,7 @@ namespace LuaUtil
         std::string serializedData = serialize(data);
         Log(Debug::Info) << "Saving Lua storage \"" << path << "\" (" << serializedData.size() << " bytes)";
         std::ofstream fout(path, std::fstream::binary);
-        fout.write(serializedData.data(), serializedData.size());
+        fout.write(serializedData.data(), static_cast<std::streamsize>(serializedData.size()));
         fout.close();
     }
 

@@ -26,7 +26,7 @@ namespace Rtx::Testing
     {
         std::uint32_t value = 0;
         for (std::size_t i = 0; i < 4; ++i)
-            value = (value << 8) | static_cast<unsigned char>(bytes[at + i]);
+            value = (value << 8) | static_cast<std::uint8_t>(bytes[at + i]);
         return value;
     }
 
@@ -104,7 +104,7 @@ namespace Rtx::Testing
                 deflated += chunk.mData;
 
         std::string rows(bytes, '\0');
-        uLongf inflated = static_cast<uLongf>(bytes);
+        auto inflated = static_cast<uLongf>(bytes);
         EXPECT_EQ(uncompress(reinterpret_cast<Bytef*>(rows.data()), &inflated,
                       reinterpret_cast<const Bytef*>(deflated.data()), static_cast<uLong>(deflated.size())),
             Z_OK);

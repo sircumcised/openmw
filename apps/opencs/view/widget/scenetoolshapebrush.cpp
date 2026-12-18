@@ -1,5 +1,8 @@
 #include "scenetoolshapebrush.hpp"
 
+#include <cstdint>
+#include <utility>
+
 #include <QButtonGroup>
 #include <QComboBox>
 #include <QDragEnterEvent>
@@ -7,25 +10,21 @@
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
-#include <QHeaderView>
 #include <QIcon>
 #include <QLabel>
 #include <QSizePolicy>
 #include <QSlider>
-#include <QTableWidget>
 #include <QVBoxLayout>
 #include <QWidget>
 
-#include <components/misc/scalableicon.hpp>
-
 #include <apps/opencs/model/prefs/category.hpp>
 #include <apps/opencs/model/prefs/setting.hpp>
-#include <apps/opencs/view/widget/pushbutton.hpp>
+#include <apps/opencs/model/prefs/state.hpp>
+#include <components/misc/scalableicon.hpp>
 
 #include "brushshapes.hpp"
+#include "pushbutton.hpp"
 #include "scenetool.hpp"
-
-#include "../../model/prefs/state.hpp"
 
 namespace CSVWidget
 {
@@ -48,12 +47,12 @@ CSVWidget::ShapeBrushSizeControls::ShapeBrushSizeControls(const QString& title, 
     mBrushSizeSpinBox->setRange(1, CSMPrefs::get()["3D Scene Editing"]["shapebrush-maximumsize"].toInt());
     mBrushSizeSpinBox->setSingleStep(1);
 
-    QHBoxLayout* layoutSliderSize = new QHBoxLayout;
+    auto* layoutSliderSize = new QHBoxLayout;
     layoutSliderSize->addWidget(mBrushSizeSlider);
     layoutSliderSize->addWidget(mBrushSizeSpinBox);
 
     connect(mBrushSizeSlider, &QSlider::valueChanged, mBrushSizeSpinBox, &QSpinBox::setValue);
-    connect(mBrushSizeSpinBox, qOverload<int>(&QSpinBox::valueChanged), mBrushSizeSlider, &QSlider::setValue);
+    connect(mBrushSizeSpinBox, qOverload<std::int32_t>(&QSpinBox::valueChanged), mBrushSizeSlider, &QSlider::setValue);
 
     setLayout(layoutSliderSize);
 }
@@ -69,11 +68,11 @@ CSVWidget::ShapeBrushWindow::ShapeBrushWindow(CSMDoc::Document& document, QWidge
 
     mSizeSliders = new ShapeBrushSizeControls("Brush size", this);
 
-    QVBoxLayout* layoutMain = new QVBoxLayout;
+    auto* layoutMain = new QVBoxLayout;
     layoutMain->setSpacing(0);
     layoutMain->setContentsMargins(4, 0, 4, 4);
 
-    QHBoxLayout* layoutHorizontal = new QHBoxLayout;
+    auto* layoutHorizontal = new QHBoxLayout;
     layoutHorizontal->setSpacing(0);
     layoutHorizontal->setContentsMargins(QMargins(0, 0, 0, 0));
 
@@ -87,7 +86,7 @@ CSVWidget::ShapeBrushWindow::ShapeBrushWindow(CSMDoc::Document& document, QWidge
     mButtonCircle->setToolTip(toolTipCircle);
     mButtonCustom->setToolTip(toolTipCustom);
 
-    QButtonGroup* brushButtonGroup = new QButtonGroup(this);
+    auto* brushButtonGroup = new QButtonGroup(this);
     brushButtonGroup->addButton(mButtonPoint);
     brushButtonGroup->addButton(mButtonSquare);
     brushButtonGroup->addButton(mButtonCircle);
@@ -111,7 +110,7 @@ CSVWidget::ShapeBrushWindow::ShapeBrushWindow(CSMDoc::Document& document, QWidge
     mToolSelector->addItem(tr("Flatten (paint)"));
     mToolSelector->addItem(tr("Equalize (paint)"));
 
-    QLabel* brushStrengthLabel = new QLabel(this);
+    auto* brushStrengthLabel = new QLabel(this);
     brushStrengthLabel->setText("Brush strength:");
 
     mToolStrengthSlider = new QSlider(Qt::Horizontal);
@@ -144,7 +143,7 @@ void CSVWidget::ShapeBrushWindow::configureButtonInitialSettings(QPushButton* bu
     button->setCheckable(true);
 }
 
-void CSVWidget::ShapeBrushWindow::setBrushSize(int brushSize)
+void CSVWidget::ShapeBrushWindow::setBrushSize(std::int32_t brushSize)
 {
     mBrushSize = brushSize;
     emit passBrushSize(mBrushSize);
@@ -165,35 +164,15 @@ void CSVWidget::ShapeBrushWindow::setBrushShape()
 
 void CSVWidget::SceneToolShapeBrush::adjustToolTips() {}
 
-CSVWidget::SceneToolShapeBrush::SceneToolShapeBrush(
-    SceneToolbar* parent, const QString& toolTip, CSMDoc::Document& document)
+CSVWidget::SceneToolShapeBrush::SceneToolShapeBrush(SceneToolbar* parent, QString toolTip, CSMDoc::Document& document)
     : SceneTool(parent, Type_TopAction)
-    , mToolTip(toolTip)
+    , mToolTip(std::move(toolTip))
     , mDocument(document)
     , mShapeBrushWindow(new ShapeBrushWindow(document, this))
 {
     setAcceptDrops(true);
     connect(mShapeBrushWindow, &ShapeBrushWindow::passBrushShape, this, &SceneToolShapeBrush::setButtonIcon);
     setButtonIcon(mShapeBrushWindow->mBrushShape);
-
-    mPanel = new QFrame(this, Qt::Popup);
-
-    QHBoxLayout* layout = new QHBoxLayout(mPanel);
-
-    layout->setContentsMargins(QMargins(0, 0, 0, 0));
-
-    mTable = new QTableWidget(0, 2, this);
-
-    mTable->setShowGrid(true);
-    mTable->verticalHeader()->hide();
-    mTable->horizontalHeader()->hide();
-    mTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    mTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    mTable->setSelectionMode(QAbstractItemView::NoSelection);
-
-    layout->addWidget(mTable);
-
-    connect(mTable, &QTableWidget::clicked, this, &SceneToolShapeBrush::clicked);
 }
 
 void CSVWidget::SceneToolShapeBrush::setButtonIcon(CSVWidget::BrushShape brushShape)
@@ -231,10 +210,6 @@ void CSVWidget::SceneToolShapeBrush::setButtonIcon(CSVWidget::BrushShape brushSh
 }
 
 void CSVWidget::SceneToolShapeBrush::showPanel(const QPoint& position) {}
-
-void CSVWidget::SceneToolShapeBrush::updatePanel() {}
-
-void CSVWidget::SceneToolShapeBrush::clicked(const QModelIndex& index) {}
 
 void CSVWidget::SceneToolShapeBrush::activate()
 {

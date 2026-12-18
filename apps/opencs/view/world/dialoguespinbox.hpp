@@ -1,5 +1,4 @@
-#ifndef CSV_WORLD_DIALOGUESPINBOX_H
-#define CSV_WORLD_DIALOGUESPINBOX_H
+#pragma once
 
 #include <QDoubleSpinBox>
 #include <QSpinBox>
@@ -11,7 +10,7 @@ namespace CSVWorld
         Q_OBJECT
 
     public:
-        DialogueSpinBox(QWidget* parent = nullptr);
+        explicit DialogueSpinBox(QWidget* parent = nullptr);
 
     protected:
         void focusInEvent(QFocusEvent* event) override;
@@ -24,7 +23,7 @@ namespace CSVWorld
         Q_OBJECT
 
     public:
-        DialogueDoubleSpinBox(QWidget* parent = nullptr);
+        explicit DialogueDoubleSpinBox(QWidget* parent = nullptr);
 
     protected:
         void focusInEvent(QFocusEvent* event) override;
@@ -32,5 +31,3 @@ namespace CSVWorld
         void wheelEvent(QWheelEvent* event) override;
     };
 }
-
-#endif // CSV_WORLD_DIALOGUESPINBOX_H

@@ -1,5 +1,4 @@
-#ifndef OPENMW_ESSIMPORTER_IMPORTER_H
-#define OPENMW_ESSIMPORTER_IMPORTER_H
+#pragma once
 
 #include <filesystem>
 
@@ -9,8 +8,7 @@ namespace ESSImport
     class Importer
     {
     public:
-        Importer(
-            const std::filesystem::path& essfile, const std::filesystem::path& outfile, const std::string& encoding);
+        Importer(std::filesystem::path essfile, std::filesystem::path outfile, std::string encoding);
 
         void run();
 
@@ -23,5 +21,3 @@ namespace ESSImport
     };
 
 }
-
-#endif

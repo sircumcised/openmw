@@ -1,5 +1,4 @@
-#ifndef COMPONENTS_L10N_MESSAGEBUNDLES_H
-#define COMPONENTS_L10N_MESSAGEBUNDLES_H
+#pragma once
 
 #include <functional>
 #include <map>
@@ -58,7 +57,7 @@ namespace L10n
             std::string_view localeName = loc.getName();
             if (localeName == "gmst")
                 return mGmstsLoaded;
-            return mBundles.find(localeName) != mBundles.end();
+            return mBundles.contains(localeName);
         }
         const icu::Locale& getFallbackLocale() const { return mFallbackLocale; }
         void setGmstLoader(GmstLoader fn) { mGmstLoader = std::move(fn); }
@@ -80,5 +79,3 @@ namespace L10n
 
     icu::UnicodeString toUnicode(std::string_view value);
 }
-
-#endif // COMPONENTS_L10N_MESSAGEBUNDLES_H

@@ -1,5 +1,6 @@
-#ifndef OPENMW_ESSIMPORT_CONVERTACDT_H
-#define OPENMW_ESSIMPORT_CONVERTACDT_H
+#pragma once
+
+#include <cstdint>
 
 #include <components/esm3/animationstate.hpp>
 #include <components/esm3/creaturestats.hpp>
@@ -12,7 +13,7 @@ namespace ESSImport
 {
 
     // OpenMW uses Health,Magicka,Fatigue, MW uses Health,Fatigue,Magicka
-    int translateDynamicIndex(int mwIndex);
+    std::int32_t translateDynamicIndex(std::int32_t mwIndex);
 
     void convertACDT(const ACDT& acdt, ESM::CreatureStats& cStats);
     void convertACSC(const ACSC& acsc, ESM::CreatureStats& cStats);
@@ -21,5 +22,3 @@ namespace ESSImport
 
     void convertANIS(const ANIS& anis, ESM::AnimationState& state);
 }
-
-#endif

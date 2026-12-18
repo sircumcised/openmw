@@ -1,8 +1,8 @@
-#ifndef COMPONENTS_FILES_QTCONVERSION_HPP
-#define COMPONENTS_FILES_QTCONVERSION_HPP
+#pragma once
+
+#include <filesystem>
 
 #include <QString>
-#include <filesystem>
 
 namespace Files
 {
@@ -14,5 +14,3 @@ namespace Files
 
     std::filesystem::path pathFromQString(QString&& path);
 }
-
-#endif // COMPONENTS_FILES_QTCONVERSION_HPP

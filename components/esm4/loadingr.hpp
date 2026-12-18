@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_INGR_H
-#define ESM4_INGR_H
+#pragma once
 
 #include <cstdint>
 #include <vector>
@@ -58,21 +57,21 @@ namespace ESM4
 #pragma pack(pop)
 
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
         std::string mFullName;
         ESM::Path mModel;
         std::string mIcon; // inventory
 
-        float mBoundRadius;
+        float mBoundRadius{};
 
         std::vector<std::string> mScriptEffect; // FIXME: prob. should be in a struct
         ESM::FormId mScriptId;
-        ScriptEffect mEffect;
-        ENIT mEnchantment;
+        ScriptEffect mEffect{};
+        ENIT mEnchantment{};
 
-        Data mData;
+        Data mData{};
 
         void load(ESM4::Reader& reader);
         // void save(ESM4::Writer& writer) const;
@@ -81,5 +80,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_INGR4;
     };
 }
-
-#endif // ESM4_INGR_H

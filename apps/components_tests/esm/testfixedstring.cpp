@@ -1,6 +1,9 @@
-#include "components/esm/defs.hpp"
-#include "components/esm/esmcommon.hpp"
+#include <cstdint>
+
 #include <gtest/gtest.h>
+
+#include <components/esm/defs.hpp>
+#include <components/esm/esmcommon.hpp>
 
 namespace
 {
@@ -79,9 +82,9 @@ namespace
             SCOPED_TRACE("4 bytes");
             ESM::NAME empty = ESM::NAME();
             EXPECT_TRUE(empty == "");
-            EXPECT_TRUE(empty == static_cast<uint32_t>(0));
+            EXPECT_TRUE(empty == static_cast<std::uint32_t>(0));
             EXPECT_TRUE(empty != someStr);
-            EXPECT_TRUE(empty != static_cast<uint32_t>(42));
+            EXPECT_TRUE(empty != static_cast<std::uint32_t>(42));
         }
         {
             SCOPED_TRACE("32 bytes");
@@ -94,9 +97,9 @@ namespace
     TEST(EsmFixedString, assign_should_zero_untouched_bytes_for_4)
     {
         ESM::NAME value;
-        value = static_cast<uint32_t>(0xFFFFFFFFu);
+        value = static_cast<std::uint32_t>(0xFFFFFFFFu);
         value.assign(std::string(1, 'a'));
-        EXPECT_EQ(value, static_cast<uint32_t>('a')) << value.toInt();
+        EXPECT_EQ(value, static_cast<std::uint32_t>('a')) << value.toInt();
     }
 
     TEST(EsmFixedString, assign_should_only_truncate_for_4)
@@ -108,7 +111,7 @@ namespace
 
     TEST(EsmFixedString, assign_should_truncate_and_set_last_element_to_zero)
     {
-        ESM::FixedString<17> value;
+        ESM::FixedString<17> value{};
         value.assign(std::string(20, 'a'));
         EXPECT_EQ(value, std::string(16, 'a'));
     }
@@ -130,8 +133,8 @@ namespace
     TEST(EsmFixedString, assignment_operator_is_supported_for_uint32)
     {
         ESM::NAME value;
-        value = static_cast<uint32_t>(0xFEDCBA98u);
-        EXPECT_EQ(value, static_cast<uint32_t>(0xFEDCBA98u)) << value.toInt();
+        value = static_cast<std::uint32_t>(0xFEDCBA98u);
+        EXPECT_EQ(value, static_cast<std::uint32_t>(0xFEDCBA98u)) << value.toInt();
     }
 
     TEST(EsmFixedString, construction_from_uint32_is_supported)
@@ -181,7 +184,7 @@ namespace
 
     TEST(EsmFixedString, equality_operator_should_not_get_out_of_bounds)
     {
-        ESM::FixedString<5> value;
+        ESM::FixedString<5> value{};
         const char other[5] = { 'a', 'b', 'c', 'd', 'e' };
         std::memcpy(value.mData, other, sizeof(other));
         EXPECT_EQ(value, static_cast<const char*>(other));

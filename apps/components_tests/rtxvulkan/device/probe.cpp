@@ -13,10 +13,12 @@
 #include <osg/Vec4f>
 #include <vulkan/vulkan_core.h>
 
-#include <apps/components_tests/rtx/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/hostwritten.hpp>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
 #include <components/rtxvulkan/device/memory/barriers.hpp>
+#include <components/rtxvulkan/device/memory/batch.hpp>
 #include <components/rtxvulkan/device/memory/buffer.hpp>
 #include <components/rtxvulkan/device/memory/imageuse.hpp>
 #include <components/rtxvulkan/pipeline/computepipeline.hpp>
@@ -54,12 +56,9 @@ namespace Rtx
         constexpr VkBufferUsageFlags sUsage
             = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
-        /// What the device is asked to read back.
-        ///
-        /// Every value is a sum of powers of two, so it survives the trip exactly and an equality
-        /// comparison is a statement about the hardware rather than about rounding. The three
-        /// channels are pulled apart — different magnitudes, one of them negative — so a reading
-        /// that swapped or shifted components cannot pass.
+        /// What the device is asked to read back. Every value is a sum of powers of two, so it survives the trip
+        /// exactly and an equality comparison is about the hardware, not rounding. The three channels differ in
+        /// magnitude and one is negative, so a reading that swapped or shifted components cannot pass.
         std::vector<osg::Vec3f> makePattern()
         {
             std::vector<osg::Vec3f> pattern;
@@ -91,12 +90,11 @@ namespace Rtx
             return rows;
         }
 
-        /// `bytes` in resizable-BAR video memory, which is where the normals are.
-        Buffer placeHostWritten(const Device& device, CommandPool&, std::span<const std::byte> bytes)
+        /// `bytes` in a host-written buffer, where the frame's tables are: video memory a staged copy
+        /// lands in.
+        Buffer placeHostWritten(const Device&, CommandPool& pool, std::span<const std::byte> bytes)
         {
-            Buffer held = Buffer::hostWritten(device, bytes.size(), sUsage, "test");
-            held.write(bytes);
-            return held;
+            return Testing::hostWritten(pool, bytes, sUsage);
         }
 
         /// `bytes` in ordinary device-local memory staged through a copy, which is where the
@@ -152,7 +150,7 @@ namespace Rtx
             });
 
             Readings read;
-            read.mValues.resize(sCount * Shaders::PROBE_READINGS);
+            read.mValues.resize(static_cast<std::size_t>(sCount) * Shaders::PROBE_READINGS);
             std::memcpy(read.mValues.data(), readings.map(), read.mValues.size() * sizeof(osg::Vec3f));
             read.mRows.resize(sCount);
             std::memcpy(read.mRows.data(), rowReadings.map(), read.mRows.size() * sizeof(Shaders::ProbeRow));
@@ -186,9 +184,8 @@ namespace Rtx
 
             ASSERT_EQ(addresses.size(), 3u) << "the block arithmetic is only exercised by more than one block";
 
-            Buffer table = Buffer::hostWritten(
-                device, addresses.size() * sizeof(VkDeviceAddress), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "test");
-            table.write(std::span<const VkDeviceAddress>(addresses));
+            const Buffer table = Testing::hostWritten(
+                pool, std::span<const VkDeviceAddress>(addresses), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 
             // The rows in the same memory as the pattern, and both addresses in a uniform block.
             const Buffer held = place(device, pool, std::as_bytes(std::span<const Shaders::ProbeRow>(rows)));
@@ -198,8 +195,8 @@ namespace Rtx
             ASSERT_EQ(named.mRows % Shaders::PROBE_ROW_ALIGN, 0u)
                 << "the rows' reference claims an alignment the buffer does not have";
 
-            Buffer uniform = Buffer::hostWritten(device, sizeof(named), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, "test");
-            uniform.write(std::span<const Shaders::ProbeAddresses>(&named, 1));
+            const Buffer uniform = Testing::hostWritten(
+                pool, std::span<const Shaders::ProbeAddresses>(&named, 1), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
 
             const Readings read = runProbe(device, pipeline, pool, whole.getHandle(), named.mSource, table, uniform);
 
@@ -235,30 +232,29 @@ namespace Rtx
         {
         };
 
-        /// A descriptor, a pointer, a pointer out of a block table and a pointer out of a uniform
-        /// block all read the same bytes — and a reference that claims sixteen-byte alignment reads
-        /// a `GpuLayer`-shaped row whole.
+        /// A descriptor, a pointer, a pointer out of a block table and a pointer out of a uniform block all read the
+        /// same bytes, and a reference that claims sixteen-byte alignment reads a `GpuLayer`-shaped row whole.
         ///
-        /// **The question that stopped the geometry blocking, asked of the device directly.** Moving
-        /// the normal fetch from a descriptor to a pointer changed the picture on sixteen views and
-        /// nothing else did; with nothing able to ask this, it had to be put to a whole traced frame
-        /// and answered by elimination, which cost a day and reached the wrong answer twice.
+        /// **The question that stopped the geometry blocking, asked of the device directly.** Moving the normal fetch
+        /// from a descriptor to a pointer changed the picture on sixteen views; without this, it had to be answered by
+        /// elimination on a whole traced frame.
         ///
-        /// **Both memory kinds, because the renderer uses both.** Normals live in resizable-BAR
-        /// video memory the host writes straight into, which is write-combining, and indices and
-        /// texture coordinates in ordinary device-local memory staged through a copy. A pointer read
-        /// that only misbehaves in one of them would look like a shader bug.
+        /// **Both memory kinds, because the renderer uses both.** The frame's tables are host-written, in
+        /// write-combining video memory, and indices and texture coordinates live in device-local memory staged
+        /// through a copy. A pointer read that misbehaves in one only would look like a shader bug.
         TEST_F(RtxProbeTest, aPointerAndADescriptorReadTheSameBytes)
         {
             const Device& device = getDevice();
-            const ComputePipeline<Shaders::ProbeConstants> pipeline(device, sBindings, {}, "probe.comp.spv", "probe");
+            const PipelineLayout layout = computeLayout<Shaders::ProbeConstants>(device, sBindings);
+            const ComputePipeline<Shaders::ProbeConstants> pipeline(
+                device, { .mLayout = layout, .mModule = "probe.comp.spv", .mName = "probe" });
             ASSERT_EQ(pipeline.getPushRange().size, sizeof(Shaders::ProbeConstants));
             CommandPool& pool = getPool();
 
             const std::vector<osg::Vec3f> pattern = makePattern();
             const std::vector<Shaders::ProbeRow> rows = makeRows();
 
-            expectEveryReadingAgrees(device, pipeline, pool, pattern, rows, placeHostWritten, "host-visible");
+            expectEveryReadingAgrees(device, pipeline, pool, pattern, rows, placeHostWritten, "host-written");
             expectEveryReadingAgrees(device, pipeline, pool, pattern, rows, placeStaged, "device-local");
         }
     }

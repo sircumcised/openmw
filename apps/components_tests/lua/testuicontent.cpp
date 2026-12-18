@@ -1,5 +1,4 @@
 #include <gtest/gtest.h>
-#include <sol/sol.hpp>
 
 #include <components/lua/luastate.hpp>
 #include <components/lua_ui/content.hpp>
@@ -19,7 +18,7 @@ namespace
             mNew = LuaUi::loadContentConstructor(&mLuaState);
         }
 
-        LuaUi::ContentView makeContent(sol::table source)
+        LuaUi::ContentView makeContent(const sol::table& source)
         {
             auto result = mNew.call(source);
             if (result.get_type() != sol::type::table)

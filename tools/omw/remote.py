@@ -1,29 +1,9 @@
-"""`omw [flavour] remote <host> <verb> [args]`: openmw-rtxtool's `verb` on another Linux machine over
-SSH — an AMD handheld, or any box whose driver is the question — with what it writes brought back.
-
-**Built where the release is built**: in the release-base container on a desk that is another system
-(`package.needs_container`), so the binary asks no newer glibc than Ubuntu 24.04's, and run against
-the other machine's own Vulkan loader and driver, which are what the run measures. The libraries the
-binary links that the other machine has no soname of go beside it, with OSG's plugins, which no
-linker names; everything it does have is its own.
-
-**At the same path there**, `build-<flavour>` under this tree, because the harness reads its folder,
-its views and its shaders at the paths the build compiled in. The machine's user owns the tree's
-parent folder, made once by hand.
-
-**Headless**: a hidden window on the machine's own Wayland session where it has one, and SDL's
-offscreen driver where it has none (`SESSION` says why the session first), and a bench is told
-`--window=false` unless the line says otherwise. On the offscreen driver the run presents nothing
-(`MWRender::RtxWindow::hasDisplay`), so a measured one there times no present. A run that measures (`bench`, `noise`) holds a
-SteamOS GPU clock at its top through `steamos-manager` for its frames, and puts it back after: the
-handheld otherwise moves its clock with its power, and two runs at two clocks are no A/B. Not a run with
-`--counters`, which holds nothing: RADV puts the card in a profiling state of the kernel's while it
-reads them, which on the handheld holds 1300 MHz, `standard` and `peak` alike, and the report's clock
-line says so.
-
-**The files a run names come back**: `--json`, `--frame-times`, `--out` and `--pipeline-code` are
-written there at the same absolute path and copied here after it, and what `--against` and `--keys`
-name is copied there first."""
+"""`omw [flavour] remote <host> [--env NAME=VALUE]... <verb> [args]`: openmw-rtxtool's `verb` on another machine over
+SSH, with what it writes brought back, under the environment the line names. A Windows host builds this commit in its
+own clone (`remotewindows`). A Linux one runs this desk's build: **built where the release is**, so it asks no newer
+glibc than AlmaLinux 8's, and run there against the machine's own loader and driver, with the libraries it lacks
+beside it, **at the same path**, which the harness reads its folders at. Headless (`SESSION`); a measured run holds a
+SteamOS GPU clock at its top."""
 
 import base64
 import os
@@ -33,20 +13,19 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from omw import noise
+from omw import noise, remotewindows
 from omw.build import Build
+from omw.remoteended import Fetched, RemoteEnded, fetched, remove_files
 from omw.package import (
     CONTAINER_DIR,
     Container,
     needs_container,
-    osg_plugin_folder,
     prepare_container,
-    used_osg_plugins,
 )
-from omw.system import ROOT, WINDOWS, Refusal, output, read_text, require, run, status
+from omw.system import ROOT, WINDOWS, Refusal, output, require, run, status
 
 # What the run reads from the build: the binary, the configuration and the defaults beside it, and
-# the folders of the resources, the shaders among them, and of the harness.
+# the folders of the resources and of the harness, its shader sets among them.
 SHIPPED = ("openmw-rtxtool", "openmw.cfg", "defaults.bin", "gamecontrollerdb.txt", "resources", "rtxtool")
 
 # The folder beside the binary the libraries it lacks go to, on the other machine.
@@ -54,9 +33,9 @@ LIBRARIES = "remote-lib"
 
 # The harness's switches that name what a run writes, and what it reads.
 OUTPUTS = ("json", "frame-times", "out", "pipeline-code")
-INPUTS = ("against", "keys")
+INPUTS = ("against", "keys", "shaders")
 
-# A switch that names something of this machine's that the other cannot reach: perf's fifo.
+# A switch that names what the other machine cannot reach: perf's fifo.
 LOCAL = ("perf-control",)
 
 # The verbs whose figures are quoted, which run under a held clock.
@@ -64,16 +43,15 @@ MEASURED = ("bench", "noise")
 
 SSH = ("-o", "BatchMode=yes")
 
-# **The machine's own Wayland session where it has one, and SDL's offscreen driver where it has
-# none** — `dummy` has no Vulkan. The session first, because a hidden window on its compositor
-# presents as a played game does, and under the offscreen driver the run presents nothing.
+# **The machine's own Wayland session where it has one, and SDL's offscreen driver where it has none**, as `dummy`
+# has no Vulkan: the session first, where a hidden window presents as a played game does.
 SESSION = ('runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}; '
            'if [ -S "$runtime/wayland-0" ]; then '
            'export XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY=wayland-0 SDL_VIDEO_DRIVER=wayland; '
            'else export SDL_VIDEO_DRIVER=offscreen; fi')
 
-# Where `steamos-manager` keeps the GPU's performance level and its manual clock, which it writes to
-# the card again and again: a level written to sysfs past it did not hold.
+# Where `steamos-manager` keeps the GPU's performance level and its manual clock, which it writes to the card again
+# and again, so a level written to sysfs past it does not hold.
 GPU_LEVEL = ("com.steampowered.SteamOSManager1 /com/steampowered/SteamOSManager1 "
              "com.steampowered.SteamOSManager1.GpuPerformanceLevel1")
 
@@ -84,8 +62,8 @@ def sonames(ldconfig: str) -> set[str]:
 
 
 def linked(ldd: str) -> dict[str, str]:
-    """`soname: path` for each library an `ldd` listing resolves, once each. The loader, the vDSO and
-    what did not resolve name no file to copy."""
+    """`soname: path` for each library an `ldd` listing resolves, once each; the loader, the vDSO and what did not
+    resolve name no file."""
     found: dict[str, str] = {}
     for line in ldd.splitlines():
         name, arrow, rest = line.strip().partition(" => ")
@@ -102,17 +80,15 @@ def lacking(libraries: dict[str, str], offered: set[str]) -> dict[str, str]:
 
 @dataclass
 class RemoteLine:
-    """A harness line for the other machine: its paths made absolute, with the files it writes and
-    the ones it reads."""
+    """A harness line for the other machine: its paths made absolute, with the files it writes and reads."""
     args: list[str]
     outputs: list[Path] = field(default_factory=list)
     inputs: list[Path] = field(default_factory=list)
 
 
 def remote_line(args: list[str], verb: str, here: Path) -> RemoteLine:
-    """`args` with every path `OUTPUTS` and `INPUTS` name made absolute against `here`, in either of
-    the forms the harness takes — `--name=value` and `--name value` — and a bench told
-    `--window=false` where it says nothing of a window."""
+    """`args` with every path `OUTPUTS` and `INPUTS` name made absolute against `here`, as `--name=value` or `--name
+    value`, and a bench told `--window=false` where it says nothing of a window."""
     line = RemoteLine(args=[])
     at = 0
     while at < len(args):
@@ -141,17 +117,46 @@ def remote_line(args: list[str], verb: str, here: Path) -> RemoteLine:
     return line
 
 
-def remote_script(folder: Path, verb: str, args: list[str], measured: bool) -> str:
-    """What runs on the other machine, as bash: in `folder`, under its libraries, the harness's `verb`.
-    **Not exec'd**, so the clock a measured run held is put back however the run ends."""
+@dataclass
+class EnvSplit:
+    """A remote line's environment, each name with its value, and its words from the verb on."""
+    env: list[tuple[str, str]]
+    words: list[str]
+
+
+def split_env(args: list[str]) -> EnvSplit:
+    """The `--env NAME=VALUE` words ahead of the verb, and the words from the verb on. A name the shell could not set,
+    and a value with no name, are refused."""
+    env: list[tuple[str, str]] = []
+    at = 0
+    while at < len(args) and (args[at] == "--env" or args[at].startswith("--env=")):
+        word = args[at].removeprefix("--env=") if args[at].startswith("--env=") else None
+        if word is None:
+            if at + 1 >= len(args):
+                raise Refusal("remote: --env names nothing")
+            at += 1
+            word = args[at]
+        name, equals, value = word.partition("=")
+        if not equals or not name.replace("_", "").isalnum() or name[0].isdigit():
+            raise Refusal(f"remote: --env takes NAME=VALUE, and {word!r} is none")
+        env.append((name, value))
+        at += 1
+    return EnvSplit(env=env, words=args[at:])
+
+
+def remote_script(folder: Path, verb: str, args: list[str], measured: bool,
+                  env: list[tuple[str, str]] | None = None) -> str:
+    """What runs on the other machine, as bash: the harness's `verb` in `folder`, under its libraries and the
+    environment the line names. **Not exec'd**, so the clock a measured run held is put back however the run ends."""
     libraries = shlex.quote(str(folder / LIBRARIES))
     lines = [
         "set -u",
         f"cd {shlex.quote(str(folder))}",
-        f"export LD_LIBRARY_PATH={libraries} OSG_LIBRARY_PATH={libraries} OPENMW_CRASH_DIALOG=0",
+        f"export LD_LIBRARY_PATH={libraries} OPENMW_CRASH_DIALOG=0",
         SESSION,
         "trap 'exit 130' INT TERM",
     ]
+    lines += [f"export {name}={shlex.quote(value)}" for name, value in env or []]
     if measured:
         lines += [
             f'gpu() {{ busctl --user "$1" {GPU_LEVEL} "${{@:2}}"; }}',
@@ -162,8 +167,13 @@ def remote_script(folder: Path, verb: str, args: list[str], measured: bool) -> s
             # The clock a level other than manual neither holds nor takes: steamos-manager refuses it.
             ("  trap 'gpu set-property GpuPerformanceLevel s \"$level\"; [ \"$level\" = manual ] "
              "&& gpu set-property ManualGpuClock u \"$clock\"' EXIT"),
-            "  gpu set-property GpuPerformanceLevel s manual && gpu set-property ManualGpuClock u \"$top\"",
-            "  echo \"remote: the GPU clock held at $top MHz through steamos-manager, $level before and after\"",
+            # Said only where both were set: the script goes on past a line that failed, and a clock said held
+            # and left free is a figure quoted from another machine.
+            "  if gpu set-property GpuPerformanceLevel s manual && gpu set-property ManualGpuClock u \"$top\"; then",
+            "    echo \"remote: the GPU clock held at $top MHz through steamos-manager, $level before and after\"",
+            "  else",
+            "    echo \"remote: the GPU clock was NOT held: steamos-manager refused it, as it says above\" >&2",
+            "  fi",
             "fi",
         ]
     lines.append(shlex.join(["./openmw-rtxtool", verb, *args]))
@@ -172,10 +182,16 @@ def remote_script(folder: Path, verb: str, args: list[str], measured: bool) -> s
 
 def remote(build: Build, args: list[str], harness_verbs: tuple[str, ...]) -> int:
     if WINDOWS:
-        raise Refusal("remote is Linux's: the build it copies is a Linux one")
+        raise Refusal("remote is the desk's: it stages a Linux build or hands a commit over")
     if len(args) < 2:
-        raise Refusal("remote runs a harness verb on a host: `omw [flavour] remote <user@host> <verb> [args]`")
-    host, verb, rest = args[0], args[1], args[2:]
+        raise Refusal("remote runs a harness verb on a host: `omw [flavour] remote <user@host> [--env NAME=VALUE]... "
+                      "<verb> [args]`")
+    host = args[0]
+    split = split_env(args[1:])
+    env, words = split.env, split.words
+    if not words:
+        raise Refusal("remote: no verb follows the environment")
+    verb, rest = words[0], words[1:]
     if host.startswith("-"):
         raise Refusal(f"remote: {host!r} is no host, and ssh would read it as a switch")
     if verb not in harness_verbs:
@@ -189,11 +205,22 @@ def remote(build: Build, args: list[str], harness_verbs: tuple[str, ...]) -> int
     line = remote_line(rest, verb, Path.cwd())
     if absent := [str(path) for path in line.inputs if not path.exists()]:
         raise Refusal(f"remote: nothing here to copy there: {', '.join(absent)}")
+    make_parents(line.outputs)
     ssh = require("ssh", "it is what reaches the other machine: ssh")
+    probe = subprocess.run([ssh, *SSH, host, "echo %OS%"], capture_output=True, text=True, check=False)
+    if probe.returncode == 255:
+        raise Refusal(f"remote: ssh reached no shell on {host}: {probe.stderr.strip()}")
+    if remotewindows.is_windows(probe.stdout):
+        scp = require("scp", "it is what copies the commit there and the files back: scp")
+        return _answer(remotewindows.remote_windows(
+            ssh, scp, host, build.flavour, verb, line.args, env, line.outputs, line.inputs,
+            lambda command: output(["git", "-C", str(ROOT), *command])))
     rsync = require("rsync", "it is what copies the build there and the files back: rsync")
 
     folder = build.dir
-    probed = subprocess.run([ssh, *SSH, host, f"test -w {shlex.quote(str(folder.parent))}"], check=False)
+    # Made first, as a run's other folders are: a tree first run there has none, under a folder its user may own.
+    parent = shlex.quote(str(folder.parent))
+    probed = subprocess.run([ssh, *SSH, host, f"mkdir -p {parent} 2>/dev/null; test -w {parent}"], check=False)
     if refused := build_refusal(host, folder.parent, probed.returncode):
         raise Refusal(refused)
 
@@ -209,30 +236,37 @@ def remote(build: Build, args: list[str], harness_verbs: tuple[str, ...]) -> int
 
     for path in line.inputs:
         run([ssh, *SSH, host, f"mkdir -p {shlex.quote(str(path.parent))}"])
-        run([rsync, "-a", f"{path}/" if path.is_dir() else str(path), f"{host}:{path}" + ("/" if path.is_dir() else "")])
+        trailing = "/" if path.is_dir() else ""
+        run([rsync, "-a", f"{path}{trailing}", f"{host}:{path}{trailing}"])
     for path in line.outputs:
         run([ssh, *SSH, host, f"mkdir -p {shlex.quote(str(path.parent))}"])
 
-    # Not a counters run: RADV holds the kernel's profiling clock under it whatever is set.
+    # Not a `--counters` run: RADV holds the kernel's profiling clock under it whatever is set.
     held = verb in MEASURED and not any(word == "--counters" or word.startswith("--counters=") for word in rest)
-    script = remote_script(folder, verb, line.args, held)
+    script = remote_script(folder, verb, line.args, held, env)
     encoded = base64.b64encode(script.encode()).decode()
     # A terminal where this one has one, so Ctrl-C stops the run there and not only the connection.
     terminal = ["-tt"] if sys.stdin.isatty() else []
+    remove_files(line.outputs)
     ran = subprocess.run([ssh, *SSH, *terminal, host, f"echo {encoded} | base64 -d | bash"], check=False)
 
-    for path in line.outputs:
-        fetched = subprocess.run([rsync, "-a", f"{host}:{path}", str(path.parent) + "/"], check=False,
-                                 stderr=subprocess.DEVNULL)
-        print(f"remote: {path}{fetch_note(fetched.returncode)}", flush=True)
-    return status(ran.returncode)
+    def fetch(path: Path) -> Fetched:
+        there = subprocess.run([ssh, *SSH, host, f"test -e {shlex.quote(str(path))}"], check=False).returncode
+        return fetched(there, lambda: subprocess.run([rsync, "-a", f"{host}:{path}", str(path.parent) + "/"],
+                                                     check=False).returncode)
+
+    return _answer(RemoteEnded(status(ran.returncode), tuple((path, fetch(path)) for path in line.outputs)))
+
+
+def _answer(ended: RemoteEnded) -> int:
+    if said := ended.said():
+        print(said, flush=True)
+    return ended.code()
 
 
 def build_refusal(host: str, parent: Path, status: int) -> str | None:
-    """Why the build cannot go under `parent` on `host`, read off the status ssh exits with from `test -w`
-    run there, or nothing where it can. **255 is ssh's own**: ssh exits with the remote command's status,
-    or with 255 where it failed itself, a host it cannot reach or log in to among them, and `test`
-    answers 0 or 1."""
+    """Why the build cannot go under `parent` on `host`, read off ssh's status from `test -w` there, or nothing where
+    it can. **255 is ssh's own failure**, a host it cannot reach among them; `test` answers 0 or 1."""
     if status == 0:
         return None
     if status == 255:
@@ -241,27 +275,24 @@ def build_refusal(host: str, parent: Path, status: int) -> str | None:
             f"`sudo mkdir -p {parent} && sudo chown $USER: {parent}`")
 
 
-def fetch_note(status: int) -> str:
-    """What a path brought back is said with, read off rsync's status: nothing where it came, and where
-    it did not, whether the run wrote none or the copy failed. **23 is a source that is not there**, rsync's
-    partial transfer, which a file the run never wrote ends in; any other status is the copy's own, a
-    connection that dropped among them, and says nothing of what the run wrote."""
-    if status == 0:
-        return ""
-    if status == 23:
-        return " was not written there"
-    return f" could not be brought back: rsync exited {status}"
+def make_parents(outputs: list[Path]) -> None:
+    """Makes the folder each of `outputs` is brought back into, here, **before the run**: rsync and scp make no folder
+    above the one they copy, and a parent missing was a whole flight's files left on the other machine. One that cannot
+    be made is refused at once."""
+    for path in outputs:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise Refusal(f"remote: {path.parent}, where {path.name} comes back to, cannot be made here: "
+                          f"{error.strerror}") from error
 
 
 @dataclass(frozen=True)
 class Staged:
-    """The harness built where a release is built: its folder as this desk sees it, the container it
-    was built in or none for the desk's own build, OSG's plugins and the folder the build found them
-    in, and what `ldd` says the harness and the plugins link."""
+    """The harness built where a release is: its folder as this desk sees it, the container it was built in or none,
+    and what `ldd` says it links."""
     folder: Path
     container: Container | None
-    plugin_folder: Path
-    plugins: list[str]
     ldd: str
 
     def inside(self, command: list[str]) -> list[str]:
@@ -275,30 +306,19 @@ class Staged:
 
 
 def _build(build: Build) -> Staged:
-    container = prepare_container(build.flavour) if needs_container() else None
-    if container is None:
+    if not needs_container():
         build.build_harness()
-        reading = build
-    else:
-        run(container.command(["python3", "omw", build.flavour, "build", "openmw-rtxtool"]))
-        reading = Build(build.flavour)
-        reading.dir = CONTAINER_DIR / build.flavour
-
-    plugin_folder = osg_plugin_folder(reading)
-    plugins = used_osg_plugins(read_text(ROOT / "CMakeLists.txt"))
+        return Staged(build.dir, None, output(["ldd", str(build.binary("openmw-rtxtool"))]))
+    container = prepare_container(build.flavour)
+    run(container.command(["python3", "omw", build.flavour, "build", "openmw-rtxtool"]))
     # The binary at the path the container sees its build at, which is the desk's own build's.
-    listing = ["ldd", str(build.dir / "openmw-rtxtool"), *(str(plugin_folder / f"{plugin}.so") for plugin in plugins)]
-    ldd = output(container.command(listing) if container is not None else listing)
-    return Staged(reading.dir, container, plugin_folder, plugins, ldd)
+    ldd = output(container.command(["ldd", str(build.binary("openmw-rtxtool"))]))
+    return Staged(CONTAINER_DIR / build.flavour, container, ldd)
 
 
 def _stage_libraries(staged: Staged, missing: dict[str, str]) -> None:
-    """Copies each of `missing` under its soname, and OSG's plugins under their folder's name, into
-    `staged.libraries`, emptied first."""
+    """Copies each of `missing` under its soname into `staged.libraries`, emptied first."""
     target = staged.libraries
-    plugins = target / staged.plugin_folder.name
-    copies = [f"rm -rf {shlex.quote(str(target))}", f"mkdir -p {shlex.quote(str(plugins))}"]
+    copies = [f"rm -rf {shlex.quote(str(target))}", f"mkdir -p {shlex.quote(str(target))}"]
     copies += [f"cp -L {shlex.quote(path)} {shlex.quote(str(target / name))}" for name, path in missing.items()]
-    copies += [f"cp -L {shlex.quote(str(staged.plugin_folder / f'{plugin}.so'))} {shlex.quote(str(plugins))}/"
-               for plugin in staged.plugins]
     run(staged.inside(["bash", "-c", " && ".join(copies)]))

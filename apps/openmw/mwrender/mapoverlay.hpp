@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 
 #include <osg/ref_ptr>
@@ -23,8 +24,8 @@ namespace MWRender
     /// What the world map's overlay is built from.
     struct MapOverlaySpec
     {
-        int mWidth = 0;
-        int mHeight = 0;
+        std::int32_t mWidth = 0;
+        std::int32_t mHeight = 0;
 
         /// Where land stands above the sea, one alpha byte a texel over the whole map: an explored
         /// tile paints nothing below the water line.
@@ -52,8 +53,7 @@ namespace MWRender
         /// Clears the overlay and paints `source` of `image` into `destination`, filtered: a save
         /// written at another map size or over another region of cells.
         virtual void paintImage(const SceneUtil::ImageRegion& destination, osg::ref_ptr<osg::Image> image,
-            const SceneUtil::ImageRegion& source)
-            = 0;
+            const SceneUtil::ImageRegion& source) = 0;
 
         /// Every pixel becomes `image`'s, which is the overlay's own size and format: a save written
         /// at this map's size.
@@ -62,7 +62,7 @@ namespace MWRender
         virtual void clear() = 0;
 
         /// The overlay as it stands in main memory, for the save and the PNG. What a paint put into
-        /// the texture reaches this a frame or two later under the rasterizer, as it always did.
+        /// the texture reaches this a frame or two later under the rasterizer.
         virtual const osg::Image& getImage() const = 0;
 
         virtual MyGUI::ITexture& getTexture() = 0;

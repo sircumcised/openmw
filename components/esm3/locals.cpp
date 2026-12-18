@@ -21,11 +21,10 @@ namespace ESM
 
     void Locals::save(ESMWriter& esm) const
     {
-        for (std::vector<std::pair<std::string, Variant>>::const_iterator iter(mVariables.begin());
-             iter != mVariables.end(); ++iter)
+        for (const auto& variable : mVariables)
         {
-            esm.writeHNString("LOCA", iter->first);
-            iter->second.write(esm, Variant::Format_Local);
+            esm.writeHNString("LOCA", variable.first);
+            variable.second.write(esm, Variant::Format_Local);
         }
     }
 

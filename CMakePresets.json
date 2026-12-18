@@ -1,10 +1,13 @@
 {
     "version": 10,
+    "cmakeMinimumRequired": { "major": 4, "minor": 4, "patch": 0 },
     "$comment": [
-        "How the tree is configured and tested, as CMake, an IDE and `omw` read it. A visible preset is",
+        "How the tree is configured, built and tested, as CMake, an IDE and `omw` read it. A visible preset is",
         "`<flavour>-<system>` and inherits the flavour, the system and `common`, in that order: the earlier one wins",
-        "a variable both set. Hidden presets are parts. Each flavour builds in `build-<flavour>`. Version 10 is the",
-        "first that takes a `$comment`."
+        "a variable both set. Hidden presets are parts. Each flavour builds in `out/<flavour>`. Each visible",
+        "configure preset has a build preset and a workflow preset of its name, so `cmake --workflow --preset",
+        "debug-linux` configures, builds and tests a clone without `omw`, which builds through the same presets.",
+        "Version 10 is the first that takes a `$comment`."
     ],
     "configurePresets": [
         {
@@ -12,211 +15,98 @@
             "hidden": true,
             "generator": "Ninja",
             "$comment": [
-                "Every flavour. The CS, the wizard and the save importer stay off outside `full`; the ini importer",
-                "is on, because `omw setup` runs it on a fresh box. ccache drives GCC and MSVC, and the compile",
-                "database is what an editor reads."
+                "Every flavour, each building every program, the tests and the benchmarks. ccache drives Clang and MSVC,",
+                "and the compile database is what an editor reads. The libraries are the vcpkg set `omw` names in",
+                "OMW_VCPKG_SET (`omw deps-set`, `pins.py`), built static, through its own toolchain file: host tools",
+                "and libraries share the system's one triplet, and the manifest is the set's to install, never a",
+                "configure's. Ninja is the pinned one `omw` names in OMW_NINJA. What the tree fetches is",
+                "`cmake/Dependencies.cmake`'s. Warnings are errors, by CMake's own switch, for the tree's targets",
+                "alone (`cmake/Checks.cmake`), and so are CMake's own dev and deprecation warnings, a configure's."
             ],
             "cacheVariables": {
+                "CMAKE_TOOLCHAIN_FILE": "$env{OMW_VCPKG_SET}/scripts/buildsystems/vcpkg.cmake",
+                "CMAKE_MAKE_PROGRAM": "$env{OMW_NINJA}",
+                "VCPKG_MANIFEST_MODE": "OFF",
                 "CMAKE_C_COMPILER_LAUNCHER": "ccache",
                 "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
                 "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
-                "BUILD_OPENCS": "OFF",
-                "BUILD_OPENCS_TESTS": "OFF",
-                "BUILD_WIZARD": "OFF",
-                "BUILD_ESSIMPORTER": "OFF",
-                "BUILD_MWINIIMPORTER": "ON"
-            }
+                "CMAKE_COMPILE_WARNING_AS_ERROR": "ON"
+            },
+            "errors": { "dev": true, "deprecated": true }
         },
         {
             "name": "linux",
             "hidden": true,
             "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
-            "$comment": [
-                "Linux supplies recastnavigation, Google Test and mold. `RelWithDebInfo` is `-O2 -g1`, not CMake's,",
-                "whose `-DNDEBUG` drops every assert. Line tables keep a failure's file and line: `-g` made a compressed",
-                "object 2.6 to 6.6 times larger, and CI's compiler caches outgrew the free 10 GB. C++ static libraries",
-                "are thin archives (`ar T`): copying the game's 1.3 GB of objects cost six seconds of every relink, and",
-                "no library is installed. Ninja",
-                "creates an archive whole, so the append rule is unused. Warnings",
-                "are errors through upstream's switch, which leaves `extern/` alone."
-            ],
+            "$comment": "The set's triplet; lld and thin archives are `cmake/Flags.cmake`'s, as every system's flags are.",
             "cacheVariables": {
-                "OPENMW_CXX_FLAGS": "-Werror",
-                "OPENMW_USE_SYSTEM_RECASTNAVIGATION": "ON",
-                "OPENMW_USE_SYSTEM_GOOGLETEST": "ON",
-                "CMAKE_EXE_LINKER_FLAGS_INIT": "-fuse-ld=mold",
-                "CMAKE_CXX_ARCHIVE_CREATE": "<CMAKE_AR> qcT <TARGET> <LINK_FLAGS> <OBJECTS>",
-                "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O2 -g1",
-                "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g1"
+                "VCPKG_TARGET_TRIPLET": "x64-linux-openmw",
+                "VCPKG_HOST_TRIPLET": "x64-linux-openmw"
             }
         },
         {
             "name": "windows",
             "hidden": true,
             "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
-            "$comment": [
-                "Upstream's prebuilt vcpkg set, which `omw` fetches into deps/ at the tag CI/deps_versions.msvc.sh",
-                "pins (VCPKG_TAG). It lacks recastnavigation, Google Test, SQLite and yaml-cpp, which CMake fetches,",
-                "and Qt, so no launcher, and SDL3, which CMake builds. vcpkg's DLL copying is off, since `omw` copies",
-                "the whole runtime. Precompiled headers are off: ccache cannot cache through them (593 of 623 backend",
-                "compiles missed). `RelWithDebInfo` is `-O2 -Z7`: CMake's carries `/DNDEBUG`, and `-Z7` is the debug",
-                "format ccache can cache. Warnings are errors through upstream's switch. The paths name nothing",
-                "unless `omw` exports the two versions."
-            ],
+            "$comment": "The set's triplet, whose libraries link MSVC's runtime statically, as every program does.",
             "cacheVariables": {
-                "OPENMW_MSVC_WERROR": "ON",
-                "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/deps/vcpkg-x64-windows-2022-$env{VCPKG_TAG}/scripts/buildsystems/vcpkg.cmake",
-                "VCPKG_APPLOCAL_DEPS": "OFF",
-                "PRECOMPILE_HEADERS_WITH_MSVC": "OFF",
-                "LuaJit_INCLUDE_DIR": "${sourceDir}/deps/vcpkg-x64-windows-2022-$env{VCPKG_TAG}/installed/x64-windows/include/luajit",
-                "LuaJit_LIBRARY": "${sourceDir}/deps/vcpkg-x64-windows-2022-$env{VCPKG_TAG}/installed/x64-windows/lib/lua51.lib",
-                "OPENMW_USE_SYSTEM_RECASTNAVIGATION": "OFF",
-                "OPENMW_USE_SYSTEM_GOOGLETEST": "OFF",
-                "OPENMW_USE_SYSTEM_SQLITE3": "OFF",
-                "OPENMW_USE_SYSTEM_YAML_CPP": "OFF",
-                "BUILD_LAUNCHER": "OFF",
-                "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O2 -Z7",
-                "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -Z7"
-            }
-        },
-        {
-            "name": "no-tools",
-            "hidden": true,
-            "$comment": [
-                "The content tools and the launcher off, for flavours that never run them. Debug keeps them, so the",
-                "launcher's [RTX] page can be built."
-            ],
-            "cacheVariables": {
-                "BUILD_BSATOOL": "OFF",
-                "BUILD_ESMTOOL": "OFF",
-                "BUILD_LAUNCHER": "OFF",
-                "BUILD_NAVMESHTOOL": "OFF",
-                "BUILD_NIFTEST": "OFF",
-                "BUILD_BULLETOBJECTTOOL": "OFF"
-            }
-        },
-        {
-            "name": "one-link",
-            "hidden": true,
-            "$comment": [
-                "One link at a time, beside compiles at every core. A sanitized link of the game, the harness or",
-                "`openmw-tests` peaks at 4.5 GB of anonymous memory and 6.3 GB of mapped files under mold, and three",
-                "of them at once exhausted a 16 GB hosted runner, which then lost its connection to GitHub."
-            ],
-            "cacheVariables": {
-                "CMAKE_JOB_POOLS": "link=1",
-                "CMAKE_JOB_POOL_LINK": "link"
+                "VCPKG_TARGET_TRIPLET": "x64-windows-openmw",
+                "VCPKG_HOST_TRIPLET": "x64-windows-openmw"
             }
         },
         {
             "name": "debug",
             "hidden": true,
-            "$comment": "Every assert, with the tests: the everyday build.",
-            "binaryDir": "${sourceDir}/build-debug",
+            "$comment": "Every assert: the everyday build, and what CI builds and tests on every system.",
+            "binaryDir": "${sourceDir}/out/debug",
             "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-                "BUILD_COMPONENTS_TESTS": "ON",
-                "BUILD_OPENMW_TESTS": "ON"
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo"
             }
         },
         {
             "name": "release",
             "hidden": true,
-            "inherits": [ "no-tools" ],
             "$comment": [
-                "`-O3 -DNDEBUG`, no tests: the build a number is quoted from. Each system adds line tables and frame",
-                "pointers on its visible preset."
+                "`-O3 -DNDEBUG` with line tables and frame pointers (`cmake/Flags.cmake`), and link-time",
+                "optimisation: the build a number is quoted from and the archive is installed from, so what is",
+                "measured is what ships."
             ],
-            "binaryDir": "${sourceDir}/build-release",
+            "binaryDir": "${sourceDir}/out/release",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
-                "BUILD_COMPONENTS_TESTS": "OFF",
-                "BUILD_OPENMW_TESTS": "OFF"
+                "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "ON"
             }
         },
         {
             "name": "asan",
             "hidden": true,
-            "inherits": [ "debug", "no-tools", "one-link" ],
+            "inherits": "debug",
             "$comment": [
                 "Debug under AddressSanitizer and UndefinedBehaviorSanitizer, as upstream runs its tests. Linux",
-                "only: MSVC's sanitizer is unmeasured here. The options it needs are its test preset's. Warnings",
-                "are not errors here: GCC's manual recommends against `-Werror` with a sanitizer, whose",
-                "instrumentation gives the flow warnings false positives (GCC 16 reported libstdc++'s `std::regex`,",
-                "GCC 13 a one-element vector). Debug holds the same code to every warning."
+                "only: MSVC's sanitizer is unmeasured here. The options it needs are its test preset's."
             ],
-            "binaryDir": "${sourceDir}/build-asan",
+            "binaryDir": "${sourceDir}/out/asan",
             "cacheVariables": {
-                "OPENMW_CXX_FLAGS": "",
-                "CMAKE_C_FLAGS_INIT": "-fsanitize=address,undefined -fno-omit-frame-pointer",
-                "CMAKE_CXX_FLAGS_INIT": "-fsanitize=address,undefined -fno-omit-frame-pointer"
+                "OPENMW_SANITIZER": "address"
             }
         },
         {
             "name": "tsan",
             "hidden": true,
-            "inherits": [ "debug", "no-tools", "one-link" ],
+            "inherits": "debug",
             "$comment": [
                 "Debug under ThreadSanitizer, which cannot share a build with AddressSanitizer: the races between the",
                 "threads the ray tracer keeps, the cell reader, the workers and the harness's instruments. Linux only,",
-                "as asan is, and with warnings that are not errors, for the same reason. The options it needs are its",
-                "test preset's."
+                "as asan is. The options it needs are its test preset's."
             ],
-            "binaryDir": "${sourceDir}/build-tsan",
+            "binaryDir": "${sourceDir}/out/tsan",
             "cacheVariables": {
-                "OPENMW_CXX_FLAGS": "",
-                "CMAKE_C_FLAGS_INIT": "-fsanitize=thread -fno-omit-frame-pointer",
-                "CMAKE_CXX_FLAGS_INIT": "-fsanitize=thread -fno-omit-frame-pointer"
-            }
-        },
-        {
-            "name": "full",
-            "hidden": true,
-            "$comment": [
-                "Every program, the CS and its tests among them, every suite and the benchmarks: what CI builds.",
-                "Listed first where inherited, so what it turns on beats what `common` and `windows` turn off."
-            ],
-            "binaryDir": "${sourceDir}/build-full",
-            "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-                "BUILD_OPENCS": "ON",
-                "BUILD_OPENCS_TESTS": "ON",
-                "BUILD_WIZARD": "ON",
-                "BUILD_LAUNCHER": "ON",
-                "BUILD_ESSIMPORTER": "ON",
-                "BUILD_COMPONENTS_TESTS": "ON",
-                "BUILD_OPENMW_TESTS": "ON",
-                "BUILD_BENCHMARKS": "ON"
-            }
-        },
-        {
-            "name": "package",
-            "hidden": true,
-            "$comment": [
-                "A release archive: release without tests, with the launcher, the wizard and the two importers, and",
-                "no CS. `OPENMW_LOCAL_INSTALL` is upstream's portable layout, everything in one directory. Listed",
-                "first where inherited, so what it turns on beats what `windows` turns off."
-            ],
-            "binaryDir": "${sourceDir}/build-package",
-            "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "Release",
-                "BUILD_COMPONENTS_TESTS": "OFF",
-                "BUILD_OPENMW_TESTS": "OFF",
-                "BUILD_LAUNCHER": "ON",
-                "BUILD_WIZARD": "ON",
-                "BUILD_ESSIMPORTER": "ON",
-                "OPENMW_LOCAL_INSTALL": "ON"
+                "OPENMW_SANITIZER": "thread"
             }
         },
         {
             "name": "debug-linux",
-            "inherits": [ "debug", "linux", "common" ],
-            "$comment": [
-                "The test binaries at `-Og`: `cmake/Tests.cmake` says why."
-            ],
-            "cacheVariables": {
-                "OPENMW_TEST_COMPILE_OPTIONS": "-Og"
-            }
+            "inherits": [ "debug", "linux", "common" ]
         },
         {
             "name": "debug-windows",
@@ -224,30 +114,11 @@
         },
         {
             "name": "release-linux",
-            "inherits": [ "release", "linux", "common" ],
-            "$comment": [
-                "`-g1` line tables cost nothing at runtime and let a profile name a line; frame pointers cost less",
-                "than the run-to-run spread and let perf walk the stack. On the measured build, so a profile",
-                "explains the frames the benchmark timed."
-            ],
-            "cacheVariables": {
-                "CMAKE_C_FLAGS_INIT": "-g1 -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer",
-                "CMAKE_CXX_FLAGS_INIT": "-g1 -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer"
-            }
+            "inherits": [ "release", "linux", "common" ]
         },
         {
             "name": "release-windows",
-            "inherits": [ "release", "windows", "common" ],
-            "$comment": [
-                "`-Z7` with `-DEBUG` gives a profiler line tables, and `-Oy-` keeps frame pointers. Dashes, because",
-                "Git Bash turns `/O2` into a path. In `CMAKE_<LANG>_FLAGS_INIT`, so CMake still appends its own",
-                "(`/EHsc`, `/machine:x64`)."
-            ],
-            "cacheVariables": {
-                "CMAKE_C_FLAGS_INIT": "-Z7 -Oy-",
-                "CMAKE_CXX_FLAGS_INIT": "-Z7 -Oy-",
-                "CMAKE_EXE_LINKER_FLAGS_INIT": "-DEBUG"
-            }
+            "inherits": [ "release", "windows", "common" ]
         },
         {
             "name": "asan-linux",
@@ -256,46 +127,6 @@
         {
             "name": "tsan-linux",
             "inherits": [ "tsan", "linux", "common" ]
-        },
-        {
-            "name": "full-linux",
-            "inherits": [ "full", "linux", "common" ]
-        },
-        {
-            "name": "full-windows",
-            "inherits": [ "full", "windows", "common" ],
-            "$comment": "Qt for the CS, the launcher and the wizard, and the link-time optimisation upstream's Windows build takes.",
-            "cacheVariables": {
-                "CMAKE_PREFIX_PATH": "${sourceDir}/deps/Qt/$env{QT_VER}/msvc2019_64",
-                "OPENMW_LTO_BUILD": "ON"
-            }
-        },
-        {
-            "name": "package-linux",
-            "inherits": [ "package", "linux", "common" ],
-            "$comment": [
-                "`-g1` for the symbols `omw archive` publishes, so a player's crash dump names a function and a",
-                "line. No runtime cost."
-            ],
-            "cacheVariables": {
-                "CMAKE_C_FLAGS_INIT": "-g1",
-                "CMAKE_CXX_FLAGS_INIT": "-g1"
-            }
-        },
-        {
-            "name": "package-windows",
-            "inherits": [ "package", "windows", "common" ],
-            "$comment": [
-                "Qt for the launcher and the wizard, which `omw` fetches into deps/ at QT_VER. `-Z7` with `-DEBUG`",
-                "writes each PDB beside its executable, for the symbols `omw archive` publishes; the install leaves",
-                "them out."
-            ],
-            "cacheVariables": {
-                "CMAKE_C_FLAGS_INIT": "-Z7",
-                "CMAKE_CXX_FLAGS_INIT": "-Z7",
-                "CMAKE_EXE_LINKER_FLAGS_INIT": "-DEBUG",
-                "CMAKE_PREFIX_PATH": "${sourceDir}/deps/Qt/$env{QT_VER}/msvc2019_64"
-            }
         }
     ],
     "testPresets": [
@@ -306,7 +137,8 @@
                 "Every test run: a failing test's output shown, and a build that registers no test is a failure.",
                 "Five minutes a suite, ten times the slowest one under the sanitizers: a test that hangs, as one",
                 "of `openmw-tests` does on Windows now and then, fails with the test it was in, where a job would",
-                "wait out its three hours and say nothing. Every suite runs in a new order each time, so a test",
+                "wait out its three hours and say nothing. The GPU suites state a limit of their own, which",
+                "`cmake/Tests.cmake` says why. Every suite runs in a new order each time, so a test",
                 "that leans on what an earlier one left fails at once: a test that captured stderr and never",
                 "gave it back broke every later death test in its binary, and ran in upstream's order for years.",
                 "The run prints its seed, and `GTEST_RANDOM_SEED` repeats it. A filter that matches no test is a",
@@ -337,17 +169,41 @@
             "hidden": true,
             "$comment": [
                 "A race fails the run, as an AddressSanitizer finding does, and its report keeps the stack of the",
-                "other side's lock as well. `omw` runs every tsan program under these."
+                "other side's lock as well. `omw` runs every tsan program under these. Qt paints a large fill on",
+                "a pool of its own threads, which it synchronizes in its own code, built without the sanitizer:",
+                "the sanitizer sees the threads and not the synchronization, and reads Qt's own hand-over as a",
+                "race, so the pool is turned off (`QT_NO_GUI_THREADPOOL`) and Qt paints on the calling thread.",
+                "A graphics driver is built without the sanitizer as well, and hands its memory between its",
+                "threads under locks of its own: what an interceptor meets called from such a library is not",
+                "reported (`ignore_noninstrumented_modules`), where NVIDIA's freed on one thread what it",
+                "allocated on another and the first pipeline compiled off the main thread ended the run."
             ],
             "environment": {
-                "TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1:$penv{TSAN_OPTIONS}"
+                "TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1:ignore_noninstrumented_modules=1:$penv{TSAN_OPTIONS}",
+                "QT_NO_GUI_THREADPOOL": "1"
             }
         },
         { "name": "debug-linux", "configurePreset": "debug-linux", "inherits": [ "tests" ] },
         { "name": "debug-windows", "configurePreset": "debug-windows", "inherits": [ "tests" ] },
+        { "name": "release-linux", "configurePreset": "release-linux", "inherits": [ "tests" ] },
+        { "name": "release-windows", "configurePreset": "release-windows", "inherits": [ "tests" ] },
         { "name": "asan-linux", "configurePreset": "asan-linux", "inherits": [ "tests", "address-sanitizer" ] },
-        { "name": "tsan-linux", "configurePreset": "tsan-linux", "inherits": [ "tests", "thread-sanitizer" ] },
-        { "name": "full-linux", "configurePreset": "full-linux", "inherits": [ "tests" ] },
-        { "name": "full-windows", "configurePreset": "full-windows", "inherits": [ "tests" ] }
+        { "name": "tsan-linux", "configurePreset": "tsan-linux", "inherits": [ "tests", "thread-sanitizer" ] }
+    ],
+    "buildPresets": [
+        { "name": "debug-linux", "configurePreset": "debug-linux" },
+        { "name": "debug-windows", "configurePreset": "debug-windows" },
+        { "name": "release-linux", "configurePreset": "release-linux" },
+        { "name": "release-windows", "configurePreset": "release-windows" },
+        { "name": "asan-linux", "configurePreset": "asan-linux" },
+        { "name": "tsan-linux", "configurePreset": "tsan-linux" }
+    ],
+    "workflowPresets": [
+        { "name": "debug-linux", "steps": [ { "type": "configure", "name": "debug-linux" }, { "type": "build", "name": "debug-linux" }, { "type": "test", "name": "debug-linux" } ] },
+        { "name": "debug-windows", "steps": [ { "type": "configure", "name": "debug-windows" }, { "type": "build", "name": "debug-windows" }, { "type": "test", "name": "debug-windows" } ] },
+        { "name": "release-linux", "steps": [ { "type": "configure", "name": "release-linux" }, { "type": "build", "name": "release-linux" }, { "type": "test", "name": "release-linux" } ] },
+        { "name": "release-windows", "steps": [ { "type": "configure", "name": "release-windows" }, { "type": "build", "name": "release-windows" }, { "type": "test", "name": "release-windows" } ] },
+        { "name": "asan-linux", "steps": [ { "type": "configure", "name": "asan-linux" }, { "type": "build", "name": "asan-linux" }, { "type": "test", "name": "asan-linux" } ] },
+        { "name": "tsan-linux", "steps": [ { "type": "configure", "name": "tsan-linux" }, { "type": "build", "name": "tsan-linux" }, { "type": "test", "name": "tsan-linux" } ] }
     ]
 }

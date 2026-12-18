@@ -1,18 +1,36 @@
 #include "filesystemarchive.hpp"
 
+#include <algorithm>
 #include <filesystem>
-
-#include "pathutil.hpp"
+#include <utility>
 
 #include <components/debug/debuglog.hpp>
 #include <components/files/constrainedfilestream.hpp>
 #include <components/files/conversion.hpp>
+#include <components/loadinglistener/loadinglistener.hpp>
+#include <components/misc/strings/algorithm.hpp>
+
+#include "pathutil.hpp"
 
 namespace VFS
 {
+    namespace
+    {
+        bool isIgnored(const std::filesystem::directory_entry& entry, const std::vector<std::string>& ignoredNames)
+        {
+            const std::string name = Files::pathToUnicodeString(entry.path().filename());
+            return std::ranges::any_of(ignoredNames, [&](std::string_view ignoredName) {
+                const bool directory = ignoredName.ends_with('/');
+                if (directory)
+                    ignoredName.remove_suffix(1);
+                return Misc::StringUtils::ciEqual(name, ignoredName) && entry.is_directory() == directory;
+            });
+        }
+    }
 
-    FileSystemArchive::FileSystemArchive(const std::filesystem::path& path)
-        : mPath(path)
+    FileSystemArchive::FileSystemArchive(
+        std::filesystem::path path, const std::vector<std::string>& ignoredNames, Loading::Listener* listener)
+        : mPath(std::move(path))
     {
         const auto str = mPath.u8string();
         std::size_t prefix = str.size();
@@ -27,7 +45,12 @@ namespace VFS
         {
             const std::filesystem::directory_entry& entry = *it;
 
-            if (!entry.is_directory())
+            if (isIgnored(entry, ignoredNames))
+            {
+                Log(Debug::Verbose) << "Ignoring " << entry.path();
+                it.disable_recursion_pending();
+            }
+            else if (!entry.is_directory())
             {
                 const std::filesystem::path& filePath = entry.path();
                 const std::string proper = Files::pathToUnicodeString(filePath);
@@ -39,6 +62,9 @@ namespace VFS
                     Log(Debug::Warning)
                         << "Found duplicate file for '" << proper
                         << "', please check your file system for two files with the same name in different cases.";
+
+                if (listener != nullptr)
+                    listener->increaseProgress();
             }
 
             // Exception thrown by the operator++ may not contain the context of the error like what exact path caused
@@ -62,7 +88,7 @@ namespace VFS
 
     bool FileSystemArchive::contains(Path::NormalizedView file) const
     {
-        return mIndex.find(file) != mIndex.end();
+        return mIndex.contains(file);
     }
 
     std::string FileSystemArchive::getDescription() const
@@ -72,8 +98,8 @@ namespace VFS
 
     // ----------------------------------------------------------------------------------
 
-    FileSystemArchiveFile::FileSystemArchiveFile(const std::filesystem::path& path)
-        : mPath(path)
+    FileSystemArchiveFile::FileSystemArchiveFile(std::filesystem::path path)
+        : mPath(std::move(path))
     {
     }
 
@@ -85,6 +111,14 @@ namespace VFS
     std::filesystem::file_time_type FileSystemArchiveFile::getLastModified() const
     {
         return std::filesystem::last_write_time(mPath);
+    }
+
+    Result<FileStat, std::error_code> FileSystemArchiveFile::getStat() const
+    {
+        const Result<Platform::FileStat, std::error_code> stat = Platform::statOf(mPath);
+        if (!stat.isOk())
+            return Err{ stat.error() };
+        return FileStat{ .mFile = stat.value() };
     }
 
     std::string FileSystemArchiveFile::getStem() const

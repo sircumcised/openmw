@@ -3,12 +3,11 @@
 #include <algorithm>
 #include <cstring>
 #include <format>
-#include <system_error>
+#include <optional>
 
 #include <components/crashcatcher/crash.hpp>
-#include <components/files/conversion.hpp>
 #include <components/rtx/common/error.hpp>
-#include <components/rtx/renderer/renderer.hpp>
+#include <components/rtx/renderer/framereport.hpp>
 #include <components/rtxvulkan/device/memory/imageuse.hpp>
 
 namespace Rtx
@@ -26,26 +25,18 @@ namespace Rtx
         }
     }
 
-    NotFiniteCensus::NotFiniteCensus(const Device& device, const std::filesystem::path& shaderDirectory)
+    NotFiniteCensus::NotFiniteCensus(const Device& device, const ShaderSet& shaders)
         : mWords(Buffer::readBack(device, sBytes,
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            "not-finite census"))
+              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+              "not-finite census"))
     {
         // Nought before the first frame clears it: a module may count while the renderer loads.
         std::memset(mWords.map(), 0, sBytes);
 
-        // A directory that cannot be read names no module, and the first pipeline is refused by
-        // name in `kernelOf`, as `ShaderCode` refuses it where nothing counts.
-        std::error_code failed;
-        for (const std::filesystem::directory_entry& entry :
-            std::filesystem::directory_iterator(shaderDirectory, failed))
+        for (const ShaderModule& module : shaders.mModules)
         {
-            const std::string file = Files::pathToUnicodeString(entry.path().filename());
-            if (!std::string_view(file).ends_with(sSpirv))
-                continue;
-
             Crash::contract(mNamed < Shaders::CENSUS_KERNELS, "more shader modules than the census tells apart");
-            mNames[mNamed++] = std::string(withoutSpirv(file));
+            mNames[mNamed++] = std::string(withoutSpirv(module.mName));
         }
 
         std::sort(mNames.begin(), mNames.begin() + mNamed);
@@ -57,7 +48,7 @@ namespace Rtx
         const auto end = mNames.begin() + mNamed;
         const auto found = std::lower_bound(mNames.begin(), end, name);
         if (found == end || *found != name)
-            throw InputError(std::format("no shader module {} in the shader directory", module));
+            throw InputError(std::format("no shader module {} in the device's shaders", module));
 
         return static_cast<std::uint32_t>(found - mNames.begin());
     }
@@ -75,6 +66,12 @@ namespace Rtx
     {
         const auto* const stores = static_cast<const Shaders::Census*>(copied.map());
         for (std::uint32_t kernel = 0; kernel < mNamed; ++kernel)
-            into.add(mNames[kernel], stores->mNotFinite[kernel]);
+        {
+            const std::uint32_t first = stores->mFirst[kernel];
+            into.add(mNames[kernel], stores->mNotFinite[kernel],
+                first == 0 ? std::nullopt
+                           : std::optional(NotFiniteAt{
+                                 .mX = Shaders::censusFirstX(first), .mY = Shaders::censusFirstY(first) }));
+        }
     }
 }

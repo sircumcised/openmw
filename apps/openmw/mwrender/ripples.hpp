@@ -1,7 +1,7 @@
-#ifndef OPENMW_MWRENDER_RIPPLES_H
-#define OPENMW_MWRENDER_RIPPLES_H
+#pragma once
 
 #include <array>
+#include <cstddef>
 
 #include <osg/Camera>
 #include <osg/Geometry>
@@ -32,7 +32,7 @@ namespace MWRender
     class RipplesSurface : public osg::Geometry
     {
     public:
-        RipplesSurface(Resource::ResourceSystem* resourceSystem);
+        explicit RipplesSurface(Resource::ResourceSystem* resourceSystem);
 
         osg::Texture* getColorTexture() const;
 
@@ -46,7 +46,7 @@ namespace MWRender
 
         void releaseGLObjects(osg::State* state) const override;
 
-        static constexpr size_t sRTTSize = 1024;
+        static constexpr std::size_t sRTTSize = 1024;
         // e.g. texel to cell unit ratio
         static constexpr float sWorldScaleFactor = 2.5;
 
@@ -65,7 +65,7 @@ namespace MWRender
 
         Resource::ResourceSystem* mResourceSystem;
 
-        size_t mPositionCount = 0;
+        std::size_t mPositionCount = 0;
         std::array<osg::Vec3f, 100> mPositions;
 
         std::array<State, 2> mState;
@@ -89,7 +89,7 @@ namespace MWRender
     class Ripples : public osg::Camera
     {
     public:
-        Ripples(Resource::ResourceSystem* resourceSystem);
+        explicit Ripples(Resource::ResourceSystem* resourceSystem);
 
         osg::Texture* getColorTexture() const;
 
@@ -100,5 +100,3 @@ namespace MWRender
         osg::ref_ptr<RipplesSurface> mRipples;
     };
 }
-
-#endif

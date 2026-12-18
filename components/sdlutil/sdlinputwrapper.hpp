@@ -1,5 +1,6 @@
-#ifndef OPENMW_COMPONENTS_SDLUTIL_SDLINPUTWRAPPER_H
-#define OPENMW_COMPONENTS_SDLUTIL_SDLINPUTWRAPPER_H
+#pragma once
+
+#include <cstdint>
 
 #include <SDL3/SDL_events.h>
 
@@ -14,7 +15,7 @@ namespace SDLUtil
     public:
         /// @param graphics whoever draws into the window, told the moments that are its own
         InputWrapper(SDL_Window* window, GraphicsListener& graphics, bool grab);
-        ~InputWrapper();
+        ~InputWrapper() = default;
 
         void setMouseEventCallback(MouseListener* listen) { mMouseListener = listen; }
         void setSensorEventCallback(SensorListener* listen) { mSensorListener = listen; }
@@ -23,7 +24,7 @@ namespace SDLUtil
         void setControllerEventCallback(ControllerListener* listen) { mConListener = listen; }
 
         void capture(bool windowEventsOnly);
-        bool isModifierHeld(int mod);
+        bool isModifierHeld(std::int32_t mod);
         bool isKeyDown(SDL_Scancode key);
 
         void setMouseVisible(bool visible);
@@ -89,5 +90,3 @@ namespace SDLUtil
     };
 
 }
-
-#endif

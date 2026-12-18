@@ -1,6 +1,6 @@
-#ifndef OPENMW_COMPONENTS_SDLUTIL_SDLCURSORMANAGER_H
-#define OPENMW_COMPONENTS_SDLUTIL_SDLCURSORMANAGER_H
+#pragma once
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <string_view>
@@ -16,7 +16,7 @@ namespace SDLUtil
 {
     /// How a video driver shows a cursor's image: at the window's points, scaled to the display
     /// from an image that size (`SDL_HINT_MOUSE_DPI_SCALE_CURSORS` on Windows, the buffer scale on
-    /// Wayland, the backing scale on macOS), or as its pixels are, which X11 does.
+    /// Wayland), or as its pixels are, which X11 does.
     enum class CursorScaling
     {
         ByDisplay,
@@ -35,6 +35,8 @@ namespace SDLUtil
 
         SDLCursorManager();
         virtual ~SDLCursorManager();
+        SDLCursorManager(const SDLCursorManager&) = delete;
+        SDLCursorManager& operator=(const SDLCursorManager&) = delete;
 
         /// \brief sets whether to actively manage cursors or not
         virtual void setEnabled(bool enabled);
@@ -46,9 +48,10 @@ namespace SDLUtil
         /// A cursor of `width` × `height` window pixels, hot at `hotspotX`, `hotspotY` in the same
         /// pixels, which SDL shows at the display's scale `displayScale`: an image of the size
         /// divided by `baseDivisor`, which is what SDL scales up, and the whole size beside it, which
-        /// SDL picks instead. Shown at once where it is the current cursor.
-        void createCursor(std::string_view name, double rotDegrees, osg::Image* image, int hotspotX, int hotspotY,
-            int width, int height, float displayScale);
+        /// SDL picks instead. A cursor made under `name` before is replaced. Shown at once where it is
+        /// the current cursor, or where it is `arrow` and the current cursor's name has none.
+        void createCursor(std::string_view name, double rotDegrees, osg::Image* image, std::int32_t hotspotX,
+            std::int32_t hotspotY, std::int32_t width, std::int32_t height, float displayScale);
 
         /// The cursor `name` destroyed, where there is one: SDL shows its default until the next
         /// `cursorChanged`.
@@ -70,5 +73,3 @@ namespace SDLUtil
         CursorScaling mScaling;
     };
 }
-
-#endif

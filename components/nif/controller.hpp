@@ -1,5 +1,6 @@
-#ifndef OPENMW_COMPONENTS_NIF_CONTROLLER_HPP
-#define OPENMW_COMPONENTS_NIF_CONTROLLER_HPP
+#pragma once
+
+#include <cstdint>
 
 #include "base.hpp"
 #include "niftypes.hpp"
@@ -14,14 +15,14 @@ namespace Nif
         NiInterpolatorPtr mInterpolator;
         NiTimeControllerPtr mController;
         NiBlendInterpolatorPtr mBlendInterpolator;
-        uint16_t mBlendIndex;
-        uint8_t mPriority;
+        std::uint16_t mBlendIndex{};
+        std::uint8_t mPriority{};
         NiStringPalettePtr mStringPalette;
-        uint32_t mNodeNameOffset;
-        uint32_t mPropertyTypeOffset;
-        uint32_t mControllerTypeOffset;
-        uint32_t mControllerIdOffset;
-        uint32_t mInterpolatorIdOffset;
+        std::uint32_t mNodeNameOffset{};
+        std::uint32_t mPropertyTypeOffset{};
+        std::uint32_t mControllerTypeOffset{};
+        std::uint32_t mControllerIdOffset{};
+        std::uint32_t mInterpolatorIdOffset{};
         std::string mNodeName;
         std::string mPropertyType;
         std::string mControllerType;
@@ -38,7 +39,7 @@ namespace Nif
         std::string mName;
         std::string mAccumRootName;
         ExtraPtr mTextKeys;
-        uint32_t mArrayGrowBy;
+        std::uint32_t mArrayGrowBy{};
         std::vector<ControlledBlock> mControlledBlocks;
 
         void read(NIFStream* nif) override;
@@ -52,7 +53,7 @@ namespace Nif
         NiTimeController::ExtrapolationMode mExtrapolationMode{ NiTimeController::ExtrapolationMode::Constant };
         float mFrequency{ 1.f };
         float mPhase{ 1.f };
-        float mStartTime, mStopTime;
+        float mStartTime{}, mStopTime{};
         bool mPlayBackwards{ false };
         NiControllerManagerPtr mManager;
         NiStringPalettePtr mStringPalette;
@@ -99,11 +100,11 @@ namespace Nif
     {
         osg::Vec3f mVelocity;
         osg::Vec3f mRotationAxis;
-        float mAge;
-        float mLifespan;
-        float mLastUpdate;
-        uint16_t mSpawnGeneration;
-        uint16_t mCode;
+        float mAge{};
+        float mLifespan{};
+        float mLastUpdate{};
+        std::uint16_t mSpawnGeneration{};
+        std::uint16_t mCode{};
 
         void read(NIFStream* nif);
     };
@@ -123,35 +124,35 @@ namespace Nif
                                         // in the system (numParticles) is never exceeded.
         };
 
-        float mSpeed;
-        float mSpeedVariation;
-        float mDeclination;
-        float mDeclinationVariation;
-        float mPlanarAngle;
-        float mPlanarAngleVariation;
+        float mSpeed{};
+        float mSpeedVariation{};
+        float mDeclination{};
+        float mDeclinationVariation{};
+        float mPlanarAngle{};
+        float mPlanarAngleVariation{};
         osg::Vec3f mInitialNormal;
         osg::Vec4f mInitialColor;
-        float mInitialSize;
-        float mEmitStartTime;
-        float mEmitStopTime;
+        float mInitialSize{};
+        float mEmitStartTime{};
+        float mEmitStopTime{};
         bool mResetParticleSystem{ false };
-        float mBirthRate;
-        float mLifetime;
-        float mLifetimeVariation;
-        uint16_t mEmitFlags{ 0 };
+        float mBirthRate{};
+        float mLifetime{};
+        float mLifetimeVariation{};
+        std::uint16_t mEmitFlags{ 0 };
         osg::Vec3f mEmitterDimensions;
         NiAVObjectPtr mEmitter;
-        uint16_t mNumSpawnGenerations;
-        float mPercentageSpawned;
-        uint16_t mSpawnMultiplier;
-        float mSpawnSpeedChaos;
-        float mSpawnDirChaos;
-        uint16_t mNumParticles;
-        uint16_t mNumValid;
+        std::uint16_t mNumSpawnGenerations{};
+        float mPercentageSpawned{};
+        std::uint16_t mSpawnMultiplier{};
+        float mSpawnSpeedChaos{};
+        float mSpawnDirChaos{};
+        std::uint16_t mNumParticles{};
+        std::uint16_t mNumValid{};
         std::vector<NiParticleInfo> mParticles;
         NiParticleModifierPtr mModifier;
         NiParticleModifierPtr mCollider;
-        uint8_t mStaticTargetBound;
+        std::uint8_t mStaticTargetBound{};
 
         void read(NIFStream* nif) override;
         void post(Reader& nif) override;
@@ -206,11 +207,11 @@ namespace Nif
             Flag_FlipFollowAxis = 0x40,
         };
 
-        uint16_t mPathFlags;
-        int32_t mBankDirection;
-        float mMaxBankAngle;
-        float mSmoothing;
-        uint16_t mFollowAxis;
+        std::uint16_t mPathFlags{};
+        std::int32_t mBankDirection{};
+        float mMaxBankAngle{};
+        float mSmoothing{};
+        std::uint16_t mFollowAxis{};
         NiPosDataPtr mPathData;
         NiFloatDataPtr mPercentData;
 
@@ -227,7 +228,7 @@ namespace Nif
             Flag_LookZAxis = 0x4,
         };
 
-        uint16_t mLookAtFlags{ 0 };
+        std::uint16_t mLookAtFlags{ 0 };
         NiAVObjectPtr mLookAt;
 
         void read(NIFStream* nif) override;
@@ -237,7 +238,7 @@ namespace Nif
     struct NiUVController : public NiTimeController
     {
         NiUVDataPtr mData;
-        uint16_t mUvSet;
+        std::uint16_t mUvSet{};
 
         void read(NIFStream* nif) override;
         void post(Reader& nif) override;
@@ -297,8 +298,8 @@ namespace Nif
 
     struct NiFlipController : public NiFloatInterpController
     {
-        NiTexturingProperty::TextureType mTexSlot;
-        float mDelta; // Time between two flips. delta = (start_time - stop_time) / num_sources
+        NiTexturingProperty::TextureType mTexSlot{};
+        float mDelta{}; // Time between two flips. delta = (start_time - stop_time) / num_sources
         NiSourceTextureList mSources;
 
         void read(NIFStream* nif) override;
@@ -307,9 +308,9 @@ namespace Nif
 
     struct NiTextureTransformController : public NiFloatInterpController
     {
-        bool mShaderMap;
-        NiTexturingProperty::TextureType mTexSlot;
-        uint32_t mTransformMember;
+        bool mShaderMap{};
+        NiTexturingProperty::TextureType mTexSlot{};
+        std::uint32_t mTransformMember{};
         NiFloatDataPtr mData;
 
         void read(NIFStream* nif) override;
@@ -326,8 +327,8 @@ namespace Nif
             void read(NIFStream* nif);
         };
 
-        uint32_t mLOD;
-        uint32_t mNumNodeGroups;
+        std::uint32_t mLOD{};
+        std::uint32_t mNumNodeGroups{};
         std::vector<NiAVObjectList> mNodeGroups;
         std::vector<std::vector<SkinInfo>> mSkinnedShapeGroups;
         NiTriBasedGeomList mShapeGroups;
@@ -343,14 +344,14 @@ namespace Nif
 
     struct BSEffectShaderPropertyFloatController : public NiFloatInterpController
     {
-        uint32_t mControlledVariable;
+        std::uint32_t mControlledVariable{};
 
         void read(NIFStream* nif) override;
     };
 
     struct BSEffectShaderPropertyColorController : public NiPoint3InterpController
     {
-        uint32_t mControlledColor;
+        std::uint32_t mControlledColor{};
 
         void read(NIFStream* nif) override;
     };
@@ -365,9 +366,9 @@ namespace Nif
 
     struct BSLagBoneController : NiTimeController
     {
-        float mLinearVelocity;
-        float mLinearRotation;
-        float mMaximumDistance;
+        float mLinearVelocity{};
+        float mLinearRotation{};
+        float mMaximumDistance{};
 
         void read(NIFStream* nif) override;
     };
@@ -383,17 +384,17 @@ namespace Nif
         NiInterpolatorPtr mLengthVarInterp;
         NiInterpolatorPtr mWidthInterp;
         NiInterpolatorPtr mArcOffsetInterp;
-        uint16_t mSubdivisions;
-        uint16_t mNumBranches;
-        uint16_t mNumBranchesVar;
-        float mLength;
-        float mLengthVar;
-        float mWidth;
-        float mChildWidthMult;
-        float mArcOffset;
-        bool mFadeMainBolt;
-        bool mFadeChildBolts;
-        bool mAnimateArcOffset;
+        std::uint16_t mSubdivisions{};
+        std::uint16_t mNumBranches{};
+        std::uint16_t mNumBranchesVar{};
+        float mLength{};
+        float mLengthVar{};
+        float mWidth{};
+        float mChildWidthMult{};
+        float mArcOffset{};
+        bool mFadeMainBolt{};
+        bool mFadeChildBolts{};
+        bool mAnimateArcOffset{};
         BSShaderPropertyPtr mShaderProperty;
 
         void read(NIFStream* nif) override;
@@ -402,7 +403,7 @@ namespace Nif
 
     struct NiControllerManager : public NiTimeController
     {
-        bool mCumulative;
+        bool mCumulative{};
         NiControllerSequenceList mSequences;
         NiDefaultAVObjectPalettePtr mObjectPalette;
 
@@ -428,7 +429,7 @@ namespace Nif
 
     struct NiFloatsExtraDataController : NiExtraDataController
     {
-        int32_t mFloatsExtraDataIndex;
+        std::int32_t mFloatsExtraDataIndex{};
         NiFloatDataPtr mData;
 
         void read(NIFStream* nif) override;
@@ -437,7 +438,7 @@ namespace Nif
 
     struct NiFloatsExtraDataPoint3Controller : NiExtraDataController
     {
-        int32_t mFloatsExtraDataIndex;
+        std::int32_t mFloatsExtraDataIndex{};
 
         void read(NIFStream* nif) override;
     };
@@ -450,7 +451,7 @@ namespace Nif
     template <class T, class DataPtr>
     struct TypedNiInterpolator : public NiInterpolator
     {
-        T mDefaultValue;
+        T mDefaultValue{};
         DataPtr mData;
 
         void read(NIFStream* nif) override
@@ -471,11 +472,11 @@ namespace Nif
     struct NiPathInterpolator : public NiInterpolator
     {
         // Uses the same flags as NiPathController
-        uint16_t mFlags;
-        int32_t mBankDirection;
-        float mMaxBankAngle;
-        float mSmoothing;
-        uint16_t mFollowAxis;
+        std::uint16_t mFlags{};
+        std::int32_t mBankDirection{};
+        float mMaxBankAngle{};
+        float mSmoothing{};
+        std::uint16_t mFollowAxis{};
         NiPosDataPtr mPathData;
         NiFloatDataPtr mPercentData;
 
@@ -486,7 +487,7 @@ namespace Nif
     struct NiLookAtInterpolator : NiInterpolator
     {
         // Uses the same flags as NiLookAtController
-        uint16_t mLookAtFlags{ 0 };
+        std::uint16_t mLookAtFlags{ 0 };
         NiAVObjectPtr mLookAt;
         std::string mLookAtName;
         NiQuatTransform mTransform;
@@ -510,23 +511,23 @@ namespace Nif
         struct Item
         {
             NiInterpolatorPtr mInterpolator;
-            float mWeight, mNormalizedWeight;
-            int32_t mPriority;
-            float mEaseSpinner;
+            float mWeight{}, mNormalizedWeight{};
+            std::int32_t mPriority{};
+            float mEaseSpinner{};
 
             void read(NIFStream* nif);
             void post(Reader& nif);
         };
 
-        uint8_t mFlags{ 0 };
-        uint16_t mArrayGrowBy{ 0 };
-        float mWeightThreshold;
-        uint16_t mInterpCount;
-        uint16_t mSingleIndex;
-        int32_t mHighPriority, mNextHighPriority;
-        float mSingleTime;
-        float mHighWeightsSum, mNextHighWeightsSum;
-        float mHighEaseSpinner;
+        std::uint8_t mFlags{ 0 };
+        std::uint16_t mArrayGrowBy{ 0 };
+        float mWeightThreshold{};
+        std::uint16_t mInterpCount{};
+        std::uint16_t mSingleIndex{};
+        std::int32_t mHighPriority{}, mNextHighPriority{};
+        float mSingleTime{};
+        float mHighWeightsSum{}, mNextHighWeightsSum{};
+        float mHighEaseSpinner{};
         std::vector<Item> mItems;
         NiInterpolatorPtr mSingleInterpolator;
 
@@ -537,7 +538,7 @@ namespace Nif
     template <typename T>
     struct TypedNiBlendInterpolator : public NiBlendInterpolator
     {
-        T mValue;
+        T mValue{};
 
         void read(NIFStream* nif) override
         {
@@ -561,7 +562,7 @@ namespace Nif
         }
     };
 
-    using NiBlendBoolInterpolator = TypedNiBlendInterpolator<uint8_t>;
+    using NiBlendBoolInterpolator = TypedNiBlendInterpolator<std::uint8_t>;
     using NiBlendFloatInterpolator = TypedNiBlendInterpolator<float>;
     using NiBlendPoint3Interpolator = TypedNiBlendInterpolator<osg::Vec3f>;
     using NiBlendTransformInterpolator = TypedNiBlendInterpolator<NiQuatTransform>;
@@ -569,8 +570,8 @@ namespace Nif
     // Abstract
     struct NiBSplineInterpolator : public NiInterpolator
     {
-        float mStartTime;
-        float mStopTime;
+        float mStartTime{};
+        float mStopTime{};
         NiBSplineDataPtr mSplineData;
         NiBSplineBasisDataPtr mBasisData;
 
@@ -581,16 +582,16 @@ namespace Nif
     // Abstract
     struct NiBSplineFloatInterpolator : public NiBSplineInterpolator
     {
-        float mValue;
-        uint32_t mHandle;
+        float mValue{};
+        std::uint32_t mHandle{};
 
         void read(NIFStream* nif) override;
     };
 
     struct NiBSplineCompFloatInterpolator : public NiBSplineFloatInterpolator
     {
-        float mOffset;
-        float mHalfRange;
+        float mOffset{};
+        float mHalfRange{};
 
         void read(NIFStream* nif) override;
     };
@@ -599,15 +600,15 @@ namespace Nif
     struct NiBSplinePoint3Interpolator : public NiBSplineInterpolator
     {
         osg::Vec3f mValue;
-        uint32_t mHandle;
+        std::uint32_t mHandle{};
 
         void read(NIFStream* nif) override;
     };
 
     struct NiBSplineCompPoint3Interpolator : public NiBSplinePoint3Interpolator
     {
-        float mOffset;
-        float mHalfRange;
+        float mOffset{};
+        float mHalfRange{};
 
         void read(NIFStream* nif) override;
     };
@@ -615,21 +616,21 @@ namespace Nif
     struct NiBSplineTransformInterpolator : public NiBSplineInterpolator
     {
         NiQuatTransform mValue;
-        uint32_t mTranslationHandle;
-        uint32_t mRotationHandle;
-        uint32_t mScaleHandle;
+        std::uint32_t mTranslationHandle{};
+        std::uint32_t mRotationHandle{};
+        std::uint32_t mScaleHandle{};
 
         void read(NIFStream* nif) override;
     };
 
     struct NiBSplineCompTransformInterpolator : public NiBSplineTransformInterpolator
     {
-        float mTranslationOffset;
-        float mTranslationHalfRange;
-        float mRotationOffset;
-        float mRotationHalfRange;
-        float mScaleOffset;
-        float mScaleHalfRange;
+        float mTranslationOffset{};
+        float mTranslationHalfRange{};
+        float mRotationOffset{};
+        float mRotationHalfRange{};
+        float mScaleOffset{};
+        float mScaleHalfRange{};
 
         void read(NIFStream* nif) override;
     };
@@ -653,4 +654,3 @@ namespace Nif
     };
 
 }
-#endif

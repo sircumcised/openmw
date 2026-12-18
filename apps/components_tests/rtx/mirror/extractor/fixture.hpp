@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <source_location>
+#include <stdexcept>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -14,8 +16,10 @@
 #include <osg/Image>
 #include <osg/Matrix>
 #include <osg/MatrixTransform>
+#include <osg/Matrixd>
 #include <osg/Matrixf>
 #include <osg/Node>
+#include <osg/NodeVisitor>
 #include <osg/StateAttribute>
 #include <osg/Vec3f>
 #include <osg/Vec4f>
@@ -30,6 +34,7 @@
 #include <components/rtx/mirror/extractionstats.hpp>
 #include <components/rtx/mirror/sceneextractor.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
+#include <components/rtx/scene/sceneidentities.hpp>
 #include <components/sceneutil/lightutil.hpp>
 #include <components/sceneutil/material.hpp>
 #include <components/sceneutil/riggeometry.hpp>
@@ -38,14 +43,18 @@
 
 namespace Rtx::Testing
 {
-    /// A particle system under a transform that carries its texture, its blend and its
-    /// material, the way `NifOsg` builds one: the material reads the vertex for its colour,
-    /// which is what the loader gives every particle system a file does not say otherwise for.
+    /// A node whose walk ends the walk, as a content file the walk cannot read does.
+    struct Throwing : osg::Node
+    {
+        void accept(osg::NodeVisitor&) override { throw std::runtime_error("a node the walk cannot read"); }
+    };
+
+    /// A particle system under a transform that carries its texture, its blend and its material, the way
+    /// `NifOsg` builds one: the material reads the vertex for its colour.
     ///
-    /// The emitter's own state set sets none of them, which is what makes this a test of the
-    /// walk up the path rather than of the drawable: a `ParticleSystem` really does carry an
-    /// empty state set of its own in the shipped content, and asking it for the blend answers
-    /// "covers" for every flame in the game.
+    /// The emitter's own state set sets none of them, which is what makes this a test of the walk up the path
+    /// rather than of the drawable: a `ParticleSystem` carries an empty state set of its own in the shipped
+    /// content, and asking it for the blend answers "covers" for every flame in the game.
     struct Plume
     {
         osg::ref_ptr<osg::MatrixTransform> mRoot;
@@ -98,28 +107,24 @@ namespace Rtx::Testing
 
     /// Puts the shared random sequence back where it started.
     ///
-    /// **`osgParticle` draws from `std::rand` for every range it reads**, the single-value ones
-    /// these fixtures set included — so a plume run from two different points in that sequence is
-    /// two different plumes, and a test comparing the two measures the sequence rather than what it
-    /// meant to. The harness's `--random-seed` (`hosted.cpp`) is the same problem where a whole run
-    /// is compared with another, with the driver drawing from the sequence too; here the difference
+    /// **`osgParticle` draws from `std::rand` for every range it reads**, the single-value ones these fixtures
+    /// set included, so a plume run from two different points in that sequence is two different plumes. The
+    /// harness's `--random-seed` (`hosted.cpp`) is the same problem across a whole run; here the difference
     /// measured was one unit in the last place of a height.
     ///
-    /// **Called per run and not once per test, which is why no fixture set-up does it.** The first
-    /// run advances the sequence, so a reset at the top of the test would leave the second run
-    /// starting somewhere else. Which point the sequence is put back to does not matter, only that
-    /// both runs get the same one.
+    /// **Called per run and not once per test**: the first run advances the sequence, so a reset at the top of
+    /// the test would leave the second run starting somewhere else. Only that both runs get the same point matters.
     inline void resetRandom()
     {
+        // The same sequence each run, on purpose.
+        // NOLINTNEXTLINE(bugprone-random-generator-seed)
         std::srand(1);
     }
 
     /// The scene every test here fills, and the walk that fills it.
     ///
-    /// **Held by the fixture rather than opened by each test**, because the pair is what a test of
-    /// the extractor is made of, and the transform and the anchor a walk takes are the same in
-    /// nearly all of them. A test that wants a second scene, or a fresh walk on every call of a
-    /// lambda, still builds its own — and says something by doing it.
+    /// **Held by the fixture rather than opened by each test**, because the transform and the anchor a walk
+    /// takes are the same in nearly all of them. A test that wants a second scene still builds its own.
     class RtxSceneExtractorTest : public ::testing::Test
     {
     protected:
@@ -130,28 +135,34 @@ namespace Rtx::Testing
         /// @param frame the game's own, which only a test about a semi-active skeleton needs.
         ExtractionStats walk(const osg::Node& node, std::size_t anchor = 0, std::size_t frame = 0)
         {
-            return mExtractor.extract(node, osg::Matrixf::identity(), anchor, frame);
+            return mExtractor.extract(
+                node, osg::Matrixd::identity(), anchor, WalkTold{ .mFrame = frame, .mEye = mEye, .mJumped = mJumped });
         }
+
+        /// What every `walk` is told beside its frame, as a test sets them: no eye and no jump unless it does.
+        std::optional<ViewBasis> mEye;
+        std::span<const std::uint64_t> mJumped;
 
         /// Moves the world's clock on by `seconds`, and the emitters' with it.
         void runWorld(double seconds)
         {
             mWorldSeconds += seconds;
-            mExtractor.setSimulationTime(mWorldSeconds, seconds);
+            mExtractor.stepClock(mWorldSeconds, seconds);
         }
 
         /// The frame thread's, which production owns once and every extractor on it shares.
-        WalkContext mContext{ .mSpecular = SpecularLayout::Classic };
-        Rtx::SceneDesc mScene;
-        SceneExtractor mExtractor{ mScene, mContext, sWorldExtractorRoom };
+        WalkContext mContext{};
+        Rtx::SceneIdentities mIdentities;
+        Rtx::SceneDesc mScene{ mIdentities };
+        SceneExtractor mExtractor{ mScene, mContext, sWorldExtractorRoom, HoldTier::Shown };
         double mWorldSeconds = 0.0;
     };
 
     /// Where the walk put instance `index`: the origin of its own space, carried through the
     /// transform the walk gave it.
-    inline osg::Vec3f placedAt(const Rtx::SceneDesc& scene, std::size_t index)
+    inline osg::Vec3f placedAt(const Rtx::SceneDesc& scene, Rtx::PlacementIndex index)
     {
-        return osg::Vec3f() * scene.placements().getRows()[index].mInstance.mTransform;
+        return scene.placements().getRows()[index].mInstance.mTransform.getTrans().narrowed();
     }
 
     /// A skeleton with one bone, and a rig bound rigidly to it.
@@ -192,7 +203,7 @@ namespace Rtx::Testing
         /// **`RigGeometry` finds its skeleton here and nowhere else.** It walks the node path
         /// for one, and the pose traversal the mirror uses is handed the drawable on its own —
         /// so a rig that had never been through an update would have nothing to skin against.
-        void update(unsigned int traversal)
+        void update(std::uint32_t traversal)
         {
             osgUtil::UpdateVisitor visitor;
             visitor.setTraversalNumber(traversal);
@@ -239,7 +250,7 @@ namespace Rtx::Testing
     inline void expectRed(
         const osg::Vec3f& colour, float red, std::source_location where = std::source_location::current())
     {
-        const ::testing::ScopedTrace trace(where.file_name(), static_cast<int>(where.line()), "expectRed");
+        const ::testing::ScopedTrace trace(where.file_name(), static_cast<std::int32_t>(where.line()), "expectRed");
 
         EXPECT_NEAR(colour.x(), red, 1e-6f);
         EXPECT_EQ(colour.y(), 0.0f);

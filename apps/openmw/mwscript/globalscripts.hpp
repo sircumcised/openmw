@@ -1,6 +1,6 @@
-#ifndef GAME_SCRIPT_GLOBALSCRIPTS_H
-#define GAME_SCRIPT_GLOBALSCRIPTS_H
+#pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -9,12 +9,11 @@
 #include <utility>
 #include <variant>
 
+#include <apps/openmw/mwworld/ptr.hpp>
 #include <components/esm/refid.hpp>
 #include <components/misc/algorithm.hpp>
 
 #include "locals.hpp"
-
-#include "../mwworld/ptr.hpp"
 
 namespace ESM
 {
@@ -57,7 +56,7 @@ namespace MWScript
         std::map<ESM::RefId, std::shared_ptr<GlobalScriptDesc>> mScripts;
 
     public:
-        GlobalScripts(const MWWorld::ESMStore& store);
+        explicit GlobalScripts(const MWWorld::ESMStore& store);
 
         void addScript(const ESM::RefId& name, const MWWorld::Ptr& target = MWWorld::Ptr());
 
@@ -75,11 +74,11 @@ namespace MWScript
         void addStartup();
         ///< Add startup script
 
-        size_t countSavedGameRecords() const;
+        std::size_t countSavedGameRecords() const;
 
         void write(ESM::ESMWriter& writer, Loading::Listener& progress) const;
 
-        bool readRecord(ESM::ESMReader& reader, uint32_t type);
+        bool readRecord(ESM::ESMReader& reader, std::uint32_t type);
         ///< Records for variables that do not exist are dropped silently.
         ///
         /// \return Known type?
@@ -94,5 +93,3 @@ namespace MWScript
         ///< Update the Ptrs stored in mTarget. Should be called after the reference has been moved to a new cell.
     };
 }
-
-#endif

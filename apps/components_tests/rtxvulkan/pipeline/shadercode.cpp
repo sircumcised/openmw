@@ -1,10 +1,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <filesystem>
 #include <span>
 #include <string_view>
-#include <utility>
+#include <tuple>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -12,15 +11,18 @@
 #include <volk.h>
 
 #include <apps/components_tests/rtx/support/death.hpp>
-#include <apps/components_tests/rtx/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
 #include <components/rtx/common/error.hpp>
+#include <components/rtx/renderer/shaderset.hpp>
 #include <components/rtxvulkan/device/bindingtable.hpp>
 #include <components/rtxvulkan/device/device.hpp>
+#include <components/rtxvulkan/device/driverprofile.hpp>
 #include <components/rtxvulkan/device/handles.hpp>
+#include <components/rtxvulkan/device/physicaldevice.hpp>
+#include <components/rtxvulkan/pipeline/pipelinelayout.hpp>
 #include <components/rtxvulkan/pipeline/shadercode.hpp>
 #include <components/rtxvulkan/shaders/shared/counts.h>
 #include <components/rtxvulkan/shaders/shared/sets.h>
-#include <components/rtxvulkan/spirv/spirvfile.hpp>
 #include <components/rtxvulkan/spirv/spirvinterface.hpp>
 
 namespace Rtx
@@ -51,6 +53,8 @@ namespace Rtx
         {
             switch (kind)
             {
+                case DescriptorKind::BareSampler:
+                    return VK_DESCRIPTOR_TYPE_SAMPLER;
                 case DescriptorKind::SampledImage:
                     return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
                 case DescriptorKind::CombinedImageSampler:
@@ -81,7 +85,13 @@ namespace Rtx
 
         ModuleTables tablesOf(const Device& device, const char* module)
         {
-            const ModuleInterface interface = readInterface(readSpirv(device.getShaderDirectory() / module));
+            const ShaderModule* const found = device.getShaders().find(module);
+            if (found == nullptr)
+            {
+                ADD_FAILURE() << "no module " << module << " in the device's shaders";
+                return {};
+            }
+            const ModuleInterface interface = readInterface(found->mWords);
             const std::vector<ModuleBinding>& bindings = interface.mBindings;
 
             ModuleTables tables;
@@ -136,11 +146,18 @@ namespace Rtx
                 scatter);
             EXPECT_NE(visibility, scatter);
 
-            for (const auto& [stage, file] :
-                { std::pair{ scatter, "fogscatter.rgen.spv" }, std::pair{ visibility, "visibility.comp.spv" } })
+            // **The set's words, not a copy**, but where the driver is handed a ray-query module without its
+            // reconvergence (`DriverProfile::mReconvergesRayQueries`): `visibility.comp` loses the one mode, three
+            // words, and `fogscatter.rgen`, which declares none, stands as the set holds it.
+            const bool rewritten = !device.getPhysicalDevice().getDriver().mReconvergesRayQueries;
+            for (const auto& [stage, file, copied] : { std::tuple{ scatter, "fogscatter.rgen.spv", false },
+                     std::tuple{ visibility, "visibility.comp.spv", rewritten } })
             {
                 const VkShaderModuleCreateInfo& read = codeOf(device, stage);
-                EXPECT_EQ(read.codeSize, std::filesystem::file_size(device.getShaderDirectory() / file)) << file;
+                const ShaderModule* const module = device.getShaders().find(file);
+                ASSERT_NE(module, nullptr) << file;
+                EXPECT_EQ(read.codeSize, (module->mWords.size() - (copied ? 3 : 0)) * sizeof(std::uint32_t)) << file;
+                EXPECT_EQ(read.pCode == module->mWords.data(), !copied) << file;
                 EXPECT_EQ(read.pCode[0], 0x07230203u) << file;
             }
 

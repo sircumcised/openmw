@@ -1,7 +1,8 @@
-#ifndef COMPILER_SCANNER_H_INCLUDED
-#define COMPILER_SCANNER_H_INCLUDED
+#pragma once
 
 #include <cctype>
+#include <cstddef>
+#include <cstdint>
 #include <iosfwd>
 #include <istream>
 #include <string>
@@ -33,9 +34,9 @@ namespace Compiler
             mLength = getCharLength(ch);
         }
 
-        static int getCharLength(const char ch)
+        static std::int32_t getCharLength(const char ch)
         {
-            unsigned char c = ch;
+            auto c = static_cast<std::uint8_t>(ch);
             if (c <= 127)
                 return 0;
             else if ((c & 0xE0) == 0xC0)
@@ -72,8 +73,7 @@ namespace Compiler
 
         bool isDigit() const
         {
-            return std::isdigit(static_cast<unsigned char>(mData[0])) && mData[1] == 0 && mData[2] == 0
-                && mData[3] == 0;
+            return std::isdigit(static_cast<std::uint8_t>(mData[0])) && mData[1] == 0 && mData[2] == 0 && mData[3] == 0;
         }
 
         bool isMinusSign() const
@@ -89,19 +89,18 @@ namespace Compiler
             if (isMinusSign())
                 return false;
 
-            return std::isalpha(static_cast<unsigned char>(mData[0])) || mData[1] != 0 || mData[2] != 0
-                || mData[3] != 0;
+            return std::isalpha(static_cast<std::uint8_t>(mData[0])) || mData[1] != 0 || mData[2] != 0 || mData[3] != 0;
         }
 
         void appendTo(std::string& str) const
         {
-            for (int i = 0; i <= mLength; i++)
+            for (std::int32_t i = 0; i <= mLength; i++)
                 str += mData[i];
         }
 
         void putback(std::istream& in) const
         {
-            for (int i = mLength; i >= 0; i--)
+            for (std::int32_t i = mLength; i >= 0; i--)
                 in.putback(mData[i]);
         }
 
@@ -114,11 +113,11 @@ namespace Compiler
             if (!in.good())
                 return false;
 
-            int length = getCharLength(ch);
+            std::int32_t length = getCharLength(ch);
             if (length < 0)
                 return false;
 
-            for (int i = 0; i <= length; i++)
+            for (std::int32_t i = 0; i <= length; i++)
             {
                 in.get(ch);
 
@@ -142,11 +141,11 @@ namespace Compiler
             if (!in.good())
                 return false;
 
-            int length = getCharLength(ch);
+            std::int32_t length = getCharLength(ch);
             if (length < 0)
                 return false;
 
-            for (int i = 0; i <= length; i++)
+            for (std::int32_t i = 0; i <= length; i++)
             {
                 in.get(ch);
 
@@ -171,12 +170,12 @@ namespace Compiler
         std::string data() const
         {
             // NB: mLength is the number of the last element in the array
-            return std::string(mData, mLength + 1);
+            return std::string(mData, static_cast<std::size_t>(mLength + 1));
         }
 
     private:
         char mData[4]{};
-        int mLength{};
+        std::int32_t mLength{};
     };
 
     class Scanner
@@ -197,8 +196,8 @@ namespace Compiler
         std::istream& mStream;
         const Extensions* mExtensions;
         PutbackType mPutback;
-        int mPutbackCode;
-        int mPutbackInteger;
+        std::int32_t mPutbackCode;
+        std::int32_t mPutbackInteger;
         float mPutbackFloat;
         std::string mPutbackName;
         TokenLoc mPutbackLoc;
@@ -248,11 +247,6 @@ namespace Compiler
         };
 
     private:
-        // not implemented
-
-        Scanner(const Scanner&);
-        Scanner& operator=(const Scanner&);
-
         bool get(MultiChar& c);
 
         void putback(MultiChar& c);
@@ -275,14 +269,17 @@ namespace Compiler
     public:
         Scanner(ErrorHandler& errorHandler, std::istream& inputStream, const Extensions* extensions = nullptr);
         ///< constructor
+        ~Scanner() = default;
+        Scanner(const Scanner&) = delete;
+        Scanner& operator=(const Scanner&) = delete;
 
         void scan(Parser& parser);
         ///< Scan a token and deliver it to the parser.
 
-        void putbackSpecial(int code, const TokenLoc& loc);
+        void putbackSpecial(std::int32_t code, const TokenLoc& loc);
         ///< put back a special token
 
-        void putbackInt(int value, const TokenLoc& loc);
+        void putbackInt(std::int32_t value, const TokenLoc& loc);
         ///< put back an integer token
 
         void putbackFloat(float value, const TokenLoc& loc);
@@ -291,7 +288,7 @@ namespace Compiler
         void putbackName(const std::string& name, const TokenLoc& loc);
         ///< put back a name token
 
-        void putbackKeyword(int keyword, const TokenLoc& loc);
+        void putbackKeyword(std::int32_t keyword, const TokenLoc& loc);
         ///< put back a keyword token
 
         void listKeywords(std::vector<std::string>& keywords);
@@ -318,5 +315,3 @@ namespace Compiler
         void enableExpectName();
     };
 }
-
-#endif

@@ -1,12 +1,12 @@
 #include "pingpongcanvas.hpp"
 
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 
 #include <components/shader/shadermanager.hpp>
 #include <components/stereo/multiview.hpp>
 #include <components/stereo/stereomanager.hpp>
-
-#include <osg/Texture2DArray>
 
 #include "postprocessor.hpp"
 
@@ -82,30 +82,33 @@ namespace MWRender
         osg::Geometry::drawImplementation(renderInfo);
     }
 
-    void PingPongCanvas::resizeGLObjectBuffers(unsigned int maxSize)
+    void PingPongCanvas::resizeGLObjectBuffers(std::uint32_t maxSize)
     {
         osg::Geometry::resizeGLObjectBuffers(maxSize);
         mEmptyUniformStacks.resize(maxSize);
     }
 
-    static void attachCloneOfTemplate(
-        osg::FrameBufferObject* fbo, osg::Camera::BufferComponent component, osg::Texture* tex)
+    namespace
     {
-        osg::ref_ptr<osg::Texture> clone = static_cast<osg::Texture*>(tex->clone(osg::CopyOp::SHALLOW_COPY));
-        fbo->setAttachment(component, Stereo::createMultiviewCompatibleAttachment(clone));
-    }
-
-    static void cacheEmptyUniformStacks(osg::State::UniformMap& uniformMap, osg::State::UniformMap& cache)
-    {
-        for (auto it = uniformMap.begin(); it != uniformMap.end();)
+        void attachCloneOfTemplate(
+            osg::FrameBufferObject* fbo, osg::Camera::BufferComponent component, osg::Texture* tex)
         {
-            if (!it->second.uniformVec.empty())
-            {
-                ++it;
-                continue;
-            }
+            osg::ref_ptr<osg::Texture> clone = static_cast<osg::Texture*>(tex->clone(osg::CopyOp::SHALLOW_COPY));
+            fbo->setAttachment(component, Stereo::createMultiviewCompatibleAttachment(clone));
+        }
 
-            cache.insert(uniformMap.extract(it++));
+        void cacheEmptyUniformStacks(osg::State::UniformMap& uniformMap, osg::State::UniformMap& cache)
+        {
+            for (auto it = uniformMap.begin(); it != uniformMap.end();)
+            {
+                if (!it->second.uniformVec.empty())
+                {
+                    ++it;
+                    continue;
+                }
+
+                cache.insert(uniformMap.extract(it++));
+            }
         }
     }
 
@@ -118,13 +121,13 @@ namespace MWRender
         emptyUniformStacks.clear();
         osg::GLExtensions* ext = state.get<osg::GLExtensions>();
 
-        size_t frameId = state.getFrameStamp()->getFrameNumber() % 2;
+        std::size_t frameId = state.getFrameStamp()->getFrameNumber() % 2;
 
-        std::vector<size_t> filtered;
+        std::vector<std::size_t> filtered;
 
         filtered.reserve(mPasses.size());
 
-        for (size_t i = 0; i < mPasses.size(); ++i)
+        for (std::size_t i = 0; i < mPasses.size(); ++i)
         {
             const auto& node = mPasses[i];
 
@@ -168,7 +171,7 @@ namespace MWRender
             return;
         }
 
-        const unsigned int handle = mFbos[0] ? mFbos[0]->getHandle(state.getContextID()) : 0;
+        const std::uint32_t handle = mFbos[0] ? mFbos[0]->getHandle(state.getContextID()) : 0;
 
         if (handle == 0 || mDirty)
         {
@@ -206,7 +209,7 @@ namespace MWRender
             mDirty = false;
         }
 
-        constexpr std::array<std::array<int, 2>, 3> buffers
+        constexpr std::array<std::array<std::int32_t, 2>, 3> buffers
             = { { { GL_COLOR_ATTACHMENT1_EXT, GL_COLOR_ATTACHMENT2_EXT },
                 { GL_COLOR_ATTACHMENT0_EXT, GL_COLOR_ATTACHMENT2_EXT },
                 { GL_COLOR_ATTACHMENT0_EXT, GL_COLOR_ATTACHMENT1_EXT } } };
@@ -227,15 +230,15 @@ namespace MWRender
         const bool gammaResolve = mInverseGamma != 1.0f && !Stereo::getMultiview();
         bool resolved = false;
 
-        int lastDraw = 0;
-        int lastShader = 0;
+        std::int32_t lastDraw = 0;
+        std::int32_t lastShader = 0;
 
-        unsigned int lastApplied = handle;
+        std::uint32_t lastApplied = handle;
 
-        const unsigned int cid = state.getContextID();
+        const std::uint32_t cid = state.getContextID();
 
         const osg::ref_ptr<osg::FrameBufferObject>& destinationFbo = mDestinationFBO ? mDestinationFBO : nullptr;
-        unsigned int destinationHandle = destinationFbo ? destinationFbo->getHandle(cid) : 0;
+        std::uint32_t destinationHandle = destinationFbo ? destinationFbo->getHandle(cid) : 0;
 
         auto bindDestinationFbo = [&]() {
             if (destinationFbo)
@@ -267,7 +270,8 @@ namespace MWRender
 
             attachment.mTarget->setTextureSize(w, h);
             if (attachment.mMipMap)
-                attachment.mTarget->setNumMipmapLevels(osg::Image::computeNumberOfMipmapLevels(w, h));
+                attachment.mTarget->setNumMipmapLevels(
+                    static_cast<std::uint32_t>(osg::Image::computeNumberOfMipmapLevels(w, h)));
             attachment.mTarget->dirtyTextureObject();
 
             osg::ref_ptr<osg::FrameBufferObject> fbo = new osg::FrameBufferObject;
@@ -290,7 +294,7 @@ namespace MWRender
             }
         }
 
-        for (const size_t& index : filtered)
+        for (const std::size_t& index : filtered)
         {
             const auto& node = mPasses[index];
 
@@ -310,7 +314,7 @@ namespace MWRender
             state.pushStateSet(node.mRootStateSet);
             state.apply();
 
-            for (size_t passIndex = 0; passIndex < node.mPasses.size(); ++passIndex)
+            for (std::size_t passIndex = 0; passIndex < node.mPasses.size(); ++passIndex)
             {
                 if (mRenderViewport)
                     mRenderViewport->apply(state);
@@ -323,17 +327,17 @@ namespace MWRender
                     pass.mStateSet->setTextureAttribute(PostProcessor::Unit_LastShader, mTextureScene);
                 else
                     pass.mStateSet->setTextureAttribute(PostProcessor::Unit_LastShader,
-                        const_cast<osg::Texture*>(mFbos[lastShader - GL_COLOR_ATTACHMENT0_EXT]
-                                                      ->getAttachment(osg::Camera::COLOR_BUFFER0)
-                                                      .getTexture()));
+                        const_cast<osg::Texture*>(mFbos[static_cast<std::size_t>(lastShader - GL_COLOR_ATTACHMENT0_EXT)]
+                                ->getAttachment(osg::Camera::COLOR_BUFFER0)
+                                .getTexture()));
 
                 if (lastDraw == 0)
                     pass.mStateSet->setTextureAttribute(PostProcessor::Unit_LastPass, mTextureScene);
                 else
                     pass.mStateSet->setTextureAttribute(PostProcessor::Unit_LastPass,
-                        const_cast<osg::Texture*>(mFbos[lastDraw - GL_COLOR_ATTACHMENT0_EXT]
-                                                      ->getAttachment(osg::Camera::COLOR_BUFFER0)
-                                                      .getTexture()));
+                        const_cast<osg::Texture*>(mFbos[static_cast<std::size_t>(lastDraw - GL_COLOR_ATTACHMENT0_EXT)]
+                                ->getAttachment(osg::Camera::COLOR_BUFFER0)
+                                .getTexture()));
 
                 if (pass.mRenderTarget)
                 {
@@ -354,19 +358,21 @@ namespace MWRender
                     resolved = resolved || (pass.mResolve && index == filtered.back());
                     lastDraw = buffer[0];
                     lastShader = buffer[0];
-                    mFbos[buffer[0] - GL_COLOR_ATTACHMENT0_EXT]->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
-                    buffer = buffers[lastShader - GL_COLOR_ATTACHMENT0_EXT];
+                    mFbos[static_cast<std::size_t>(buffer[0] - GL_COLOR_ATTACHMENT0_EXT)]->apply(
+                        state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
+                    buffer = buffers[static_cast<std::size_t>(lastShader - GL_COLOR_ATTACHMENT0_EXT)];
 
-                    lastApplied = mFbos[buffer[0] - GL_COLOR_ATTACHMENT0_EXT]->getHandle(cid);
+                    lastApplied = mFbos[static_cast<std::size_t>(buffer[0] - GL_COLOR_ATTACHMENT0_EXT)]->getHandle(cid);
                 }
                 else
                 {
                     resolved = resolved || (pass.mResolve && index == filtered.back());
-                    mFbos[buffer[0] - GL_COLOR_ATTACHMENT0_EXT]->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
+                    mFbos[static_cast<std::size_t>(buffer[0] - GL_COLOR_ATTACHMENT0_EXT)]->apply(
+                        state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
                     lastDraw = buffer[0];
                     std::swap(buffer[0], buffer[1]);
 
-                    lastApplied = mFbos[buffer[0] - GL_COLOR_ATTACHMENT0_EXT]->getHandle(cid);
+                    lastApplied = mFbos[static_cast<std::size_t>(buffer[0] - GL_COLOR_ATTACHMENT0_EXT)]->getHandle(cid);
                 }
 
                 state.pushStateSet(pass.mStateSet);
@@ -399,8 +405,10 @@ namespace MWRender
             resolveViewport->apply(state);
             state.pushStateSet(resolveStateSet(false));
             state.apply();
-            state.applyTextureAttribute(
-                0, mFbos[lastDraw - GL_COLOR_ATTACHMENT0_EXT]->getAttachment(osg::Camera::COLOR_BUFFER0).getTexture());
+            state.applyTextureAttribute(0,
+                mFbos[static_cast<std::size_t>(lastDraw - GL_COLOR_ATTACHMENT0_EXT)]
+                    ->getAttachment(osg::Camera::COLOR_BUFFER0)
+                    .getTexture());
 
             drawGeometry(renderInfo);
 

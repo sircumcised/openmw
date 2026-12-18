@@ -7,8 +7,7 @@
 **
 ****************************************************************************/
 
-#ifndef LINEEDIT_H
-#define LINEEDIT_H
+#pragma once
 
 #include <QLineEdit>
 #include <QStylePainter>
@@ -23,7 +22,7 @@ class LineEdit : public QLineEdit
     QString mPlaceholderText;
 
 public:
-    LineEdit(QWidget* parent = nullptr);
+    explicit LineEdit(QWidget* parent = nullptr);
 
 protected:
     void resizeEvent(QResizeEvent*) override;
@@ -32,9 +31,7 @@ private slots:
     void updateClearButton(const QString& text);
 
 protected:
-    QToolButton* mClearButton;
+    QToolButton* mClearButton{};
 
     void setupClearButton();
 };
-
-#endif // LIENEDIT_H

@@ -1,16 +1,13 @@
-#ifndef CSM_TOOLS_SCRIPTCHECK_H
-#define CSM_TOOLS_SCRIPTCHECK_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 
+#include <apps/opencs/model/doc/messages.hpp>
+#include <apps/opencs/model/doc/stage.hpp>
+#include <apps/opencs/model/world/scriptcontext.hpp>
 #include <components/compiler/errorhandler.hpp>
 #include <components/compiler/extensions.hpp>
-
-#include <apps/opencs/model/doc/messages.hpp>
-
-#include "../doc/stage.hpp"
-
-#include "../world/scriptcontext.hpp"
 
 namespace CSMDoc
 {
@@ -52,14 +49,12 @@ namespace CSMTools
         ///< Report a file related error
 
     public:
-        ScriptCheckStage(const CSMDoc::Document& document);
+        explicit ScriptCheckStage(const CSMDoc::Document& document);
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int stage, CSMDoc::Messages& messages) override;
+        void perform(std::int32_t stage, CSMDoc::Messages& messages) override;
         ///< Messages resulting from this tage will be appended to \a messages.
     };
 }
-
-#endif

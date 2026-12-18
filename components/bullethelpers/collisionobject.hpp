@@ -1,11 +1,10 @@
-#ifndef OPENMW_COMPONENTS_BULLETHELPERS_COLLISIONOBJECT_H
-#define OPENMW_COMPONENTS_BULLETHELPERS_COLLISIONOBJECT_H
+#pragma once
+
+#include <memory>
 
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
 #include <LinearMath/btQuaternion.h>
 #include <LinearMath/btTransform.h>
-
-#include <memory>
 
 namespace BulletHelpers
 {
@@ -18,5 +17,3 @@ namespace BulletHelpers
         return result;
     }
 }
-
-#endif

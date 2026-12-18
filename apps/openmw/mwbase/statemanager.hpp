@@ -1,5 +1,4 @@
-#ifndef GAME_MWSTATE_STATEMANAGER_H
-#define GAME_MWSTATE_STATEMANAGER_H
+#pragma once
 
 #include <filesystem>
 #include <list>
@@ -17,6 +16,8 @@ namespace MWBase
     class StateManager
     {
     public:
+        StateManager(const StateManager&) = delete;
+        StateManager& operator=(const StateManager&) = delete;
         enum State
         {
             State_NoGame,
@@ -27,10 +28,8 @@ namespace MWBase
         typedef std::list<MWState::Character>::const_iterator CharacterIterator;
 
     private:
-        StateManager(const StateManager&);
         ///< not implemented
 
-        StateManager& operator=(const StateManager&);
         ///< not implemented
 
     public:
@@ -89,5 +88,3 @@ namespace MWBase
         virtual CharacterIterator characterEnd() = 0;
     };
 }
-
-#endif

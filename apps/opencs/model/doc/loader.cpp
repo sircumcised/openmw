@@ -1,21 +1,20 @@
 #include "loader.hpp"
 
-#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 
-#include <apps/opencs/model/doc/messages.hpp>
+#include <QTimer>
+
+#include <apps/opencs/model/tools/reportmodel.hpp>
 #include <apps/opencs/model/world/data.hpp>
 #include <apps/opencs/model/world/universalid.hpp>
-
 #include <components/debug/debuglog.hpp>
 #include <components/files/conversion.hpp>
 
-#include <QTimer>
-
-#include "../tools/reportmodel.hpp"
-
 #include "document.hpp"
+#include "messages.hpp"
 
 CSMDoc::Loader::Loader()
     : mShouldStop(false)
@@ -53,12 +52,12 @@ void CSMDoc::Loader::load()
     if (!mStart.has_value())
         mStart = std::chrono::steady_clock::now();
 
-    std::vector<std::pair<Document*, Stage>>::iterator iter = mDocuments.begin();
+    auto iter = mDocuments.begin();
 
     Document* document = iter->first;
 
-    int size = static_cast<int>(document->getContentFiles().size());
-    int editedIndex = size - 1; // index of the file to be edited/created
+    auto size = static_cast<std::int32_t>(document->getContentFiles().size());
+    std::int32_t editedIndex = size - 1; // index of the file to be edited/created
 
     if (document->isNew())
         --size;
@@ -70,8 +69,8 @@ void CSMDoc::Loader::load()
         if (iter->second.mRecordsLeft)
         {
             Messages messages(Message::Severity_Error);
-            const int batchingSize = 50;
-            for (int i = 0; i < batchingSize; ++i) // do not flood the system with update signals
+            const std::int32_t batchingSize = 50;
+            for (std::int32_t i = 0; i < batchingSize; ++i) // do not flood the system with update signals
                 if (document->getData().continueLoading(messages))
                 {
                     iter->second.mRecordsLeft = false;
@@ -83,11 +82,10 @@ void CSMDoc::Loader::load()
             CSMWorld::UniversalId log(CSMWorld::UniversalId::Type_LoadErrorLog, 0);
 
             { // silence a g++ warning
-                for (CSMDoc::Messages::Iterator messageIter(messages.begin()); messageIter != messages.end();
-                     ++messageIter)
+                for (const auto& message : messages)
                 {
-                    document->getReport(log)->add(*messageIter);
-                    emit loadMessage(document, messageIter->mMessage);
+                    document->getReport(log)->add(message);
+                    emit loadMessage(document, message.mMessage);
                 }
             }
 
@@ -98,9 +96,11 @@ void CSMDoc::Loader::load()
 
         if (iter->second.mFile < size) // start loading the files
         {
-            const std::filesystem::path& path = document->getContentFiles()[iter->second.mFile];
+            const std::filesystem::path& path
+                = document->getContentFiles()[static_cast<std::size_t>(iter->second.mFile)];
 
-            int steps = document->getData().startLoading(path, iter->second.mFile != editedIndex, /*project*/ false);
+            std::int32_t steps
+                = document->getData().startLoading(path, iter->second.mFile != editedIndex, /*project*/ false);
             iter->second.mRecordsLeft = true;
             iter->second.mRecordsLoaded = 0;
 
@@ -108,7 +108,7 @@ void CSMDoc::Loader::load()
         }
         else if (iter->second.mFile == size) // start loading the last (project) file
         {
-            int steps = document->getData().startLoading(document->getProjectPath(), /*base*/ false, true);
+            std::int32_t steps = document->getData().startLoading(document->getProjectPath(), /*base*/ false, true);
             iter->second.mRecordsLeft = true;
             iter->second.mRecordsLoaded = 0;
 
@@ -151,7 +151,7 @@ void CSMDoc::Loader::loadDocument(CSMDoc::Document* document)
 
 void CSMDoc::Loader::abortLoading(CSMDoc::Document* document)
 {
-    for (std::vector<std::pair<Document*, Stage>>::iterator iter = mDocuments.begin(); iter != mDocuments.end(); ++iter)
+    for (auto iter = mDocuments.begin(); iter != mDocuments.end(); ++iter)
     {
         if (iter->first == document)
         {

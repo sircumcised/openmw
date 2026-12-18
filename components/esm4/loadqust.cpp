@@ -26,11 +26,10 @@
 */
 #include "loadqust.hpp"
 
-#include <cstring>
 #include <stdexcept>
 
 #include "reader.hpp"
-//#include "writer.hpp"
+// #include "writer.hpp"
 
 void ESM4::Quest::load(ESM4::Reader& reader)
 {
@@ -50,7 +49,7 @@ void ESM4::Quest::load(ESM4::Reader& reader)
                 break;
             case ESM::fourCC("ICON"):
                 reader.getZString(mFileName);
-                break; // TES4 (none in FO3/FONV)
+                break; // TES4 (none in FO3/FNV)
             case ESM::fourCC("DATA"):
             {
                 if (subHdr.dataSize == 2) // TES4
@@ -73,15 +72,15 @@ void ESM4::Quest::load(ESM4::Reader& reader)
             {
                 if (subHdr.dataSize == 24) // TES4
                 {
-                    TargetCondition cond;
+                    TargetCondition cond{};
                     reader.get(&cond, 24);
                     cond.reference = 0; // unused in TES4 but keep it clean
                     mTargetConditions.push_back(cond);
                 }
                 else if (subHdr.dataSize == 28)
                 {
-                    TargetCondition cond;
-                    reader.get(cond); // FO3/FONV
+                    TargetCondition cond{};
+                    reader.get(cond); // FO3/FNV
                     if (cond.reference)
                         reader.adjustFormId(cond.reference);
                     mTargetConditions.push_back(cond);

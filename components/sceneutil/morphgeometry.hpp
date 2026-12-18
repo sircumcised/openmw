@@ -1,5 +1,6 @@
-#ifndef OPENMW_COMPONENTS_MORPHGEOMETRY_H
-#define OPENMW_COMPONENTS_MORPHGEOMETRY_H
+#pragma once
+
+#include <cstdint>
 
 #include <osg/Geometry>
 
@@ -20,7 +21,7 @@ namespace SceneUtil
 
         /// Initialize this geometry from the source geometry.
         /// @note The source geometry will not be modified.
-        void setSourceGeometry(osg::ref_ptr<osg::Geometry> sourceGeom);
+        void setSourceGeometry(const osg::ref_ptr<osg::Geometry>& sourceGeom);
 
         // Currently empty as this is difficult to implement. Technically we would need to compile both internal
         // geometries in separate frames but this method is only called once. Alternatively we could compile just the
@@ -34,7 +35,7 @@ namespace SceneUtil
             float mWeight;
 
         public:
-            MorphTarget(osg::Vec3Array* offsets, float w = 1.0)
+            explicit MorphTarget(osg::Vec3Array* offsets, float w = 1.0)
                 : mOffsets(offsets)
                 , mWeight(w)
             {
@@ -60,10 +61,10 @@ namespace SceneUtil
         MorphTargetList& getMorphTargetList() { return mMorphTargets; }
 
         /** Return the \c MorphTarget at position \c i.*/
-        inline const MorphTarget& getMorphTarget(unsigned int i) const { return mMorphTargets[i]; }
+        inline const MorphTarget& getMorphTarget(std::uint32_t i) const { return mMorphTargets[i]; }
 
         /** Return the \c MorphTarget at position \c i.*/
-        inline MorphTarget& getMorphTarget(unsigned int i) { return mMorphTargets[i]; }
+        inline MorphTarget& getMorphTarget(std::uint32_t i) { return mMorphTargets[i]; }
 
         osg::ref_ptr<osg::Geometry> getSourceGeometry() const;
 
@@ -80,15 +81,15 @@ namespace SceneUtil
 
         osg::ref_ptr<osg::Geometry> mSourceGeometry;
 
+        /// Null until the first cull morphs this (`makePoseGeometries`), as `RigGeometry`'s.
         osg::ref_ptr<osg::Geometry> mGeometry[2];
-        osg::Geometry* getGeometry(unsigned int frame) const;
+        osg::Geometry* getGeometry(std::uint32_t frame) const;
+        void makePoseGeometries();
 
-        unsigned int mLastFrameNumber;
+        std::uint32_t mLastFrameNumber;
         bool mDirty; // Have any morph targets changed?
 
         mutable bool mMorphedBoundingBox;
     };
 
 }
-
-#endif

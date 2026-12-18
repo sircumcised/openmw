@@ -1,5 +1,6 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_CELLGRIDBOUNDS_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_CELLGRIDBOUNDS_H
+#pragma once
+
+#include <cstdint>
 
 #include <osg/Vec2i>
 
@@ -8,8 +9,6 @@ namespace DetourNavigator
     struct CellGridBounds
     {
         osg::Vec2i mCenter;
-        int mHalfSize;
+        std::int32_t mHalfSize{};
     };
 }
-
-#endif

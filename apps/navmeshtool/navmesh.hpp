@@ -1,12 +1,12 @@
-#ifndef OPENMW_NAVMESHTOOL_NAVMESH_H
-#define OPENMW_NAVMESHTOOL_NAVMESH_H
+#pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 
 namespace DetourNavigator
 {
-    class NavMeshDb;
+    class NavMeshTileStore;
     struct Settings;
     struct AgentBounds;
 }
@@ -23,7 +23,6 @@ namespace NavMeshTool
 
     struct GenerateAllNavMeshTilesOptions
     {
-        bool mRemoveUnusedTiles;
         bool mWriteBinaryLog;
         bool mCollectStats;
     };
@@ -32,21 +31,22 @@ namespace NavMeshTool
     {
         Ok,
         Cancelled,
-        NotEnoughSpace,
     };
 
     struct GenerateTilesStats
     {
-        int mMaxPolyCountPerTile = 0;
+        std::int32_t mMaxPolyCountPerTile = 0;
     };
 
     struct GenerateTilesResult
     {
-        Status mStatus;
-        std::size_t mProvided;
-        std::size_t mInserted;
-        std::size_t mUpdated;
-        std::size_t mDeleted;
+        Status mStatus{};
+        std::size_t mProvided{};
+
+        /// Tiles the store held, tiles written to it, and writes that failed, which the store logged.
+        std::size_t mFound{};
+        std::size_t mWritten{};
+        std::size_t mUnwritten{};
         GenerateTilesStats mStats;
     };
 
@@ -55,7 +55,7 @@ namespace NavMeshTool
     public:
         NavMeshTilesGenerator(const DetourNavigator::AgentBounds& agentBounds,
             const DetourNavigator::Settings& settings, const GenerateAllNavMeshTilesOptions& options,
-            DetourNavigator::NavMeshDb& db, SceneUtil::WorkQueue& workQueue);
+            DetourNavigator::NavMeshTileStore& store, SceneUtil::WorkQueue& workQueue);
 
         Status addWorldspace(WorldspaceData&& data);
 
@@ -69,5 +69,3 @@ namespace NavMeshTool
         std::shared_ptr<NavMeshTileConsumer> mConsumer;
     };
 }
-
-#endif

@@ -1,14 +1,14 @@
-#ifndef STEREO_MANAGER_H
-#define STEREO_MANAGER_H
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <memory>
 
 #include <osg/Camera>
 #include <osg/Matrix>
 #include <osg/StateSet>
 #include <osg/Vec3>
 #include <osgUtil/CullVisitor>
-
-#include <array>
-#include <memory>
 
 #include <components/shader/shadermanager.hpp>
 
@@ -98,10 +98,10 @@ namespace Stereo
         void setUpdateViewCallback(std::shared_ptr<UpdateViewCallback> cb);
 
         //! Set the cull callback on the appropriate camera object
-        void setCullCallback(osg::ref_ptr<osg::NodeCallback> cb);
+        void setCullCallback(const osg::ref_ptr<osg::NodeCallback>& cb);
 
-        osg::Matrixd computeEyeProjection(int view, bool reverseZ) const;
-        osg::Matrixd computeEyeViewOffset(int view) const;
+        osg::Matrixd computeEyeProjection(std::int32_t view, bool reverseZ) const;
+        osg::Matrixd computeEyeViewOffset(std::int32_t view) const;
 
         const std::shared_ptr<MultiviewFramebuffer>& multiviewFramebuffer() { return mMultiviewFramebuffer; }
 
@@ -171,9 +171,9 @@ namespace Stereo
 
     struct Settings
     {
-        bool mMultiview;
-        bool mAllowDisplayListsForMultiview;
-        bool mSharedShadowMaps;
+        bool mMultiview{};
+        bool mAllowDisplayListsForMultiview{};
+        bool mSharedShadowMaps{};
         std::optional<CustomView> mCustomView;
         std::optional<osg::Vec2i> mEyeResolution;
     };
@@ -193,5 +193,3 @@ namespace Stereo
         std::optional<osg::Vec2i> mEyeResolution;
     };
 }
-
-#endif

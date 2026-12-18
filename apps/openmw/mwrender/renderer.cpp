@@ -1,11 +1,8 @@
 #include "renderer.hpp"
 
-#include <algorithm>
 #include <cassert>
 #include <chrono>
-#include <exception>
-#include <stdexcept>
-#include <string>
+#include <cstdint>
 #include <thread>
 #include <utility>
 
@@ -14,18 +11,15 @@
 #include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_video.h>
 #include <osg/Camera>
+#include <osg/DisplaySettings>
 #include <osg/FrameStamp>
 #include <osg/Group>
 #include <osg/Stats>
 
 #include <components/crashcatcher/crash.hpp>
 #include <components/debug/debuglog.hpp>
-#include <components/files/conversion.hpp>
-#include <components/misc/frameclock.hpp>
-#include <components/misc/frameratelimiter.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
-#include <components/rtx/common/error.hpp>
 #include <components/sceneutil/screencapture.hpp>
 #include <components/sdlutil/sdldisplay.hpp>
 #include <components/sdlutil/sdlvideowrapper.hpp>
@@ -58,7 +52,15 @@ namespace MWRender
             renderer->detachWorld();
     }
 
-    Renderer::Renderer() = default;
+    Renderer::Renderer(const RendererSpec& spec)
+        : mPacer(spec.mClock, spec.mFrameRateLimit, std::chrono::steady_clock::now())
+    {
+        // OpenSceneGraph's own setting, which is global: every drawable, buffer object and texture keeps lists a
+        // graphics context each and makes them this long, 32 unless told, growing one past its length at the
+        // context that asks. A window draws through one context under either renderer, and the 31 slots nothing
+        // asked were 12 MiB of a large content's first cells (`docs/research/2026-12-04-repack-heap-by-owner.md`).
+        osg::DisplaySettings::instance()->setMaxNumberOfGraphicsContexts(1);
+    }
 
     Renderer::~Renderer()
     {
@@ -106,18 +108,6 @@ namespace MWRender
         return *mResources;
     }
 
-    const Misc::LoopClock& Renderer::getLoopClock() const
-    {
-        assert(mClock != nullptr && "a frame before the host's clock was handed over");
-        return *mClock;
-    }
-
-    void Renderer::setFrameRateLimit(const float limit)
-    {
-        mFrameRateLimit = limit;
-        mLimiter = Misc::makeFrameRateLimiter(limit);
-    }
-
     std::chrono::steady_clock::duration Renderer::awaitFrame()
     {
         // Here, because every frame the game draws opens through here: the world's, the loading
@@ -128,10 +118,7 @@ namespace MWRender
         // Ahead of the limiter, which then measures the frame from a screen two presents behind.
         awaitPresented();
 
-        const std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
-        mLimiter.limit();
-        mLastHold = std::chrono::steady_clock::now() - began;
-        return mLimiter.getLastFrameDuration();
+        return mPacer.hold();
     }
 
     void Renderer::setScreenshotWriter(SceneUtil::AsyncScreenCaptureOperation& writer)
@@ -176,18 +163,27 @@ namespace MWRender
         return *mTraversalRoot;
     }
 
+    void Renderer::renderFrame(const SceneFrame& frame)
+    {
+        drawFrame(frame, mPacer.takeAtWorldFrame());
+    }
+
     void Renderer::renderGuiFrame()
     {
         eventTraversal();
         updateTraversal();
         renderGui();
         advance(getFrameStamp().getSimulationTime());
+        mPacer.endNested(std::chrono::steady_clock::now(), FramesAside::NestedEnd::Drawn);
     }
 
     void Renderer::skipGuiFrame()
     {
+        // A rest and no deadline, so the standard library's sleep and not the pacer's precise wait
+        // (`FramePacer::hold`), which spins a core for the last of it: a tick late is a hidden frame late.
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
         advance(getFrameStamp().getSimulationTime());
+        mPacer.endNested(std::chrono::steady_clock::now(), FramesAside::NestedEnd::Hidden);
     }
 
     void Renderer::renderLoadingFrame(const double targetFrameRate)
@@ -197,44 +193,16 @@ namespace MWRender
         renderGuiFrame();
     }
 
-    namespace
-    {
-        /// The longest a frame is allowed to stand for, whatever the wall says: a frame after a
-        /// stall steps the world by this much and no more.
-        constexpr std::chrono::steady_clock::duration sLongestFrame = std::chrono::milliseconds(200);
-
-        double secondsStood(const std::chrono::steady_clock::duration stood)
-        {
-            return std::chrono::duration_cast<std::chrono::duration<double>>(std::min(stood, sLongestFrame)).count();
-        }
-    }
-
     double Renderer::openFrame()
     {
-        assert(mClock != nullptr && "a frame before the host's clock was handed over");
-
-        mClock->advance(secondsStood(awaitFrame()));
-        return mClock->getStep();
+        const std::chrono::steady_clock::duration stood = awaitFrame();
+        return mPacer.openLoop(stood, std::chrono::steady_clock::now());
     }
 
     float Renderer::openNestedFrame()
     {
-        assert(mClock != nullptr && "a frame before the host's clock was handed over");
-
         const std::chrono::steady_clock::duration stood = awaitFrame();
-
-        // **A clock that states its step counts the loop's frames and no others.** How many
-        // loading frames a run draws is the wall's answer, and a clock stepped by them would age
-        // the resource caches differently in two runs of one build — the reference time `repeat`
-        // once found doing exactly that. Such a frame stands for nothing of the world's.
-        if (mClock->getStatedStep().has_value())
-        {
-            mClock->hold();
-            return 0.0f;
-        }
-
-        mClock->advance(secondsStood(stood));
-        return static_cast<float>(mClock->getStep());
+        return mPacer.openNested(stood, std::chrono::steady_clock::now());
     }
 
     void Renderer::presentIn(const osg::Vec2i& drawable)
@@ -258,13 +226,13 @@ namespace MWRender
         applyPresentation();
     }
 
-    void Renderer::setViewMask(const unsigned int mask)
+    void Renderer::setViewMask(const std::uint32_t mask)
     {
         mViewMask = mask;
         applyViewMask();
     }
 
-    unsigned int Renderer::worldViewMask() const
+    std::uint32_t Renderer::worldViewMask() const
     {
         return mWorldToggled ? mViewMask : mViewMask & ~sToggleWorldMask;
     }
@@ -330,48 +298,21 @@ namespace MWRender
         Crash::fatal("a renderer kind past the two");
     }
 
-    std::string describeStartFailure(const std::exception& failure, const std::filesystem::path& logFolder)
-    {
-        std::string said = "Ray tracing could not start: ";
-        said += failure.what();
-        if (dynamic_cast<const Rtx::Unsupported*>(&failure) != nullptr)
-            said += "\n\nThis build draws with hardware ray tracing alone. It needs an NVIDIA GeForce RTX 20 series "
-                    "or later, or an AMD Radeon RX 6000 series (RDNA 2) or later, with a current graphics driver.";
-        said += "\n\nThe log in ";
-        said += Files::pathToUnicodeString(logFolder);
-        said += " says each step of the start.";
-        return said;
-    }
-
-    std::unique_ptr<Renderer> startRenderer(const RendererFactory& create, const std::filesystem::path& logFolder)
-    {
-        Log(Debug::Info) << "Renderer: " << nameOf(RendererKind::RayTraced);
-        Crash::annotate("renderer", nameOf(RendererKind::RayTraced));
-        try
-        {
-            return create();
-        }
-        catch (const std::exception& failure)
-        {
-            throw std::runtime_error(describeStartFailure(failure, logFolder));
-        }
-    }
-
     SDL_Window* openWindow(const SDL_WindowFlags surfaceFlag, const std::optional<osg::Vec2i> pixels)
     {
         // Read inside `SDL_CreateWindow`.
         SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, Settings::video().mMinimizeOnFocusLoss ? "1" : "0");
 
         const SDL_DisplayID display = SDLUtil::displayAt(Settings::video().mScreen);
-        const int width = Settings::video().mWindowWidth;
-        const int height = Settings::video().mWindowHeight;
+        const std::int32_t width = Settings::video().mWindowWidth;
+        const std::int32_t height = Settings::video().mWindowHeight;
         const bool border = Settings::video().mWindowBorder;
         SDL_WindowFlags flags = surfaceFlag | SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
         if (!border)
             flags |= SDL_WINDOW_BORDERLESS;
 
         const SDL_PropertiesID properties = SDL_CreateProperties();
-        SDL_SetStringProperty(properties, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "OpenMW");
+        SDL_SetStringProperty(properties, SDL_PROP_WINDOW_CREATE_TITLE_STRING, sWindowTitle.c_str());
         SDL_SetNumberProperty(properties, SDL_PROP_WINDOW_CREATE_X_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
         SDL_SetNumberProperty(properties, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
         SDL_SetNumberProperty(properties, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width);

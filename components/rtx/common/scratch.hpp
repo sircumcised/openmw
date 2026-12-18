@@ -5,12 +5,28 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <utility>
 #include <vector>
 
 namespace Rtx
 {
+    /// **Room for `count` in `buffer`, grown at least by doubling**: a reserve before a fill that grows by one each
+    /// time reallocates once a doubling, where an exact one reallocated at every new largest count. Made before a
+    /// fill whose count another thread's clock decides, the fill reaches the heap for none, and a bound that creeps
+    /// makes room a handful of times.
+    template <class Buffer>
+        requires requires(Buffer& buffer, std::size_t count) {
+            { buffer.capacity() } -> std::convertible_to<std::size_t>;
+            buffer.reserve(count);
+        }
+    void reserveGrowing(Buffer& buffer, const std::size_t count)
+    {
+        if (buffer.capacity() < count)
+            buffer.reserve(std::max(count, 2 * buffer.capacity()));
+    }
+
     /// Values given back whole and taken again, so that what a row's vectors grew is room the next
     /// row refills — for a row held by value in a table that moves it, where `Spares` hands out
     /// stable addresses.
@@ -26,8 +42,7 @@ namespace Rtx
             if (mSpare.empty())
             {
                 ++mMade;
-                if (mSpare.capacity() < mMade)
-                    mSpare.reserve(std::max(mMade, 2 * mSpare.capacity()));
+                reserveGrowing(mSpare, mMade);
                 return T{};
             }
 
@@ -61,7 +76,7 @@ namespace Rtx
     /// cell into buffers the last cell grew. Addresses are stable, which is what makes a raw
     /// pointer the right thing to hand another thread. Not thread-safe: one owner, on one thread.
     template <class T>
-    requires std::derived_from<T, Lent>
+        requires std::derived_from<T, Lent>
     class Spares
     {
     public:
@@ -89,13 +104,18 @@ namespace Rtx
         }
 
         /// One more holder of `object`.
-        void lend(T& object) { ++object.mLent; }
+        void lend(T& object)
+        {
+            ++object.mLent;
+            ++mHolds;
+        }
 
         /// One holder fewer. @return whether that was the last, so the caller empties the object
         /// before it gives it back.
         bool release(T& object)
         {
             assert(object.mLent > 0 && "an object given back more often than it was lent");
+            --mHolds;
             return --object.mLent == 0;
         }
 
@@ -111,6 +131,9 @@ namespace Rtx
 
         /// How many objects this has made, spare or lent.
         std::size_t size() const { return mAll.size(); }
+
+        /// How many holds are out over every object: what may yet be released, each once.
+        std::size_t getHolds() const { return mHolds; }
 
         /// `visit(object, spare)` over every object this made, lent or spare.
         template <class Visit>
@@ -146,26 +169,42 @@ namespace Rtx
 
         std::vector<std::unique_ptr<T>> mAll;
         std::vector<T*> mSpare;
+        std::size_t mHolds = 0;
     };
 
     /// A buffer that empties itself while keeping its room, the way the objects here do. Named,
     /// because MSVC reads a `requires` expression written inline in a generic lambda as false for
     /// every one of them and compiles the `clear` branch against a type that has none.
     template <class Buffer>
-    concept Reusable = requires(Buffer& buffer)
-    {
-        buffer.reuse();
-    };
+    concept Reusable = requires(Buffer& buffer) { buffer.reuse(); };
 
-    /// Gives `buffer`'s room back where what it holds fills less than half of it, ahead of a
-    /// `reuseKeeping` that keeps the room for the next tenant. What a pooled object keeps is then
-    /// within twice what its last tenant used, and not the most any tenant ever grew it to, which
-    /// a pool lending one object to model after model converges on in every object it holds.
+    /// Shrinks `buffer` to what it holds where that fills less than half its room, keeping what it holds: once a pooled
+    /// object is filled, so what it holds lent is within twice its own content, and not the room an earlier, larger
+    /// tenant grew it to, which a pool lending one object to model after model converges on in every object it holds.
     template <class Buffer>
-    void dropSlack(Buffer& buffer)
+    void trimSlack(Buffer& buffer)
     {
         if (buffer.capacity() > 2 * buffer.size())
-            Buffer().swap(buffer);
+            Buffer(std::make_move_iterator(buffer.begin()), std::make_move_iterator(buffer.end())).swap(buffer);
+    }
+
+    /// Empties `buffer`, and cuts its room back to `kept` elements where it stood past them: a buffer one large fill
+    /// grew gives the excess back and keeps what the fills after it take, where giving the whole room back had the
+    /// next of them grow it from nothing.
+    template <std::default_initializable Buffer>
+        requires requires(Buffer& buffer, std::size_t count) {
+            buffer.clear();
+            { buffer.capacity() } -> std::convertible_to<std::size_t>;
+            buffer.reserve(count);
+            buffer.swap(buffer);
+        }
+    void emptyKeeping(Buffer& buffer, const std::size_t kept)
+    {
+        buffer.clear();
+        if (buffer.capacity() <= kept)
+            return;
+        Buffer().swap(buffer);
+        buffer.reserve(kept);
     }
 
     /// Puts `object` back to its default while keeping the room its buffers grew. Every field not

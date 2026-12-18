@@ -1,17 +1,32 @@
 #include "esmreader.hpp"
 
-#include "readerscache.hpp"
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <format>
+#include <fstream> // IWYU pragma: keep: a file stream whole, which the stream pointer converts from
+#include <ios>
+#include <istream>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
-#include <components/esm3/cellid.hpp>
-#include <components/esm3/loadcell.hpp>
+#include <components/esm/defs.hpp>
+#include <components/esm/esmcommon.hpp>
+#include <components/esm/formid.hpp>
+#include <components/esm/refid.hpp>
 #include <components/files/conversion.hpp>
 #include <components/files/openfile.hpp>
 #include <components/misc/strings/algorithm.hpp>
 
-#include <filesystem>
-#include <fstream>
-#include <sstream>
-#include <stdexcept>
+#include "cellid.hpp"
+#include "formatversion.hpp"
+#include "loadcell.hpp"
+#include "readerscache.hpp"
 
 namespace ESM
 {
@@ -19,7 +34,7 @@ namespace ESM
     ESM_Context ESMReader::getContext()
     {
         // Update the file position before returning
-        mCtx.filePos = mEsm->tellg();
+        mCtx.filePos = static_cast<std::size_t>(mEsm->tellg());
         return mCtx;
     }
 
@@ -43,7 +58,7 @@ namespace ESM
         mCtx = rc;
 
         // Make sure we seek to the right place
-        mEsm->seekg(mCtx.filePos);
+        mEsm->seekg(static_cast<std::streamoff>(mCtx.filePos));
     }
 
     void ESMReader::close()
@@ -70,8 +85,8 @@ namespace ESM
         for (const Header::MasterData& mast : getGameFiles())
         {
             const std::string& fname = mast.name;
-            int index = getIndex();
-            for (int i = 0; i < getIndex(); i++)
+            std::int32_t index = getIndex();
+            for (std::int32_t i = 0; i < getIndex(); i++)
             {
                 if (readers.getFileSize(static_cast<std::size_t>(i)) == 0)
                     continue; // Content file in non-ESM format
@@ -123,7 +138,7 @@ namespace ESM
         mEsm = std::move(stream);
         mCtx.filename = name;
         mEsm->seekg(0, mEsm->end);
-        mCtx.leftFile = mFileSize = mEsm->tellg();
+        mCtx.leftFile = static_cast<std::streamsize>(mFileSize = static_cast<std::size_t>(mEsm->tellg()));
         mEsm->seekg(0, mEsm->beg);
     }
 
@@ -202,7 +217,7 @@ namespace ESM
         {
             // Skip the following zero byte
             mCtx.leftRec--;
-            char c;
+            char c = 0;
             getT(c);
             return std::string_view();
         }
@@ -331,7 +346,7 @@ namespace ESM
 
     void ESMReader::getSubHeader()
     {
-        if (mCtx.leftRec < static_cast<std::streamsize>(sizeof(mCtx.leftSub)))
+        if (std::cmp_less(mCtx.leftRec, sizeof(mCtx.leftSub)))
             fail("End of record while reading sub-record header: " + std::to_string(mCtx.leftRec) + " < "
                 + std::to_string(sizeof(mCtx.leftSub)));
 
@@ -367,14 +382,14 @@ namespace ESM
 
     void ESMReader::skipRecord()
     {
-        skip(mCtx.leftRec);
+        skip(static_cast<std::size_t>(mCtx.leftRec));
         mCtx.leftRec = 0;
         mCtx.subCached = false;
     }
 
-    void ESMReader::getRecHeader(uint32_t& flags)
+    void ESMReader::getRecHeader(std::uint32_t& flags)
     {
-        if (mCtx.leftFile < static_cast<std::streamsize>(3 * sizeof(uint32_t)))
+        if (std::cmp_less(mCtx.leftFile, 3 * sizeof(std::uint32_t)))
             fail("End of file while reading record header");
 
         std::uint32_t leftRec = 0;
@@ -382,11 +397,11 @@ namespace ESM
         mCtx.leftRec = static_cast<std::streamsize>(leftRec);
         getUint(flags); // This header entry is always zero
         getUint(flags);
-        mCtx.leftFile -= 3 * sizeof(uint32_t);
+        mCtx.leftFile -= 3 * sizeof(std::uint32_t);
 
         // Check that sizes add up
         if (mCtx.leftFile < mCtx.leftRec)
-            reportSubSizeMismatch(mCtx.leftFile, mCtx.leftRec);
+            reportSubSizeMismatch(static_cast<std::size_t>(mCtx.leftFile), static_cast<std::size_t>(mCtx.leftRec));
 
         // Adjust number of bytes mCtx.left in file
         mCtx.leftFile -= mCtx.leftRec;
@@ -422,10 +437,18 @@ namespace ESM
 
     std::string_view ESMReader::getStringView(std::size_t size)
     {
+        if (size == 0)
+            return std::string_view();
+
         if (mBuffer.size() <= size)
+        {
+            const std::size_t rest = mFileSize - static_cast<std::size_t>(mEsm->tellg());
+            if (rest < size)
+                fail(std::format("String size ({}) is bigger than the rest of the file ({})", size, rest));
             // Add some extra padding to reduce the chance of having to resize
             // again later.
-            mBuffer.resize(3 * size);
+            mBuffer.resize(std::clamp(rest, size + 1, size * 3));
+        }
 
         // And make sure the string is zero terminated
         mBuffer[size] = 0;
@@ -504,14 +527,14 @@ namespace ESM
             }
             case RefIdType::ESM3ExteriorCell:
             {
-                int32_t x, y;
+                std::int32_t x = 0, y = 0;
                 getT(x);
                 getT(y);
                 return RefId::esm3ExteriorCell(x, y);
             }
         }
 
-        fail("Unsupported RefIdType: " + std::to_string(static_cast<unsigned>(refIdType)));
+        fail("Unsupported RefIdType: " + std::to_string(static_cast<std::uint32_t>(refIdType)));
     }
 
     [[noreturn]] void ESMReader::fail(std::string_view msg)

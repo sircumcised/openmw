@@ -1,19 +1,18 @@
 #include "animationbindings.hpp"
 
+#include <cstdint>
 #include <optional>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwmechanics/character.hpp>
+#include <apps/openmw/mwrender/npcanimation.hpp>
 #include <components/lua/luastate.hpp>
 #include <components/lua/utilpackage.hpp>
+#include <components/misc/convert.hpp>
 #include <components/misc/finitevalues.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/character.hpp"
-
-#include "../mwrender/npcanimation.hpp"
 
 #include "context.hpp"
 #include "luamanagerimp.hpp"
@@ -64,7 +63,7 @@ namespace MWLua
             auto asTable = args.get<sol::optional<sol::table>>("priority");
             if (asTable)
             {
-                AnimationPriorities priorities = AnimationPriorities(Priority::Priority_Default);
+                auto priorities = AnimationPriorities(Priority::Priority_Default);
                 for (const auto& entry : asTable.value())
                 {
                     if (!entry.first.is<BoneGroup>() || !entry.second.is<Priority>())
@@ -172,19 +171,19 @@ namespace MWLua
                 return completion;
             return sol::nullopt;
         };
-        api["getLoopCount"] = [](const LObject& object, std::string groupname) -> sol::optional<uint32_t> {
-            uint32_t loops = 0;
+        api["getLoopCount"] = [](const LObject& object, const std::string& groupname) -> sol::optional<std::uint32_t> {
+            std::uint32_t loops = 0;
             if (getConstAnimationOrThrow(object)->getInfo(groupname, nullptr, nullptr, &loops))
                 return loops;
             return sol::nullopt;
         };
-        api["getSpeed"] = [](const LObject& object, std::string groupname) -> sol::optional<float> {
+        api["getSpeed"] = [](const LObject& object, const std::string& groupname) -> sol::optional<float> {
             float speed = 0.f;
             if (getConstAnimationOrThrow(object)->getInfo(groupname, nullptr, &speed, nullptr))
                 return speed;
             return sol::nullopt;
         };
-        api["setSpeed"] = [](const SelfObject& object, std::string groupname, const FiniteFloat speed) {
+        api["setSpeed"] = [](const SelfObject& object, const std::string& groupname, const FiniteFloat speed) {
             getMutableAnimationOrThrow(object)->adjustSpeedMult(groupname, speed);
         };
         api["getActiveGroup"] = [](const LObject& object, MWRender::BoneGroup boneGroup) -> std::string_view {
@@ -202,7 +201,7 @@ namespace MWLua
         // Extended variant of MWScript's PlayGroup and LoopGroup
         api["playQueued"] = sol::overload(
             [mechanics](const SelfObject& object, const std::string& groupname, const sol::table& options) {
-                uint32_t numberOfLoops = options.get_or("loops", std::numeric_limits<uint32_t>::max());
+                std::uint32_t numberOfLoops = options.get_or("loops", std::numeric_limits<std::uint32_t>::max());
                 float speed = options.get_or("speed", 1.f);
                 std::string startKey = options.get_or<std::string>("startKey", "start");
                 std::string stopKey = options.get_or<std::string>("stopKey", "stop");
@@ -214,11 +213,11 @@ namespace MWLua
             [mechanics](const SelfObject& object, const std::string& groupname) {
                 const MWWorld::Ptr& ptr = getMutablePtrOrThrow(object);
                 mechanics->playAnimationGroupLua(
-                    ptr, groupname, std::numeric_limits<int>::max(), 1, "start", "stop", false);
+                    ptr, groupname, std::numeric_limits<std::int32_t>::max(), 1, "start", "stop", false);
             });
 
         api["playBlended"] = [](const SelfObject& object, std::string_view groupName, const sol::table& options) {
-            uint32_t loops = options.get_or("loops", 0u);
+            std::uint32_t loops = options.get_or("loops", 0u);
             MWRender::Animation::AnimPriority priority = getPriorityArgument(options);
             BlendMask blendMask = options.get_or("blendMask", BlendMask::BlendMask_All);
             bool autoDisable = options.get_or("autoDisable", true);
@@ -270,7 +269,7 @@ namespace MWLua
             std::optional<osg::Matrixf> m = anim->getBoneWorldTransform(bonename);
             if (!m)
                 return sol::nullopt;
-            return LuaUtil::asTransform(*m);
+            return LuaUtil::asTransform(Misc::Convert::toGlm(*m));
         };
 
         // NerevarMoon: player head, hair and helmet hidden from the main camera (Bodyview), marked by
@@ -294,17 +293,18 @@ namespace MWLua
                 sol::object transformObject = options->get<sol::object>("transform");
                 std::optional<osg::Matrix> transform;
                 if (transformObject.is<LuaUtil::TransformM>())
-                    transform = LuaUtil::cast<LuaUtil::TransformM>(transformObject).mM;
+                    transform = Misc::Convert::toOsg(LuaUtil::cast<LuaUtil::TransformM>(transformObject).mM);
                 else if (transformObject.is<LuaUtil::TransformQ>())
-                    transform = osg::Matrix(LuaUtil::cast<LuaUtil::TransformQ>(transformObject).mQ);
+                    transform
+                        = Misc::Convert::toOsg(glm::mat4_cast(LuaUtil::cast<LuaUtil::TransformQ>(transformObject).mQ));
                 if (transform.has_value() && !transform->valid())
                     throw std::runtime_error("Transform provided for 'addVfx' is invalid");
                 // NerevarMoon: options.offset places the model in the bone's space, marked by animation.vfxOffset
                 sol::object offsetObj = (*options)["offset"];
                 if (offsetObj.is<LuaUtil::TransformQ>())
-                    transform = osg::Matrix(offsetObj.as<LuaUtil::TransformQ>().mQ);
+                    transform = Misc::Convert::toOsg(glm::mat4_cast(offsetObj.as<LuaUtil::TransformQ>().mQ));
                 else if (offsetObj.get_type() != sol::type::lua_nil)
-                    transform = LuaUtil::cast<LuaUtil::TransformM>(offsetObj).mM;
+                    transform = Misc::Convert::toOsg(LuaUtil::cast<LuaUtil::TransformM>(offsetObj).mM);
 
                 context.mLuaManager->addAction(
                     [object = Object(object), model = std::string(model),
@@ -363,7 +363,8 @@ namespace MWLua
         };
 
         api["spawn"]
-            = [context](std::string_view model, const osg::Vec3f& worldPos, sol::optional<sol::table> options) {
+            = [context](std::string_view model, const glm::vec3& worldPosIn, sol::optional<sol::table> options) {
+                  const osg::Vec3f worldPos = Misc::Convert::toOsg(worldPosIn);
                   if (options)
                   {
                       bool magicVfx = options->get_or("mwMagicVfx", true);

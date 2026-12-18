@@ -1,6 +1,7 @@
-#ifndef CSM_DOC_RUNNER_H
-#define CSM_DOC_RUNNER_H
+#pragma once
 
+#include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -9,8 +10,6 @@
 #include <QTextDocument>
 
 #include <components/esm3/debugprofile.hpp>
-
-#include <filesystem>
 
 class QTemporaryFile;
 
@@ -32,9 +31,9 @@ namespace CSMDoc
         std::filesystem::path mProjectPath;
 
     public:
-        Runner(std::filesystem::path projectPath);
+        explicit Runner(std::filesystem::path projectPath);
 
-        ~Runner();
+        ~Runner() override;
 
         /// \param delayed Flag as running but do not start the OpenMW process yet (the
         /// process must be started by another call of start with delayed==false)
@@ -57,7 +56,7 @@ namespace CSMDoc
 
     private slots:
 
-        void finished(int exitCode, QProcess::ExitStatus exitStatus);
+        void finished(std::int32_t exitCode, QProcess::ExitStatus exitStatus);
 
         void readyReadStandardOutput();
     };
@@ -75,8 +74,6 @@ namespace CSMDoc
 
     private slots:
 
-        void saveDone(int type, bool failed);
+        void saveDone(std::int32_t type, bool failed);
     };
 }
-
-#endif

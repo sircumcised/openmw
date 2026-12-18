@@ -1,10 +1,9 @@
-#ifndef OPENMW_MWRENDER_RECASTMESH_H
-#define OPENMW_MWRENDER_RECASTMESH_H
+#pragma once
+
+#include <osg/ref_ptr>
 
 #include <components/detournavigator/recastmeshtiles.hpp>
 #include <components/detournavigator/version.hpp>
-
-#include <osg/ref_ptr>
 
 namespace osg
 {
@@ -25,6 +24,8 @@ namespace MWRender
     public:
         RecastMesh(const osg::ref_ptr<osg::Group>& root, bool enabled);
         ~RecastMesh();
+        RecastMesh(const RecastMesh&) = delete;
+        RecastMesh& operator=(const RecastMesh&) = delete;
 
         bool toggle();
 
@@ -52,5 +53,3 @@ namespace MWRender
         osg::ref_ptr<osg::StateSet> mDebugDrawStateSet;
     };
 }
-
-#endif

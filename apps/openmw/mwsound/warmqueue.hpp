@@ -1,5 +1,4 @@
-#ifndef GAME_SOUND_WARMQUEUE_H
-#define GAME_SOUND_WARMQUEUE_H
+#pragma once
 
 #include <condition_variable>
 #include <functional>
@@ -34,8 +33,8 @@ namespace MWSound
         struct Item
         {
             VFS::Path::Normalized mPath;
-            bool mUrgent;
-            bool mWholeFile;
+            bool mUrgent{};
+            bool mWholeFile{};
         };
 
         void push(VFS::Path::Normalized path, bool urgent, bool wholeFile);
@@ -51,5 +50,3 @@ namespace MWSound
         std::thread mThread;
     };
 }
-
-#endif

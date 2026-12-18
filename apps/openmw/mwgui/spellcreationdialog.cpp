@@ -1,32 +1,31 @@
 #include "spellcreationdialog.hpp"
 
-#include <format>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
 
 #include <MyGUI_Button.h>
 #include <MyGUI_Gui.h>
 #include <MyGUI_ImageBox.h>
 #include <MyGUI_ScrollBar.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/inputmanager.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwmechanics/creaturestats.hpp>
+#include <apps/openmw/mwmechanics/spellutil.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/containerstore.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/store.hpp>
+#include <components/debug/debuglog.hpp>
+#include <components/esm3/loadgmst.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/settings/values.hpp>
 #include <components/widgets/list.hpp>
-
-#include <components/esm3/loadgmst.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/inputmanager.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/windowmanager.hpp"
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/containerstore.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/store.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/creaturestats.hpp"
-#include "../mwmechanics/spellutil.hpp"
 
 #include "class.hpp"
 #include "textcolours.hpp"
@@ -183,10 +182,10 @@ namespace MWGui
 
         mDeleteButton->setVisible(true);
 
-        mMagnitudeMinSlider->setScrollPosition(effect.mMagnMin - 1);
-        mMagnitudeMaxSlider->setScrollPosition(effect.mMagnMax - 1);
-        mAreaSlider->setScrollPosition(effect.mArea);
-        mDurationSlider->setScrollPosition(effect.mDuration - 1);
+        mMagnitudeMinSlider->setScrollPosition(static_cast<std::size_t>(effect.mMagnMin - 1));
+        mMagnitudeMaxSlider->setScrollPosition(static_cast<std::size_t>(effect.mMagnMax - 1));
+        mAreaSlider->setScrollPosition(static_cast<std::size_t>(effect.mArea));
+        mDurationSlider->setScrollPosition(static_cast<std::size_t>(effect.mDuration - 1));
 
         if (mEffect.mRange == ESM::RT_Self)
             mRangeButton->setCaptionWithReplacing("#{sRangeSelf}");
@@ -195,10 +194,10 @@ namespace MWGui
         else if (mEffect.mRange == ESM::RT_Touch)
             mRangeButton->setCaptionWithReplacing("#{sRangeTouch}");
 
-        onMagnitudeMinChanged(mMagnitudeMinSlider, effect.mMagnMin - 1);
-        onMagnitudeMaxChanged(mMagnitudeMinSlider, effect.mMagnMax - 1);
-        onAreaChanged(mAreaSlider, effect.mArea);
-        onDurationChanged(mDurationSlider, effect.mDuration - 1);
+        onMagnitudeMinChanged(mMagnitudeMinSlider, static_cast<std::size_t>(effect.mMagnMin - 1));
+        onMagnitudeMaxChanged(mMagnitudeMinSlider, static_cast<std::size_t>(effect.mMagnMax - 1));
+        onAreaChanged(mAreaSlider, static_cast<std::size_t>(effect.mArea));
+        onDurationChanged(mDurationSlider, static_cast<std::size_t>(effect.mDuration - 1));
         eventEffectModified(mEffect);
 
         if (Settings::gui().mControllerMenus)
@@ -229,8 +228,8 @@ namespace MWGui
 
     void EditEffectDialog::updateBoxes()
     {
-        static int startY = mMagnitudeBox->getPosition().top;
-        int curY = startY;
+        static std::int32_t startY = mMagnitudeBox->getPosition().top;
+        std::int32_t curY = startY;
 
         mMagnitudeBox->setVisible(false);
         mDurationBox->setVisible(false);
@@ -339,28 +338,28 @@ namespace MWGui
         eventEffectModified(mEffect);
     }
 
-    void EditEffectDialog::onMagnitudeMinChanged(MyGUI::ScrollBar* sender, size_t pos)
+    void EditEffectDialog::onMagnitudeMinChanged(MyGUI::ScrollBar* sender, std::size_t pos)
     {
         mMagnitudeMinValue->setCaption(MyGUI::utility::toString(pos + 1));
-        mEffect.mMagnMin = static_cast<int32_t>(pos + 1);
+        mEffect.mMagnMin = static_cast<std::int32_t>(pos + 1);
 
         // trigger the check again (see below)
         onMagnitudeMaxChanged(mMagnitudeMaxSlider, mMagnitudeMaxSlider->getScrollPosition());
         eventEffectModified(mEffect);
     }
 
-    void EditEffectDialog::onMagnitudeMaxChanged(MyGUI::ScrollBar* sender, size_t pos)
+    void EditEffectDialog::onMagnitudeMaxChanged(MyGUI::ScrollBar* sender, std::size_t pos)
     {
         // make sure the max value is actually larger or equal than the min value
-        size_t magnMin
-            = std::abs(mEffect.mMagnMin); // should never be < 0, this is just here to avoid the compiler warning
+        auto magnMin = static_cast<std::size_t>(
+            std::abs(mEffect.mMagnMin)); // should never be < 0, this is just here to avoid the compiler warning
         if (pos + 1 < magnMin)
         {
-            pos = mEffect.mMagnMin - 1;
+            pos = static_cast<std::size_t>(mEffect.mMagnMin - 1);
             sender->setScrollPosition(pos);
         }
 
-        mEffect.mMagnMax = static_cast<int32_t>(pos + 1);
+        mEffect.mMagnMax = static_cast<std::int32_t>(pos + 1);
         const std::string to{ MWBase::Environment::get().getWindowManager()->getGameSettingString("sTo", "-") };
 
         mMagnitudeMaxValue->setCaption(to + " " + MyGUI::utility::toString(pos + 1));
@@ -368,25 +367,25 @@ namespace MWGui
         eventEffectModified(mEffect);
     }
 
-    void EditEffectDialog::onDurationChanged(MyGUI::ScrollBar* sender, size_t pos)
+    void EditEffectDialog::onDurationChanged(MyGUI::ScrollBar* sender, std::size_t pos)
     {
         mDurationValue->setCaption(MyGUI::utility::toString(pos + 1));
-        mEffect.mDuration = static_cast<int32_t>(pos + 1);
+        mEffect.mDuration = static_cast<std::int32_t>(pos + 1);
         eventEffectModified(mEffect);
     }
 
-    void EditEffectDialog::onAreaChanged(MyGUI::ScrollBar* sender, size_t pos)
+    void EditEffectDialog::onAreaChanged(MyGUI::ScrollBar* sender, std::size_t pos)
     {
         mAreaValue->setCaption(MyGUI::utility::toString(pos));
-        mEffect.mArea = static_cast<int32_t>(pos);
+        mEffect.mArea = static_cast<std::int32_t>(pos);
         eventEffectModified(mEffect);
     }
 
     bool EditEffectDialog::onControllerButtonEvent(const SDL_GamepadButtonEvent& arg)
     {
-        int prevFocus = mControllerFocus;
-        mControllerFocus = std::clamp(mControllerFocus, 0, static_cast<int>(mButtons.size()) - 1);
-        MyGUI::TextBox* button = mButtons[mControllerFocus];
+        std::int32_t prevFocus = mControllerFocus;
+        mControllerFocus = std::clamp(mControllerFocus, 0, static_cast<std::int32_t>(mButtons.size()) - 1);
+        MyGUI::TextBox* button = mButtons[static_cast<std::size_t>(mControllerFocus)];
 
         if (arg.button == SDL_GAMEPAD_BUTTON_SOUTH)
         {
@@ -410,7 +409,7 @@ namespace MWGui
         else if (arg.button == SDL_GAMEPAD_BUTTON_DPAD_UP)
         {
             if (mControllerFocus == 0)
-                mControllerFocus = static_cast<int>(mButtons.size()) - 2;
+                mControllerFocus = static_cast<std::int32_t>(mButtons.size()) - 2;
             else if (button == mCancelButton && mDeleteButton->getVisible())
                 mControllerFocus -= 3;
             else if (button == mCancelButton || (button == mOkButton && mDeleteButton->getVisible()))
@@ -475,10 +474,13 @@ namespace MWGui
         {
             if (button == mRangeButton)
                 onRangeButtonClicked(mRangeButton);
+            // Each branch states its own case, kept apart to be read and changed as its own.
+            // NOLINTBEGIN(bugprone-branch-clone)
             else if (button == mCancelButton)
                 mControllerFocus--;
             else if (button == mOkButton && mDeleteButton->getVisible())
                 mControllerFocus--;
+            // NOLINTEND(bugprone-branch-clone)
             else if (button == mMagnitudeMinValue)
             {
                 mMagnitudeMinSlider->setScrollPosition(mMagnitudeMinSlider->getScrollPosition() - 1);
@@ -505,10 +507,13 @@ namespace MWGui
         {
             if (button == mRangeButton)
                 onRangeButtonClicked(mRangeButton);
+            // Each branch states its own case, kept apart to be read and changed as its own.
+            // NOLINTBEGIN(bugprone-branch-clone)
             else if (button == mDeleteButton)
                 mControllerFocus++;
             else if (button == mOkButton)
                 mControllerFocus++;
+            // NOLINTEND(bugprone-branch-clone)
             else if (button == mMagnitudeMinValue)
             {
                 mMagnitudeMinSlider->setScrollPosition(
@@ -538,13 +543,13 @@ namespace MWGui
         return true;
     }
 
-    void EditEffectDialog::updateControllerFocus(int prevFocus, int newFocus)
+    void EditEffectDialog::updateControllerFocus(std::int32_t prevFocus, std::int32_t newFocus)
     {
         const TextColours& textColours{ MWBase::Environment::get().getWindowManager()->getTextColours() };
 
-        if (prevFocus >= 0 && prevFocus < static_cast<int>(mButtons.size()))
+        if (prevFocus >= 0 && std::cmp_less(prevFocus, mButtons.size()))
         {
-            MyGUI::TextBox* button = mButtons[prevFocus];
+            MyGUI::TextBox* button = mButtons[static_cast<std::size_t>(prevFocus)];
             if (button == mMagnitudeMinValue || button == mMagnitudeMaxValue || button == mDurationValue
                 || button == mAreaValue)
             {
@@ -556,9 +561,9 @@ namespace MWGui
             }
         }
 
-        if (newFocus >= 0 && newFocus < static_cast<int>(mButtons.size()))
+        if (newFocus >= 0 && std::cmp_less(newFocus, mButtons.size()))
         {
-            MyGUI::TextBox* button = mButtons[newFocus];
+            MyGUI::TextBox* button = mButtons[static_cast<std::size_t>(newFocus)];
             if (button == mMagnitudeMinValue || button == mMagnitudeMaxValue || button == mDurationValue
                 || button == mAreaValue)
             {
@@ -611,7 +616,7 @@ namespace MWGui
         mNameEdit->setCaption({});
 
         MWWorld::Ptr player = MWMechanics::getPlayer();
-        int playerGold = player.getClass().getContainerStore(player).count(MWWorld::ContainerStore::sGoldId);
+        std::int32_t playerGold = player.getClass().getContainerStore(player).count(MWWorld::ContainerStore::sGoldId);
         mPlayerGold->setCaptionWithReplacing(MyGUI::utility::toString(playerGold));
 
         startEditing();
@@ -624,7 +629,7 @@ namespace MWGui
 
     void SpellCreationDialog::onBuyButtonClicked(MyGUI::Widget* /*sender*/)
     {
-        if (mEffects.size() <= 0)
+        if (mEffects.empty())
         {
             MWBase::Environment::get().getWindowManager()->messageBox("#{sNotifyMessage30}");
             return;
@@ -643,9 +648,9 @@ namespace MWGui
         }
 
         MWWorld::Ptr player = MWMechanics::getPlayer();
-        int playerGold = player.getClass().getContainerStore(player).count(MWWorld::ContainerStore::sGoldId);
+        std::int32_t playerGold = player.getClass().getContainerStore(player).count(MWWorld::ContainerStore::sGoldId);
 
-        int price = MyGUI::utility::parseInt(mPriceLabel->getCaption());
+        std::int32_t price = MyGUI::utility::parseInt(mPriceLabel->getCaption());
         if (price > playerGold)
         {
             MWBase::Environment::get().getWindowManager()->messageBox("#{sNotifyMessage18}");
@@ -715,22 +720,23 @@ namespace MWGui
         }
 
         mSpell.mEffects.populate(mEffects);
-        mSpell.mData.mCost = int(y);
+        mSpell.mData.mCost = static_cast<std::int32_t>(y);
         mSpell.mData.mType = ESM::Spell::ST_Spell;
         mSpell.mData.mFlags = 0;
+        mSpell.mRecordFlags = 0;
 
-        mMagickaCost->setCaption(MyGUI::utility::toString(int(y)));
+        mMagickaCost->setCaption(MyGUI::utility::toString(static_cast<std::int32_t>(y)));
 
         float fSpellMakingValueMult = store.get<ESM::GameSetting>().find("fSpellMakingValueMult")->mValue.getFloat();
 
-        int price = std::max(1, static_cast<int>(y * fSpellMakingValueMult));
+        std::int32_t price = std::max(1, static_cast<std::int32_t>(y * fSpellMakingValueMult));
         price = MWBase::Environment::get().getMechanicsManager()->getBarterOffer(mPtr, price, true);
 
-        mPriceLabel->setCaption(MyGUI::utility::toString(int(price)));
+        mPriceLabel->setCaption(MyGUI::utility::toString(price));
 
         float chance = MWMechanics::calcSpellBaseSuccessChance(&mSpell, MWMechanics::getPlayer(), nullptr);
 
-        int intChance = std::min(100, int(chance));
+        std::int32_t intChance = std::min(100, static_cast<std::int32_t>(chance));
         mSuccessChance->setCaption(MyGUI::utility::toString(intChance));
     }
 
@@ -792,10 +798,15 @@ namespace MWGui
                     effectInfo.mData.mEffectID);
 
                 // skip effects that do not allow spellmaking/enchanting
-                int requiredFlags
+                std::int32_t requiredFlags
                     = (mType == Spellmaking) ? ESM::MagicEffect::AllowSpellmaking : ESM::MagicEffect::AllowEnchanting;
                 if (!(effect->mData.mFlags & requiredFlags))
                     continue;
+                if (effect->mName.empty())
+                {
+                    Log(Debug::Warning) << "Cannot render nameless magic effect " << effect->mId;
+                    continue;
+                }
 
                 if (std::find(knownEffects.begin(), knownEffects.end(), effect) == knownEffects.end())
                     knownEffects.push_back(effect);
@@ -806,22 +817,18 @@ namespace MWGui
 
         mAvailableEffectsList->clear();
 
-        int i = 0;
         for (const auto effect : knownEffects)
-        {
             mAvailableEffectsList->addItem(effect->mName);
-            mButtonMapping[i] = effect->mId;
-            ++i;
-        }
         mAvailableEffectsList->adjustSize();
         mAvailableEffectsList->scrollToTop();
 
         mAvailableButtons.clear();
-        for (const auto effect : knownEffects)
+        for (std::size_t i = 0; i < knownEffects.size(); ++i)
         {
-            MyGUI::Button* w = mAvailableEffectsList->getItemWidget(effect->mName);
+            const ESM::MagicEffect* effect = knownEffects[i];
+            MyGUI::Button* w = mAvailableEffectsList->getItemWidgetAt(i);
             mAvailableButtons.emplace_back(w);
-
+            w->setUserData(effect->mId);
             ToolTips::createMagicEffectToolTip(w, effect->mId);
         }
 
@@ -888,8 +895,7 @@ namespace MWGui
             return;
         }
 
-        int buttonId = *sender->getUserData<int>();
-        mSelectedKnownEffectId = mButtonMapping[buttonId];
+        mSelectedKnownEffectId = *sender->getUserData<ESM::RefId>();
 
         const ESM::MagicEffect* effect
             = MWBase::Environment::get().getESMStore()->get<ESM::MagicEffect>().find(mSelectedKnownEffectId);
@@ -934,7 +940,7 @@ namespace MWGui
 
     void EffectEditorBase::onEffectModified(ESM::ENAMstruct effect)
     {
-        mEffects[mSelectedEffect] = effect;
+        mEffects[static_cast<std::size_t>(mSelectedEffect)] = effect;
 
         updateEffectsView();
     }
@@ -953,7 +959,7 @@ namespace MWGui
         MyGUI::IntSize size(0, 0);
 
         mEffectButtons.clear();
-        int i = 0;
+        std::int32_t i = 0;
         for (const ESM::ENAMstruct& effectInfo : mEffects)
         {
             Widgets::SpellEffectParams params;
@@ -967,13 +973,13 @@ namespace MWGui
             params.mArea = effectInfo.mArea;
             params.mIsConstant = mConstantEffect;
 
-            MyGUI::Button* button = mUsedEffectsView->createWidget<MyGUI::Button>(
+            auto* button = mUsedEffectsView->createWidget<MyGUI::Button>(
                 {}, MyGUI::IntCoord(0, size.height, 0, 24), MyGUI::Align::Default);
             button->setUserData(i);
             button->eventMouseButtonClick += MyGUI::newDelegate(this, &SpellCreationDialog::onEditEffect);
             button->setNeedMouseFocus(true);
 
-            Widgets::MWSpellEffectPtr effect = button->createWidget<Widgets::MWSpellEffect>(
+            auto effect = button->createWidget<Widgets::MWSpellEffect>(
                 "MW_EffectImage", MyGUI::IntCoord(0, 0, 0, 24), MyGUI::Align::Default);
 
             effect->setNeedMouseFocus(false);
@@ -1001,18 +1007,18 @@ namespace MWGui
     void EffectEditorBase::onEffectAdded(ESM::ENAMstruct effect)
     {
         mEffects.push_back(effect);
-        mSelectedEffect = static_cast<int>(mEffects.size() - 1);
+        mSelectedEffect = static_cast<std::int32_t>(mEffects.size() - 1);
 
         updateEffectsView();
     }
 
     void EffectEditorBase::onEditEffect(MyGUI::Widget* sender)
     {
-        int id = *sender->getUserData<int>();
+        std::int32_t id = *sender->getUserData<std::int32_t>();
 
         mSelectedEffect = id;
 
-        mAddEffectDialog.editEffect(mEffects[id]);
+        mAddEffectDialog.editEffect(mEffects[static_cast<std::size_t>(id)]);
         mAddEffectDialog.setVisible(true);
     }
 
@@ -1091,7 +1097,7 @@ namespace MWGui
 
             winMgr->setControllerTooltipVisible(Settings::gui().mControllerTooltips);
         }
-        else if (arg.button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT && !mRightColumn && mEffectButtons.size() > 0)
+        else if (arg.button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT && !mRightColumn && !mEffectButtons.empty())
         {
             mRightColumn = true;
             if (mAvailableFocus < mAvailableButtons.size())
@@ -1109,8 +1115,8 @@ namespace MWGui
             mAvailableEffectsList->setViewOffset(0);
         else
         {
-            const int lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 3;
-            mAvailableEffectsList->setViewOffset(-lineHeight * static_cast<int>(mAvailableFocus - 5));
+            const std::int32_t lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 3;
+            mAvailableEffectsList->setViewOffset(-lineHeight * static_cast<std::int32_t>(mAvailableFocus - 5));
         }
 
         if (!mRightColumn && mAvailableFocus < mAvailableButtons.size())

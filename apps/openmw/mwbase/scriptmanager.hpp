@@ -1,6 +1,6 @@
-#ifndef GAME_MWBASE_SCRIPTMANAGER_H
-#define GAME_MWBASE_SCRIPTMANAGER_H
+#pragma once
 
+#include <cstdint>
 #include <span>
 #include <string_view>
 
@@ -32,13 +32,13 @@ namespace MWBase
     /// \brief Interface for script manager (implemented in MWScript)
     class ScriptManager
     {
-        ScriptManager(const ScriptManager&);
         ///< not implemented
 
-        ScriptManager& operator=(const ScriptManager&);
         ///< not implemented
 
     public:
+        ScriptManager(const ScriptManager&) = delete;
+        ScriptManager& operator=(const ScriptManager&) = delete;
         ScriptManager() {}
 
         virtual ~ScriptManager() {}
@@ -52,7 +52,7 @@ namespace MWBase
         ///< Compile script with the given namen
         /// \return Success?
 
-        virtual std::pair<int, int> compileAll() = 0;
+        virtual std::pair<std::int32_t, std::int32_t> compileAll() = 0;
         ///< Compile all scripts
         /// \return count, success
 
@@ -69,5 +69,3 @@ namespace MWBase
         virtual const Compiler::Extensions& getExtensions() const = 0;
     };
 }
-
-#endif

@@ -2,20 +2,22 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <iomanip>
+#include <span>
 #include <sstream>
 
 #include <osg/FrameBufferObject>
 #include <osg/Node>
 #include <osg/NodeVisitor>
-#include <osgUtil/CullVisitor>
-#include <osgUtil/RenderStage>
 #include <osgViewer/Renderer>
 
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/scenemanager.hpp>
-#include <components/sceneutil/texturetype.hpp>
 #include <components/vfs/pathutil.hpp>
+
+#include "texturetype.hpp"
 
 namespace SceneUtil
 {
@@ -50,17 +52,17 @@ namespace SceneUtil
             void apply(osg::Node& node) override
             {
                 if (osg::StateSet* stateset = node.getStateSet())
-                    mLowestUnusedTexUnit
-                        = std::max(mLowestUnusedTexUnit, int(stateset->getTextureAttributeList().size()));
+                    mLowestUnusedTexUnit = std::max(
+                        mLowestUnusedTexUnit, static_cast<std::int32_t>(stateset->getTextureAttributeList().size()));
 
                 traverse(node);
             }
 
-            int mLowestUnusedTexUnit = 0;
+            std::int32_t mLowestUnusedTexUnit = 0;
         };
     }
 
-    GlowUpdater::GlowUpdater(int texUnit, const osg::Vec4f& color,
+    GlowUpdater::GlowUpdater(std::int32_t texUnit, const osg::Vec4f& color,
         const std::vector<osg::ref_ptr<osg::Texture2D>>& textures, osg::Node* node, float duration,
         Resource::ResourceSystem* resourcesystem)
         : mTexUnit(texUnit)
@@ -89,11 +91,11 @@ namespace SceneUtil
 
     void GlowUpdater::removeTexture(osg::StateSet* stateset)
     {
-        stateset->removeTextureAttribute(mTexUnit, osg::StateAttribute::TEXTURE);
+        stateset->removeTextureAttribute(static_cast<std::uint32_t>(mTexUnit), osg::StateAttribute::TEXTURE);
         stateset->removeUniform("envMapColor");
 
         osg::StateSet::TextureAttributeList& list = stateset->getTextureAttributeList();
-        while (list.size() && list.rbegin()->empty())
+        while (!list.empty() && list.rbegin()->empty())
             list.pop_back();
     }
 
@@ -113,13 +115,13 @@ namespace SceneUtil
             mStartingTime = nv->getFrameStamp()->getSimulationTime();
 
         double time = nv->getFrameStamp()->getSimulationTime();
-        int index = static_cast<int>(time * 16) % mTextures.size();
-        stateset->setTextureAttribute(
-            mTexUnit, mTextures[index], osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+        auto index = static_cast<std::int32_t>(
+            static_cast<std::size_t>(static_cast<std::int32_t>(time * 16)) % mTextures.size());
+        stateset->setTextureAttribute(static_cast<std::uint32_t>(mTexUnit), mTextures[static_cast<std::size_t>(index)],
+            osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
 
         if ((mDuration >= 0)
-            && (time - mStartingTime
-                > static_cast<double>(mDuration))) // If this is a temporary glow and it has finished its duration
+            && (time - mStartingTime > mDuration)) // If this is a temporary glow and it has finished its duration
         {
             if (mOriginalDuration >= 0) // if this glowupdater was a temporary glow since its creation
             {
@@ -163,22 +165,22 @@ namespace SceneUtil
         mDuration = duration;
     }
 
-    osg::Vec4f colourFromRGB(unsigned int clr)
+    osg::Vec4f colourFromRGB(std::uint32_t clr)
     {
-        osg::Vec4f colour(
-            ((clr >> 0) & 0xFF) / 255.0f, ((clr >> 8) & 0xFF) / 255.0f, ((clr >> 16) & 0xFF) / 255.0f, 1.f);
+        osg::Vec4f colour(static_cast<float>(((clr >> 0) & 0xFF)) / 255.0f,
+            static_cast<float>(((clr >> 8) & 0xFF)) / 255.0f, static_cast<float>(((clr >> 16) & 0xFF)) / 255.0f, 1.f);
         return colour;
     }
 
-    osg::Vec4f colourFromRGBA(unsigned int value)
+    osg::Vec4f colourFromRGBA(std::uint32_t value)
     {
         return osg::Vec4f(makeOsgColorComponent(value, 0), makeOsgColorComponent(value, 8),
             makeOsgColorComponent(value, 16), makeOsgColorComponent(value, 24));
     }
 
-    float makeOsgColorComponent(unsigned int value, unsigned int shift)
+    float makeOsgColorComponent(std::uint32_t value, std::uint32_t shift)
     {
-        return float((value >> shift) & 0xFFu) / 255.0f;
+        return static_cast<float>((value >> shift) & 0xFFu) / 255.0f;
     }
 
     bool hasUserDescription(const osg::Node* node, std::string_view pattern)
@@ -199,13 +201,18 @@ namespace SceneUtil
         return false;
     }
 
-    osg::ref_ptr<GlowUpdater> addEnchantedGlow(osg::ref_ptr<osg::Node> node, Resource::ResourceSystem* resourceSystem,
-        const osg::Vec4f& glowColor, float glowDuration)
+    std::span<const VFS::Path::Normalized> getGlowTextureNames()
+    {
+        return glowTextureNames;
+    }
+
+    osg::ref_ptr<GlowUpdater> addEnchantedGlow(const osg::ref_ptr<osg::Node>& node,
+        Resource::ResourceSystem* resourceSystem, const osg::Vec4f& glowColor, float glowDuration)
     {
         std::vector<osg::ref_ptr<osg::Texture2D>> textures;
         for (const VFS::Path::Normalized& name : glowTextureNames)
         {
-            osg::ref_ptr<osg::Image> image = resourceSystem->getImageManager()->getImage(name);
+            osg::ref_ptr<osg::Image> image = resourceSystem->getImageManager()->getModelImage(name);
             osg::ref_ptr<osg::Texture2D> tex(new osg::Texture2D(image));
             tex->setWrap(osg::Texture::WRAP_S, osg::Texture2D::REPEAT);
             tex->setWrap(osg::Texture::WRAP_T, osg::Texture2D::REPEAT);
@@ -215,7 +222,7 @@ namespace SceneUtil
 
         FindLowestUnusedTexUnitVisitor findLowestUnusedTexUnitVisitor;
         node->accept(findLowestUnusedTexUnitVisitor);
-        int texUnit = findLowestUnusedTexUnitVisitor.mLowestUnusedTexUnit;
+        std::int32_t texUnit = findLowestUnusedTexUnitVisitor.mLowestUnusedTexUnit;
 
         osg::ref_ptr<GlowUpdater> glowUpdater
             = new GlowUpdater(texUnit, glowColor, textures, node, glowDuration, resourceSystem);
@@ -230,20 +237,22 @@ namespace SceneUtil
             writableStateSet = new osg::StateSet(*node->getStateSet(), osg::CopyOp::SHALLOW_COPY);
             node->setStateSet(writableStateSet);
         }
-        writableStateSet->setTextureAttribute(texUnit, textures.front(), osg::StateAttribute::ON);
-        writableStateSet->setTextureAttribute(texUnit, new TextureType("envMap"), osg::StateAttribute::ON);
+        writableStateSet->setTextureAttribute(
+            static_cast<std::uint32_t>(texUnit), textures.front(), osg::StateAttribute::ON);
+        writableStateSet->setTextureAttribute(
+            static_cast<std::uint32_t>(texUnit), new TextureType("envMap"), osg::StateAttribute::ON);
         writableStateSet->addUniform(new osg::Uniform("envMapColor", glowColor));
-        resourceSystem->getSceneManager()->recreateShaders(std::move(node));
+        resourceSystem->getSceneManager()->recreateShaders(node);
 
         return glowUpdater;
     }
 
     void attachAlphaToCoverageFriendlyFramebufferToCamera(osg::Camera* camera, osg::Camera::BufferComponent buffer,
-        osg::Texture* texture, unsigned int level, unsigned int face, bool mipMapGeneration,
+        osg::Texture* texture, std::uint32_t level, std::uint32_t face, bool mipMapGeneration,
         bool addMSAAIntermediateTarget)
     {
-        unsigned int samples = 0;
-        unsigned int colourSamples = 0;
+        std::uint32_t samples = 0;
+        std::uint32_t colourSamples = 0;
         if (addMSAAIntermediateTarget)
         {
             // Alpha-to-coverage requires a multisampled framebuffer.
@@ -330,6 +339,8 @@ namespace SceneUtil
             case GL_COMPRESSED_RGB8_ETC2:
             case GL_COMPRESSED_SRGB8_ETC2:
                 return GL_RGB;
+            // Each branch states its own case, kept apart to be read and changed as its own.
+            // NOLINTBEGIN(bugprone-branch-clone)
             case GL_COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2:
             case GL_COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2:
             case GL_COMPRESSED_RGBA8_ETC2_EAC:
@@ -366,6 +377,7 @@ namespace SceneUtil
             case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x10_KHR:
             case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x12_KHR:
                 return GL_RGBA;
+            // NOLINTEND(bugprone-branch-clone)
 
             // Plug in some holes computePixelFormat has, you never know when these could come in handy
             case GL_INTENSITY4:
@@ -387,12 +399,14 @@ namespace SceneUtil
             case GL_LUMINANCE12_ALPHA12:
             case GL_LUMINANCE16_ALPHA16:
                 return GL_LUMINANCE_ALPHA;
+            default:
+                break;
         }
 
         return osg::Image::computePixelFormat(format);
     }
 
-    const std::string& getTextureType(const osg::StateSet& stateset, const osg::Texture& texture, unsigned int texUnit)
+    const std::string& getTextureType(const osg::StateSet& stateset, const osg::Texture& texture, std::uint32_t texUnit)
     {
         const osg::StateAttribute* type = stateset.getTextureAttribute(texUnit, SceneUtil::TextureType::AttributeType);
         if (type)

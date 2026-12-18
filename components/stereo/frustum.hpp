@@ -1,12 +1,11 @@
-#ifndef STEREO_FRUSTUM_H
-#define STEREO_FRUSTUM_H
-
-#include <osg/BoundingBox>
-#include <osg/Matrix>
+#pragma once
 
 #include <array>
 #include <map>
 #include <memory>
+
+#include <osg/BoundingBox>
+#include <osg/Matrix>
 
 namespace osg
 {
@@ -65,5 +64,3 @@ namespace Stereo
         std::unique_ptr<MultiviewFrustumCallback> mMultiviewFrustumCallback;
     };
 }
-
-#endif

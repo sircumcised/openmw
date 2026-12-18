@@ -1,5 +1,6 @@
-#ifndef MODELITEM_HPP
-#define MODELITEM_HPP
+#pragma once
+
+#include <cstdint>
 
 #include <QList>
 #include <QMimeData>
@@ -11,20 +12,22 @@ namespace ContentSelectorModel
         Q_OBJECT
 
     public:
-        ModelItem(ModelItem* parent = nullptr);
+        explicit ModelItem(ModelItem* parent = nullptr);
         // ModelItem(const ModelItem *parent = 0);
 
-        ~ModelItem();
+        ~ModelItem() override;
 
+        // Hides the base's member on purpose: it is called through the derived type.
+        // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
         ModelItem* parent() const;
-        int row() const;
+        std::int32_t row() const;
 
-        int childCount() const;
-        int childRow(ModelItem* child) const;
-        ModelItem* child(int row);
+        std::int32_t childCount() const;
+        std::int32_t childRow(ModelItem* child) const;
+        ModelItem* child(std::int32_t row);
 
-        void appendChild(ModelItem* child);
-        void removeChild(int row);
+        void appendChild(ModelItem* item);
+        void removeChild(std::int32_t row);
 
         bool hasFormat(const QString& mimetype) const override;
 
@@ -35,5 +38,3 @@ namespace ContentSelectorModel
         QList<ModelItem*> mChildItems;
     };
 }
-
-#endif

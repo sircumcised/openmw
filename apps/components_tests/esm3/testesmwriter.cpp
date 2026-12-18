@@ -1,11 +1,11 @@
-#include <components/esm3/esmwriter.hpp>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <random>
 
-#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
-#include <algorithm>
-#include <memory>
-#include <random>
+#include <components/esm3/esmwriter.hpp>
 
 namespace ESM
 {
@@ -13,10 +13,12 @@ namespace ESM
     {
         using namespace ::testing;
 
+        // The same sequence each run, on purpose.
+        // NOLINTNEXTLINE(bugprone-random-generator-seed)
         struct Esm3EsmWriterTest : public Test
         {
             std::minstd_rand mRandom;
-            std::uniform_int_distribution<short> mRefIdDistribution{ 'a', 'z' };
+            std::uniform_int_distribution<std::int16_t> mRefIdDistribution{ 'a', 'z' };
 
             std::string generateRandomString(std::size_t size)
             {

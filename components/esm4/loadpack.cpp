@@ -26,11 +26,10 @@
 */
 #include "loadpack.hpp"
 
-#include <cstring>
 #include <stdexcept>
 
 #include "reader.hpp"
-//#include "writer.hpp"
+// #include "writer.hpp"
 
 void ESM4::AIPackage::load(ESM4::Reader& reader)
 {
@@ -47,7 +46,7 @@ void ESM4::AIPackage::load(ESM4::Reader& reader)
                 break;
             case ESM::fourCC("PKDT"):
             {
-                if (subHdr.dataSize != sizeof(PKDT) && subHdr.dataSize == 4)
+                if (subHdr.dataSize == 4)
                 {
                     // std::cout << "skip fallout" << mEditorId << std::endl; // FIXME
                     reader.get(mData.flags);
@@ -103,7 +102,7 @@ void ESM4::AIPackage::load(ESM4::Reader& reader)
                     break;
                 }
 
-                CTDA condition;
+                CTDA condition{};
                 reader.get(condition);
                 // FIXME: how to "unadjust" if not FormId?
                 // adjustFormId(condition.param1);

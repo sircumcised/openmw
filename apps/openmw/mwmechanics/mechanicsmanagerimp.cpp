@@ -1,42 +1,64 @@
 #include "mechanicsmanagerimp.hpp"
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
-#include <components/misc/framestats.hpp>
-#include <components/misc/rng.hpp>
+#include <osg/Math>
 
-#include <components/esm/records.hpp>
+#include <apps/openmw/mwbase/dialoguemanager.hpp>
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/soundmanager.hpp>
+#include <apps/openmw/mwbase/statemanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwgui/mode.hpp>
+#include <apps/openmw/mwworld/cellref.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/containerstore.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/globals.hpp>
+#include <apps/openmw/mwworld/inventorystore.hpp>
+#include <apps/openmw/mwworld/livecellref.hpp>
+#include <apps/openmw/mwworld/player.hpp>
+#include <apps/openmw/mwworld/ptr.hpp>
+#include <apps/openmw/mwworld/store.hpp>
+#include <components/esm/defs.hpp>
 #include <components/esm/refid.hpp>
+#include <components/esm3/activespells.hpp>
 #include <components/esm3/esmwriter.hpp>
+#include <components/esm3/loadbsgn.hpp>
+#include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loadgmst.hpp>
 #include <components/esm3/loadmgef.hpp>
+#include <components/esm3/loadrace.hpp>
+#include <components/esm3/refnum.hpp>
 #include <components/esm3/stolenitems.hpp>
-
+#include <components/misc/framestats.hpp>
+#include <components/misc/rng.hpp>
+#include <components/misc/strings/lower.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/globals.hpp"
-#include "../mwworld/inventorystore.hpp"
-#include "../mwworld/player.hpp"
-#include "../mwworld/ptr.hpp"
-
-#include "../mwbase/dialoguemanager.hpp"
-#include "../mwbase/environment.hpp"
-#include "../mwbase/soundmanager.hpp"
-#include "../mwbase/statemanager.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwsound/constants.hpp"
+#include <components/settings/categories.hpp>
 
 #include "actor.hpp"
 #include "actors.hpp"
 #include "actorutil.hpp"
 #include "aicombat.hpp"
+#include "aipackagetypeid.hpp"
 #include "aipursue.hpp"
+#include "aisetting.hpp"
 #include "autocalcspell.hpp"
 #include "combat.hpp"
+#include "drawstate.hpp"
+#include "greetingstate.hpp"
 #include "npcstats.hpp"
 #include "spelleffects.hpp"
 #include "spellutil.hpp"
@@ -54,9 +76,9 @@ namespace
             / gmst.find("fPersonalityMod")->mValue.getFloat();
         float luckTerm
             = stats.getAttribute(ESM::Attribute::Luck).getModified() / gmst.find("fLuckMod")->mValue.getFloat();
-        float repTerm = stats.getReputation() * gmst.find("fReputationMod")->mValue.getFloat();
+        float repTerm = static_cast<float>(stats.getReputation()) * gmst.find("fReputationMod")->mValue.getFloat();
         float fatigueTerm = stats.getFatigueTerm();
-        float levelTerm = stats.getLevel() * gmst.find("fLevelMod")->mValue.getFloat();
+        float levelTerm = static_cast<float>(stats.getLevel()) * gmst.find("fLevelMod")->mValue.getFloat();
 
         rating1 = (repTerm + luckTerm + persTerm + stats.getSkill(ESM::Skill::Speechcraft).getModified()) * fatigueTerm;
 
@@ -86,7 +108,7 @@ namespace
         bool isFactionOwned = false;
         if (!faction.empty() && ptr.getClass().isNpc())
         {
-            const std::map<ESM::RefId, int>& factions = ptr.getClass().getNpcStats(ptr).getFactionRanks();
+            const std::map<ESM::RefId, std::int32_t>& factions = ptr.getClass().getNpcStats(ptr).getFactionRanks();
             auto found = factions.find(faction);
             if (found == factions.end() || found->second < cellref.getFactionRank())
                 isFactionOwned = true;
@@ -145,13 +167,13 @@ namespace MWMechanics
 
             for (const ESM::Skill& skill : esmStore.get<ESM::Skill>())
             {
-                int bonus = 0;
+                std::int32_t bonus = 0;
                 auto bonusIt = std::find_if(race->mData.mBonus.begin(), race->mData.mBonus.end(),
                     [&](const auto& v) { return v.mSkill == skill.mId; });
                 if (bonusIt != race->mData.mBonus.end())
                     bonus = bonusIt->mBonus;
 
-                npcStats.getSkill(skill.mId).setBase(5.f + bonus);
+                npcStats.getSkill(skill.mId).setBase(5.f + static_cast<float>(bonus));
             }
 
             for (const ESM::RefId& power : race->mPowers.mList)
@@ -220,7 +242,7 @@ namespace MWMechanics
         // forced update and current value adjustments
         mActors.updateActor(ptr, 0);
 
-        for (int i = 0; i < 3; ++i)
+        for (std::int32_t i = 0; i < 3; ++i)
         {
             DynamicStat<float> stat = creatureStats.getDynamic(i);
             stat.setCurrent(stat.getModified());
@@ -230,7 +252,7 @@ namespace MWMechanics
         // auto-equip again. we need this for when the race is changed to a beast race and shoes are no longer
         // equippable
         MWWorld::InventoryStore& invStore = ptr.getClass().getInventoryStore(ptr);
-        for (int i = 0; i < MWWorld::InventoryStore::Slots; ++i)
+        for (std::int32_t i = 0; i < MWWorld::InventoryStore::Slots; ++i)
             invStore.unequipAll();
         invStore.autoEquip();
     }
@@ -300,7 +322,8 @@ namespace MWMechanics
         {
             const ESM::RefId& spell = winMgr->getSelectedSpell();
             if (!spell.empty())
-                winMgr->setSelectedSpell(spell, int(MWMechanics::getSpellSuccessChance(spell, ptr)));
+                winMgr->setSelectedSpell(
+                    spell, static_cast<std::int32_t>(MWMechanics::getSpellSuccessChance(spell, ptr)));
             else
                 winMgr->unsetSelectedSpell();
         }
@@ -327,11 +350,11 @@ namespace MWMechanics
 
     void MechanicsManager::processChangedSettings(const Settings::CategorySettingVector& changed)
     {
-        for (Settings::CategorySettingVector::const_iterator it = changed.begin(); it != changed.end(); ++it)
+        for (const auto& entry : changed)
         {
-            if (it->first == "Game" && it->second == "actors processing range")
+            if (entry.first == "Game" && entry.second == "actors processing range")
             {
-                int state = MWBase::Environment::get().getStateManager()->getState();
+                std::int32_t state = MWBase::Environment::get().getStateManager()->getState();
                 if (state != MWBase::StateManager::State_Running)
                     continue;
 
@@ -395,7 +418,7 @@ namespace MWMechanics
         mActors.restoreDynamicStats(actor, hours, sleep);
     }
 
-    int MechanicsManager::getHoursToRest() const
+    std::int32_t MechanicsManager::getHoursToRest() const
     {
         return mActors.getHoursToRest(getPlayer());
     }
@@ -472,10 +495,10 @@ namespace MWMechanics
         mUpdatePlayer = true;
     }
 
-    int MechanicsManager::getDerivedDisposition(const MWWorld::Ptr& ptr, bool clamp)
+    std::int32_t MechanicsManager::getDerivedDisposition(const MWWorld::Ptr& ptr, bool clamp)
     {
         const MWMechanics::NpcStats& npcStats = ptr.getClass().getNpcStats(ptr);
-        float x = static_cast<float>(npcStats.getBaseDisposition() + npcStats.getCrimeDispositionModifier());
+        auto x = static_cast<float>(npcStats.getBaseDisposition() + npcStats.getCrimeDispositionModifier());
 
         MWWorld::LiveCellRef<ESM::NPC>* npc = ptr.get<ESM::NPC>();
         MWWorld::Ptr playerPtr = getPlayer();
@@ -494,10 +517,10 @@ namespace MWMechanics
             * (playerStats.getAttribute(ESM::Attribute::Personality).getModified() - fDispPersonalityBase);
 
         float reaction = 0;
-        int rank = 0;
+        std::int32_t rank = 0;
         const ESM::RefId& npcFaction = ptr.getClass().getPrimaryFaction(ptr);
 
-        if (playerStats.getFactionRanks().find(npcFaction) != playerStats.getFactionRanks().end())
+        if (playerStats.getFactionRanks().contains(npcFaction))
         {
             if (!playerStats.getExpelled(npcFaction))
             {
@@ -519,9 +542,10 @@ namespace MWMechanics
                 if (playerStats.getExpelled(itFaction))
                     continue;
 
-                int itReaction
+                std::int32_t itReaction
                     = MWBase::Environment::get().getDialogueManager()->getFactionReaction(npcFaction, itFaction);
-                if (playerFactionIt == playerStats.getFactionRanks().begin() || itReaction < reaction)
+                if (playerFactionIt == playerStats.getFactionRanks().begin()
+                    || static_cast<float>(itReaction) < reaction)
                 {
                     reaction = static_cast<float>(itReaction);
                     rank = playerFactionIt->second;
@@ -537,11 +561,11 @@ namespace MWMechanics
         static const float fDispFactionRankMult = gmst.find("fDispFactionRankMult")->mValue.getFloat();
         static const float fDispFactionRankBase = gmst.find("fDispFactionRankBase")->mValue.getFloat();
         static const float fDispFactionMod = gmst.find("fDispFactionMod")->mValue.getFloat();
-        x += (fDispFactionRankMult * rank + fDispFactionRankBase) * fDispFactionMod * reaction;
+        x += (fDispFactionRankMult * static_cast<float>(rank) + fDispFactionRankBase) * fDispFactionMod * reaction;
 
         static const float fDispCrimeMod = gmst.find("fDispCrimeMod")->mValue.getFloat();
         static const float fDispDiseaseMod = gmst.find("fDispDiseaseMod")->mValue.getFloat();
-        x -= fDispCrimeMod * playerStats.getBounty();
+        x -= fDispCrimeMod * static_cast<float>(playerStats.getBounty());
         if (playerStats.hasCommonDisease() || playerStats.hasBlightDisease())
             x += fDispDiseaseMod;
 
@@ -556,11 +580,11 @@ namespace MWMechanics
                  .getMagnitude();
 
         if (clamp)
-            return std::clamp(static_cast<int>(x), 0, 100); //, normally clamped to [0..100] when used
-        return static_cast<int>(x);
+            return std::clamp(static_cast<std::int32_t>(x), 0, 100); //, normally clamped to [0..100] when used
+        return static_cast<std::int32_t>(x);
     }
 
-    int MechanicsManager::getBarterOffer(const MWWorld::Ptr& ptr, int basePrice, bool buying)
+    std::int32_t MechanicsManager::getBarterOffer(const MWWorld::Ptr& ptr, std::int32_t basePrice, bool buying)
     {
         // Make sure zero base price items/services can't be bought/sold for 1 gold
         // and return the intended base price for creature merchants
@@ -574,28 +598,28 @@ namespace MWMechanics
 
         // I suppose the temporary disposition change (second param to getDerivedDisposition()) _has_ to be considered
         // here, otherwise one would get different prices when exiting and re-entering the dialogue window...
-        int clampedDisposition = getDerivedDisposition(ptr);
+        std::int32_t clampedDisposition = getDerivedDisposition(ptr);
         float a = std::min(playerPtr.getClass().getSkill(playerPtr, ESM::Skill::Mercantile), 100.f);
         float b = std::min(0.1f * playerStats.getAttribute(ESM::Attribute::Luck).getModified(), 10.f);
         float c = std::min(0.2f * playerStats.getAttribute(ESM::Attribute::Personality).getModified(), 10.f);
         float d = std::min(ptr.getClass().getSkill(ptr, ESM::Skill::Mercantile), 100.f);
         float e = std::min(0.1f * sellerStats.getAttribute(ESM::Attribute::Luck).getModified(), 10.f);
         float f = std::min(0.2f * sellerStats.getAttribute(ESM::Attribute::Personality).getModified(), 10.f);
-        float pcTerm = (clampedDisposition - 50 + a + b + c) * playerStats.getFatigueTerm();
+        float pcTerm = (static_cast<float>(clampedDisposition - 50) + a + b + c) * playerStats.getFatigueTerm();
         float npcTerm = (d + e + f) * sellerStats.getFatigueTerm();
         float buyTerm = 0.01f * (100 - 0.5f * (pcTerm - npcTerm));
         float sellTerm = 0.01f * (50 - 0.5f * (npcTerm - pcTerm));
-        int offerPrice = int(basePrice * (buying ? buyTerm : sellTerm));
+        auto offerPrice = static_cast<std::int32_t>(static_cast<float>(basePrice) * (buying ? buyTerm : sellTerm));
         return std::max(1, offerPrice);
     }
 
-    int MechanicsManager::countDeaths(const ESM::RefId& id) const
+    std::int32_t MechanicsManager::countDeaths(const ESM::RefId& id) const
     {
         return mActors.countDeaths(id);
     }
 
     void MechanicsManager::getPersuasionDispositionChange(
-        const MWWorld::Ptr& npc, PersuasionType type, bool& success, int& tempChange, int& permChange)
+        const MWWorld::Ptr& npc, PersuasionType type, bool& success, std::int32_t& tempChange, std::int32_t& permChange)
     {
         const MWWorld::Store<ESM::GameSetting>& gmst
             = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>();
@@ -605,19 +629,19 @@ namespace MWMechanics
         MWWorld::Ptr playerPtr = getPlayer();
         const MWMechanics::NpcStats& playerStats = playerPtr.getClass().getNpcStats(playerPtr);
 
-        float npcRating1, npcRating2, npcRating3;
+        float npcRating1 = NAN, npcRating2 = NAN, npcRating3 = NAN;
         getPersuasionRatings(npcStats, npcRating1, npcRating2, npcRating3, false);
 
-        float playerRating1, playerRating2, playerRating3;
+        float playerRating1 = NAN, playerRating2 = NAN, playerRating3 = NAN;
         getPersuasionRatings(playerStats, playerRating1, playerRating2, playerRating3, true);
 
-        const int currentDisposition = getDerivedDisposition(npc);
+        const std::int32_t currentDisposition = getDerivedDisposition(npc);
 
-        float d = 1 - 0.02f * abs(currentDisposition - 50);
+        float d = 1 - 0.02f * static_cast<float>(abs(currentDisposition - 50));
         float target1 = d * (playerRating1 - npcRating1 + 50);
         float target2 = d * (playerRating2 - npcRating2 + 50);
 
-        float bribeMod;
+        float bribeMod = NAN;
         if (type == PT_Bribe10)
             bribeMod = gmst.find("fBribe10Mod")->mValue.getFloat();
         else if (type == PT_Bribe100)
@@ -636,40 +660,40 @@ namespace MWMechanics
         float y = 0;
 
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-        int roll = Misc::Rng::roll0to99(prng);
+        std::int32_t roll = Misc::Rng::roll0to99(prng);
 
         if (type == PT_Admire)
         {
             target1 = std::max(iPerMinChance, target1);
-            success = (roll <= target1);
-            float c = floor(fPerDieRollMult * (target1 - roll));
+            success = (static_cast<float>(roll) <= target1);
+            float c = std::floor(fPerDieRollMult * (target1 - static_cast<float>(roll)));
             x = success ? std::max(iPerMinChange, c) : c;
         }
         else if (type == PT_Intimidate)
         {
             target2 = std::max(iPerMinChance, target2);
 
-            success = (roll <= target2);
+            success = (static_cast<float>(roll) <= target2);
 
-            float r;
-            if (roll != target2)
-                r = floor(target2 - roll);
+            float r = NAN;
+            if (static_cast<float>(roll) != target2)
+                r = std::floor(target2 - static_cast<float>(roll));
             else
                 r = 1;
 
-            if (roll <= target2)
+            if (static_cast<float>(roll) <= target2)
             {
-                float s = floor(r * fPerDieRollMult * fPerTempMult);
+                float s = std::floor(r * fPerDieRollMult * fPerTempMult);
 
-                const int flee = npcStats.getAiSetting(MWMechanics::AiSetting::Flee).getBase();
-                const int fight = npcStats.getAiSetting(MWMechanics::AiSetting::Fight).getBase();
-                npcStats.setAiSetting(
-                    MWMechanics::AiSetting::Flee, std::clamp(flee + int(std::max(iPerMinChange, s)), 0, 100));
-                npcStats.setAiSetting(
-                    MWMechanics::AiSetting::Fight, std::clamp(fight + int(std::min(-iPerMinChange, -s)), 0, 100));
+                const std::int32_t flee = npcStats.getAiSetting(MWMechanics::AiSetting::Flee).getBase();
+                const std::int32_t fight = npcStats.getAiSetting(MWMechanics::AiSetting::Fight).getBase();
+                npcStats.setAiSetting(MWMechanics::AiSetting::Flee,
+                    std::clamp(flee + static_cast<std::int32_t>(std::max(iPerMinChange, s)), 0, 100));
+                npcStats.setAiSetting(MWMechanics::AiSetting::Fight,
+                    std::clamp(fight + static_cast<std::int32_t>(std::min(-iPerMinChange, -s)), 0, 100));
             }
 
-            float c = -std::abs(floor(r * fPerDieRollMult));
+            float c = -std::abs(std::floor(r * fPerDieRollMult));
             if (success)
             {
                 if (std::abs(c) < iPerMinChange)
@@ -682,34 +706,37 @@ namespace MWMechanics
                 }
                 else
                 {
-                    x = -floor(c * fPerTempMult);
+                    x = -std::floor(c * fPerTempMult);
                     y = c;
                 }
             }
             else
             {
-                x = floor(c * fPerTempMult);
+                x = std::floor(c * fPerTempMult);
                 y = c;
             }
         }
         else if (type == PT_Taunt)
         {
             target1 = std::max(iPerMinChance, target1);
-            success = (roll <= target1);
+            success = (static_cast<float>(roll) <= target1);
 
-            float c = std::abs(floor(target1 - roll));
+            float c = std::abs(std::floor(target1 - static_cast<float>(roll)));
 
             if (success)
             {
                 float s = c * fPerDieRollMult * fPerTempMult;
-                const int flee = npcStats.getAiSetting(AiSetting::Flee).getBase();
-                const int fight = npcStats.getAiSetting(AiSetting::Fight).getBase();
-                npcStats.setAiSetting(
-                    AiSetting::Flee, std::clamp(flee + std::min(-int(iPerMinChange), int(-s)), 0, 100));
-                npcStats.setAiSetting(
-                    AiSetting::Fight, std::clamp(fight + std::max(int(iPerMinChange), int(s)), 0, 100));
+                const std::int32_t flee = npcStats.getAiSetting(AiSetting::Flee).getBase();
+                const std::int32_t fight = npcStats.getAiSetting(AiSetting::Fight).getBase();
+                npcStats.setAiSetting(AiSetting::Flee,
+                    std::clamp(
+                        flee + std::min(-static_cast<std::int32_t>(iPerMinChange), static_cast<std::int32_t>(-s)), 0,
+                        100));
+                npcStats.setAiSetting(AiSetting::Fight,
+                    std::clamp(fight + std::max(static_cast<std::int32_t>(iPerMinChange), static_cast<std::int32_t>(s)),
+                        0, 100));
             }
-            x = floor(-c * fPerDieRollMult);
+            x = std::floor(-c * fPerDieRollMult);
 
             if (success && std::abs(x) < iPerMinChange)
                 x = -iPerMinChange;
@@ -717,29 +744,30 @@ namespace MWMechanics
         else // Bribe
         {
             target3 = std::max(iPerMinChance, target3);
-            success = (roll <= target3);
-            float c = floor((target3 - roll) * fPerDieRollMult);
+            success = (static_cast<float>(roll) <= target3);
+            float c = std::floor((target3 - static_cast<float>(roll)) * fPerDieRollMult);
 
             x = success ? std::max(iPerMinChange, c) : c;
         }
 
         if (type == PT_Intimidate)
         {
-            tempChange = int(x);
+            tempChange = static_cast<std::int32_t>(x);
             if (currentDisposition + tempChange > 100)
                 tempChange = 100 - currentDisposition;
             else if (currentDisposition + tempChange < 0)
                 tempChange = -currentDisposition;
-            permChange = success ? -int(tempChange / fPerTempMult) : int(y);
+            permChange = success ? -static_cast<std::int32_t>(static_cast<float>(tempChange) / fPerTempMult)
+                                 : static_cast<std::int32_t>(y);
         }
         else
         {
-            tempChange = int(x * fPerTempMult);
+            tempChange = static_cast<std::int32_t>(x * fPerTempMult);
             if (currentDisposition + tempChange > 100)
                 tempChange = 100 - currentDisposition;
             else if (currentDisposition + tempChange < 0)
                 tempChange = -currentDisposition;
-            permChange = int(tempChange / fPerTempMult);
+            permChange = static_cast<std::int32_t>(static_cast<float>(tempChange) / fPerTempMult);
         }
     }
 
@@ -750,15 +778,15 @@ namespace MWMechanics
     }
 
     bool MechanicsManager::playAnimationGroup(
-        const MWWorld::Ptr& ptr, std::string_view groupName, int mode, uint32_t number, bool scripted)
+        const MWWorld::Ptr& ptr, std::string_view groupName, std::int32_t mode, std::uint32_t number, bool scripted)
     {
         if (ptr.getClass().isActor())
             return mActors.playAnimationGroup(ptr, groupName, mode, number, scripted);
         else
             return mObjects.playAnimationGroup(ptr, groupName, mode, number, scripted);
     }
-    bool MechanicsManager::playAnimationGroupLua(const MWWorld::Ptr& ptr, std::string_view groupName, uint32_t loops,
-        float speed, std::string_view startKey, std::string_view stopKey, bool forceLoop)
+    bool MechanicsManager::playAnimationGroupLua(const MWWorld::Ptr& ptr, std::string_view groupName,
+        std::uint32_t loops, float speed, std::string_view startKey, std::string_view stopKey, bool forceLoop)
     {
         if (ptr.getClass().isActor())
             return mActors.playAnimationGroupLua(ptr, groupName, loops, speed, startKey, stopKey, forceLoop);
@@ -880,7 +908,7 @@ namespace MWMechanics
     {
         static const std::set<ESM::RefId> boundItemIdCache = makeBoundItemIdCache();
 
-        return boundItemIdCache.find(item.getCellRef().getRefId()) != boundItemIdCache.end();
+        return boundItemIdCache.contains(item.getCellRef().getRefId());
     }
 
     bool MechanicsManager::isAllowedToUse(const MWWorld::Ptr& ptr, const MWWorld::Ptr& target, MWWorld::Ptr& victim)
@@ -964,37 +992,37 @@ namespace MWMechanics
         }
     }
 
-    std::vector<std::pair<ESM::RefId, int>> MechanicsManager::getStolenItemOwners(const ESM::RefId& itemid)
+    std::vector<std::pair<ESM::RefId, std::int32_t>> MechanicsManager::getStolenItemOwners(const ESM::RefId& itemid)
     {
-        std::vector<std::pair<ESM::RefId, int>> result;
-        StolenItemsMap::const_iterator it = mStolenItems.find(itemid);
+        std::vector<std::pair<ESM::RefId, std::int32_t>> result;
+        auto it = mStolenItems.find(itemid);
         if (it == mStolenItems.end())
             return result;
         else
         {
             const OwnerMap& owners = it->second;
-            for (OwnerMap::const_iterator ownerIt = owners.begin(); ownerIt != owners.end(); ++ownerIt)
-                result.emplace_back(ownerIt->first.first, ownerIt->second);
+            for (const auto& owner : owners)
+                result.emplace_back(owner.first.first, owner.second);
             return result;
         }
     }
 
     bool MechanicsManager::isItemStolenFrom(const ESM::RefId& itemid, const MWWorld::Ptr& ptr)
     {
-        StolenItemsMap::const_iterator it = mStolenItems.find(itemid);
+        auto it = mStolenItems.find(itemid);
         if (it == mStolenItems.end())
             return false;
 
         const OwnerMap& owners = it->second;
         const ESM::RefId& ownerid = ptr.getCellRef().getRefId();
-        OwnerMap::const_iterator ownerFound = owners.find(std::make_pair(ownerid, false));
+        auto ownerFound = owners.find(std::make_pair(ownerid, false));
         if (ownerFound != owners.end())
             return true;
 
         const ESM::RefId& factionid = ptr.getClass().getPrimaryFaction(ptr);
         if (!factionid.empty())
         {
-            OwnerMap::const_iterator factionOwnerFound = owners.find(std::make_pair(factionid, true));
+            auto factionOwnerFound = owners.find(std::make_pair(factionid, true));
             return factionOwnerFound != owners.end();
         }
 
@@ -1002,14 +1030,14 @@ namespace MWMechanics
     }
 
     void MechanicsManager::confiscateStolenItemToOwner(
-        const MWWorld::Ptr& player, const MWWorld::Ptr& item, const MWWorld::Ptr& victim, int count)
+        const MWWorld::Ptr& player, const MWWorld::Ptr& item, const MWWorld::Ptr& victim, std::int32_t count)
     {
         if (player != getPlayer())
             return;
 
         const ESM::RefId& itemId = item.getCellRef().getRefId();
 
-        StolenItemsMap::iterator stolenIt = mStolenItems.find(itemId);
+        auto stolenIt = mStolenItems.find(itemId);
         if (stolenIt == mStolenItems.end())
             return;
 
@@ -1025,13 +1053,13 @@ namespace MWMechanics
         }
 
         // decrease count of stolen items
-        int toRemove = std::min(count, mStolenItems[itemId][owner]);
+        std::int32_t toRemove = std::min(count, mStolenItems[itemId][owner]);
         mStolenItems[itemId][owner] -= toRemove;
         if (mStolenItems[itemId][owner] == 0)
         {
             // erase owner from stolen items owners
             OwnerMap& owners = stolenIt->second;
-            OwnerMap::iterator ownersIt = owners.find(owner);
+            auto ownersIt = owners.find(owner);
             if (ownersIt != owners.end())
                 owners.erase(ownersIt);
         }
@@ -1051,14 +1079,14 @@ namespace MWMechanics
         MWWorld::ContainerStore& containerStore = targetContainer.getClass().getContainerStore(targetContainer);
         for (MWWorld::ContainerStoreIterator it = store.begin(); it != store.end(); ++it)
         {
-            StolenItemsMap::iterator stolenIt = mStolenItems.find(it->getCellRef().getRefId());
+            auto stolenIt = mStolenItems.find(it->getCellRef().getRefId());
             if (stolenIt == mStolenItems.end())
                 continue;
             OwnerMap& owners = stolenIt->second;
-            int itemCount = it->getCellRef().getCount();
-            for (OwnerMap::iterator ownerIt = owners.begin(); ownerIt != owners.end();)
+            std::int32_t itemCount = it->getCellRef().getCount();
+            for (auto ownerIt = owners.begin(); ownerIt != owners.end();)
             {
-                int toRemove = std::min(itemCount, ownerIt->second);
+                std::int32_t toRemove = std::min(itemCount, ownerIt->second);
                 itemCount -= toRemove;
                 ownerIt->second -= toRemove;
                 if (ownerIt->second == 0)
@@ -1067,7 +1095,7 @@ namespace MWMechanics
                     ++ownerIt;
             }
 
-            int toMove = it->getCellRef().getCount() - itemCount;
+            std::int32_t toMove = it->getCellRef().getCount() - itemCount;
 
             containerStore.add(*it, toMove);
             store.remove(*it, toMove);
@@ -1076,8 +1104,8 @@ namespace MWMechanics
         targetContainer.getCellRef().lock(50);
     }
 
-    void MechanicsManager::itemTaken(
-        const MWWorld::Ptr& ptr, const MWWorld::Ptr& item, const MWWorld::Ptr& container, int count, bool alarm)
+    void MechanicsManager::itemTaken(const MWWorld::Ptr& ptr, const MWWorld::Ptr& item, const MWWorld::Ptr& container,
+        std::int32_t count, bool alarm)
     {
         if (ptr != getPlayer())
             return;
@@ -1127,7 +1155,7 @@ namespace MWMechanics
         }
         if (alarm)
         {
-            int value = count;
+            std::int32_t value = count;
             if (!isGold)
                 value *= item.getClass().getValue(item);
             commitCrime(ptr, victim, OT_Theft, ownerCellRef->getFaction(), value);
@@ -1135,7 +1163,7 @@ namespace MWMechanics
     }
 
     bool MechanicsManager::commitCrime(const MWWorld::Ptr& player, const MWWorld::Ptr& victim, OffenseType type,
-        const ESM::RefId& factionId, int arg, bool victimAware)
+        const ESM::RefId& factionId, std::int32_t arg, bool victimAware)
     {
         // NOTE: victim may be empty
 
@@ -1144,7 +1172,13 @@ namespace MWMechanics
             return false;
 
         if (type == OT_Assault)
+        {
+            // **A blow that killed is the murder's**, which `actorKilled` commits, and no assault besides: no victim is
+            // left to report it, and Morrowind.exe charges none (upstream #8818).
+            if (!victim.isEmpty() && victim.getClass().getCreatureStats(victim).isDead())
+                return false;
             victimAware = true;
+        }
 
         // Find all the actors within the alarm radius
         std::vector<MWWorld::Ptr> neighbors;
@@ -1170,10 +1204,9 @@ namespace MWMechanics
             if (!canReportCrime(neighbor, victim, playerFollowers))
                 continue;
 
+            // **A murder needs a witness who sees it**, as every crime does: Morrowind.exe charges none for a kill no
+            // one detected, a sneak attack's among them (upstream #8818).
             if ((neighbor == victim && victimAware)
-                // Murder crime can be reported even if no one saw it (hearing is enough, I guess).
-                // TODO: Add mod support for stealth executions!
-                || (type == OT_Murder && neighbor != victim)
                 || (MWBase::Environment::get().getWorld()->getLOS(player, neighbor)
                     && awarenessCheck(player, neighbor)))
             {
@@ -1217,15 +1250,15 @@ namespace MWMechanics
         // Player's followers should not attack player, or try to arrest him
         if (actor.getClass().getCreatureStats(actor).getAiSequence().hasPackage(AiPackageTypeId::Follow))
         {
-            if (playerFollowers.find(actor) != playerFollowers.end())
+            if (playerFollowers.contains(actor))
                 return false;
         }
 
         return true;
     }
 
-    bool MechanicsManager::reportCrime(
-        const MWWorld::Ptr& player, const MWWorld::Ptr& victim, OffenseType type, const ESM::RefId& factionId, int arg)
+    bool MechanicsManager::reportCrime(const MWWorld::Ptr& player, const MWWorld::Ptr& victim, OffenseType type,
+        const ESM::RefId& factionId, std::int32_t arg)
     {
         const MWWorld::Store<ESM::GameSetting>& store
             = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>();
@@ -1234,8 +1267,8 @@ namespace MWMechanics
             victim.getClass().getCreatureStats(victim).notifyMurder();
 
         // Bounty and disposition penalty for each type of crime
-        int bounty;
-        float disp, dispVictim;
+        std::int32_t bounty = 0;
+        float disp = NAN, dispVictim = NAN;
         if (type == OT_Trespassing || type == OT_SleepingInOwnedBed)
         {
             bounty = store.find("iCrimeTresspass")->mValue.getInteger();
@@ -1259,9 +1292,10 @@ namespace MWMechanics
         }
         else if (type == OT_Theft)
         {
-            bounty = static_cast<int>(arg * store.find("fCrimeStealing")->mValue.getFloat());
+            bounty
+                = static_cast<std::int32_t>(static_cast<float>(arg) * store.find("fCrimeStealing")->mValue.getFloat());
             bounty = std::max(1, bounty); // Minimum bounty of 1, in case items with zero value are stolen
-            disp = dispVictim = store.find("fDispStealing")->mValue.getFloat() * arg;
+            disp = dispVictim = store.find("fDispStealing")->mValue.getFloat() * static_cast<float>(arg);
         }
         else
         {
@@ -1283,11 +1317,11 @@ namespace MWMechanics
         if (!victim.isEmpty() && (from - victim.getRefData().getPosition().asVec3()).length2() > radius * radius)
             neighbors.push_back(victim);
 
-        int id = MWBase::Environment::get().getWorld()->getPlayer().getNewCrimeId();
+        std::int32_t id = MWBase::Environment::get().getWorld()->getPlayer().getNewCrimeId();
 
         // What amount of provocation did this crime generate?
         // Controls whether witnesses will engage combat with the criminal.
-        int fight = 0, fightVictim = 0;
+        std::int32_t fight = 0, fightVictim = 0;
         if (type == OT_Trespassing || type == OT_SleepingInOwnedBed)
             fight = fightVictim = esmStore.get<ESM::GameSetting>().find("iFightTrespass")->mValue.getInteger();
         else if (type == OT_Pickpocket)
@@ -1334,37 +1368,37 @@ namespace MWMechanics
 
             NpcStats& observerStats = actor.getClass().getNpcStats(actor);
 
-            int alarm = observerStats.getAiSetting(AiSetting::Alarm).getBase();
-            float alarmTerm = 0.01f * alarm;
+            std::int32_t alarm = observerStats.getAiSetting(AiSetting::Alarm).getBase();
+            float alarmTerm = 0.01f * static_cast<float>(alarm);
 
             bool isActorVictim = actor == victim;
             float dispTerm = isActorVictim ? dispVictim : disp;
 
             bool isActorGuard = actor.getClass().isClass(actor, "guard");
 
-            int currentDisposition = getDerivedDisposition(actor);
+            std::int32_t currentDisposition = getDerivedDisposition(actor);
 
             bool isPermanent = false;
             bool applyOnlyIfHostile = false;
-            int dispositionModifier = 0;
+            std::int32_t dispositionModifier = 0;
             // Murdering and trespassing seem to do not affect disposition
             if (type == OT_Theft)
             {
-                dispositionModifier = static_cast<int>(dispTerm * alarmTerm);
+                dispositionModifier = static_cast<std::int32_t>(dispTerm * alarmTerm);
             }
             else if (type == OT_Pickpocket)
             {
                 if (alarm >= 100 && isActorGuard)
-                    dispositionModifier = static_cast<int>(dispTerm);
+                    dispositionModifier = static_cast<std::int32_t>(dispTerm);
                 else if (isActorVictim && isActorGuard)
                 {
                     isPermanent = true;
-                    dispositionModifier = static_cast<int>(dispTerm * alarmTerm);
+                    dispositionModifier = static_cast<std::int32_t>(dispTerm * alarmTerm);
                 }
                 else if (isActorVictim)
                 {
                     isPermanent = true;
-                    dispositionModifier = static_cast<int>(dispTerm);
+                    dispositionModifier = static_cast<std::int32_t>(dispTerm);
                 }
             }
             else if (type == OT_Assault)
@@ -1372,19 +1406,19 @@ namespace MWMechanics
                 if (isActorVictim && !isActorGuard)
                 {
                     isPermanent = true;
-                    dispositionModifier = static_cast<int>(dispTerm);
+                    dispositionModifier = static_cast<std::int32_t>(dispTerm);
                 }
                 else if (alarm >= 100)
-                    dispositionModifier = static_cast<int>(dispTerm);
+                    dispositionModifier = static_cast<std::int32_t>(dispTerm);
                 else if (isActorVictim && isActorGuard)
                 {
                     isPermanent = true;
-                    dispositionModifier = static_cast<int>(dispTerm * alarmTerm);
+                    dispositionModifier = static_cast<std::int32_t>(dispTerm * alarmTerm);
                 }
                 else
                 {
                     applyOnlyIfHostile = true;
-                    dispositionModifier = static_cast<int>(dispTerm * alarmTerm);
+                    dispositionModifier = static_cast<std::int32_t>(dispTerm * alarmTerm);
                 }
             }
 
@@ -1393,7 +1427,7 @@ namespace MWMechanics
             {
                 setCrimeId = true;
                 dispositionModifier = std::clamp(dispositionModifier, -currentDisposition, 100 - currentDisposition);
-                int baseDisposition = observerStats.getBaseDisposition();
+                std::int32_t baseDisposition = observerStats.getBaseDisposition();
                 observerStats.setBaseDisposition(baseDisposition + dispositionModifier);
             }
             else if (dispositionModifier != 0 && !applyOnlyIfHostile)
@@ -1419,22 +1453,22 @@ namespace MWMechanics
             {
                 // If Alarm is 0, treat it like 100 to calculate a Fight modifier for a victim of pickpocketing.
                 // Observers which do not try to arrest player do not care about pickpocketing at all.
-                if (type == OT_Pickpocket && isActorVictim && alarmTerm == 0.0f)
+                if (type == OT_Pickpocket && isActorVictim && alarmTerm == 0.0)
                     alarmTerm = 1.0;
                 else if (type == OT_Pickpocket && !isActorVictim)
                     alarmTerm = 0.0;
 
-                float fightTerm = static_cast<float>(isActorVictim ? fightVictim : fight);
+                auto fightTerm = static_cast<float>(isActorVictim ? fightVictim : fight);
                 fightTerm += getFightDispositionBias(dispTerm);
                 fightTerm += getFightDistanceBias(actor, player);
                 fightTerm *= alarmTerm;
 
-                const int observerFightRating = observerStats.getAiSetting(AiSetting::Fight).getBase();
-                if (observerFightRating + fightTerm > 100)
+                const std::int32_t observerFightRating = observerStats.getAiSetting(AiSetting::Fight).getBase();
+                if (static_cast<float>(observerFightRating) + fightTerm > 100)
                     fightTerm = static_cast<float>(100 - observerFightRating);
                 fightTerm = std::max(0.f, fightTerm);
 
-                if (observerFightRating + fightTerm >= 100)
+                if (static_cast<float>(observerFightRating) + fightTerm >= 100)
                 {
                     if (dispositionModifier != 0 && applyOnlyIfHostile)
                     {
@@ -1448,7 +1482,8 @@ namespace MWMechanics
 
                     // Apply aggression value to the base Fight rating, so that the actor can continue fighting
                     // after a Calm spell wears off
-                    observerStats.setAiSetting(AiSetting::Fight, observerFightRating + static_cast<int>(fightTerm));
+                    observerStats.setAiSetting(
+                        AiSetting::Fight, observerFightRating + static_cast<std::int32_t>(fightTerm));
 
                     setCrimeId = true;
 
@@ -1473,16 +1508,18 @@ namespace MWMechanics
             {
                 const ESM::RefId& factionID = victim.getClass().getPrimaryFaction(victim);
 
-                const std::map<ESM::RefId, int>& playerRanks = player.getClass().getNpcStats(player).getFactionRanks();
-                if (playerRanks.find(factionID) != playerRanks.end())
+                const std::map<ESM::RefId, std::int32_t>& playerRanks
+                    = player.getClass().getNpcStats(player).getFactionRanks();
+                if (playerRanks.contains(factionID))
                 {
                     player.getClass().getNpcStats(player).expell(factionID, true);
                 }
             }
             else if (!factionId.empty())
             {
-                const std::map<ESM::RefId, int>& playerRanks = player.getClass().getNpcStats(player).getFactionRanks();
-                if (playerRanks.find(factionId) != playerRanks.end())
+                const std::map<ESM::RefId, std::int32_t>& playerRanks
+                    = player.getClass().getNpcStats(player).getFactionRanks();
+                if (playerRanks.contains(factionId))
                 {
                     player.getClass().getNpcStats(player).expell(factionId, true);
                 }
@@ -1534,7 +1571,7 @@ namespace MWMechanics
                 if (!script.empty() && target.getRefData().getLocals().hasVar(script, "onpchitme")
                     && attacker == player)
                 {
-                    const int fight
+                    const std::int32_t fight
                         = target.getClass().getCreatureStats(target).getAiSetting(AiSetting::Fight).getModified();
                     peaceful = (fight == 0);
                 }
@@ -1547,7 +1584,7 @@ namespace MWMechanics
                     // Force friendly actors into combat to prevent infighting between followers
                     for (const auto& follower : cachedAllies.getActorsSidingWith(target))
                     {
-                        if (follower != attacker && follower != player)
+                        if (follower != attacker && follower != player && mActors.isActive(follower))
                             startCombat(follower, attacker, &attackerAllies);
                     }
                 }
@@ -1587,7 +1624,7 @@ namespace MWMechanics
         {
             std::set<MWWorld::Ptr> playerFollowers;
             getActorsSidingWith(player, playerFollowers);
-            if (playerFollowers.find(attacker) == playerFollowers.end())
+            if (!playerFollowers.contains(attacker))
                 return;
         }
 
@@ -1615,7 +1652,7 @@ namespace MWMechanics
         {
             static float fSneakSkillMult = store.find("fSneakSkillMult")->mValue.getFloat();
             static float fSneakBootMult = store.find("fSneakBootMult")->mValue.getFloat();
-            float sneak = static_cast<float>(ptr.getClass().getSkill(ptr, ESM::Skill::Sneak));
+            auto sneak = ptr.getClass().getSkill(ptr, ESM::Skill::Sneak);
             float agility = stats.getAttribute(ESM::Attribute::Agility).getModified();
             float luck = stats.getAttribute(ESM::Attribute::Luck).getModified();
             float bootWeight = 0;
@@ -1668,9 +1705,9 @@ namespace MWMechanics
 
         float target = x - y;
         if (useCache)
-            return observerStats.getAwarenessRoll() >= target;
+            return static_cast<float>(observerStats.getAwarenessRoll()) >= target;
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-        return Misc::Rng::roll0to99(prng) >= target;
+        return static_cast<float>(Misc::Rng::roll0to99(prng)) >= target;
     }
 
     void MechanicsManager::startCombat(
@@ -1785,12 +1822,12 @@ namespace MWMechanics
         return mActors.getActorsFollowing(actor);
     }
 
-    std::vector<int> MechanicsManager::getActorsFollowingIndices(const MWWorld::Ptr& actor)
+    std::vector<std::int32_t> MechanicsManager::getActorsFollowingIndices(const MWWorld::Ptr& actor)
     {
         return mActors.getActorsFollowingIndices(actor);
     }
 
-    std::map<int, MWWorld::Ptr> MechanicsManager::getActorsFollowingByIndex(const MWWorld::Ptr& actor)
+    std::map<std::int32_t, MWWorld::Ptr> MechanicsManager::getActorsFollowingByIndex(const MWWorld::Ptr& actor)
     {
         return mActors.getActorsFollowingByIndex(actor);
     }
@@ -1815,7 +1852,7 @@ namespace MWMechanics
         mActors.getActorsSidingWith(actor, out);
     }
 
-    size_t MechanicsManager::countSavedGameRecords() const
+    std::size_t MechanicsManager::countSavedGameRecords() const
     {
         return 1 // Death counter
             + 1; // Stolen items
@@ -1832,7 +1869,7 @@ namespace MWMechanics
         writer.endRecord(ESM::REC_STLN);
     }
 
-    void MechanicsManager::readRecord(ESM::ESMReader& reader, uint32_t type)
+    void MechanicsManager::readRecord(ESM::ESMReader& reader, std::uint32_t type)
     {
         if (type == ESM::REC_STLN)
         {
@@ -1997,13 +2034,13 @@ namespace MWMechanics
         mActors.cleanupSummonedCreature(creature);
     }
 
-    void MechanicsManager::reportStats(unsigned int frameNumber, Misc::FrameStats& stats) const
+    void MechanicsManager::reportStats(std::uint32_t frameNumber, Misc::FrameStats& stats) const
     {
         stats.setAttribute(frameNumber, "Mechanics Actors", static_cast<double>(mActors.size()));
         stats.setAttribute(frameNumber, "Mechanics Objects", static_cast<double>(mObjects.size()));
     }
 
-    int MechanicsManager::getGreetingTimer(const MWWorld::Ptr& ptr) const
+    std::int32_t MechanicsManager::getGreetingTimer(const MWWorld::Ptr& ptr) const
     {
         return mActors.getGreetingTimer(ptr);
     }

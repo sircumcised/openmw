@@ -1,17 +1,19 @@
-#ifndef GAME_MWWORLD_REFDATA_H
-#define GAME_MWWORLD_REFDATA_H
+#pragma once
 
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include <osg/Vec3f>
+#include <osg/ref_ptr>
+
+#include <apps/openmw/mwscript/locals.hpp>
 #include <components/esm/position.hpp>
 #include <components/esm/refid.hpp>
 #include <components/esm3/animationstate.hpp>
+#include <components/misc/worldposition.hpp>
 
-#include "../mwscript/locals.hpp"
-#include "../mwworld/customdata.hpp"
-
-#include <osg/ref_ptr>
-
-#include <memory>
-#include <string>
+#include "customdata.hpp"
 
 namespace SceneUtil
 {
@@ -47,22 +49,26 @@ namespace MWWorld
 
         MWScript::Locals mLocals;
         std::shared_ptr<MWLua::LocalScripts> mLuaScripts;
+        /// The record's form of where the reference stands: its position narrowed from mWorldPosition, its rotation its
+        /// own.
         ESM::Position mPosition;
+        /// Where the reference stands in the world.
+        Misc::WorldPosition mWorldPosition;
         ESM::AnimationState mAnimationState;
         std::unique_ptr<CustomData> mCustomData;
-        unsigned int mFlags;
+        std::uint32_t mFlags{};
 
         /// separate delete flag used for deletion by a content file
         /// @note not stored in the save game file.
-        bool mDeletedByContentFile : 1;
+        bool mDeletedByContentFile : 1 {};
 
-        bool mEnabled : 1;
+        bool mEnabled : 1 {};
 
     public:
-        bool mPhysicsPostponed : 1;
+        bool mPhysicsPostponed : 1 {};
 
     private:
-        bool mChanged : 1;
+        bool mChanged : 1 {};
 
         void copy(const RefData& refData);
 
@@ -74,16 +80,16 @@ namespace MWWorld
         /// @param cellRef Used to copy constant data such as position into this class where it can
         /// be altered without affecting the original data. This makes it possible
         /// to reset the position as the original data is still held in the CellRef
-        RefData(const ESM::CellRef& cellRef);
-        RefData(const ESM4::Reference& cellRef);
-        RefData(const ESM4::ActorCharacter& cellRef);
+        explicit RefData(const ESM::CellRef& cellRef);
+        explicit RefData(const ESM4::Reference& cellRef);
+        explicit RefData(const ESM4::ActorCharacter& cellRef);
 
         RefData(const ESM::ObjectState& objectState, bool deletedByContentFile);
         ///< Ignores local variables and custom data (not enough context available here to
         /// perform these operations).
 
         RefData(const RefData& refData);
-        RefData(RefData&& other);
+        RefData(RefData&& other) noexcept;
 
         ~RefData();
 
@@ -92,7 +98,7 @@ namespace MWWorld
         /// perform this operations).
 
         RefData& operator=(const RefData& refData);
-        RefData& operator=(RefData&& other);
+        RefData& operator=(RefData&& other) noexcept;
 
         /// Return base node (can be a null pointer).
         SceneUtil::PositionAttitudeTransform* getBaseNode();
@@ -130,8 +136,16 @@ namespace MWWorld
 
         void disable();
 
+        /// A position and a rotation as a record states them.
         void setPosition(const ESM::Position& pos);
         const ESM::Position& getPosition() const;
+
+        /// A position computed at run time, which the record's is narrowed from.
+        void setWorldPosition(const Misc::WorldPosition& position);
+        const Misc::WorldPosition& getWorldPosition() const { return mWorldPosition; }
+
+        /// A rotation alone, which leaves the world position as it is.
+        void setRotation(const osg::Vec3f& rotation);
 
         void setCustomData(std::unique_ptr<CustomData>&& value) noexcept;
         ///< Set custom data (potentially replacing old custom data). The ownership of \a data is
@@ -161,5 +175,3 @@ namespace MWWorld
         ESM::AnimationState& getAnimationState();
     };
 }
-
-#endif

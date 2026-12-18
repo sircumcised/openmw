@@ -1,8 +1,7 @@
-#ifndef CSM_WOLRD_DATA_H
-#define CSM_WOLRD_DATA_H
+#pragma once
 
-#include <QObject>
-
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -10,8 +9,7 @@
 #include <variant>
 #include <vector>
 
-#include <apps/opencs/model/world/collection.hpp>
-#include <apps/opencs/model/world/record.hpp>
+#include <QObject>
 
 #include <components/esm3/debugprofile.hpp>
 #include <components/esm3/filter.hpp>
@@ -41,6 +39,7 @@
 #include <components/toutf8/toutf8.hpp>
 
 #include "cell.hpp"
+#include "collection.hpp"
 #include "idcollection.hpp"
 #include "infocollection.hpp"
 #include "land.hpp"
@@ -48,13 +47,12 @@
 #include "nestedidcollection.hpp"
 #include "nestedinfocollection.hpp"
 #include "pathgrid.hpp"
+#include "record.hpp"
 #include "refcollection.hpp"
 #include "refidcollection.hpp"
 #include "resourcesmanager.hpp"
-#include "universalid.hpp"
-#ifndef Q_MOC_RUN
 #include "subcellcollection.hpp"
-#endif
+#include "universalid.hpp"
 
 class QAbstractItemModel;
 class QModelIndex;
@@ -125,9 +123,9 @@ namespace CSMWorld
         std::map<UniversalId::Type, QAbstractItemModel*> mModelIndex;
         ESM::ReadersCache mReaders;
         const ESM::Dialogue* mDialogue; // last loaded dialogue
-        bool mBase;
-        bool mProject;
-        std::map<ESM::RefId, std::map<ESM::RefNum, unsigned int>> mRefLoadCache;
+        bool mBase{};
+        bool mProject{};
+        std::map<ESM::RefId, std::map<ESM::RefNum, std::uint32_t>> mRefLoadCache;
         std::size_t mReaderIndex;
 
         Files::PathContainer mDataPaths;
@@ -139,20 +137,19 @@ namespace CSMWorld
         InfoOrderByTopic mJournalInfoOrder;
         InfoOrderByTopic mTopicInfoOrder;
 
-        Data(const Data&) = delete;
-        Data& operator=(const Data&) = delete;
-
         void addModel(QAbstractItemModel* model, UniversalId::Type type, bool update = true);
 
         static void appendIds(std::vector<ESM::RefId>& ids, const CollectionBase& collection, bool listDeleted);
         ///< Append all IDs from collection to \a ids.
 
-        static int count(RecordBase::State state, const CollectionBase& collection);
+        static std::int32_t count(RecordBase::State state, const CollectionBase& collection);
 
         void loadFallbackEntries();
 
     public:
-        Data(ToUTF8::FromType encoding, const Files::PathContainer& dataPaths, const std::vector<std::string>& archives,
+        Data(const Data&) = delete;
+        Data& operator=(const Data&) = delete;
+        Data(ToUTF8::FromType encoding, Files::PathContainer dataPaths, const std::vector<std::string>& archives,
             const std::filesystem::path& resDir);
 
         ~Data() override;
@@ -292,6 +289,12 @@ namespace CSMWorld
         /// \note The returned table may either be the model for the ID itself or the model that
         /// contains the record specified by the ID.
 
+        template <typename ModelT>
+        ModelT& getTableModel(const UniversalId& id)
+        {
+            return dynamic_cast<ModelT&>(*getTableModel(id));
+        }
+
         const ActorAdapter* getActorAdapter() const;
 
         ActorAdapter* getActorAdapter();
@@ -299,9 +302,9 @@ namespace CSMWorld
         void merge();
         ///< Merge modified into base.
 
-        int getTotalRecords(const std::vector<std::filesystem::path>& files); // for better loading bar
+        std::int32_t getTotalRecords(const std::vector<std::filesystem::path>& files); // for better loading bar
 
-        int startLoading(const std::filesystem::path& path, bool base, bool project);
+        std::int32_t startLoading(const std::filesystem::path& path, bool base, bool project);
         ///< Begin merging content of a file into base or modified.
         ///
         /// \param project load project file instead of content file
@@ -320,7 +323,7 @@ namespace CSMWorld
         ///
         /// \param listDeleted include deleted record in the list
 
-        int count(RecordBase::State state) const;
+        std::int32_t count(RecordBase::State state) const;
         ///< Return number of top-level records with the given \a state.
 
     signals:
@@ -337,8 +340,6 @@ namespace CSMWorld
 
         void dataChanged(const QModelIndex& topLeft, const QModelIndex& bottomRight);
 
-        void rowsChanged(const QModelIndex& parent, int start, int end);
+        void rowsChanged(const QModelIndex& parent, std::int32_t start, std::int32_t end);
     };
 }
-
-#endif

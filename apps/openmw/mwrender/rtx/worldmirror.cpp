@@ -2,18 +2,15 @@
 
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
-#include <iterator>
 #include <memory>
+#include <optional>
 #include <span>
-#include <string>
-#include <utility>
 #include <vector>
 
 #include <osg/Geometry>
-#include <osg/Image>
 #include <osg/Matrixd>
-#include <osg/Matrixf>
 #include <osg/Node>
 #include <osg/PositionAttitudeTransform>
 #include <osg/Referenced>
@@ -27,69 +24,60 @@
 #include <apps/openmw/mwworld/cell.hpp>
 #include <apps/openmw/mwworld/cellstore.hpp>
 #include <apps/openmw/mwworld/weather.hpp>
+#include <components/contentstore/store.hpp>
 #include <components/esm/refid.hpp>
 #include <components/esm3/loadcell.hpp>
-#include <components/misc/result.hpp>
+#include <components/misc/worldposition.hpp>
 #include <components/nifosg/nifloader.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/rtx/frame/camera.hpp>
-#include <components/rtx/image/imagedescription.hpp>
-#include <components/rtx/mirror/cells/cellgrid.hpp>
-#include <components/rtx/mirror/cells/cellworld.hpp>
-#include <components/rtx/mirror/cells/nightday.hpp>
+#include <components/rtx/mirror/cells/read/cellgrid.hpp>
+#include <components/rtx/mirror/cells/worldaround.hpp>
+#include <components/rtx/mirror/contentmemory.hpp>
 #include <components/rtx/mirror/extractionstats.hpp>
+#include <components/rtx/mirror/meshreader.hpp>
+#include <components/rtx/mirror/released.hpp>
+#include <components/rtx/mirror/sceneextractor.hpp>
+#include <components/rtx/mirror/templates/nightday.hpp>
+#include <components/rtx/prepare/contentpreparation.hpp>
+#include <components/rtx/preprocess/contentpreprocessor.hpp>
+#include <components/rtx/preprocess/contentstats.hpp>
+#include <components/rtx/preprocess/texturefeed.hpp>
+#include <components/rtx/renderer/framespend.hpp>
+#include <components/rtx/renderer/residency.hpp>
+#include <components/rtx/renderer/sceneholder.hpp>
+#include <components/rtx/renderer/sceneuploader.hpp>
 #include <components/rtx/renderer/slot.hpp>
+#include <components/rtx/scene/deformertable.hpp>
 #include <components/rtx/scene/mesh.hpp>
 #include <components/rtx/scene/meshtable.hpp>
+#include <components/rtx/scene/ripple.hpp>
+#include <components/rtx/scene/sceneorigin.hpp>
 #include <components/sceneutil/unrefqueue.hpp>
 #include <components/terrain/storage.hpp>
 #include <components/terrain/world.hpp>
 #include <components/vfs/manager.hpp>
 #include <components/vfs/pathutil.hpp>
-#include <components/vfs/recursivedirectoryiterator.hpp>
+#include <components/vfs/recursivedirectoryiterator.hpp> // IWYU pragma: keep: the range whole, which a call returns by value
 
 #include "classmasks.hpp"
 #include "mirrorknobs.hpp"
+#include "scenecontent.hpp"
 #include "tracedgroundcover.hpp"
 
 namespace MWRender
 {
     namespace
     {
-        /// The game's own models and images, as `Rtx::CellReader` asks for them.
-        class SceneContent final : public Rtx::ContentSource
-        {
-        public:
-            explicit SceneContent(Resource::SceneManager& scenes)
-                : mScenes(scenes)
-            {
-            }
-
-            osg::ref_ptr<const osg::Node> getTemplate(VFS::Path::NormalizedView path) override
-            {
-                // Uncompiled, because nothing here has a context to compile for: `compile` queues
-                // the model's OpenGL objects, and this renderer initialises no OpenGL.
-                return mScenes.getTemplate(path, false);
-            }
-
-            Misc::Result<osg::ref_ptr<const osg::Image>, std::string> getImage(VFS::Path::NormalizedView path) override
-            {
-                return Rtx::openImage(*mScenes.getImageManager(), path);
-            }
-
-        private:
-            Resource::SceneManager& mScenes;
-        };
-
         /// Which child the ring's day-night switches show: the game's mode, whose value is the
         /// child's index as the ring's is, or the child each file opens on where the game drives
         /// no switch.
         Rtx::NightDayMode nightDayOf(const WorldState& world)
         {
-            static_assert(static_cast<unsigned int>(Rtx::NightDayMode::Default) == MWWorld::Default
-                && static_cast<unsigned int>(Rtx::NightDayMode::ExteriorNight) == MWWorld::ExteriorNight
-                && static_cast<unsigned int>(Rtx::NightDayMode::InteriorDay) == MWWorld::InteriorDay);
+            static_assert(static_cast<std::uint32_t>(Rtx::NightDayMode::Default) == MWWorld::Default
+                && static_cast<std::uint32_t>(Rtx::NightDayMode::ExteriorNight) == MWWorld::ExteriorNight
+                && static_cast<std::uint32_t>(Rtx::NightDayMode::InteriorDay) == MWWorld::InteriorDay);
 
             if (!world.mNightDayMode.has_value())
                 return Rtx::NightDayMode::Authored;
@@ -98,42 +86,21 @@ namespace MWRender
             return static_cast<Rtx::NightDayMode>(*world.mNightDayMode);
         }
 
-        /// What every walk this renderer makes takes: an exclusion of what the ray tracer draws
-        /// itself, never a selection of what a walk is interested in. A node mask is AND-ed at
-        /// every node, so naming `Mask_WeatherParticles` to mean "the weather subtree" extracted
-        /// every storm with its particles missing, because a blizzard's own particles are marked
-        /// `Mask_ParticleSystem`. Which subtree is walked is answered by where the walk starts.
-        /// The ground is the ring's: what `TracedTerrain` stands under `Mask_Terrain` is the
-        /// intersector's, and walked it would place every loaded cell's ground a second time.
-        ///
-        /// **`Mask_UpdateVisitor` is what the content hides with, and it is named here rather than
-        /// asked of `NifOsg::Loader`.** The loader is told that bit by `RenderingManager`, and this
-        /// renderer is built before there is a rendering manager to tell it, so a mask that reads
-        /// the loader's answer subtracts nought: every node a `NifOsg::VisController` hides is
-        /// traced anyway, and the Heart of Lorkhan stands wearing the whole of its destruction at
-        /// the frame that sequence opens on. The bit is the engine's own decision and a constant,
-        /// so it is stated as one and no order can reach it — which is what
-        /// `MWRender::ObjectPaging` does with the same bit for the same reason.
-        /// `WorldMirror::mirror` checks the loader against it.
-        constexpr osg::Node::NodeMask sWorldTraversal = ~static_cast<osg::Node::NodeMask>(
-            Mask_Sky | Mask_Sun | Mask_SimpleWater | Mask_Terrain | Mask_UpdateVisitor);
-
-        /// What each walk this renderer makes over the one extractor is anchored at. Four roots the
-        /// walk cannot tell apart by structure, so each is named; the world's is nought, which is
-        /// what `SceneExtractor::extract` calls a caller that walks one whole graph.
-        enum Anchor : std::size_t
+        /// What each walk over the one extractor is anchored at: four roots the walk cannot tell apart by
+        /// structure. The world's is nought, which `SceneExtractor::extract` calls a caller that walks one
+        /// whole graph.
+        namespace Anchor
         {
-            World = 0,
-            Sea = 1,
-            Rain = 2,
-            Effect = 3,
-        };
+            constexpr std::size_t World = 0;
+            constexpr std::size_t Sea = 1;
+            constexpr std::size_t Rain = 2;
+            constexpr std::size_t Effect = 3;
+        }
 
-        /// What the world walk may see: `sWorldTraversal`, without the player or the actors where the
-        /// eye's view mask leaves them out — `WorldMirror::setViewMask`. Those two only, because they
-        /// share one class: the trace's ray mask hides every other class the view leaves out, and
-        /// a walk that went on past an actor would stand it in the class the player keeps on.
-        constexpr osg::Node::NodeMask worldTraversal(const unsigned int view)
+        /// What the world walk may see: `sWorldTraversal`, without the player or the actors where the eye's
+        /// view mask leaves them out. Those two only, because the trace's ray mask hides every other class
+        /// the view leaves out, and a walk past an actor would stand it in the class the player keeps on.
+        constexpr osg::Node::NodeMask worldTraversal(const std::uint32_t view)
         {
             constexpr osg::Node::NodeMask walkedByView = Mask_Player | Mask_Actor;
 
@@ -147,23 +114,22 @@ namespace MWRender
             "a view that leaves out Mask_PlayerHidden still walks it: the tracer places it shadow-only");
     }
 
-    WorldMirror::WorldMirror(const MirrorKnobs& knobs)
-        : mWalk{ .mSpecular = knobs.mSpecularLayout }
-        , mGroundcoverReach(knobs.mGroundcoverReach)
-        , mGroundcoverDensity(knobs.mGroundcoverDensity)
-        , mGroundcoverLampLit(knobs.mGroundcoverLampLit)
-        , mDistantStatics(knobs.mDistantStatics)
-        , mExtractor(mScene, mWalk, Rtx::sWorldExtractorRoom)
+    WorldMirror::WorldMirror(
+        const MirrorKnobs& knobs, ContentStore::Store* const store, Rtx::SceneIdentities& identities)
+        : mStore(store)
+        , mWalk{ .mContent{} }
+        , mScene(identities, Rtx::sWorldRoom)
+        , mKnobs(knobs)
+        , mExtractor(mScene, mWalk, Rtx::sWorldExtractorRoom, Rtx::HoldTier::Near)
         , mTraversal(worldTraversal(~0u))
-        , mReach(knobs.mReach)
     {
         mRing.setMinSize(knobs.mMinSize);
-        // The sky is not mirrored: the engine rebuilds it every frame, state sets and all, so
-        // walking it churns the identity maps and makes every frame a full rebuild, and a ray that
-        // reaches the sky gets this renderer's own. The simple water is the local map's copy of the
-        // sea, which a mirror walking both would place twice. What the content hides is the one bit
-        // `sWorldTraversal` names, rather than none, so the update traversal still reaches a hidden
-        // bone.
+        if (knobs.mDigests)
+            mScene.keepDigests();
+        // The sky is not mirrored: the engine rebuilds it every frame, so walking it churns the identity maps
+        // and makes every frame a full rebuild. The simple water is the local map's copy of the sea, which
+        // would be placed twice. Only the one hidden bit is excluded, so the update traversal still reaches a
+        // hidden bone.
         mExtractor.setTraversalMask(mTraversal);
 
         // Where the engine stamps its identities: the cell roots under the scene root and the
@@ -223,16 +189,15 @@ namespace MWRender
 
     void WorldMirror::detach()
     {
-        // **The ring's thread reads the storages the world owns.** A world with nothing in it is
-        // what stops the thread and drops what it held.
-        mRing.follow(Rtx::WorldAround{});
-
-        // What the ring held on the extractor's rows goes back, and the sweep frees them with
-        // everything the walks stood: nothing of this world stays in the scene. Not on the way
-        // out of an exception a frame threw, where the scene is whatever the throw left and the
-        // assert in the retire would stand between the throw and its message.
-        if (std::uncaught_exceptions() == 0)
+        // The ring's thread reads the storages the world owns, so it is stopped either way. On the way out of an
+        // exception a frame threw the scene is whatever the throw left, and nothing of it is dropped: the asserts of
+        // the ring's drops and of the retire would stand between the throw and its message.
+        if (std::uncaught_exceptions() > 0)
+            mRing.stop();
+        else
         {
+            // A world with nothing in it stops the thread.
+            mRing.follow(Rtx::WorldAround{});
             mExtractor.detach(mRing);
             release(mExtractor.getReleased());
         }
@@ -246,8 +211,9 @@ namespace MWRender
     {
         assert(mGroundcover == nullptr && "the default worldspace's ground made twice for one world");
 
-        if (mGroundcoverReach > 0.0f)
-            mGroundcover = std::make_unique<TracedGroundcover>(store, mGroundcoverDensity, mGroundcoverLampLit);
+        if (mKnobs.mGroundcoverReach > 0.0f)
+            mGroundcover
+                = std::make_unique<TracedGroundcover>(store, mKnobs.mGroundcoverDensity, mKnobs.mGroundcoverLampLit);
     }
 
     Rtx::ContentMemory WorldMirror::getContentMemory()
@@ -260,14 +226,21 @@ namespace MWRender
             .mVerticesUsed = meshes.getVertexRuns().getUsed(),
             .mIndexEnd = meshes.getIndexRuns().getEnd(),
             .mIndicesUsed = meshes.getIndexRuns().getUsed(),
+            .mRestingVertices = meshes.getRestingGeometry().mVertices,
+            .mRestingIndices = meshes.getRestingGeometry().mIndices,
+            .mVertexHoles = static_cast<std::uint32_t>(meshes.getVertexRuns().getHoleCount()),
+            .mIndexHoles = static_cast<std::uint32_t>(meshes.getIndexRuns().getHoleCount()),
+            .mGeometryBytes = meshes.getGeometryBytes(),
             .mLayerEnd = count(mScene.materials().getLayers()),
-            .mMaskEnd = count(mScene.materials().getMasks()),
+            .mMaskEnd = mScene.materials().getMaskRuns().getEnd(),
             .mRigRunEnd = count(deformers.getRuns()),
             .mInfluenceEnd = count(deformers.getInfluences()),
             .mOffsetEnd = count(deformers.getMorphOffsets()),
             .mPoseEnd = count(deformers.getPoses()),
             .mBindVertexEnd = deformers.getBindVertexCount(),
+            .mRestingTextures = static_cast<std::uint32_t>(mScene.textures().getResting().getCount()),
             .mReader = mRing.getReaderMemory(),
+            .mRing = mRing.countStanding(),
         };
     }
 
@@ -277,7 +250,7 @@ namespace MWRender
         mSeaCentre = stood.isExterior() ? seaCentre(stood.getGridX(), stood.getGridY()) : osg::Vec2f(0.f, 0.f);
     }
 
-    void WorldMirror::setViewMask(const unsigned int view)
+    void WorldMirror::setViewMask(const std::uint32_t view)
     {
         mTraversal = worldTraversal(view);
         mExtractor.setTraversalMask(mTraversal);
@@ -287,17 +260,14 @@ namespace MWRender
     {
         const std::size_t frameNumber = frame.mWhen.getFrameNumber();
 
-        // **Whatever the loader hides with has to be inside what this mask excludes.**
-        // `sWorldTraversal` names that bit rather than asking, because the loader is told it by
-        // `RenderingManager` and this renderer is built first — so the two are checked against each
-        // other here instead, where a walk is about to use the mask. A loader nobody has told yet
-        // hides with nothing and passes: what this catches is the engine moving the bit.
-        assert((NifOsg::Loader::getHiddenNodeMask() & ~static_cast<unsigned int>(Mask_UpdateVisitor)) == 0
+        // Whatever the loader hides with has to be inside what this mask excludes. A loader nobody has told
+        // yet hides with nothing and passes: this catches the engine moving the bit.
+        assert((NifOsg::Loader::getHiddenNodeMask() & ~static_cast<std::uint32_t>(Mask_UpdateVisitor)) == 0
             && "the loader hides with a bit the walk's mask does not exclude");
 
         // The world's clock and not this renderer's, or the controllers would run while the game
         // was paused.
-        mExtractor.setSimulationTime(
+        mExtractor.stepClock(
             frame.mWhen.getSimulationTime(), frame.mPaused ? 0.0 : static_cast<double>(frame.mDeltaTime));
 
         // What goes is the lists a walk refills wholesale; the meshes, materials and textures stay
@@ -308,20 +278,23 @@ namespace MWRender
         // What the weather drops, walked as a second root, because the sky's mask keeps the world
         // walk out of that subtree: the same systems the rasterizer draws, stood at the eye.
         const osg::Matrixd inverseView = osg::Matrixd::inverse(view);
-        const osg::Vec3f eye = inverseView.getTrans();
-        mEye = eye;
+        const Misc::WorldPosition eye(inverseView.getTrans());
+        mEye = eye.narrowed();
+
+        // Before anything is described, since every list the walk refills is described about it.
+        mScene.setOrigin(Rtx::SceneOrigin::nearest(eye));
 
         // And the eye every billboard in the world turns to, which the rasterizer's cull hands its
-        // `AutoTransform`s and this walk has to be told.
-        mExtractor.setEye(Rtx::viewBasisOf(inverseView));
-        mExtractor.extractPrecipitation(frame.mPrecipitation.getRainNode(), eye, Anchor::Rain, frameNumber);
-        mExtractor.extractPrecipitation(frame.mPrecipitation.getParticleNode(), eye, Anchor::Effect, frameNumber);
+        // `AutoTransform`s and each walk has to be told.
+        const Rtx::WalkTold told{ .mFrame = frameNumber, .mEye = Rtx::viewBasisOf(inverseView) };
+        mExtractor.extractPrecipitation(frame.mPrecipitation.getRainNode(), eye, Anchor::Rain, told);
+        mExtractor.extractPrecipitation(frame.mPrecipitation.getParticleNode(), eye, Anchor::Effect, told);
 
         // The sea, where the frame says there is one: hidden by its mask otherwise, as the
         // rasterizer's `updateVisible` hid the same plane, so the walk leaves no placement of it.
         mSea->setPosition(osg::Vec3f(mSeaCentre.x(), mSeaCentre.y(), frame.mWorld.mWater.mHeight));
         mSea->setNodeMask(frame.mWorld.mWater.isShown() ? ~0u : 0u);
-        mExtractor.extract(*mSea, osg::Matrixf::identity(), Anchor::Sea, frameNumber);
+        mExtractor.extract(*mSea, osg::Matrixd::identity(), Anchor::Sea, told);
 
         // The eye, the reach, the world's own grid, the hour and the day-night mode, said once to
         // the ring: what the game has stood for itself is what the ring may not stand again, and
@@ -339,61 +312,63 @@ namespace MWRender
                 .mGroundcover = worldspace == ESM::Cell::sDefaultWorldspaceId ? mGroundcover.get() : nullptr,
                 .mWorldspace = worldspace,
                 .mGrid = mGrid,
-                // The world's mask and never the walk's own: a mask that moves makes
-                // `Rtx::CellRing::forget` read the ring from nothing, and the player bit moves
-                // while the camera settles.
+                // The world's mask and never the walk's own: a moving mask makes `Rtx::CellStreamer::forget`
+                // read the ring from nothing, and the player bit moves while the camera settles.
                 .mMask = sWorldTraversal,
                 // What `extractWorld` walks every reference root under, below.
                 .mAbove = frame.mScene.getStateSet(),
-                .mStatics = mDistantStatics,
+                .mStatics = mKnobs.mDistantStatics,
+                .mStore = mStore,
             },
-            .mEye = eye,
+            .mEye = mEye,
             .mReach = getReach(),
-            .mGroundcoverReach = mGroundcoverReach,
+            .mGroundcoverReach = mKnobs.mGroundcoverReach,
             .mActiveGrid = frame.mTerrain.getActiveGrid(),
             .mExterior = frame.mWorld.mLocation == Location::Exterior,
             .mSimulationTime = frame.mWhen.getSimulationTime(),
             .mNightDay = nightDayOf(frame.mWorld),
+            .mSight = mSight,
         };
 
-        // Told once a frame, because what the graph does not hold is the frame's to say. The
-        // world walk asks it, and the precipitation walk above cannot: it is a subtree. Which
-        // frame the ring is standing for is `extractWorld`'s to say, because that call has the
-        // ring and the number both.
+        // Told once a frame, because what the graph does not hold is the frame's to say: the precipitation
+        // walk cannot, being a subtree. `extractWorld` says which frame the ring stands for.
         mRing.follow(around);
 
-        // One walk over the whole graph, where every path is already distinct, and the one that
-        // stands the references the game said jumped: the other walks stand nothing of theirs.
-        mExtractor.setJumped(frame.mJumped);
-        Rtx::ExtractionStats found = mExtractor.extractWorld(frame.mScene, Anchor::World, frameNumber, mRing);
-        mExtractor.setJumped({});
+        // One walk over the whole graph, where every path is already distinct, and the one that stands the
+        // references the game said jumped.
+        Rtx::ExtractionStats found = mExtractor.extractWorld(frame.mScene, Anchor::World,
+            Rtx::WalkTold{ .mFrame = frameNumber, .mEye = told.mEye, .mJumped = frame.mJumped }, mRing);
 
-        // What the walks did not find has gone. The graph is the whole world every frame, which is
-        // what makes mark and sweep sound; the identity maps hold their keys alive until it runs.
-        // After every walk of the frame and never before one, because the sweep bumps the epoch
-        // the next walk is measured against.
+        // What the walks did not find has gone: the graph is the whole world every frame, which makes mark and
+        // sweep sound. After every walk of the frame, because the sweep bumps the epoch the next walk is
+        // measured against.
         mExtractor.retire();
         release(mExtractor.getReleased());
 
-        // **Taken once, after every walk of the frame**, and not by a walk: the precipitation and
-        // the sea are walks whose counts go nowhere, and the sky's sheets are read between walks,
-        // so a count a walk took with it was a count the frame lost.
+        // Taken once after every walk and not by a walk: the precipitation and sea walks' counts go nowhere
+        // and the sky's sheets are read between walks, so a count a walk took with it was lost.
         found.mPreprocessed.mOnFrame += mWalk.mContent.mPreprocessor.takeStats();
 
         return found;
     }
 
-    void WorldMirror::addRipples(std::span<const Rtx::RippleImpulse> impulses)
+    void WorldMirror::addRipples(const std::span<const WaterRing> rings)
     {
-        for (const Rtx::RippleImpulse& impulse : impulses)
-            mScene.addRipple(impulse);
+        for (const WaterRing& ring : rings)
+            mScene.addRipple(Rtx::RippleImpulse{ .mAt = ring.mAt, .mSize = ring.mSize });
     }
 
-    Rtx::SceneUpload WorldMirror::hand(Rtx::SceneHolder& scenes, Rtx::FrameSpend& spend)
+    Rtx::SceneUpload WorldMirror::hand(
+        Rtx::SceneHolder& scenes, Rtx::Residency& residency, Rtx::TextureFeed& feed, Rtx::FrameSpend& spend)
     {
-        return mUploader.hand(scenes,
-            Rtx::SceneUploader::Handing{
-                .mSlot = Rtx::SceneSlot::world(), .mScene = mScene, .mComposites = &mComposites, .mSpend = &spend });
+        return Rtx::handScene(scenes,
+            Rtx::SceneHanding{ .mSlot = Rtx::SceneSlot::world(),
+                .mScene = mScene,
+                .mResidency = residency,
+                .mFeed = feed,
+                .mComposites = &mComposites,
+                .mSpend = &spend,
+                .mShares = mRing.isSettled() ? Rtx::Residency::Shares::whole() : Rtx::Residency::Shares{} });
     }
 
 }

@@ -1,7 +1,8 @@
 #include "extendedcommandconfigurator.hpp"
 
 #include <algorithm>
-#include <type_traits>
+#include <cstddef>
+#include <cstdint>
 #include <utility>
 
 #include <QCheckBox>
@@ -9,11 +10,9 @@
 #include <QLayout>
 #include <QPushButton>
 
-#include "../../model/doc/document.hpp"
-
-#include "../../model/world/commanddispatcher.hpp"
-#include "../../model/world/data.hpp"
-
+#include <apps/opencs/model/doc/document.hpp>
+#include <apps/opencs/model/world/commanddispatcher.hpp>
+#include <apps/opencs/model/world/data.hpp>
 #include <apps/opencs/model/world/universalid.hpp>
 
 CSVWorld::ExtendedCommandConfigurator::ExtendedCommandConfigurator(
@@ -40,11 +39,11 @@ CSVWorld::ExtendedCommandConfigurator::ExtendedCommandConfigurator(
 
     mTypeGroup = new QGroupBox(this);
 
-    QGridLayout* groupLayout = new QGridLayout(mTypeGroup);
+    auto* groupLayout = new QGridLayout(mTypeGroup);
     groupLayout->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     mTypeGroup->setLayout(groupLayout);
 
-    QHBoxLayout* mainLayout = new QHBoxLayout(this);
+    auto* mainLayout = new QHBoxLayout(this);
     mainLayout->setSizeConstraint(QLayout::SetNoConstraint);
     mainLayout->setContentsMargins(0, 0, 0, 0);
     mainLayout->addWidget(mTypeGroup);
@@ -90,11 +89,11 @@ void CSVWorld::ExtendedCommandConfigurator::setupGroupLayout()
         return;
     }
 
-    int groupWidth = mTypeGroup->geometry().width();
-    QGridLayout* layout = qobject_cast<QGridLayout*>(mTypeGroup->layout());
+    std::int32_t groupWidth = mTypeGroup->geometry().width();
+    auto* layout = qobject_cast<QGridLayout*>(mTypeGroup->layout());
 
     // Find the optimal number of rows to place the checkboxes within the available space
-    int divider = 1;
+    std::int32_t divider = 1;
     do
     {
         while (layout->itemAt(0) != nullptr)
@@ -102,16 +101,16 @@ void CSVWorld::ExtendedCommandConfigurator::setupGroupLayout()
             layout->removeItem(layout->itemAt(0));
         }
 
-        int counter = 0;
-        int itemsPerRow = mNumUsedCheckBoxes / divider;
-        CheckBoxMap::const_iterator current = mTypeCheckBoxes.begin();
-        CheckBoxMap::const_iterator end = mTypeCheckBoxes.end();
+        std::int32_t counter = 0;
+        std::int32_t itemsPerRow = mNumUsedCheckBoxes / divider;
+        auto current = mTypeCheckBoxes.begin();
+        auto end = mTypeCheckBoxes.end();
         for (; current != end; ++current)
         {
             if (counter < mNumUsedCheckBoxes)
             {
-                int row = counter / itemsPerRow;
-                int column = counter - (counter / itemsPerRow) * itemsPerRow;
+                std::int32_t row = counter / itemsPerRow;
+                std::int32_t column = counter - (counter / itemsPerRow) * itemsPerRow;
                 layout->addWidget(current->first, row, column);
             }
             ++counter;
@@ -123,31 +122,27 @@ void CSVWorld::ExtendedCommandConfigurator::setupGroupLayout()
 void CSVWorld::ExtendedCommandConfigurator::setupCheckBoxes(const std::vector<CSMWorld::UniversalId>& types)
 {
     // Make sure that we have enough checkboxes
-    int numTypes = static_cast<int>(types.size());
-    int numCheckBoxes = static_cast<int>(mTypeCheckBoxes.size());
+    auto numTypes = static_cast<std::int32_t>(types.size());
+    auto numCheckBoxes = static_cast<std::int32_t>(mTypeCheckBoxes.size());
     if (numTypes > numCheckBoxes)
     {
-        for (int i = numTypes - numCheckBoxes; i > 0; --i)
+        for (std::int32_t i = numTypes - numCheckBoxes; i > 0; --i)
         {
-            QCheckBox* checkBox = new QCheckBox(mTypeGroup);
-#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+            auto* checkBox = new QCheckBox(mTypeGroup);
             connect(checkBox, &QCheckBox::checkStateChanged, this, &ExtendedCommandConfigurator::checkBoxStateChanged);
-#else
-            connect(checkBox, &QCheckBox::stateChanged, this, &ExtendedCommandConfigurator::checkBoxStateChanged);
-#endif
             mTypeCheckBoxes.insert(std::make_pair(checkBox, CSMWorld::UniversalId::Type_None));
         }
     }
 
     // Set up the checkboxes
-    int counter = 0;
-    CheckBoxMap::iterator current = mTypeCheckBoxes.begin();
-    CheckBoxMap::iterator end = mTypeCheckBoxes.end();
+    std::int32_t counter = 0;
+    auto current = mTypeCheckBoxes.begin();
+    auto end = mTypeCheckBoxes.end();
     for (; current != end; ++current)
     {
         if (counter < numTypes)
         {
-            CSMWorld::UniversalId type = types[counter];
+            CSMWorld::UniversalId type = types[static_cast<std::size_t>(counter)];
             current->first->setText(QString::fromUtf8(type.getTypeName().c_str()));
             current->first->setChecked(true);
             current->second = std::move(type);
@@ -165,9 +160,9 @@ void CSVWorld::ExtendedCommandConfigurator::lockWidgets(bool locked)
 {
     mPerformButton->setEnabled(!mEditLock && mNumChecked > 0);
 
-    CheckBoxMap::const_iterator current = mTypeCheckBoxes.begin();
-    CheckBoxMap::const_iterator end = mTypeCheckBoxes.end();
-    for (int i = 0; current != end && i < mNumUsedCheckBoxes; ++current, ++i)
+    auto current = mTypeCheckBoxes.begin();
+    auto end = mTypeCheckBoxes.end();
+    for (std::int32_t i = 0; current != end && i < mNumUsedCheckBoxes; ++current, ++i)
     {
         current->first->setEnabled(!mEditLock);
     }
@@ -177,8 +172,8 @@ void CSVWorld::ExtendedCommandConfigurator::performExtendedCommand()
 {
     std::vector<CSMWorld::UniversalId> types;
 
-    CheckBoxMap::const_iterator current = mTypeCheckBoxes.begin();
-    CheckBoxMap::const_iterator end = mTypeCheckBoxes.end();
+    auto current = mTypeCheckBoxes.begin();
+    auto end = mTypeCheckBoxes.end();
     for (; current != end; ++current)
     {
         if (current->first->isChecked())
@@ -199,7 +194,7 @@ void CSVWorld::ExtendedCommandConfigurator::performExtendedCommand()
     emit done();
 }
 
-void CSVWorld::ExtendedCommandConfigurator::checkBoxStateChanged(int state)
+void CSVWorld::ExtendedCommandConfigurator::checkBoxStateChanged(std::int32_t state)
 {
     switch (state)
     {
@@ -209,8 +204,13 @@ void CSVWorld::ExtendedCommandConfigurator::checkBoxStateChanged(int state)
         case Qt::Checked:
             ++mNumChecked;
             break;
+        // Each branch states its own case, kept apart to be read and changed as its own.
+        // NOLINTBEGIN(bugprone-branch-clone)
         case Qt::PartiallyChecked: // Not used
             break;
+        default:
+            break;
+            // NOLINTEND(bugprone-branch-clone)
     }
 
     mPerformButton->setEnabled(mNumChecked > 0);
@@ -219,11 +219,11 @@ void CSVWorld::ExtendedCommandConfigurator::checkBoxStateChanged(int state)
 void CSVWorld::ExtendedCommandConfigurator::dataIdListChanged()
 {
     bool idsRemoved = false;
-    for (int i = 0; i < static_cast<int>(mSelectedIds.size()); ++i)
+    for (std::int32_t i = 0; std::cmp_less(i, mSelectedIds.size()); ++i)
     {
-        if (!mData.hasId(mSelectedIds[i]))
+        if (!mData.hasId(mSelectedIds[static_cast<std::size_t>(i)]))
         {
-            std::swap(mSelectedIds[i], mSelectedIds.back());
+            std::swap(mSelectedIds[static_cast<std::size_t>(i)], mSelectedIds.back());
             mSelectedIds.pop_back();
             idsRemoved = true;
             --i;

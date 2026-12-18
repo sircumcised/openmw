@@ -1,19 +1,19 @@
-#ifndef CSV_FILTER_EDITWIDGET_H
-#define CSV_FILTER_EDITWIDGET_H
+#pragma once
 
-#include <QLineEdit>
-#include <QPalette>
-#include <QVariant>
-
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
 #include <variant>
 #include <vector>
 
-#include "filterdata.hpp"
+#include <QLineEdit>
+#include <QPalette>
+#include <QVariant>
 
-#include "../../model/filter/parser.hpp"
+#include <apps/opencs/model/filter/parser.hpp>
+
+#include "filterdata.hpp"
 
 class QModelIndex;
 class QAction;
@@ -50,7 +50,7 @@ namespace CSVFilter
         std::pair<std::string, FilterType> operator()(const QVariant& variantData)
         {
             FilterType filterType = FilterType::String;
-            QMetaType::Type dataType = static_cast<QMetaType::Type>(variantData.typeId());
+            auto dataType = static_cast<QMetaType::Type>(variantData.typeId());
             if (dataType == QMetaType::QString || dataType == QMetaType::Bool || dataType == QMetaType::Int)
                 filterType = FilterType::String;
             if (dataType == QMetaType::Int || dataType == QMetaType::Float)
@@ -66,8 +66,8 @@ namespace CSVFilter
         CSMFilter::Parser mParser;
         QPalette mPalette;
         bool mIsEmpty;
-        int mStateColumnIndex;
-        int mDescColumnIndex;
+        std::int32_t mStateColumnIndex;
+        std::int32_t mDescColumnIndex;
         QAction* mHelpAction;
 
     public:
@@ -102,12 +102,10 @@ namespace CSVFilter
 
         void filterDataChanged(const QModelIndex& topLeft, const QModelIndex& bottomRight);
 
-        void filterRowsRemoved(const QModelIndex& parent, int start, int end);
+        void filterRowsRemoved(const QModelIndex& parent, std::int32_t start, std::int32_t end);
 
-        void filterRowsInserted(const QModelIndex& parent, int start, int end);
+        void filterRowsInserted(const QModelIndex& parent, std::int32_t start, std::int32_t end);
 
         static void openHelp();
     };
 }
-
-#endif

@@ -1,5 +1,7 @@
-#ifndef MWGUI_TravelWINDOW_H
-#define MWGUI_TravelWINDOW_H
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
 
 #include "referenceinterface.hpp"
 #include "windowbase.hpp"
@@ -22,19 +24,19 @@ namespace MWGui
         std::string_view getWindowIdForLua() const override { return "Travel"; }
 
     protected:
-        MyGUI::Button* mCancelButton;
-        MyGUI::TextBox* mPlayerGold;
+        MyGUI::Button* mCancelButton{};
+        MyGUI::TextBox* mPlayerGold{};
 
         std::vector<MyGUI::Button*> mDestinationButtons;
 
-        MyGUI::ScrollView* mDestinationsView;
+        MyGUI::ScrollView* mDestinationsView{};
 
         void onCancelButtonClicked(MyGUI::Widget* sender);
         void onTravelButtonClick(MyGUI::Widget* sender);
-        void onMouseWheel(MyGUI::Widget* sender, int rel);
+        void onMouseWheel(MyGUI::Widget* sender, std::int32_t rel);
         void addDestination(const ESM::RefId& name, const ESM::Position& pos, bool interior);
         void clearDestinations();
-        int mCurrentY;
+        std::int32_t mCurrentY;
 
         void updateLabels();
 
@@ -42,8 +44,6 @@ namespace MWGui
 
     private:
         bool onControllerButtonEvent(const SDL_GamepadButtonEvent& arg) override;
-        size_t mControllerFocus = 0;
+        std::size_t mControllerFocus = 0;
     };
 }
-
-#endif

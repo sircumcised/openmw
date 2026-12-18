@@ -1,10 +1,9 @@
-#ifndef CSV_DOC_FILEWIDGET_H
-#define CSV_DOC_FILEWIDGET_H
+#pragma once
+
+#include <string>
 
 #include <QString>
 #include <QWidget>
-
-#include <string>
 
 class QLabel;
 class QLineEdit;
@@ -22,7 +21,7 @@ namespace CSVDoc
         QString getExtension() const;
 
     public:
-        FileWidget(QWidget* parent = nullptr);
+        explicit FileWidget(QWidget* parent = nullptr);
 
         void setType(bool addon);
 
@@ -41,5 +40,3 @@ namespace CSVDoc
         void nameChanged(const QString& file, bool addon);
     };
 }
-
-#endif

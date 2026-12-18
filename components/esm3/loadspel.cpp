@@ -1,17 +1,20 @@
 #include "loadspel.hpp"
 
+#include <components/misc/concepts.hpp>
+
 #include "esmreader.hpp"
 #include "esmwriter.hpp"
 
-#include <components/misc/concepts.hpp>
-
 namespace ESM
 {
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
     template <Misc::SameAsWithoutCvref<Spell::SPDTstruct> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         f(v.mType, v.mCost, v.mFlags);
     }
+    // NOLINTEND(misc-use-anonymous-namespace)
 
     void Spell::load(ESMReader& esm, bool& isDeleted)
     {

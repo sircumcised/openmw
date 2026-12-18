@@ -1,13 +1,12 @@
-#ifndef OPENMW_COMPONENTS_ESM3_INFOORDER_H
-#define OPENMW_COMPONENTS_ESM3_INFOORDER_H
-
-#include "components/esm/refid.hpp"
+#pragma once
 
 #include <iterator>
 #include <list>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
+
+#include <components/esm/refid.hpp>
 
 namespace ESM
 {
@@ -101,5 +100,3 @@ namespace ESM
         std::unordered_map<RefId, Item> mInfoPositions;
     };
 }
-
-#endif

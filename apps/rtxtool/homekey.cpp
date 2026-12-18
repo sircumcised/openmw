@@ -4,8 +4,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
-#include <fstream>
-#include <ios>
 #include <ostream>
 #include <string>
 #include <system_error>
@@ -16,15 +14,16 @@
 
 #include <apps/openmw/mwrender/rtx/framereport.hpp>
 #include <apps/rtxtool/instruments/png.hpp>
-#include <apps/rtxtool/model/benchrun.hpp>
+#include <apps/rtxtool/model/place.hpp>
 #include <apps/rtxtool/model/stopdescription.hpp>
 #include <components/crashcatcher/crash.hpp>
 #include <components/debug/debugging.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/files/conversion.hpp>
 #include <components/misc/result.hpp>
+#include <components/platform/appendfile.hpp>
 #include <components/platform/thread.hpp>
-#include <components/rtx/renderer/renderer.hpp>
+#include <components/rtx/renderer/framereport.hpp>
 
 namespace RtxTool
 {
@@ -36,7 +35,7 @@ namespace RtxTool
 
     HomeKey::~HomeKey()
     {
-        if (mWriter.isRunning())
+        if (mWriter.joinable())
             mMonitor.await([this] { return !anyIn(RoomState::Waiting) && !anyIn(RoomState::Developing); });
         collect();
     }
@@ -47,13 +46,11 @@ namespace RtxTool
         // `keys.lua`, because what they do is turn the world, which only a script may; what this
         // one does is keep the session's own note of the frame, which no script can reach. The
         // state array is the engine's, pumped once a frame on this thread before the host's turn.
-        const bool down = SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_HOME];
-        if (down && !mHeld)
+        if (mHome.wentDown(SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_HOME]))
             press();
-        mHeld = down;
     }
 
-    void HomeKey::answer(const Stop* left, const MWRender::FrameReport& report, const Rtx::FrameExtents& extents)
+    void HomeKey::answer(const Place* left, const MWRender::FrameReport& report, const Rtx::FrameExtents& extents)
     {
         collect();
 
@@ -66,10 +63,9 @@ namespace RtxTool
 
             if (!mKeys.empty())
             {
-                std::ofstream keys(mKeys, std::ios::app);
-                keys << '\n' << describeKey(*left);
-                keys.flush();
-                if (keys)
+                // Appended, so a key a film's earlier stops wrote stays (`Platform::AppendFile`).
+                const Platform::AppendFile keys = Platform::AppendFile::open(mKeys, Platform::AppendStart::Kept);
+                if (keys.write('\n' + describeKey(*left)))
                     Log(Debug::Info) << "Ray tracing session: a film's key appended to "
                                      << Files::pathToUnicodeString(mKeys);
                 else
@@ -108,12 +104,13 @@ namespace RtxTool
             filled.mId = mId;
             filled.mPress = mPresses++;
             filled.mState = RoomState::Waiting;
+            return true;
         });
 
-        if (mWriter.isRunning())
+        if (mWriter.joinable())
             return;
 
-        mWriter.start("home key", [this](const Platform::StopToken& stop) {
+        mWriter = Platform::startThread("home key", [this](const std::stop_token& stop) {
             mMonitor.serve(
                 stop, [this] { return anyIn(RoomState::Waiting); },
                 [this] {
@@ -121,7 +118,7 @@ namespace RtxTool
                     Crash::contract(mDeveloping != nullptr, "the Home writer picked up a picture with none waiting");
                     mDeveloping->mState = RoomState::Developing;
                 },
-                [this](const Platform::StopToken&) {
+                [this](const std::stop_token&) {
                     develop(*mDeveloping);
                     mMonitor.hand([this] { mDeveloping->mState = RoomState::Developed; });
                 });
@@ -175,8 +172,7 @@ namespace RtxTool
         for (std::uint32_t number = 1; path.empty() || std::filesystem::exists(path, error); ++number)
             path = mPictures / std::format("{}-{}.png", room.mId, number);
 
-        const Misc::Result<void, std::string> written
-            = writePng(path, room.mWidth, room.mHeight, room.mPixels, room.mNote);
+        const Result<void, std::string> written = writePng(path, room.mWidth, room.mHeight, room.mPixels, room.mNote);
         room.mSaid = written.isOk() ? std::format("# picture {}\n", Files::pathToUnicodeString(path))
                                     : std::format("# picture not written: {}\n", written.error());
     }

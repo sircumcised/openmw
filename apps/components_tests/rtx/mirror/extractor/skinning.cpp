@@ -21,6 +21,7 @@
 #include <apps/components_tests/rtx/support/graph.hpp>
 #include <components/rtx/common/index.hpp>
 #include <components/rtx/mirror/extractionstats.hpp>
+#include <components/rtx/mirror/meshreader.hpp>
 #include <components/rtx/scene/deformertable.hpp>
 #include <components/rtx/scene/mesh.hpp>
 #include <components/rtx/scene/refusal.hpp>
@@ -39,18 +40,32 @@ namespace Rtx::Testing
         /// The third row of the one bone of the quad's rig, as the scene holds it: the identity's
         /// last row with the bone's height in its last column. `RiggedQuad` binds with the identity
         /// and no skin transform, so a translated bone is exactly what the walk has to hand over.
-        osg::Vec4f boneRow(const Rtx::SceneDesc& scene, Rtx::Index mesh)
+        osg::Vec4f boneRow(const Rtx::SceneDesc& scene, Rtx::MeshIndex mesh)
         {
             return Rtx::boneAt(scene.getMeshPose(mesh), 0).mRows[2];
         }
 
+        /// Moves the bone from inside the update traversal, which is where a keyframe
+        /// controller lives.
+        ///
+        /// **Setting the matrix from outside would prove nothing**: the bone would move whether
+        /// or not the traversal ran, and the traversal running is the entire question.
+        struct BoneClock : osg::NodeCallback
+        {
+            void operator()(osg::Node* node, osg::NodeVisitor* nv) override
+            {
+                static_cast<osg::MatrixTransform*>(node)->setMatrix(
+                    osg::Matrix::translate(0.0, 0.0, static_cast<double>(nv->getTraversalNumber())));
+                traverse(node, nv);
+            }
+        };
+
         /// A skinned body is mirrored as its bind pose and its bone rows, and not as vertices.
         ///
-        /// **Nothing else poses this graph**, which is the whole assertion: the rows exist only
-        /// because the walk read the matrices the update traversal left in the skeleton and
-        /// composed them the way `RigGeometry::cull` does. The bone is moved off the origin so that
-        /// the two possible answers are two different numbers: a rig read without its skeleton
-        /// carries the identity, and the pose carries it moved by five.
+        /// **Nothing else poses this graph**, which is the whole assertion: the rows exist only because the walk read
+        /// the matrices the update traversal left in the skeleton and composed them as `RigGeometry::cull` does. The
+        /// bone sits off the origin so the two possible answers differ: a rig read without its skeleton carries the
+        /// identity, the pose carries it moved by five.
         TEST_F(RtxSceneExtractorTest, aSkinnedBodyIsMirroredAsItsBindPoseAndItsBoneRows)
         {
             RiggedQuad rigged;
@@ -68,12 +83,12 @@ namespace Rtx::Testing
 
             // The mesh holds the bind pose, and the rig beside it is the quad's four one-bone runs.
             ASSERT_EQ(mScene.meshes().getRows().size(), 1u);
-            EXPECT_EQ(mScene.deformers().kindOf(mScene.meshes().getRows()[0]), Rtx::Deform::Rig);
-            EXPECT_EQ(mScene.meshes().getMeshPositions(0)[2], osg::Vec3f(1.0f, 1.0f, 0.0f))
+            EXPECT_EQ(mScene.deformers().kindOf(mScene.meshes().getRows()[MeshIndex(0)]), Rtx::Deform::Rig);
+            EXPECT_EQ(mScene.meshes().getArrival(MeshIndex(0)).mPositions[2], osg::Vec3f(1.0f, 1.0f, 0.0f))
                 << "the bind pose, never a vertex posed";
             ASSERT_EQ(mScene.deformers().getRows().size(), 1u);
-            EXPECT_EQ(mScene.deformers().getRows()[0].mRows, 1u);
-            EXPECT_EQ(mScene.deformers().getRows()[0].getVertexCount(), 4u);
+            EXPECT_EQ(std::get<Rtx::Rig>(mScene.deformers().getRows()[DeformerIndex(0)].mBy).mBones, 1u);
+            EXPECT_EQ(vertexCountOf(mScene.deformers().getRows()[DeformerIndex(0)]), 4u);
             EXPECT_EQ(mScene.deformers().getRuns().size(), 4u);
             EXPECT_EQ(mScene.deformers().getRuns()[3], 1u) << "first nought, count one";
             ASSERT_EQ(mScene.deformers().getInfluences().size(), 1u);
@@ -83,14 +98,15 @@ namespace Rtx::Testing
             // And the pose: `invBind · bone · transform` with the identity for both ends is the
             // bone itself, whose translation lands in the last column of the last row.
             ASSERT_EQ(mScene.meshes().getDeformed().size(), 1u);
-            EXPECT_EQ(mScene.meshes().getDeformed()[0], 0u);
-            EXPECT_EQ(Rtx::boneAt(mScene.getMeshPose(0), 0).mRows[0], osg::Vec4f(1.0f, 0.0f, 0.0f, 0.0f));
-            EXPECT_EQ(Rtx::boneAt(mScene.getMeshPose(0), 0).mRows[1], osg::Vec4f(0.0f, 1.0f, 0.0f, 0.0f));
-            EXPECT_EQ(boneRow(mScene, 0), osg::Vec4f(0.0f, 0.0f, 1.0f, 5.0f)) << "the bind pose moved by the bone";
+            EXPECT_EQ(mScene.meshes().getDeformed()[0], Rtx::MeshIndex(0));
+            EXPECT_EQ(Rtx::boneAt(mScene.getMeshPose(MeshIndex(0)), 0).mRows[0], osg::Vec4f(1.0f, 0.0f, 0.0f, 0.0f));
+            EXPECT_EQ(Rtx::boneAt(mScene.getMeshPose(MeshIndex(0)), 0).mRows[1], osg::Vec4f(0.0f, 1.0f, 0.0f, 0.0f));
+            EXPECT_EQ(boneRow(mScene, Rtx::MeshIndex(0)), osg::Vec4f(0.0f, 0.0f, 1.0f, 5.0f))
+                << "the bind pose moved by the bone";
 
             // The reach is the drawable's own bound, which `updateBounds` made from the bone's
             // sphere — a sphere, and so a box wider than the quad, but one that stands at five.
-            const osg::BoundingBoxf& reach = mScene.meshes().getRows()[0].mBounds;
+            const osg::BoundingBoxf& reach = mScene.meshes().getRows()[MeshIndex(0)].mBounds;
             EXPECT_TRUE(reach.valid());
             EXPECT_LE(reach.zMin(), 5.0f);
             EXPECT_GE(reach.zMax(), 5.0f);
@@ -106,7 +122,7 @@ namespace Rtx::Testing
             rigged.update(1);
 
             walk(*rigged.mSkeleton);
-            EXPECT_EQ(boneRow(mScene, 0), osg::Vec4f(0.0f, 0.0f, 1.0f, 0.0f));
+            EXPECT_EQ(boneRow(mScene, Rtx::MeshIndex(0)), osg::Vec4f(0.0f, 0.0f, 1.0f, 0.0f));
 
             rigged.mBone->setMatrix(osg::Matrix::translate(0.0, 0.0, 7.0));
             rigged.update(2);
@@ -119,43 +135,40 @@ namespace Rtx::Testing
             EXPECT_EQ(again.mDeformed, 1u);
             EXPECT_EQ(mScene.meshes().getRows().size(), 1u) << "a second pose is the same mesh";
             EXPECT_EQ(mScene.deformers().getRows().size(), 1u) << "and the same rig";
-            EXPECT_EQ(boneRow(mScene, 0), osg::Vec4f(0.0f, 0.0f, 1.0f, 7.0f));
+            EXPECT_EQ(boneRow(mScene, Rtx::MeshIndex(0)), osg::Vec4f(0.0f, 0.0f, 1.0f, 7.0f));
             ASSERT_EQ(mScene.meshes().getDeformed().size(), 1u);
-            EXPECT_EQ(mScene.meshes().getDeformed()[0], 0u);
+            EXPECT_EQ(mScene.meshes().getDeformed()[0], Rtx::MeshIndex(0));
 
-            // **A frame the bone stood still on costs nothing.** The walk poses every rig it meets
-            // and the scene compares the rows against the ones it holds.
-            //
-            // Nothing off the heap either, which is the second half of "costs nothing". A rig met
-            // again is found in the skin map once and stamped through the same entry, and the count
-            // that says the slot still fits is read from the arrays as they stand.
+            // **A frame the bone stood still on costs nothing.** The walk poses every rig it meets and the scene
+            // compares the rows against the ones it holds. Nothing off the heap either: a rig met again is found in the
+            // skin map once and stamped through the same entry, and the count saying the slot still fits is
+            // read from the arrays as they stand.
             rigged.update(3);
             mScene.clearPlacement();
 
-            const std::size_t before = Testing::getAllocationCount();
-            const ExtractionStats still = walk(*rigged.mSkeleton, 0, 2);
-            const std::size_t spent = Testing::getAllocationCount() - before;
+            ExtractionStats still{};
+            const std::size_t spent = Testing::allocationsIn([&] { still = walk(*rigged.mSkeleton, 0, 2); });
 
             EXPECT_EQ(spent, 0u) << spent << " allocations to pose a body the walk already held";
             EXPECT_EQ(still.mDeformed, 1u) << "posed, which is what the count says";
             EXPECT_TRUE(mScene.meshes().getDeformed().empty()) << "and unchanged, which is what the list says";
-            EXPECT_EQ(mScene.meshes().getMeshPositions(0)[2], osg::Vec3f(1.0f, 1.0f, 0.0f))
+            EXPECT_EQ(mScene.meshes().getArrival(MeshIndex(0)).mPositions[2], osg::Vec3f(1.0f, 1.0f, 0.0f))
                 << "and it is the same bind pose";
-            EXPECT_EQ(boneRow(mScene, 0), osg::Vec4f(0.0f, 0.0f, 1.0f, 7.0f)) << "held where the bone left it";
+            EXPECT_EQ(boneRow(mScene, Rtx::MeshIndex(0)), osg::Vec4f(0.0f, 0.0f, 1.0f, 7.0f))
+                << "held where the bone left it";
 
-            // **And no traversal number gates it.** A walk on the same frame after the bone moved
-            // again reads the matrices the update left, whatever number the walk runs at — where a
-            // pose read off a cull traversal's own copy was frozen at the number it last saw.
+            // **And no traversal number gates it.** A walk on the same frame after the bone moved again reads the
+            // matrices the update left, whatever number it runs at; a pose read off a cull traversal's copy would be
+            // frozen at the last number it saw.
             rigged.mBone->setMatrix(osg::Matrix::translate(0.0, 0.0, 99.0));
             rigged.update(4);
 
             mScene.clearPlacement();
             walk(*rigged.mSkeleton, 0, 2);
-            EXPECT_EQ(boneRow(mScene, 0), osg::Vec4f(0.0f, 0.0f, 1.0f, 99.0f));
+            EXPECT_EQ(boneRow(mScene, Rtx::MeshIndex(0)), osg::Vec4f(0.0f, 0.0f, 1.0f, 99.0f));
 
-            // **A bone that is not a finite number keeps the last pose**, refused once under the
-            // drawable's name: carried, it is a store that is not finite in the skin and a refit
-            // that changes which triangles are active.
+            // **A bone that is not a finite number keeps the last pose**, refused once under the drawable's name:
+            // carried, it would be a non-finite store in the skin and a refit that changes which triangles are active.
             const std::uint32_t refused = mScene.refusals().count(Rtx::Refused::Mesh);
             rigged.mBone->setMatrix(osg::Matrix::translate(0.0, std::numeric_limits<double>::quiet_NaN(), 0.0));
             rigged.update(5);
@@ -163,7 +176,8 @@ namespace Rtx::Testing
             {
                 mScene.clearPlacement();
                 walk(*rigged.mSkeleton, 0, frame);
-                EXPECT_EQ(boneRow(mScene, 0), osg::Vec4f(0.0f, 0.0f, 1.0f, 99.0f)) << "held at the last pose";
+                EXPECT_EQ(boneRow(mScene, Rtx::MeshIndex(0)), osg::Vec4f(0.0f, 0.0f, 1.0f, 99.0f))
+                    << "held at the last pose";
                 EXPECT_TRUE(mScene.meshes().getDeformed().empty()) << "a held pose named a structure to refit";
                 EXPECT_EQ(mScene.refusals().count(Rtx::Refused::Mesh), refused + 1) << "once, however often";
             }
@@ -176,24 +190,21 @@ namespace Rtx::Testing
             mScene.clearPlacement();
             walk(*unposed.mSkeleton, 0, 5);
             ASSERT_EQ(mScene.meshes().getRows().size(), 2u);
-            for (const osg::Vec4f& row : Rtx::boneAt(mScene.getMeshPose(1), 0).mRows)
+            for (const osg::Vec4f& row : Rtx::boneAt(mScene.getMeshPose(MeshIndex(1)), 0).mRows)
                 EXPECT_EQ(row, osg::Vec4f());
-            EXPECT_TRUE(mScene.meshes().getRows()[1].mPosed);
-            EXPECT_EQ(mScene.meshes().getRows()[1].mBounds, osg::BoundingBoxf(osg::Vec3f(), osg::Vec3f()));
+            EXPECT_TRUE(mScene.meshes().getRows()[MeshIndex(1)].mDeformed.value().mPosed);
+            EXPECT_EQ(mScene.meshes().getRows()[MeshIndex(1)].mBounds, osg::BoundingBoxf(osg::Vec3f(), osg::Vec3f()));
             EXPECT_EQ(mScene.meshes().getDeformed().size(), 1u) << "a first pose reaches the device whatever it is";
         }
 
         /// A drawable whose geometry is not the geometry the mirror met under that address is
         /// mirrored again rather than posed into the slot the first one took.
         ///
-        /// **Because the map is keyed on an address and the engine reuses them.** A body part taken
-        /// off and another put on lands where the first was, so the walk that meets it finds an
-        /// entry describing something else. The slot is a run inside one shared vertex buffer, and
-        /// the kernel writes `mVertexCount` vertices from it: a longer mesh would run over the
-        /// meshes that follow, which is not a wrong pose but a torn model — and in a release build
-        /// the count is not asserted, so nothing says so. Changing the source geometry under one
-        /// rig is the same fact without needing the allocator to hand back an address, and the
-        /// skin rewritten in place under the same address is the same fact again for the rig.
+        /// **Because the map is keyed on an address and the engine reuses them.** A body part taken off and another
+        /// put on lands where the first was, so the walk finds an entry describing something else. The slot is a run
+        /// inside one shared vertex buffer and the kernel writes `mVertexCount` vertices from it: a longer mesh would
+        /// run over the meshes that follow (a torn model, and release builds do not assert the count). Changing the
+        /// source geometry under one rig, or rewriting the skin in place, is the same fact without the allocator.
         TEST_F(RtxSceneExtractorTest, aDeformingDrawableThatChangedShapeIsMirroredAgainRatherThanWrittenOver)
         {
             RiggedQuad rigged;
@@ -206,12 +217,12 @@ namespace Rtx::Testing
 
             walk(*root);
             ASSERT_EQ(mScene.meshes().getRows().size(), 2u);
-            ASSERT_EQ(mScene.meshes().getMeshPositions(0).size(), 4u);
+            ASSERT_EQ(mScene.meshes().getArrival(MeshIndex(0)).mPositions.size(), 4u);
             ASSERT_EQ(mScene.deformers().getRows().size(), 1u);
 
             // The quad standing next to the rig, whose vertices the overrun would land in.
-            const std::vector<osg::Vec3f> before(
-                mScene.meshes().getMeshPositions(1).begin(), mScene.meshes().getMeshPositions(1).end());
+            const std::vector<osg::Vec3f> before(mScene.meshes().getArrival(MeshIndex(1)).mPositions.begin(),
+                mScene.meshes().getArrival(MeshIndex(1)).mPositions.end());
 
             // Six vertices where the slot holds four, under the same drawable and the same skin.
             osg::ref_ptr<osg::Geometry> longer = new osg::Geometry;
@@ -237,105 +248,70 @@ namespace Rtx::Testing
             EXPECT_EQ(mScene.meshes().getRows().size(), 3u) << "and takes a slot of its own rather than the old one";
             EXPECT_EQ(mScene.deformers().getRows().size(), 2u)
                 << "on a rig of its own, because the skin is six vertices now";
-            EXPECT_EQ(mScene.deformers().getRows()[1].getVertexCount(), 6u);
-            EXPECT_EQ(mScene.meshes().getRows()[2].mDeformer, 1u);
+            EXPECT_EQ(vertexCountOf(mScene.deformers().getRows()[DeformerIndex(1)]), 6u);
+            EXPECT_EQ(mScene.meshes().getRows()[MeshIndex(2)].mDeformed.value().mDeformer, Rtx::DeformerIndex(1));
 
-            const std::vector<osg::Vec3f> after(
-                mScene.meshes().getMeshPositions(1).begin(), mScene.meshes().getMeshPositions(1).end());
+            const std::vector<osg::Vec3f> after(mScene.meshes().getArrival(MeshIndex(1)).mPositions.begin(),
+                mScene.meshes().getArrival(MeshIndex(1)).mPositions.end());
             EXPECT_EQ(after, before) << "the mesh after the rig's old slot is untouched";
         }
 
         /// An actor the game has marked semi-active goes on animating under a walk that reaches it.
         ///
-        /// **Every actor but the player is semi-active** — `MWMechanics::Actors` hands the player
-        /// `Active` and everyone else `SemiActive` — and a semi-active skeleton skips its update
-        /// traversal, and so stops moving its bones, once several traversals have passed with
-        /// nothing reaching it. Under a renderer that culls, its cull is what keeps saying so. This
-        /// walk is what says so here, and without it a street of people slides about in the pose
-        /// they were in three frames after they loaded.
+        /// **Every actor but the player is semi-active** (`MWMechanics::Actors` hands the player `Active`), and a
+        /// semi-active skeleton skips its update traversal, so stops moving its bones, once several traversals have
+        /// passed with nothing reaching it. Under a renderer that culls, its cull keeps saying so; here the walk
+        /// does, or a street of people would slide about in the pose they held three frames after loading.
         TEST_F(RtxSceneExtractorTest, aSemiActiveSkeletonGoesOnAnimatingUnderAWalkThatReachesIt)
         {
-            /// Moves the bone from inside the update traversal, which is where a keyframe
-            /// controller lives.
-            ///
-            /// **Setting the matrix from outside would prove nothing**: the bone would move whether
-            /// or not the traversal ran, and the traversal running is the entire question.
-            struct BoneClock : osg::NodeCallback
-            {
-                void operator()(osg::Node* node, osg::NodeVisitor* nv) override
-                {
-                    static_cast<osg::MatrixTransform*>(node)->setMatrix(
-                        osg::Matrix::translate(0.0, 0.0, static_cast<double>(nv->getTraversalNumber())));
-                    traverse(node, nv);
-                }
-            };
-
             RiggedQuad rigged;
             rigged.mBone->addUpdateCallback(new BoneClock);
             rigged.mSkeleton->setActive(SceneUtil::Skeleton::SemiActive);
 
             // Four, because the gate needs three traversals to pass before it can trip: a run of
             // two would pass with the walk saying nothing at all.
-            for (unsigned int frame = 1; frame <= 4; ++frame)
+            for (std::uint32_t frame = 1; frame <= 4; ++frame)
             {
                 rigged.update(frame);
 
                 mScene.clearPlacement();
                 walk(*rigged.mSkeleton, 0, frame - 1);
 
-                EXPECT_EQ(boneRow(mScene, 0), osg::Vec4f(0.0f, 0.0f, 1.0f, static_cast<float>(frame)))
+                EXPECT_EQ(boneRow(mScene, Rtx::MeshIndex(0)), osg::Vec4f(0.0f, 0.0f, 1.0f, static_cast<float>(frame)))
                     << "the bone moved to " << frame << " and the mirrored pose did not follow";
             }
         }
 
         /// What `Inactive` actually does, and why the node mask beside it is what matters.
         ///
-        /// **`Inactive` is not a defect, and this is what keeps that true.** It reads like a
-        /// rasterizer decision the mirror inherited — `MWMechanics::Actors` sets it for actors
-        /// outside the processing range — and the fear was that the mirror would go on reaching such
-        /// an actor and find a skeleton refusing to move. It would: `SceneUtil::Skeleton::traverse`
-        /// turns back an **update** visitor, so the bones stop being animated while the mirror goes
-        /// on posing them, and what it hands over is the pose the last update left.
+        /// **`Inactive` is not a defect, and this keeps that true.** `MWMechanics::Actors` sets it for actors outside
+        /// the processing range, and `SceneUtil::Skeleton::traverse` turns back an **update** visitor, so a mirror
+        /// that kept reaching such an actor would pose the last update's frozen bones.
         ///
-        /// What makes that harmless is the base node mask, which the same code zeroes in the same
-        /// breath — so the mirror never reaches the actor at all. That is an invariant of
-        /// `MWMechanics::Actors` and of nothing here, so it is written down as a test: the day the
-        /// mask stops being zero, this fails and says what the consequence is.
+        /// What makes that harmless is the base node mask the same code zeroes in the same breath, so the mirror
+        /// never reaches the actor. That is an invariant of `MWMechanics::Actors`, written down as a test: the day
+        /// the mask stops being zero this fails and says what the consequence is.
         TEST_F(RtxSceneExtractorTest, anInactiveActorStopsAnimatingAndIsKeptOutOfReachByItsMask)
         {
-            /// The same clock the `SemiActive` case uses: the bone moves only because the update
-            /// traversal reached it, which is the entire question.
-            struct BoneClock : osg::NodeCallback
-            {
-                void operator()(osg::Node* node, osg::NodeVisitor* nv) override
-                {
-                    static_cast<osg::MatrixTransform*>(node)->setMatrix(
-                        osg::Matrix::translate(0.0, 0.0, static_cast<double>(nv->getTraversalNumber())));
-                    traverse(node, nv);
-                }
-            };
-
             RiggedQuad rigged;
             rigged.mBone->addUpdateCallback(new BoneClock);
 
-            // **Under a parent, because that is where a node mask is read.** OSG checks a node's
-            // mask in whatever traverses *to* it, so a walk handed the masked node itself as its
-            // root never asks — and a test that did would report the mask working when it was only
-            // never consulted.
+            // **Under a parent, because that is where a node mask is read.** OSG checks a mask in whatever traverses
+            // *to* a node, so a walk handed the masked node as its root never asks, and would report the mask working
+            // when it was only never consulted.
             osg::ref_ptr<osg::Group> world = new osg::Group;
             world->addChild(rigged.mSkeleton);
 
             // One update while the actor is in range, so the skeleton has a pose to be frozen at.
             rigged.update(1);
             walk(*world);
-            ASSERT_EQ(boneRow(mScene, 0), osg::Vec4f(0.0f, 0.0f, 1.0f, 1.0f));
+            ASSERT_EQ(boneRow(mScene, Rtx::MeshIndex(0)), osg::Vec4f(0.0f, 0.0f, 1.0f, 1.0f));
 
-            // Out of range. The update traversal is turned back from here on, so the bone stops at
-            // one however far the clock runs — and the mirror goes on placing the actor there, and
-            // names no structure to refit while it does.
+            // Out of range. The update traversal is turned back from here on, so the bone stops however far the clock
+            // runs, while the mirror goes on placing the actor and names no structure to refit.
             rigged.mSkeleton->setActive(SceneUtil::Skeleton::Inactive);
 
-            for (unsigned int traversal = 2; traversal <= 4; ++traversal)
+            for (std::uint32_t traversal = 2; traversal <= 4; ++traversal)
             {
                 rigged.update(traversal);
 
@@ -343,7 +319,7 @@ namespace Rtx::Testing
                 const ExtractionStats found = walk(*world, 0, traversal - 1);
 
                 ASSERT_EQ(found.mInstances, 1u) << "the mirror stopped reaching an Inactive actor on its own";
-                EXPECT_EQ(boneRow(mScene, 0), osg::Vec4f(0.0f, 0.0f, 1.0f, 1.0f))
+                EXPECT_EQ(boneRow(mScene, Rtx::MeshIndex(0)), osg::Vec4f(0.0f, 0.0f, 1.0f, 1.0f))
                     << "an Inactive skeleton animated at traversal " << traversal;
                 EXPECT_TRUE(mScene.meshes().getDeformed().empty())
                     << "a pose that stood still named a structure to refit";
@@ -357,43 +333,42 @@ namespace Rtx::Testing
             rigged.update(5);
             const ExtractionStats missed = walk(*world, 0, 4);
 
-            // **What the walk found, and not what the scene holds.** A slot survives
-            // `clearPlacement` — that is the whole of "slots, not compaction" — and it is
-            // `retire` that decides a slot nobody stood in is nobody's, on evidence this test does
-            // not have: it is still holding the rig alive itself.
+            // **What the walk found, and not what the scene holds.** A slot survives `clearPlacement`; `retire` decides
+            // a slot nobody stood in is nobody's, on evidence this test lacks (it holds the rig alive itself).
             EXPECT_EQ(missed.mInstances, 0u) << "an actor the game put out of reach was mirrored anyway";
             EXPECT_EQ(missed.mDeformed, 0u) << "and its pose was computed on the way past";
         }
 
-        /// A rig no update traversal has resolved is mirrored as it stands, and counted.
+        /// A rig no update traversal has resolved is mirrored as a rig in its bind pose, and counted.
         ///
-        /// **The rasterizer draws such a rig in its bind pose too**: `RigGeometry::cull` finds no
-        /// skeleton and returns before it skins. So this is what the game shows and not a loss — and
-        /// the count is what says a walk ran before the update it depends on.
-        TEST_F(RtxSceneExtractorTest, aRigWhoseSkeletonNoUpdateFoundIsMirroredAsItStands)
+        /// **The rasterizer draws such a rig in its bind pose too**: `RigGeometry::cull` finds no skeleton and
+        /// returns before it skins. So this is what the game shows, and the count says a walk ran before the update
+        /// it depends on. **A rig by its content**: a template, which no update reaches, reads as its clone does, and
+        /// the update that finds the skeleton poses the same slot rather than building another.
+        TEST_F(RtxSceneExtractorTest, aRigWhoseSkeletonNoUpdateFoundIsMirroredInItsBindPose)
         {
             RiggedQuad rigged;
             rigged.mBone->setMatrix(osg::Matrix::translate(0.0, 0.0, 5.0));
+            EXPECT_EQ(Rtx::readDrawable(*rigged.mRig, Rtx::NodeKind::RigGeometry, {}).mDeform, Rtx::Deform::Rig)
+                << "a rig no update reached";
 
             const ExtractionStats stats = walk(*rigged.mSkeleton);
 
             EXPECT_EQ(stats.mMeshesAdded, 1u);
-            EXPECT_EQ(stats.mDeformed, 0u);
+            EXPECT_EQ(stats.mDeformed, 1u);
             EXPECT_EQ(stats.mUnskinned, 1u);
             ASSERT_EQ(mScene.meshes().getRows().size(), 1u);
-            EXPECT_EQ(mScene.deformers().kindOf(mScene.meshes().getRows()[0]), Rtx::Deform::None);
-            EXPECT_TRUE(mScene.deformers().getRows().empty());
-            EXPECT_EQ(mScene.meshes().getMeshPositions(0)[2], osg::Vec3f(1.0f, 1.0f, 0.0f))
+            EXPECT_EQ(mScene.deformers().kindOf(mScene.meshes().getRows()[MeshIndex(0)]), Rtx::Deform::Rig);
+            ASSERT_EQ(mScene.deformers().getRows().size(), 1u);
+            EXPECT_EQ(mScene.meshes().getArrival(MeshIndex(0)).mPositions[2], osg::Vec3f(1.0f, 1.0f, 0.0f))
                 << "the bind pose, where it stands";
 
-            // **And once the update finds it, it is a rig, and not the standing slot reused.** The
-            // standing mesh has no deformer and the rig's has none yet, and nothing equals nothing:
-            // compared as indices, the two agreed and the rig posed a slot with no deformer.
             rigged.update(1);
+            EXPECT_EQ(Rtx::readDrawable(*rigged.mRig, Rtx::NodeKind::RigGeometry, {}).mDeform, Rtx::Deform::Rig);
             const ExtractionStats skinned = walk(*rigged.mSkeleton);
 
-            EXPECT_EQ(skinned.mMeshesReused, 0u) << "a standing slot was reused for a rig";
-            EXPECT_EQ(skinned.mMeshesAdded, 1u);
+            EXPECT_EQ(skinned.mMeshesReused, 1u) << "the rig's slot, posed by its skeleton now";
+            EXPECT_EQ(skinned.mMeshesAdded, 0u);
             EXPECT_EQ(skinned.mDeformed, 1u);
             EXPECT_EQ(skinned.mUnskinned, 0u);
             ASSERT_EQ(mScene.deformers().getRows().size(), 1u);
@@ -429,19 +404,19 @@ namespace Rtx::Testing
             root->addChild(makeQuad());
             root->addChild(morph);
 
-            constexpr Rtx::Index sStill = 0;
-            constexpr Rtx::Index sFace = 1;
+            constexpr Rtx::MeshIndex sStill(0);
+            constexpr Rtx::MeshIndex sFace(1);
 
             const ExtractionStats first = walk(*root);
             EXPECT_EQ(first.mMeshesAdded, 2u);
             EXPECT_EQ(first.mDeformed, 1u);
             EXPECT_EQ(mScene.deformers().kindOf(mScene.meshes().getRows()[sFace]), Rtx::Deform::Morph);
-            EXPECT_EQ(mScene.meshes().getMeshPositions(sFace)[2], osg::Vec3f(1.0f, 1.0f, 0.0f))
+            EXPECT_EQ(mScene.meshes().getArrival(sFace).mPositions[2], osg::Vec3f(1.0f, 1.0f, 0.0f))
                 << "the base, and never a pose";
 
             // The offsets, target by target: the base's four zeroes and then the unit lift.
             ASSERT_EQ(mScene.deformers().getRows().size(), 1u);
-            EXPECT_EQ(mScene.deformers().getRows()[0].mRows, 2u);
+            EXPECT_EQ(std::get<Rtx::Morph>(mScene.deformers().getRows()[DeformerIndex(0)].mBy).mTargets, 2u);
             ASSERT_EQ(mScene.deformers().getMorphOffsets().size(), 8u);
             EXPECT_EQ(mScene.deformers().getMorphOffsets()[2], osg::Vec3f());
             EXPECT_EQ(mScene.deformers().getMorphOffsets()[6], osg::Vec3f(0.0f, 0.0f, 1.0f));
@@ -464,7 +439,7 @@ namespace Rtx::Testing
             ASSERT_EQ(mScene.meshes().getDeformed().size(), 1u);
             EXPECT_EQ(mScene.meshes().getDeformed()[0], sFace) << "the still quad's structure is not refitted";
             EXPECT_EQ(Rtx::weightAt(mScene.getMeshPose(sFace), 1), 3.0f);
-            EXPECT_EQ(mScene.meshes().getMeshPositions(sStill)[2], osg::Vec3f(1.0f, 1.0f, 0.0f))
+            EXPECT_EQ(mScene.meshes().getArrival(sStill).mPositions[2], osg::Vec3f(1.0f, 1.0f, 0.0f))
                 << "and the neighbour is intact";
 
             // **A third walk, which is the one that must reach the heap not at all.** A morphed face
@@ -472,14 +447,14 @@ namespace Rtx::Testing
             // is measured against is read from the targets as they stand.
             mScene.clearPlacement();
 
-            const std::size_t before = Testing::getAllocationCount();
-            const ExtractionStats third = walk(*root);
-            const std::size_t spent = Testing::getAllocationCount() - before;
+            ExtractionStats third{};
+            const std::size_t spent = Testing::allocationsIn([&] { third = walk(*root); });
 
             EXPECT_EQ(spent, 0u) << spent << " allocations to pose a face the walk already held";
             EXPECT_EQ(third.mMeshesReused, 2u);
             EXPECT_EQ(Rtx::weightAt(mScene.getMeshPose(sFace), 1), 3.0f) << "at the same weight";
-            EXPECT_EQ(mScene.meshes().getMeshPositions(sFace)[2], osg::Vec3f(1.0f, 1.0f, 0.0f)) << "off the same base";
+            EXPECT_EQ(mScene.meshes().getArrival(sFace).mPositions[2], osg::Vec3f(1.0f, 1.0f, 0.0f))
+                << "off the same base";
             EXPECT_TRUE(mScene.meshes().getDeformed().empty()) << "a pose that stood still named a structure to refit";
 
             // **A weight that is not a finite number keeps the last pose**, as a bone that is not one
@@ -530,23 +505,22 @@ namespace Rtx::Testing
             const ExtractionStats first = walk(*rigged.mSkeleton);
             EXPECT_EQ(first.mMeshesAdded, 2u);
             ASSERT_EQ(mScene.deformers().getRows().size(), 1u) << "one skin, one row";
-            EXPECT_EQ(mScene.deformers().getHolds(0), 2u);
+            EXPECT_EQ(mScene.deformers().getHolds(Rtx::DeformerIndex(0)), 2u);
             EXPECT_EQ(mScene.deformers().getRuns().size(), 4u) << "read once";
-            EXPECT_EQ(mScene.meshes().getRows()[0].mDeformer, 0u);
-            EXPECT_EQ(mScene.meshes().getRows()[1].mDeformer, 0u);
+            EXPECT_EQ(mScene.meshes().getRows()[MeshIndex(0)].mDeformed.value().mDeformer, Rtx::DeformerIndex(0));
+            EXPECT_EQ(mScene.meshes().getRows()[MeshIndex(1)].mDeformed.value().mDeformer, Rtx::DeformerIndex(0));
 
             rigged.update(2);
             mScene.clearPlacement();
             const ExtractionStats again = walk(*rigged.mSkeleton, 0, 1);
             EXPECT_EQ(again.mMeshesReused, 2u);
             EXPECT_EQ(mScene.deformers().getRows().size(), 1u);
-            EXPECT_EQ(mScene.deformers().getHolds(0), 2u);
+            EXPECT_EQ(mScene.deformers().getHolds(Rtx::DeformerIndex(0)), 2u);
         }
 
-        /// **A skin that names a bone it has not got, or weighs a vertex by no number, is refused**,
-        /// and nothing of it reaches the scene: the kernel reads a bone's rows at whatever index the
-        /// skin holds, and a weight that is not finite poses its vertex nowhere. The quad's rig has
-        /// one bone, so bone 1 is past it.
+        /// **A skin that names a bone it has not got, or weighs a vertex by no number, is refused**, and nothing of
+        /// it reaches the scene: the kernel reads a bone's rows at whatever index the skin holds, and a non-finite
+        /// weight poses its vertex nowhere. The quad's rig has one bone, so bone 1 is past it.
         TEST_F(RtxSceneExtractorTest, aSkinNamingABoneItHasNotOrWeighingByNoNumberIsRefused)
         {
             using BoneWeight = SceneUtil::RigGeometry::BoneWeight;
@@ -572,17 +546,17 @@ namespace Rtx::Testing
             }
         }
 
-        /// **A skin of other bones over the same source is a new deformer**, because a pose is a row
-        /// set per bone and the run a mesh holds was given out for the skin it arrived with. The
-        /// deformer is keyed on the source geometry, which both rigs share, so the fit is what has
-        /// to say so; reused, the second rig's two rows would be written over the first's one.
+        /// **A skin of other bones over the same source is a new deformer**, because a pose is a row set per bone and
+        /// the run a mesh holds was given out for the skin it arrived with. Both rigs share the source geometry
+        /// the deformer is keyed on, so the fit has to say so; reused, the second rig's two rows would be
+        /// written over the first's one.
         TEST_F(RtxSceneExtractorTest, aSkinOfOtherBonesOverTheSameSourceIsANewDeformer)
         {
             RiggedQuad rigged;
             rigged.update(1);
             walk(*rigged.mSkeleton);
             ASSERT_EQ(mScene.deformers().getRows().size(), 1u);
-            EXPECT_EQ(mScene.deformers().getRows()[0].mRows, 1u);
+            EXPECT_EQ(std::get<Rtx::Rig>(mScene.deformers().getRows()[DeformerIndex(0)].mBy).mBones, 1u);
 
             RiggedQuad wider;
             const SceneUtil::RigGeometry::BoneInfo bone{
@@ -597,7 +571,7 @@ namespace Rtx::Testing
             const ExtractionStats again = walk(*wider.mSkeleton, 0, 1);
             EXPECT_EQ(again.mMeshesAdded, 1u);
             ASSERT_EQ(mScene.deformers().getRows().size(), 2u) << "on a skin of its own";
-            EXPECT_EQ(mScene.deformers().getRows()[1].mRows, 2u);
+            EXPECT_EQ(std::get<Rtx::Rig>(mScene.deformers().getRows()[DeformerIndex(1)].mBy).mBones, 2u);
         }
 
         /// **A set of targets that grew under the same base is a new deformer**, because a pose is
@@ -618,8 +592,8 @@ namespace Rtx::Testing
 
             walk(*morph);
             ASSERT_EQ(mScene.deformers().getRows().size(), 1u);
-            EXPECT_EQ(mScene.deformers().getRows()[0].mRows, 2u);
-            EXPECT_EQ(mScene.meshes().getRows()[0].mDeformer, 0u);
+            EXPECT_EQ(std::get<Rtx::Morph>(mScene.deformers().getRows()[DeformerIndex(0)].mBy).mTargets, 2u);
+            EXPECT_EQ(mScene.meshes().getRows()[MeshIndex(0)].mDeformed.value().mDeformer, Rtx::DeformerIndex(0));
 
             morph->addMorphTarget(makePositions({
                 osg::Vec3f(0.0f, 1.0f, 0.0f),
@@ -634,25 +608,22 @@ namespace Rtx::Testing
             const ExtractionStats again = walk(*morph, 0, 1);
             EXPECT_EQ(again.mMeshesAdded, 1u) << "the face is met as something the mirror has not seen";
             ASSERT_EQ(mScene.deformers().getRows().size(), 2u) << "on a set of its own";
-            EXPECT_EQ(mScene.deformers().getRows()[1].mRows, 3u);
+            EXPECT_EQ(std::get<Rtx::Morph>(mScene.deformers().getRows()[DeformerIndex(1)].mBy).mTargets, 3u);
             EXPECT_EQ(mScene.deformers().getMorphOffsets().size(), 20u) << "the old set stands until its mesh goes";
 
             ASSERT_EQ(mScene.meshes().getRows().size(), 2u) << "and takes a slot of its own rather than the old one";
-            EXPECT_EQ(mScene.meshes().getRows()[1].mDeformer, 1u);
-            EXPECT_EQ(mScene.getMeshPose(1).size(), 1u) << "three weights fit one word";
-            EXPECT_EQ(Rtx::weightAt(mScene.getMeshPose(1), 2), 0.25f);
+            EXPECT_EQ(mScene.meshes().getRows()[MeshIndex(1)].mDeformed.value().mDeformer, Rtx::DeformerIndex(1));
+            EXPECT_EQ(mScene.getMeshPose(MeshIndex(1)).size(), 1u) << "three weights fit one word";
+            EXPECT_EQ(Rtx::weightAt(mScene.getMeshPose(MeshIndex(1)), 2), 0.25f);
         }
 
         /// Shading that exists only inside a cull traversal is applied by the walk and read from it.
         ///
-        /// **This is what a fire is.** `NifOsg` hangs the controllers of anything marked
-        /// `AnimFlag_AutoPlay` from a cull callback, and `SceneUtil::StateSetUpdater` as a cull
-        /// callback writes into a state set it keys on the visitor and pushes onto that visitor's
-        /// stack — never onto the node. A mirror that walked outside a cull would find the node
-        /// bare and draw the frame it first met for ever.
-        ///
-        /// The slot is the second half of it: the surface has not moved and its material must not
-        /// be dropped and added again to say so.
+        /// **This is what a fire is.** `NifOsg` hangs the controllers of anything marked `AnimFlag_AutoPlay` from a
+        /// cull callback, and `SceneUtil::StateSetUpdater` there writes into a state set it keys on the visitor and
+        /// pushes onto that visitor's stack, never onto the node: a mirror walking outside a cull would find the node
+        /// bare. The slot is the second half: the surface has not moved, so its material must not be dropped and
+        /// added again to say so.
         TEST_F(RtxSceneExtractorTest, shadingOnlyACullTraversalSeesIsAppliedAndReadAgainEachFrame)
         {
             osg::ref_ptr<ColourController> controller = new ColourController;
@@ -665,7 +636,7 @@ namespace Rtx::Testing
             const ExtractionStats first = walk(*node);
             ASSERT_EQ(first.mMaterialsAdded, 1u) << "the controller's state set is the only one on the path";
             ASSERT_EQ(mScene.materials().getRows().size(), 1u);
-            expectRed(mScene.materials().getRows()[0].mDiffuseColour, 0.0508761f);
+            expectRed(mScene.materials().getRows()[MaterialIndex(0)].mDiffuseColour, 0.0508761f);
 
             controller->mRed = 0.75f;
             mScene.clearPlacement();
@@ -674,7 +645,7 @@ namespace Rtx::Testing
             EXPECT_EQ(second.mMaterialsAdded, 0u) << "the surface did not change, only what it is wearing";
             EXPECT_EQ(second.mMaterialsReused, 1u);
             ASSERT_EQ(mScene.materials().getRows().size(), 1u);
-            expectRed(mScene.materials().getRows()[0].mDiffuseColour, 0.5225216f);
+            expectRed(mScene.materials().getRows()[MaterialIndex(0)].mDiffuseColour, 0.5225216f);
 
             // And a frame the controller said nothing new on writes nothing to the device: the row
             // goes over when the scene names it, and only then.

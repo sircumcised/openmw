@@ -1,5 +1,6 @@
-#ifndef SETTINGSPAGE_H
-#define SETTINGSPAGE_H
+#pragma once
+
+#include <cstdint>
 
 #include <QCompleter>
 #include <QStringListModel>
@@ -27,10 +28,10 @@ namespace Launcher
         void saveSettings();
 
     public slots:
-        void slotLoadedCellsChanged(QStringList cellNames);
+        void slotLoadedCellsChanged(const QStringList& cellNames);
 
     private slots:
-        void on_skipMenuCheckBox_stateChanged(int state);
+        void slotSkipMenuToggled(bool checked);
         void on_runScriptAfterStartupBrowseButton_clicked();
         void slotAnimSourcesToggled(bool checked);
         void slotObjectPagingToggled(bool checked);
@@ -50,7 +51,6 @@ namespace Launcher
          * Load the cells associated with the given content files for use in autocomplete
          * @param filePaths the file paths of the content files to be examined
          */
-        void loadCellsForAutocomplete(QStringList filePaths);
+        void loadCellsForAutocomplete(const QStringList& cellNames);
     };
 }
-#endif

@@ -3,27 +3,27 @@
 
 // The two kernels the pyramid is built and taken apart with.
 //
-// **One copy, because three passes ask for them**: `bloomdown.comp` halving the frame and then each level,
-// `bloomup.comp` spreading each level into the one above it, and `tone.comp` spreading the finest one over
-// the picture.
+// One copy, because three passes ask for them: `bloomdown.comp`, `bloomup.comp` and `tone.comp`.
 
 #include "colour.h"
 
 /// The frame or a level, halved.
 ///
-/// **Thirteen taps in five overlapping squares rather than one box.** A plain 2x2 box halved twice is a
-/// wider box, and a wider box has a flat top and a sharp edge — which is what makes a cheap bloom shimmer
-/// as a highlight crosses a texel boundary of a level nobody is looking at. The overlap is what smooths the
-/// transfer between levels, and the corner weights are what taper it: the inner square half of the whole,
-/// and each of the four outer squares an eighth.
+/// Thirteen taps in five overlapping squares rather than one box: a plain 2x2 box halved twice is a wider
+/// box with a flat top and sharp edge, which makes a cheap bloom shimmer as a highlight crosses a texel
+/// boundary. The overlap smooths the transfer between levels and the corner weights taper it: the inner
+/// square half of the whole, each of the four outer squares an eighth.
 ///
-/// **Each square weighed by `1 / (1 + luminance × exposure)` where `exposure` is not nought**, the Karis
-/// average, on the frame's own halving and on no level after it (Jimenez 2014, after Karis 2013).
+/// Each square is weighed by `1 / (1 + luminance × exposure)` where `karis`, the Karis average, on the frame's
+/// own halving and on no level after it (Jimenez 2014, after Karis 2013). **A level after it weighs none**:
+/// handed an exposure of nought it worked out five luminances and five quotients that came to the shares
+/// themselves, which no compiler may fold away for it.
 ///
 /// @param uv the corner the destination texel stands on in the source, `BloomConstants::mTexel`.
 /// @param texel one source texel in source texture coordinates.
-/// @param exposure what the curve scales the frame by, or nought for no Karis average.
-vec3 bloomHalved(sampler2D source, vec2 uv, vec2 texel, float exposure)
+/// @param karis whether the squares are weighed, which a caller knows as it is compiled.
+/// @param exposure what the curve scales the frame by, read where `karis`.
+vec3 bloomHalved(sampler2D source, vec2 uv, vec2 texel, bool karis, float exposure)
 {
     const vec2 wide = 2.0 * texel;
 
@@ -49,6 +49,9 @@ vec3 bloomHalved(sampler2D source, vec2 uv, vec2 texel, float exposure)
     const vec3 upRight = (b + c + e + f) * 0.25;
     const vec3 downLeft = (d + e + g + h) * 0.25;
     const vec3 downRight = (e + f + h + i) * 0.25;
+
+    if (!karis)
+        return inner * 0.5 + upLeft * 0.125 + upRight * 0.125 + downLeft * 0.125 + downRight * 0.125;
 
     const float innerWeight = 0.5 / (1.0 + max(dot(inner, LUMINANCE_WEIGHTS), 0.0) * exposure);
     const vec4 outerWeights = 0.125

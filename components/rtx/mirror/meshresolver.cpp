@@ -4,10 +4,13 @@
 #include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <format>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 
 #include <osg/Array>
 #include <osg/BoundingBox>
@@ -16,7 +19,6 @@
 #include <osg/Geometry>
 #include <osg/Matrix>
 #include <osg/Matrixf>
-#include <osg/PrimitiveSet>
 
 #include <components/crashcatcher/crash.hpp>
 #include <components/crashcatcher/crashnote.hpp>
@@ -67,7 +69,7 @@ namespace Rtx
 
     }
 
-    Index MeshResolver::resolve(
+    MeshIndex MeshResolver::resolve(
         const osg::Drawable& drawable, const DrawableRead& read, const std::span<osg::Node* const> path)
     {
         ExtractionStats& stats = mPass.getStats();
@@ -76,31 +78,30 @@ namespace Rtx
 
         if (const auto known = mMeshes.find(&drawable); known != mMeshes.end())
         {
-            const Index mesh = known->second.mRow.get();
+            const MeshIndex mesh = known->second.mRow.get();
 
             // Refused once, and never read again: the file has not changed since.
-            if (mesh == sNoIndex)
+            if (mesh == sNoRow)
             {
                 mMeshes.stamp(known);
-                return sNoIndex;
+                return sNoRow;
             }
 
             const MeshRange& range = mScene.meshes().getRows()[mesh];
 
             // Nothing else in the map is re-read: the whole point of it is that a crate met again is
             // the crate already uploaded, and a cell is tens of thousands of these a frame.
-            if (read.mDeform == Deform::None && !range.deforms())
+            if (read.mDeform == Deform::None && !range.mDeformed.has_value())
             {
                 ++stats.mMeshesReused;
                 mMeshes.stamp(known);
                 return mesh;
             }
 
-            // What says the slot still fits, and it has to be asked: a deforming drawable is a
-            // shell over a source geometry the engine may replace, and a rig re-pointed at a longer
-            // mesh posed into the old slot would write past it over the meshes that follow. Where
-            // the source, the kind or the skin differs the entry goes and the geometry is mirrored
-            // afresh.
+            // What says the slot still fits has to be asked: a deforming drawable is a shell over a source geometry the
+            // engine may replace, and a rig re-pointed at a longer mesh posed into the old slot would write past it
+            // over the meshes that follow. Where the source, the kind or the skin differs the entry goes and the
+            // geometry is mirrored afresh.
             const std::size_t vertices
                 = read.mDeform == Deform::Morph ? morphBase(*read.mMorph).size() : vertexCountOf(geometry);
 
@@ -110,7 +111,8 @@ namespace Rtx
             // deformer and not "no deformer" on both sides, because a rig read standing before its
             // skeleton resolved holds none, and a rig read after it that has none yet would equal
             // it.
-            if (vertices == range.mVertices.mCount && held.mIndex != sNoIndex && held.mIndex == range.mDeformer)
+            if (vertices == range.mVertices.mCount && held.mIndex != sNoRow && range.mDeformed.has_value()
+                && held.mIndex == range.mDeformed->mDeformer)
             {
                 ++stats.mMeshesReused;
                 mMeshes.stamp(known);
@@ -126,33 +128,39 @@ namespace Rtx
             mMeshes.abandon(known);
         }
 
-        // **What a content file says is refused here, per drawable, and the frame goes on.** Every
-        // check runs before a row is made, so a refusal leaves the scene as it was. The refusal is
-        // kept under the drawable, stamped as the walk meets it, so a file the renderer cannot
-        // take is read once for as long as it stands rather than once a frame.
+        // **What a content file says is refused here, per drawable, and the frame goes on.** Every check runs before a
+        // row is made, so a refusal leaves the scene as it was. The refusal is kept under the drawable, stamped as the
+        // walk meets it, so a file the renderer cannot take is read once for as long as it stands rather than once a
+        // frame. Where a read first meets a drawable, a mesh a fold or a crease split fails on names itself, its
+        // drawable and the model's root.
+        const osg::Node* const model = modelOf(path);
+        const Crash::NoteScope noted("reading the mesh \"{}\" of the model \"{}\"", drawable.getName(),
+            model != nullptr ? modelNameOf(*model) : std::string_view());
         MeshReading reading;
-        const Misc::Result<bool, std::string> readMesh = mReader.read(mContent, read, modelOf(path), reading);
+        const Result<MeshRead, std::string> readMesh = mReader.read(mContent, read, model, reading);
         if (!readMesh.isOk())
-            return refuse(drawable, readMesh.error());
+            return refuse(drawable, model, readMesh.error());
 
         // Vertices and no triangle: nothing to place, and filed as a refusal is, with nothing to
         // report, so the next walk does not read and decode it again. Lines and points the reader
         // refuses, with the reason.
-        if (!readMesh.value())
+        if (readMesh.value() == MeshRead::Empty)
         {
             ++stats.mSkippedEmpty;
             mMeshes.add(&drawable, KnownMesh{});
-            return sNoIndex;
+            return sNoRow;
         }
 
-        const Misc::Result<Index, std::string> added = addMesh(read, reading);
+        if (const Result<void, std::string> fits = MeshTable::checkFits(reading.mArrays); !fits.isOk())
+            return refuse(drawable, model, fits.error());
+
+        mPacked.clear();
+        const Result<MeshIndex, std::string> added
+            = addMesh(read, mPacked.of(mPacked.append(reading.mArrays, reading.mShape)));
         if (!added.isOk())
-            return refuse(drawable, added.error());
+            return refuse(drawable, model, added.error());
 
-        const Index mesh = added.value();
-
-        if (read.mRig != nullptr && read.mDeform == Deform::None)
-            ++stats.mUnskinned;
+        const MeshIndex mesh = added.value();
 
         file(drawable, mesh);
         ++stats.mMeshesAdded;
@@ -179,45 +187,58 @@ namespace Rtx
         return nullptr;
     }
 
-    bool MeshResolver::fits(const Index slot, const DrawableRead& read) const
+    bool MeshResolver::fits(const DeformerIndex slot, const DrawableRead& read) const
     {
         const Deformer& held = mScene.deformers().getRows()[slot];
-        if (held.mKind != read.mDeform)
-            return false;
 
-        // The rows a pose is packed into: a skin whose bones changed under one source, or a set of
+        // The kind, and the rows a pose is packed into: a skin whose bones changed under one source, or a set of
         // targets that grew under one base, is a pose of another length over the held run.
         switch (read.mDeform)
         {
             case Deform::Rig:
-                return held.mRows == read.mRig->getInfluenceData()->mBones.size();
+            {
+                const Rig* const rig = std::get_if<Rig>(&held.mBy);
+                return rig != nullptr && rig->mBones == read.mRig->getInfluenceData()->mBones.size();
+            }
             case Deform::Morph:
-                return held.mRows == read.mMorph->getMorphTargetList().size();
+            {
+                const Morph* const morph = std::get_if<Morph>(&held.mBy);
+                return morph != nullptr && morph->mTargets == read.mMorph->getMorphTargetList().size();
+            }
             case Deform::None:
                 break;
         }
 
-        return true;
+        return false;
     }
 
-    Index MeshResolver::adopt(const osg::Drawable& drawable, const MeshReading& reading)
+    MeshIndex MeshResolver::adopt(const osg::Drawable& drawable, const PackedMesh& reading)
     {
         ExtractionStats& stats = mPass.getStats();
 
         auto known = mMeshes.find(&drawable);
+        if (known != mMeshes.end() && known->second.mRow.get() == sNoRow)
+        {
+            // **Refused by the walk, and so here**: a clone shares its template's drawable where nothing deforms it,
+            // so the entry is the walk's refusal of this very drawable, kept so that it is read once. The reader's
+            // rules are written apart from the walk's, and a reading of what the walk refused stands nothing, where
+            // the row a refusal has none of was indexed. Held all the same, for the `release` that follows.
+            mMeshes.hold(known);
+            return sNoRow;
+        }
         if (known != mMeshes.end())
         {
-            // A template's drawable is never the walk's: the walk meets clones, and a clone of a
-            // deforming drawable is a deep copy at another address. So what the map holds under
-            // this key is what this class adopted, and that stands.
-            assert(!mScene.meshes().getRows()[known->second.mRow.get()].deforms()
+            // A template's drawable is never the walk's where the walk poses it: the walk meets clones, and a clone
+            // of a deforming drawable is a deep copy at another address. So what the map holds under
+            // this key stands.
+            assert(!mScene.meshes().getRows()[known->second.mRow.get()].mDeformed.has_value()
                 && "a reading adopted under a drawable the mirror poses");
 
             ++stats.mMeshesReused;
         }
         else
         {
-            known = file(drawable, mScene.addMesh(reading.mArrays, reading.mShape));
+            known = file(drawable, mScene.addMesh(reading));
             ++stats.mMeshesAdded;
         }
 
@@ -239,67 +260,66 @@ namespace Rtx
         mMeshes.hold(known);
     }
 
-    Index MeshResolver::refuse(const osg::Drawable& drawable, std::string_view why)
+    MeshIndex MeshResolver::refuse(const osg::Drawable& drawable, const osg::Node* model, std::string_view why)
     {
-        mScene.refusals().refuse(Refused::Mesh, drawable.getName(), why);
+        // Once a drawable, which the refusal is kept under, so the name is made once too.
+        const std::string named = model != nullptr
+            ? std::format("{} of the model {}", drawable.getName(), modelNameOf(*model))
+            : drawable.getName();
+        mScene.refusals().refuse(Refused::Mesh, named, why);
         mMeshes.add(&drawable, KnownMesh{});
-        return sNoIndex;
+        return sNoRow;
     }
 
-    Misc::Result<Index, std::string> MeshResolver::addMesh(const DrawableRead& read, const MeshReading& reading)
+    Result<MeshIndex, std::string> MeshResolver::addMesh(const DrawableRead& read, const PackedMesh& reading)
     {
         const Crash::NoteScope noted("adding the mesh \"{}\"", read.mGeometry->getName());
 
-        if (const Misc::Result<void, std::string> fits = MeshTable::checkFits(reading.mArrays); !fits.isOk())
-            return Misc::Err{ fits.error() };
-
         if (read.mDeform == Deform::None)
-            return mScene.addMesh(reading.mArrays, reading.mShape);
+            return mScene.addMesh(reading);
 
         // A deformer the mirror holds that fits this drawable — the same kind, the same targets
         // and exactly these vertices — is added once per skin and once per set of targets however
         // many drawables share them, and stamped as each is met, so the sweep keeps it for as long
         // as a mesh stands on it.
-        const std::size_t vertices = reading.mArrays.mPositions.size();
+        const std::size_t vertices = reading.mPositions.size();
         const Held held = holdDeformer(read);
-        if (held.mIndex != sNoIndex && mScene.deformers().getRows()[held.mIndex].getVertexCount() == vertices)
+        if (held.mIndex != sNoRow && vertexCountOf(mScene.deformers().getRows()[held.mIndex]) == vertices)
         {
             stampDeformer(held);
-            return mScene.addMesh(reading.mArrays, reading.mShape, held.mIndex);
+            return mScene.addMesh(reading, held.mIndex);
         }
 
-        // Otherwise this drawable gets a deformer of its own, made with its mesh. A skin rewritten
-        // in place under the same key is a new skin: `setInfluences` on a rig the mirror has met
-        // writes into the `InfluenceData` every copy shares, so what the map held described a mesh
-        // of another length; the deformer it named stays for the meshes still on it and goes
-        // with the last of them. A set of targets grown or shrunk under the same base is a new set
-        // for the same reason.
+        // Otherwise this drawable gets a deformer of its own, made with its mesh. A skin rewritten in place under the
+        // same key is a new skin: `setInfluences` on a rig the mirror has met writes into the `InfluenceData` every
+        // copy shares, so what the map held described a mesh of another length; the deformer it named stays for the
+        // meshes still on it. A set of targets grown or shrunk under the same base is a new set for the same reason.
         DeformedMesh added;
         if (read.mDeform == Deform::Rig)
         {
-            const Misc::Result<RigSpec, std::string> rig = readRig(*read.mRig);
+            const Result<RigSpec, std::string> rig = readRig(*read.mRig);
             if (!rig.isOk())
-                return Misc::Err{ rig.error() };
+                return Err{ rig.error() };
 
-            const Misc::Result<void, std::string> posed
-                = SceneDesc::checkPoses(rig.value().getVertexCount(), reading.mArrays);
+            const Result<void, std::string> posed
+                = SceneDesc::checkPoses(rig.value().getVertexCount(), reading.mPositions.size());
             if (!posed.isOk())
-                return Misc::Err{ posed.error() };
+                return Err{ posed.error() };
 
-            added = mScene.addMesh(reading.mArrays, reading.mShape, rig.value());
+            added = mScene.addMesh(reading, rig.value());
         }
         else
         {
-            const Misc::Result<MorphSpec, std::string> morph = readMorph(*read.mMorph);
+            const Result<MorphSpec, std::string> morph = readMorph(*read.mMorph);
             if (!morph.isOk())
-                return Misc::Err{ morph.error() };
+                return Err{ morph.error() };
 
-            const Misc::Result<void, std::string> posed
-                = SceneDesc::checkPoses(morph.value().getVertexCount(), reading.mArrays);
+            const Result<void, std::string> posed
+                = SceneDesc::checkPoses(morph.value().getVertexCount(), reading.mPositions.size());
             if (!posed.isOk())
-                return Misc::Err{ posed.error() };
+                return Err{ posed.error() };
 
-            added = mScene.addMesh(reading.mArrays, reading.mShape, morph.value());
+            added = mScene.addMesh(reading, morph.value());
         }
 
         if (held.mEntry != mDeformers.end())
@@ -308,7 +328,7 @@ namespace Rtx
             mDeformers.stamp(held.mEntry);
         }
         else
-            mDeformers.add(deformerKeyOf(read), Known{ .mIndex = added.mDeformer });
+            mDeformers.add(deformerKeyOf(read), Known<DeformerIndex>{ .mIndex = added.mDeformer });
 
         return added.mMesh;
     }
@@ -338,7 +358,7 @@ namespace Rtx
 
     /// A pose is rows and not vertices, which is why the mirror pays a few dozen matrices for what
     /// is actually moving.
-    void MeshResolver::pose(const Index mesh, const DrawableRead& read, ExtractionStats& stats)
+    void MeshResolver::pose(const MeshIndex mesh, const DrawableRead& read, ExtractionStats& stats)
     {
         if (read.mDeform == Deform::None)
             return;
@@ -348,13 +368,25 @@ namespace Rtx
             const SceneUtil::RigGeometry& rig = *read.mRig;
             const SceneUtil::RigGeometry::InfluenceData& skin = *rig.getInfluenceData();
             const std::span<SceneUtil::Bone* const> bones = rig.getBones();
+
+            // **No skeleton found yet stands the rig in its bind pose**, as `RigGeometry::cull`, finding
+            // none, draws its source: every bone and the skin's transform the identity, which the
+            // blend of a skin's weights leaves where the source has it.
+            if (bones.empty())
+            {
+                mBoneScratch.assign(skin.mBones.size(), toGpuBone(osg::Matrixf::identity()));
+                packRig(toGpuBone(osg::Matrixf::identity()), mBoneScratch, mPoseScratch);
+                mScene.pose(mesh, mPoseScratch, reachOf(rig));
+                ++stats.mUnskinned;
+                ++stats.mDeformed;
+                return;
+            }
             assert(bones.size() == skin.mBones.size());
 
-            // `RigGeometry::cull`'s arithmetic, row for row: each bone's rows, and the skin's
-            // transform beside them for the kernel to apply once to their blend (`packRig` says
-            // why not into each). From the matrices the update traversal left: a skeleton it
-            // skipped is one whose bones did not move. A bone the skeleton lacks is rows of
-            // nought, which the blend adds nothing for, as `cull` skips it.
+            // `RigGeometry::cull`'s arithmetic, row for row: each bone's rows, and the skin's transform beside them for
+            // the kernel to apply once to their blend (`packRig` says why not into each). From the matrices the update
+            // traversal left: a skeleton it skipped is one whose bones did not move. A bone the skeleton lacks is rows
+            // of nought, as `cull` skips it.
             osg::Matrixf transform = skin.mTransform;
             if (const osg::RefMatrix* skinToSkel = rig.getSkinToSkelMatrix())
                 transform = (*skinToSkel) * skin.mTransform;
@@ -409,40 +441,38 @@ namespace Rtx
         ++stats.mDeformed;
     }
 
-    void MeshResolver::holdPose(const Index mesh, const osg::Drawable& drawable, const osg::BoundingBoxf& first)
+    void MeshResolver::holdPose(const MeshIndex mesh, const osg::Drawable& drawable, const osg::BoundingBoxf& first)
     {
-        // **A pose that is not a finite number keeps the last one**, because the engine animated
-        // it from content: a key, a skin or a weight a file wrote. Carried, it is a store that is
-        // not finite in the deforming kernel and a refit that changes which triangles are active,
-        // which an update may not. The rasterizer draws nothing of the vertices it reaches; a body
-        // held a frame is the nearest the trace can come without building its structure again.
+        // **A pose that is not a finite number keeps the last one**, because the engine animated it from content.
+        // Carried, it is a store that is not finite in the deforming kernel and a refit that changes which triangles
+        // are active, which an update may not. A body held a frame is the nearest the trace can come without building
+        // its structure again.
         mScene.refusals().refuse(Refused::Mesh, drawable.getName(), "its pose is not a finite number");
-        if (mScene.meshes().getRows()[mesh].mPosed)
+        if (mScene.meshes().getRows()[mesh].mDeformed.value().mPosed)
             return;
 
         mPoseScratch.assign(mScene.getMeshPose(mesh).size(), PoseWord{});
         mScene.pose(mesh, mPoseScratch, first);
     }
 
-    Misc::Result<RigSpec, std::string> MeshResolver::readRig(const SceneUtil::RigGeometry& rig)
+    Result<RigSpec, std::string> MeshResolver::readRig(const SceneUtil::RigGeometry& rig)
     {
         const SceneUtil::RigGeometry::InfluenceData* skin = rig.getInfluenceData();
         assert(skin != nullptr);
 
         const std::size_t vertices = vertexCountOf(*rig.getSourceGeometry());
 
-        // The groups flattened into a run per vertex. `RigGeometry::setInfluences` gathers the
-        // vertices that share one weight list so the rasterizer blends each list once; a kernel
-        // blends per lane and wants to find its list from its vertex, which is what the run word
-        // is. A vertex in no group is a run of nothing, which the kernel leaves at its bind pose, as
-        // the rasterizer does.
+        // The groups flattened into a run per vertex: `RigGeometry::setInfluences` gathers the vertices that share one
+        // weight list, but a kernel blends per lane and wants to find its list from its vertex, which is what the run
+        // word is. A vertex in no group is a run of nothing, which the kernel leaves at its bind pose, as the
+        // rasterizer does.
 
         mRunScratch.assign(vertices, 0);
         mInfluenceScratch.clear();
         for (const auto& [weights, group] : skin->mInfluences)
         {
             if (weights.size() > Shaders::RUN_COUNT_MASK)
-                return Misc::Err{ "a vertex of it is skinned by " + std::to_string(weights.size()) + " bones, past the "
+                return Err{ "a vertex of it is skinned by " + std::to_string(weights.size()) + " bones, past the "
                     + std::to_string(Shaders::RUN_COUNT_MASK) + " a run word holds" };
 
             const auto first = static_cast<std::uint32_t>(mInfluenceScratch.size());
@@ -452,10 +482,10 @@ namespace Rtx
                 // at the index with no check of its own, so an index past the skin's bones reads
                 // another mesh's pose, and a weight that is not a number poses a vertex at none.
                 if (bone >= skin->mBones.size())
-                    return Misc::Err{ "its skin names bone " + std::to_string(bone) + " of "
+                    return Err{ "its skin names bone " + std::to_string(bone) + " of "
                         + std::to_string(skin->mBones.size()) };
                 if (!std::isfinite(weight))
-                    return Misc::Err{ std::string("its skin weighs a vertex by a number that is not finite") };
+                    return Err{ std::string("its skin weighs a vertex by a number that is not finite") };
 
                 mInfluenceScratch.push_back(Shaders::GpuInfluence{
                     .mBone = static_cast<std::uint32_t>(bone),
@@ -464,11 +494,10 @@ namespace Rtx
             }
 
             const std::uint32_t run = Shaders::runWord(first, static_cast<std::uint32_t>(weights.size()));
-            for (const unsigned short vertex : group)
+            for (const std::uint16_t vertex : group)
             {
                 if (vertex >= vertices)
-                    return Misc::Err{ "its skin names vertex " + std::to_string(vertex) + " of "
-                        + std::to_string(vertices) };
+                    return Err{ "its skin names vertex " + std::to_string(vertex) + " of " + std::to_string(vertices) };
 
                 mRunScratch[vertex] = run;
             }
@@ -477,11 +506,11 @@ namespace Rtx
         return RigSpec{
             .mRuns = mRunScratch,
             .mInfluences = mInfluenceScratch,
-            .mBones = static_cast<Index>(skin->mBones.size()),
+            .mBones = static_cast<std::uint32_t>(skin->mBones.size()),
         };
     }
 
-    Misc::Result<MorphSpec, std::string> MeshResolver::readMorph(const SceneUtil::MorphGeometry& morph)
+    Result<MorphSpec, std::string> MeshResolver::readMorph(const SceneUtil::MorphGeometry& morph)
     {
         const SceneUtil::MorphGeometry::MorphTargetList& targets = morph.getMorphTargetList();
         assert(targets.size() > 1);
@@ -502,12 +531,12 @@ namespace Rtx
             const auto read = offsets->begin();
             if (!std::all_of(read, read + static_cast<std::ptrdiff_t>(count),
                     [](const osg::Vec3f& offset) { return isFinite(offset); }))
-                return Misc::Err{ std::string("a target's offsets are not finite numbers") };
+                return Err{ std::string("a target's offsets are not finite numbers") };
 
-            std::copy_n(read, count, mOffsetScratch.begin() + target * vertices);
+            std::copy_n(read, count, mOffsetScratch.begin() + static_cast<std::ptrdiff_t>(target * vertices));
         }
 
-        return MorphSpec{ .mOffsets = mOffsetScratch, .mTargets = static_cast<Index>(targets.size()) };
+        return MorphSpec{ .mOffsets = mOffsetScratch, .mTargets = static_cast<std::uint32_t>(targets.size()) };
     }
 
     void MeshResolver::retire(Released& released)
@@ -519,6 +548,9 @@ namespace Rtx
         // mesh on it is met. Nearly always two comparisons and nothing else, because a deformer goes
         // stale only where a mesh on it died.
         mDeformers.retire(released);
+
+        // The model the last mesh was read beside is the game's to drop from here on.
+        mReader.letGoOfModel(released);
     }
 
     MeshResolver::~MeshResolver()
@@ -526,9 +558,9 @@ namespace Rtx
         mMeshes.clear([this](KnownMesh& gone) { mScene.drop(std::move(gone.mRow)); });
     }
 
-    MeshResolver::MeshEntry MeshResolver::file(const osg::Drawable& drawable, const Index mesh)
+    MeshResolver::MeshEntry MeshResolver::file(const osg::Drawable& drawable, const MeshIndex mesh)
     {
-        return mMeshes.add(&drawable, KnownMesh{ .mRow = mScene.holdMesh(mesh) });
+        return mMeshes.add(&drawable, KnownMesh{ .mRow = mScene.holdMesh(mesh, HoldTier::Kept) });
     }
 
 }

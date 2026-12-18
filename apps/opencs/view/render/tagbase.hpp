@@ -1,9 +1,7 @@
-#ifndef OPENCS_VIEW_TAGBASE_H
-#define OPENCS_VIEW_TAGBASE_H
-
-#include <osg/Referenced>
+#pragma once
 
 #include <QString>
+#include <osg/Referenced>
 
 #include "mask.hpp"
 
@@ -26,5 +24,3 @@ namespace CSVRender
         virtual QString getToolTip(bool hideBasics, const WorldspaceHitResult& hit) const { return {}; }
     };
 }
-
-#endif

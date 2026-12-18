@@ -1,8 +1,10 @@
 #include "esmloader.hpp"
-#include "esmstore.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <fstream>
 
+#include <apps/openmw/mwbase/environment.hpp>
 #include <components/esm/format.hpp>
 #include <components/esm/gameformat.hpp>
 #include <components/esm3/esmreader.hpp>
@@ -13,7 +15,7 @@
 #include <components/misc/strings/lower.hpp>
 #include <components/resource/resourcesystem.hpp>
 
-#include "../mwbase/environment.hpp"
+#include "esmstore.hpp"
 
 namespace MWWorld
 {
@@ -29,7 +31,7 @@ namespace MWWorld
     {
     }
 
-    void EsmLoader::load(const std::filesystem::path& filepath, int& index, Loading::Listener* listener)
+    void EsmLoader::load(const std::filesystem::path& filepath, std::int32_t& index, Loading::Listener* listener)
     {
 
         auto stream = Files::openBinaryInputFileStream(filepath);
@@ -46,7 +48,7 @@ namespace MWWorld
                 reader->open(filepath);
                 reader->resolveParentFileIndices(mReaders);
 
-                const std::vector<int>& parentIndices = reader->getParentFileIndices();
+                const std::vector<std::int32_t>& parentIndices = reader->getParentFileIndices();
                 assert(reader->getGameFiles().size() == parentIndices.size());
                 for (std::size_t i = 0, n = parentIndices.size(); i < n; ++i)
                     if (parentIndices[i] == reader->getIndex())
@@ -55,7 +57,8 @@ namespace MWWorld
                 + ", but it is not available or has been loaded in the wrong order. "
                   "Please run the launcher to fix this issue.");
 
-                mGameFormats[index] = ESM::getGameFormat(reader->getVer(), std::nullopt);
+                mGameFormats[static_cast<std::size_t>(index)]
+                    = ESM::getGameFormat(static_cast<std::uint32_t>(reader->getVer()), std::nullopt);
                 mStore.load(*reader, listener, mDialogue);
 
                 if (!mMasterFileFormat.has_value()
@@ -69,17 +72,18 @@ namespace MWWorld
                 ESM4::Reader reader(std::move(stream), filepath,
                     MWBase::Environment::get().getResourceSystem()->getVFS(),
                     mEncoder != nullptr ? &mEncoder->getStatelessEncoder() : nullptr);
-                reader.setModIndex(index);
+                reader.setModIndex(static_cast<std::uint32_t>(index));
                 reader.updateModIndices(mNameToIndex);
 
                 // Collect previously-loaded masters' game formats to help detect this one
                 std::vector<ESM::GameFormat> masterFormats;
                 for (const ESM::MasterData& master : reader.getGameFiles())
-                    masterFormats.push_back(mGameFormats[mNameToIndex.at(Misc::StringUtils::lowerCase(master.name))]);
+                    masterFormats.push_back(mGameFormats[static_cast<std::size_t>(
+                        mNameToIndex.at(Misc::StringUtils::lowerCase(master.name)))]);
 
                 reader.setGameFormat(ESM::getGameFormat(
                     reader.esmVersion(), reader.headerFormVersion(), reader.getGameFiles(), masterFormats));
-                mGameFormats[index] = reader.gameFormat();
+                mGameFormats[static_cast<std::size_t>(index)] = reader.gameFormat();
                 mStore.loadESM4(reader, listener);
                 break;
             }

@@ -1,5 +1,4 @@
-#ifndef OPENMW_MWWORLD_GLOBALVARIABLENAME_H
-#define OPENMW_MWWORLD_GLOBALVARIABLENAME_H
+#pragma once
 
 #include <cstddef>
 #include <string>
@@ -12,11 +11,14 @@ namespace MWWorld
     class GlobalVariableName
     {
     public:
+        // A global's name converts from the string that spells it.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         GlobalVariableName(const std::string& value)
             : mValue(value)
         {
         }
 
+        // NOLINTNEXTLINE(google-explicit-constructor)
         GlobalVariableName(std::string_view value)
             : mValue(value)
         {
@@ -40,5 +42,3 @@ namespace MWWorld
         friend Globals;
     };
 }
-
-#endif

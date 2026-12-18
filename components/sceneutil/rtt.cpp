@@ -1,32 +1,39 @@
 #include "rtt.hpp"
-#include "util.hpp"
+
+#include <cstdint>
 
 #include <osg/Texture2D>
 #include <osg/Texture2DArray>
 #include <osgUtil/CullVisitor>
 
-#include <components/sceneutil/color.hpp>
-#include <components/sceneutil/depth.hpp>
-#include <components/sceneutil/nodecallback.hpp>
 #include <components/stereo/multiview.hpp>
 #include <components/stereo/stereomanager.hpp>
 
+#include "color.hpp"
+#include "depth.hpp"
+#include "nodecallback.hpp"
+#include "util.hpp"
+
 namespace SceneUtil
 {
-    class CullCallback : public SceneUtil::NodeCallback<CullCallback, RTTNode*, osgUtil::CullVisitor*>
+    namespace
     {
-    public:
-        void operator()(RTTNode* node, osgUtil::CullVisitor* cv) { node->cull(cv); }
-    };
+        class CullCallback : public SceneUtil::NodeCallback<CullCallback, RTTNode*, osgUtil::CullVisitor*>
+        {
+        public:
+            void operator()(RTTNode* node, osgUtil::CullVisitor* cv) { node->cull(cv); }
+        };
+    }
 
-    RTTNode::RTTNode(uint32_t textureWidth, uint32_t textureHeight, uint32_t samples, bool generateMipmaps,
-        int renderOrderNum, StereoAwareness stereoAwareness, bool addMSAAIntermediateTarget)
+    RTTNode::RTTNode(std::uint32_t textureWidth, std::uint32_t textureHeight, std::uint32_t samples,
+        bool generateMipmaps, std::int32_t renderOrderNum, StereoAwareness stereoAwareness,
+        bool addMSAAIntermediateTarget)
         : mTextureWidth(textureWidth)
         , mTextureHeight(textureHeight)
         , mSamples(samples)
         , mGenerateMipmaps(generateMipmaps)
-        , mColorBufferInternalFormat(Color::colorInternalFormat())
-        , mDepthBufferInternalFormat(SceneUtil::AutoDepth::depthInternalFormat())
+        , mColorBufferInternalFormat(static_cast<GLint>(Color::colorInternalFormat()))
+        , mDepthBufferInternalFormat(static_cast<GLint>(SceneUtil::AutoDepth::depthInternalFormat()))
         , mRenderOrderNum(renderOrderNum)
         , mStereoAwareness(stereoAwareness)
         , mAddMSAAIntermediateTarget(addMSAAIntermediateTarget)
@@ -107,18 +114,19 @@ namespace SceneUtil
 
     osg::Texture2DArray* RTTNode::createTextureArray(GLint internalFormat)
     {
-        osg::Texture2DArray* textureArray = new osg::Texture2DArray;
-        textureArray->setTextureSize(mTextureWidth, mTextureHeight, 2);
+        auto* textureArray = new osg::Texture2DArray;
+        textureArray->setTextureSize(
+            static_cast<std::int32_t>(mTextureWidth), static_cast<std::int32_t>(mTextureHeight), 2);
         textureArray->setInternalFormat(internalFormat);
         GLenum sourceFormat = 0;
         GLenum sourceType = 0;
-        if (SceneUtil::isDepthFormat(internalFormat))
+        if (SceneUtil::isDepthFormat(static_cast<GLenum>(internalFormat)))
         {
-            SceneUtil::getDepthFormatSourceFormatAndType(internalFormat, sourceFormat, sourceType);
+            SceneUtil::getDepthFormatSourceFormatAndType(static_cast<GLenum>(internalFormat), sourceFormat, sourceType);
         }
         else
         {
-            SceneUtil::getColorFormatSourceFormatAndType(internalFormat, sourceFormat, sourceType);
+            SceneUtil::getColorFormatSourceFormatAndType(static_cast<GLenum>(internalFormat), sourceFormat, sourceType);
         }
         textureArray->setSourceFormat(sourceFormat);
         textureArray->setSourceType(sourceType);
@@ -132,18 +140,18 @@ namespace SceneUtil
 
     osg::Texture2D* RTTNode::createTexture(GLint internalFormat)
     {
-        osg::Texture2D* texture = new osg::Texture2D;
-        texture->setTextureSize(mTextureWidth, mTextureHeight);
+        auto* texture = new osg::Texture2D;
+        texture->setTextureSize(static_cast<std::int32_t>(mTextureWidth), static_cast<std::int32_t>(mTextureHeight));
         texture->setInternalFormat(internalFormat);
         GLenum sourceFormat = 0;
         GLenum sourceType = 0;
-        if (SceneUtil::isDepthFormat(internalFormat))
+        if (SceneUtil::isDepthFormat(static_cast<GLenum>(internalFormat)))
         {
-            SceneUtil::getDepthFormatSourceFormatAndType(internalFormat, sourceFormat, sourceType);
+            SceneUtil::getDepthFormatSourceFormatAndType(static_cast<GLenum>(internalFormat), sourceFormat, sourceType);
         }
         else
         {
-            SceneUtil::getColorFormatSourceFormatAndType(internalFormat, sourceFormat, sourceType);
+            SceneUtil::getColorFormatSourceFormatAndType(static_cast<GLenum>(internalFormat), sourceFormat, sourceType);
         }
         texture->setSourceFormat(sourceFormat);
         texture->setSourceType(sourceType);
@@ -177,7 +185,7 @@ namespace SceneUtil
             // This is safe since the visitor is never dereferenced.
             cv = nullptr;
 
-        if (mViewDependentDataMap.count(cv) == 0)
+        if (!mViewDependentDataMap.contains(cv))
         {
             auto camera = new osg::Camera();
             auto vdd = std::make_shared<ViewDependentData>();
@@ -187,7 +195,8 @@ namespace SceneUtil
             camera->setRenderOrder(osg::Camera::PRE_RENDER, mRenderOrderNum);
             camera->setClearMask(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
             camera->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
-            camera->setViewport(0, 0, mTextureWidth, mTextureHeight);
+            camera->setViewport(
+                0, 0, static_cast<std::int32_t>(mTextureWidth), static_cast<std::int32_t>(mTextureHeight));
             SceneUtil::setCameraClearDepth(camera);
 
             camera->getOrCreateStateSet()->addUniform(new osg::Uniform(
@@ -195,16 +204,16 @@ namespace SceneUtil
 
             setDefaults(camera);
 
-            if (camera->getBufferAttachmentMap().count(osg::Camera::COLOR_BUFFER))
+            if (camera->getBufferAttachmentMap().contains(osg::Camera::COLOR_BUFFER))
                 vdd->mColorTexture = camera->getBufferAttachmentMap()[osg::Camera::COLOR_BUFFER]._texture;
-            if (camera->getBufferAttachmentMap().count(osg::Camera::PACKED_DEPTH_STENCIL_BUFFER))
+            if (camera->getBufferAttachmentMap().contains(osg::Camera::PACKED_DEPTH_STENCIL_BUFFER))
                 vdd->mDepthTexture
                     = camera->getBufferAttachmentMap()[osg::Camera::PACKED_DEPTH_STENCIL_BUFFER]._texture;
 
             if (shouldDoTextureArray())
             {
                 // Create any buffer attachments not added in setDefaults
-                if (camera->getBufferAttachmentMap().count(osg::Camera::COLOR_BUFFER) == 0)
+                if (!camera->getBufferAttachmentMap().contains(osg::Camera::COLOR_BUFFER))
                 {
                     vdd->mColorTexture = createTextureArray(mColorBufferInternalFormat);
                     camera->attach(osg::Camera::COLOR_BUFFER, vdd->mColorTexture, 0,
@@ -214,7 +223,7 @@ namespace SceneUtil
                         mAddMSAAIntermediateTarget);
                 }
 
-                if (camera->getBufferAttachmentMap().count(osg::Camera::PACKED_DEPTH_STENCIL_BUFFER) == 0)
+                if (!camera->getBufferAttachmentMap().contains(osg::Camera::PACKED_DEPTH_STENCIL_BUFFER))
                 {
                     vdd->mDepthTexture = createTextureArray(mDepthBufferInternalFormat);
                     camera->attach(osg::Camera::PACKED_DEPTH_STENCIL_BUFFER, vdd->mDepthTexture, 0,
@@ -235,7 +244,7 @@ namespace SceneUtil
             else
             {
                 // Create any buffer attachments not added in setDefaults
-                if (camera->getBufferAttachmentMap().count(osg::Camera::COLOR_BUFFER) == 0)
+                if (!camera->getBufferAttachmentMap().contains(osg::Camera::COLOR_BUFFER))
                 {
                     vdd->mColorTexture = createTexture(mColorBufferInternalFormat);
                     camera->attach(osg::Camera::COLOR_BUFFER, vdd->mColorTexture, 0, 0, mGenerateMipmaps, mSamples);
@@ -243,7 +252,7 @@ namespace SceneUtil
                         vdd->mColorTexture, 0, 0, mGenerateMipmaps, mAddMSAAIntermediateTarget);
                 }
 
-                if (camera->getBufferAttachmentMap().count(osg::Camera::PACKED_DEPTH_STENCIL_BUFFER) == 0)
+                if (!camera->getBufferAttachmentMap().contains(osg::Camera::PACKED_DEPTH_STENCIL_BUFFER))
                 {
                     vdd->mDepthTexture = createTexture(mDepthBufferInternalFormat);
                     camera->attach(osg::Camera::PACKED_DEPTH_STENCIL_BUFFER, vdd->mDepthTexture, 0, 0, false, mSamples);
@@ -255,10 +264,10 @@ namespace SceneUtil
             if (mSamples > 1 || mAddMSAAIntermediateTarget)
             {
                 camera->getBufferAttachmentMap()[osg::Camera::COLOR_BUFFER]._internalFormat
-                    = mColorBufferInternalFormat;
+                    = static_cast<GLenum>(mColorBufferInternalFormat);
                 camera->getBufferAttachmentMap()[osg::Camera::COLOR_BUFFER]._mipMapGeneration = mGenerateMipmaps;
                 camera->getBufferAttachmentMap()[osg::Camera::PACKED_DEPTH_STENCIL_BUFFER]._internalFormat
-                    = mDepthBufferInternalFormat;
+                    = static_cast<GLenum>(mDepthBufferInternalFormat);
                 camera->getBufferAttachmentMap()[osg::Camera::PACKED_DEPTH_STENCIL_BUFFER]._mipMapGeneration
                     = mGenerateMipmaps;
             }

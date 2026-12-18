@@ -1,10 +1,9 @@
-#ifndef CSM_PREFS_StringSetting_H
-#define CSM_PREFS_StringSetting_H
-
-#include "setting.hpp"
+#pragma once
 
 #include <string>
 #include <utility>
+
+#include "setting.hpp"
 
 class QLineEdit;
 class QMutex;
@@ -38,5 +37,3 @@ namespace CSMPrefs
         void textChanged(const QString& text);
     };
 }
-
-#endif

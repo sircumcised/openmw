@@ -3,8 +3,6 @@
 #include "esmreader.hpp"
 #include "esmwriter.hpp"
 
-#include <components/misc/strings/algorithm.hpp>
-
 namespace ESM
 {
 
@@ -15,16 +13,16 @@ namespace ESM
 
     void SpellList::save(ESMWriter& esm) const
     {
-        for (auto it = mList.begin(); it != mList.end(); ++it)
+        for (auto entry : mList)
         {
-            esm.writeHNRefId("NPCS", *it, 32);
+            esm.writeHNRefId("NPCS", entry, 32);
         }
     }
 
     bool SpellList::exists(const ESM::RefId& spell) const
     {
-        for (auto it = mList.begin(); it != mList.end(); ++it)
-            if (*it == spell)
+        for (auto entry : mList)
+            if (entry == spell)
                 return true;
         return false;
     }

@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_CONT_H
-#define ESM4_CONT_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -45,15 +44,15 @@ namespace ESM4
     struct Container
     {
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
         std::string mFullName;
         ESM::Path mModel;
 
-        float mBoundRadius;
-        unsigned char mDataFlags;
-        float mWeight;
+        float mBoundRadius{};
+        std::uint8_t mDataFlags{};
+        float mWeight{};
 
         ESM::FormId mOpenSound;
         ESM::FormId mCloseSound;
@@ -68,5 +67,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_CONT4;
     };
 }
-
-#endif // ESM4_CONT_H

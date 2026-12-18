@@ -1,91 +1,86 @@
 #include "stereomanager.hpp"
-#include "frustum.hpp"
-#include "multiview.hpp"
 
-#include <osg/DisplaySettings>
-#include <osg/Texture2D>
-#include <osg/Texture2DArray>
-#include <osg/Texture2DMultisample>
-#include <osg/io_utils>
-
-#include <osgUtil/CullVisitor>
-#include <osgUtil/RenderStage>
-
-#include <osgViewer/Renderer>
-#include <osgViewer/Viewer>
-
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <string>
 
-#include <components/misc/constants.hpp>
+#include <osg/DisplaySettings>
+#include <osgUtil/CullVisitor>
+#include <osgViewer/Renderer>
+#include <osgViewer/Viewer>
 
-#include <components/sceneutil/color.hpp>
+#include <components/misc/constants.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/statesetupdater.hpp>
 
-#include <components/settings/values.hpp>
+#include "frustum.hpp"
+#include "multiview.hpp"
 
 namespace Stereo
 {
-    // Update stereo view/projection during update
-    class StereoUpdateCallback final : public osg::Callback
+    namespace
     {
-    public:
-        StereoUpdateCallback(Manager* stereoView)
-            : mStereoView(stereoView)
+        // Update stereo view/projection during update
+        class StereoUpdateCallback final : public osg::Callback
         {
-        }
+        public:
+            explicit StereoUpdateCallback(Manager* stereoView)
+                : mStereoView(stereoView)
+            {
+            }
 
-        bool run(osg::Object* object, osg::Object* data) override
+            bool run(osg::Object* object, osg::Object* data) override
+            {
+                auto b = traverse(object, data);
+                mStereoView->update();
+                return b;
+            }
+
+            Manager* mStereoView;
+        };
+
+        // Update states during cull
+        class BruteForceStereoStatesetUpdateCallback final : public SceneUtil::StateSetUpdater
         {
-            auto b = traverse(object, data);
-            mStereoView->update();
-            return b;
-        }
+        public:
+            explicit BruteForceStereoStatesetUpdateCallback(Manager* manager)
+                : mManager(manager)
+            {
+            }
 
-        Manager* mStereoView;
-    };
+        protected:
+            void setDefaults(osg::StateSet* stateset) override
+            {
+                stateset->addUniform(new osg::Uniform("projectionMatrix", osg::Matrixf{}));
+            }
 
-    // Update states during cull
-    class BruteForceStereoStatesetUpdateCallback final : public SceneUtil::StateSetUpdater
-    {
-    public:
-        BruteForceStereoStatesetUpdateCallback(Manager* manager)
-            : mManager(manager)
-        {
-        }
+            void apply(osg::StateSet* stateset, osg::NodeVisitor* /*nv*/) override {}
 
-    protected:
-        virtual void setDefaults(osg::StateSet* stateset) override
-        {
-            stateset->addUniform(new osg::Uniform("projectionMatrix", osg::Matrixf{}));
-        }
+            void applyLeft(osg::StateSet* stateset, osgUtil::CullVisitor* nv) override
+            {
+                auto* uProjectionMatrix = stateset->getUniform("projectionMatrix");
+                if (uProjectionMatrix)
+                    uProjectionMatrix->set(mManager->computeEyeProjection(0, SceneUtil::AutoDepth::isReversed()));
+            }
 
-        virtual void apply(osg::StateSet* stateset, osg::NodeVisitor* /*nv*/) override {}
+            void applyRight(osg::StateSet* stateset, osgUtil::CullVisitor* nv) override
+            {
+                auto* uProjectionMatrix = stateset->getUniform("projectionMatrix");
+                if (uProjectionMatrix)
+                    uProjectionMatrix->set(mManager->computeEyeProjection(1, SceneUtil::AutoDepth::isReversed()));
+            }
 
-        void applyLeft(osg::StateSet* stateset, osgUtil::CullVisitor* nv) override
-        {
-            auto* uProjectionMatrix = stateset->getUniform("projectionMatrix");
-            if (uProjectionMatrix)
-                uProjectionMatrix->set(mManager->computeEyeProjection(0, SceneUtil::AutoDepth::isReversed()));
-        }
-
-        void applyRight(osg::StateSet* stateset, osgUtil::CullVisitor* nv) override
-        {
-            auto* uProjectionMatrix = stateset->getUniform("projectionMatrix");
-            if (uProjectionMatrix)
-                uProjectionMatrix->set(mManager->computeEyeProjection(1, SceneUtil::AutoDepth::isReversed()));
-        }
-
-    private:
-        Manager* mManager;
-    };
+        private:
+            Manager* mManager;
+        };
+    }
 
     // Update states during cull
     class MultiviewStereoStatesetUpdateCallback : public SceneUtil::StateSetUpdater
     {
     public:
-        MultiviewStereoStatesetUpdateCallback(Manager* manager)
+        explicit MultiviewStereoStatesetUpdateCallback(Manager* manager)
             : mManager(manager)
         {
         }
@@ -105,9 +100,12 @@ namespace Stereo
         Manager* mManager;
     };
 
-    static bool sStereoEnabled = false;
+    namespace
+    {
+        bool sStereoEnabled = false;
 
-    static Manager* sInstance = nullptr;
+        Manager* sInstance = nullptr;
+    }
 
     Manager& Manager::instance()
     {
@@ -182,8 +180,8 @@ namespace Stereo
     {
         if (mEyeResolutionOverriden)
             return mEyeResolutionOverride;
-        auto width = static_cast<int>(mMainCamera->getViewport()->width() / 2);
-        auto height = static_cast<int>(mMainCamera->getViewport()->height());
+        auto width = static_cast<std::int32_t>(mMainCamera->getViewport()->width() / 2);
+        auto height = static_cast<std::int32_t>(mMainCamera->getViewport()->height());
 
         return osg::Vec2i(width, height);
     }
@@ -211,7 +209,7 @@ namespace Stereo
 
         struct ComputeStereoMatricesCallback : public osgUtil::SceneView::ComputeStereoMatricesCallback
         {
-            ComputeStereoMatricesCallback(Manager* sv)
+            explicit ComputeStereoMatricesCallback(Manager* sv)
                 : mManager(sv)
             {
             }
@@ -337,8 +335,8 @@ namespace Stereo
     {
         std::array<osg::Matrix, 2> projectionMatrices;
 
-        for (int view : { 0, 1 })
-            projectionMatrices[view]
+        for (std::int32_t view : { 0, 1 })
+            projectionMatrices[static_cast<std::size_t>(view)]
                 = computeEyeViewOffset(view) * computeEyeProjection(view, SceneUtil::AutoDepth::isReversed());
 
         Stereo::setMultiviewMatrices(stateset, projectionMatrices, true);
@@ -349,19 +347,20 @@ namespace Stereo
         mUpdateViewCallback = std::move(cb);
     }
 
-    void Manager::setCullCallback(osg::ref_ptr<osg::NodeCallback> cb)
+    void Manager::setCullCallback(const osg::ref_ptr<osg::NodeCallback>& cb)
     {
         mMainCamera->setCullCallback(cb);
     }
 
-    osg::Matrixd Manager::computeEyeProjection(int view, bool reverseZ) const
+    osg::Matrixd Manager::computeEyeProjection(std::int32_t view, bool reverseZ) const
     {
-        return reverseZ ? mProjectionMatrixReverseZ[view] : mProjectionMatrix[view];
+        return reverseZ ? mProjectionMatrixReverseZ[static_cast<std::size_t>(view)]
+                        : mProjectionMatrix[static_cast<std::size_t>(view)];
     }
 
-    osg::Matrixd Manager::computeEyeViewOffset(int view) const
+    osg::Matrixd Manager::computeEyeViewOffset(std::int32_t view) const
     {
-        return mViewOffsetMatrix[view];
+        return mViewOffsetMatrix[static_cast<std::size_t>(view)];
     }
 
     Eye Manager::getEye(const osgUtil::CullVisitor* cv) const

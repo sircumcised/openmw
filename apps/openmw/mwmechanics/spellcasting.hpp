@@ -1,14 +1,12 @@
-#ifndef MWMECHANICS_SPELLCASTING_H
-#define MWMECHANICS_SPELLCASTING_H
+#pragma once
 
 #include <optional>
 
 #include <osg/Vec3f>
 
+#include <apps/openmw/mwworld/ptr.hpp>
 #include <components/esm3/activespells.hpp>
 #include <components/esm3/effectlist.hpp>
-
-#include "../mwworld/ptr.hpp"
 
 #include "movingtarget.hpp"
 
@@ -82,5 +80,3 @@ namespace MWMechanics
 
     void playEffects(const MWWorld::Ptr& target, const ESM::MagicEffect& magicEffect, bool playNonLooping = true);
 }
-
-#endif

@@ -9,6 +9,7 @@
 #include <osg/Vec3f>
 
 #include <apps/rtxtool/model/skycrossing.hpp>
+#include <components/misc/worldposition.hpp>
 #include <components/rtx/world/weather.hpp>
 
 namespace ESM
@@ -24,12 +25,12 @@ namespace RtxTool
     /// Moves the camera through a stop, frame by frame: where a route has flown to, where a film's
     /// track stands the eye, the clock and the sky, the sky a turn or the keys cross, and the aim
     /// that holds the camera there. What the world is put in once, at the stop's start, is
-    /// `Stager`'s; this starts where that leaves the player.
+    /// `Staging`'s; this starts where that leaves the player.
     ///
-    /// **The sky is the world's until a turn or a key takes it**, and from then until the stop
-    /// ends it is this one's (`SkyCrossing`), handed to the world whole on every frame: the world
-    /// then runs no crossing of its own and rolls no weather of its own, which at a fast clock it
-    /// did every few seconds over what was asked for. A take's track holds its own sky.
+    /// The sky is the world's until a turn or a key takes it, and from then until the stop ends it is this
+    /// one's (`SkyCrossing`), handed to the world whole on every frame: the world then rolls no weather of
+    /// its own, which at a fast clock it did every few seconds over what was asked for. A take's track
+    /// holds its own sky.
     class CameraDriver
     {
     public:
@@ -53,15 +54,14 @@ namespace RtxTool
         /// shows now (`SkyCrossing::ask`), at the weather's own `Transition_Delta` and the clock's
         /// speed; or at once, where `atOnce` asks or the clock is stopped. Nothing under a take's
         /// track, or where the player stands under no region's sky.
-        void turnSkyBy(const Stop& stop, int steps, bool atOnce);
+        void turnSkyBy(const Stop& stop, std::int32_t steps, bool atOnce);
 
-        /// Puts the camera where the stop stands this frame, and points it where the stop asked.
-        /// Every frame, because `omw/camera/camera.lua`'s `onActive` forces third person and a
-        /// stop's teleport reactivates the player: aimed once, every view drew its frames from a
-        /// camera 192 units behind the body. `Check::CameraStands` says it still holds. A standing
-        /// stop and a heading route are one case, carrying the heading forward from where the route
-        /// has flown; nothing where the stop named no camera or gave it to the player. An armed stop
-        /// stands the body's own first-person eye there (`aimThroughBody`).
+        /// Puts the camera where the stop stands this frame, and points it where the stop asked. Every frame,
+        /// because `omw/camera/camera.lua`'s `onActive` forces third person and a stop's teleport reactivates
+        /// the player: aimed once, every view drew from a camera 192 units behind the body
+        /// (`Check::CameraStands`). A standing stop and a heading route are one case; nothing where the stop
+        /// named no camera or gave it to the player. An armed stop stands the body's own first-person eye
+        /// there (`aimThroughBody`).
         void aim(const Stop& stop);
 
         /// Whether the route has reached the destination it named. What ends a routed stop: the
@@ -75,7 +75,7 @@ namespace RtxTool
 
     private:
         /// Puts the route where it starts, the one place all three are set.
-        void standAt(const osg::Vec3f& eye, const osg::Vec3f& look);
+        void standAt(const Misc::WorldPosition& eye, const Misc::WorldPosition& look);
 
         /// Puts the camera where the player stands, facing the way they face: what a stop that names
         /// no camera falls back to, and what a free-camera stop starts from.
@@ -110,10 +110,11 @@ namespace RtxTool
         static float transitionDeltaOf(Rtx::Weather weather);
 
         /// The chance `region` rolls `weather` at, in per cent, and nought where it names none.
-        static int chanceOf(const ESM::Region& region, Rtx::Weather weather);
+        static std::int32_t chanceOf(const ESM::Region& region, Rtx::Weather weather);
 
-        /// Puts the player's body at `eye`, where a route or a track has the camera this frame.
-        static void moveBodyTo(const osg::Vec3f& eye);
+        /// Puts the player's body at `eye`, where a route or a track has the camera this frame, to the float the
+        /// game holds a body's place in: the body is there for its cells to load, and the camera stands on `eye`.
+        static void moveBodyTo(const Misc::WorldPosition& eye);
 
         /// Moves the body by however far its camera stands from `mSettling`, once a frame, until it
         /// stands there.
@@ -121,7 +122,7 @@ namespace RtxTool
 
         /// Stands the game's camera at `eye` facing `rotation`, `Stand::getRotation`'s angles, for
         /// as long as nothing else moves it.
-        static void aimCamera(const osg::Vec3f& eye, const osg::Vec3f& rotation);
+        static void aimCamera(const Misc::WorldPosition& eye, const osg::Vec3f& rotation);
 
         /// The way the eye faces this frame: a track's own facing, or toward the look a route or a
         /// stand names from where the eye has flown.
@@ -133,20 +134,21 @@ namespace RtxTool
 
         /// Stands the body's first-person eye at `eye`, facing `rotation`, `Stand::getRotation`'s
         /// angles: the camera the player's own, and the body moved under it.
-        static void aimThroughBody(const osg::Vec3f& eye, const osg::Vec3f& rotation);
+        static void aimThroughBody(const Misc::WorldPosition& eye, const osg::Vec3f& rotation);
 
         /// Whether the eye's view mask keeps `classes` in the picture: the player's own body, and the
         /// lamps (`Stand::mLamps`).
-        static void showInView(unsigned int classes, bool shown);
+        static void showInView(std::uint32_t classes, bool shown);
 
         /// Where the eye stood when the stop began, which a route flies from.
-        osg::Vec3f mFrom;
-        osg::Vec3f mFromLook;
+        Misc::WorldPosition mFrom;
+        Misc::WorldPosition mFromLook;
 
         /// Where the route has flown to: the route's own place and not the player's, because
         /// gravity steps the actor between frames and a step taken from where it landed compounds
-        /// the fall.
-        osg::Vec3f mFlown;
+        /// the fall. **In doubles**, so the camera stood on it is not stepped by a float's grid far from the
+        /// world's origin (`Stand::mEye`).
+        Misc::WorldPosition mFlown;
 
         /// Which way a track faces this frame, as `TrackPose::mRotation`.
         osg::Vec3f mFacing;
@@ -160,7 +162,7 @@ namespace RtxTool
 
         /// Where a window's own camera has to come to stand, while the body is still being put
         /// under it, and how far off it stood at the last correction, squared: `settleBody`.
-        std::optional<osg::Vec3f> mSettling;
+        std::optional<Misc::WorldPosition> mSettling;
         float mSettleLeft = std::numeric_limits<float>::infinity();
 
         bool mArrived = false;

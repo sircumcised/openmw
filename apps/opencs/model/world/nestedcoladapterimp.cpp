@@ -1,32 +1,29 @@
 #include "nestedcoladapterimp.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <map>
-#include <stdint.h>
-#include <type_traits>
 #include <utility>
-#include <variant>
-
-#include <apps/opencs/model/world/cell.hpp>
-#include <apps/opencs/model/world/disabletag.hpp>
-#include <apps/opencs/model/world/nestedtablewrapper.hpp>
-#include <apps/opencs/model/world/record.hpp>
 
 #include <components/esm/attr.hpp>
 #include <components/esm3/loadcell.hpp>
 #include <components/esm3/loadfact.hpp>
-#include <components/esm3/loadinfo.hpp>
 #include <components/esm3/loadpgrd.hpp>
 #include <components/esm3/loadrace.hpp>
 #include <components/esm3/loadregn.hpp>
-#include <components/esm3/variant.hpp>
 
+#include "cell.hpp"
+#include "disabletag.hpp"
 #include "info.hpp"
 #include "infoselectwrapper.hpp"
+#include "nestedtablewrapper.hpp"
 #include "pathgrid.hpp"
+#include "record.hpp"
+#include "variantconversion.hpp"
 
 namespace CSMWorld
 {
-    void PathgridPointListAdapter::addRow(Record<Pathgrid>& record, int position) const
+    void PathgridPointListAdapter::addRow(Record<Pathgrid>& record, std::int32_t position) const
     {
         Pathgrid pathgrid = record.get();
 
@@ -41,24 +38,24 @@ namespace CSMWorld
         point.mConnectionNum = 0;
 
         points.insert(points.begin() + position, point);
-        pathgrid.mData.mPoints = static_cast<uint16_t>(pathgrid.mPoints.size());
+        pathgrid.mData.mPoints = static_cast<std::uint16_t>(pathgrid.mPoints.size());
 
         record.setModified(pathgrid);
     }
 
-    void PathgridPointListAdapter::removeRow(Record<Pathgrid>& record, int rowToRemove) const
+    void PathgridPointListAdapter::removeRow(Record<Pathgrid>& record, std::int32_t rowToRemove) const
     {
         Pathgrid pathgrid = record.get();
 
         ESM::Pathgrid::PointList& points = pathgrid.mPoints;
 
-        if (rowToRemove < 0 || rowToRemove >= static_cast<int>(points.size()))
+        if (rowToRemove < 0 || std::cmp_greater_equal(rowToRemove, points.size()))
             throw std::runtime_error("index out of range");
 
         // Do not remove dangling edges, does not work with current undo mechanism
         // Do not automatically adjust indices, what would be done with dangling edges?
         points.erase(points.begin() + rowToRemove);
-        pathgrid.mData.mPoints = static_cast<uint16_t>(pathgrid.mPoints.size());
+        pathgrid.mData.mPoints = static_cast<std::uint16_t>(pathgrid.mPoints.size());
 
         record.setModified(pathgrid);
     }
@@ -66,8 +63,8 @@ namespace CSMWorld
     void PathgridPointListAdapter::setTable(Record<Pathgrid>& record, const NestedTableWrapperBase& nestedTable) const
     {
         Pathgrid pathgrid = record.get();
-        pathgrid.mPoints = static_cast<const NestedTableWrapper<ESM::Pathgrid::PointList>&>(nestedTable).mNestedTable;
-        pathgrid.mData.mPoints = static_cast<uint16_t>(pathgrid.mPoints.size());
+        pathgrid.mPoints = nestedTable.get<ESM::Pathgrid::PointList>();
+        pathgrid.mData.mPoints = static_cast<std::uint16_t>(pathgrid.mPoints.size());
 
         record.setModified(pathgrid);
     }
@@ -78,9 +75,10 @@ namespace CSMWorld
         return new NestedTableWrapper<ESM::Pathgrid::PointList>(record.get().mPoints);
     }
 
-    QVariant PathgridPointListAdapter::getData(const Record<Pathgrid>& record, int subRowIndex, int subColIndex) const
+    QVariant PathgridPointListAdapter::getData(
+        const Record<Pathgrid>& record, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
-        ESM::Pathgrid::Point point = record.get().mPoints[subRowIndex];
+        ESM::Pathgrid::Point point = record.get().mPoints[static_cast<std::size_t>(subRowIndex)];
         switch (subColIndex)
         {
             case 0:
@@ -97,10 +95,10 @@ namespace CSMWorld
     }
 
     void PathgridPointListAdapter::setData(
-        Record<Pathgrid>& record, const QVariant& value, int subRowIndex, int subColIndex) const
+        Record<Pathgrid>& record, const QVariant& value, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         Pathgrid pathgrid = record.get();
-        ESM::Pathgrid::Point point = pathgrid.mPoints[subRowIndex];
+        ESM::Pathgrid::Point point = pathgrid.mPoints[static_cast<std::size_t>(subRowIndex)];
         switch (subColIndex)
         {
             case 0:
@@ -118,29 +116,29 @@ namespace CSMWorld
                 throw std::runtime_error("Pathgrid point subcolumn index out of range");
         }
 
-        pathgrid.mPoints[subRowIndex] = point;
+        pathgrid.mPoints[static_cast<std::size_t>(subRowIndex)] = point;
 
         record.setModified(pathgrid);
     }
 
-    int PathgridPointListAdapter::getColumnsCount(const Record<Pathgrid>& record) const
+    std::int32_t PathgridPointListAdapter::getColumnsCount(const Record<Pathgrid>& record) const
     {
         return 4;
     }
 
-    int PathgridPointListAdapter::getRowsCount(const Record<Pathgrid>& record) const
+    std::int32_t PathgridPointListAdapter::getRowsCount(const Record<Pathgrid>& record) const
     {
-        return static_cast<int>(record.get().mPoints.size());
+        return static_cast<std::int32_t>(record.get().mPoints.size());
     }
 
-    void PathgridEdgeListAdapter::addRow(Record<Pathgrid>& record, int position) const
+    void PathgridEdgeListAdapter::addRow(Record<Pathgrid>& record, std::int32_t position) const
     {
         Pathgrid pathgrid = record.get();
 
         ESM::Pathgrid::EdgeList& edges = pathgrid.mEdges;
 
         // blank row
-        ESM::Pathgrid::Edge edge;
+        ESM::Pathgrid::Edge edge{};
         edge.mV0 = 0;
         edge.mV1 = 0;
 
@@ -154,13 +152,13 @@ namespace CSMWorld
         record.setModified(pathgrid);
     }
 
-    void PathgridEdgeListAdapter::removeRow(Record<Pathgrid>& record, int rowToRemove) const
+    void PathgridEdgeListAdapter::removeRow(Record<Pathgrid>& record, std::int32_t rowToRemove) const
     {
         Pathgrid pathgrid = record.get();
 
         ESM::Pathgrid::EdgeList& edges = pathgrid.mEdges;
 
-        if (rowToRemove < 0 || rowToRemove >= static_cast<int>(edges.size()))
+        if (rowToRemove < 0 || std::cmp_greater_equal(rowToRemove, edges.size()))
             throw std::runtime_error("index out of range");
 
         edges.erase(edges.begin() + rowToRemove);
@@ -172,7 +170,7 @@ namespace CSMWorld
     {
         Pathgrid pathgrid = record.get();
 
-        pathgrid.mEdges = static_cast<const NestedTableWrapper<ESM::Pathgrid::EdgeList>&>(nestedTable).mNestedTable;
+        pathgrid.mEdges = nestedTable.get<ESM::Pathgrid::EdgeList>();
 
         record.setModified(pathgrid);
     }
@@ -183,14 +181,15 @@ namespace CSMWorld
         return new NestedTableWrapper<ESM::Pathgrid::EdgeList>(record.get().mEdges);
     }
 
-    QVariant PathgridEdgeListAdapter::getData(const Record<Pathgrid>& record, int subRowIndex, int subColIndex) const
+    QVariant PathgridEdgeListAdapter::getData(
+        const Record<Pathgrid>& record, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
-        Pathgrid pathgrid = record.get();
+        const Pathgrid& pathgrid = record.get();
 
-        if (subRowIndex < 0 || subRowIndex >= static_cast<int>(pathgrid.mEdges.size()))
+        if (subRowIndex < 0 || std::cmp_greater_equal(subRowIndex, pathgrid.mEdges.size()))
             throw std::runtime_error("index out of range");
 
-        ESM::Pathgrid::Edge edge = pathgrid.mEdges[subRowIndex];
+        ESM::Pathgrid::Edge edge = pathgrid.mEdges[static_cast<std::size_t>(subRowIndex)];
         switch (subColIndex)
         {
             case 0:
@@ -205,48 +204,48 @@ namespace CSMWorld
     }
 
     void PathgridEdgeListAdapter::setData(
-        Record<Pathgrid>& record, const QVariant& value, int subRowIndex, int subColIndex) const
+        Record<Pathgrid>& record, const QVariant& value, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         Pathgrid pathgrid = record.get();
 
-        if (subRowIndex < 0 || subRowIndex >= static_cast<int>(pathgrid.mEdges.size()))
+        if (subRowIndex < 0 || std::cmp_greater_equal(subRowIndex, pathgrid.mEdges.size()))
             throw std::runtime_error("index out of range");
 
-        ESM::Pathgrid::Edge edge = pathgrid.mEdges[subRowIndex];
+        ESM::Pathgrid::Edge edge = pathgrid.mEdges[static_cast<std::size_t>(subRowIndex)];
         switch (subColIndex)
         {
             case 0:
                 return; // return without saving
             case 1:
-                edge.mV0 = value.toInt();
+                edge.mV0 = static_cast<std::size_t>(value.toInt());
                 break;
             case 2:
-                edge.mV1 = value.toInt();
+                edge.mV1 = static_cast<std::size_t>(value.toInt());
                 break;
             default:
                 throw std::runtime_error("Pathgrid edge subcolumn index out of range");
         }
 
-        pathgrid.mEdges[subRowIndex] = edge;
+        pathgrid.mEdges[static_cast<std::size_t>(subRowIndex)] = edge;
 
         record.setModified(pathgrid);
     }
 
-    int PathgridEdgeListAdapter::getColumnsCount(const Record<Pathgrid>& record) const
+    std::int32_t PathgridEdgeListAdapter::getColumnsCount(const Record<Pathgrid>& record) const
     {
         return 3;
     }
 
-    int PathgridEdgeListAdapter::getRowsCount(const Record<Pathgrid>& record) const
+    std::int32_t PathgridEdgeListAdapter::getRowsCount(const Record<Pathgrid>& record) const
     {
-        return static_cast<int>(record.get().mEdges.size());
+        return static_cast<std::int32_t>(record.get().mEdges.size());
     }
 
-    void FactionReactionsAdapter::addRow(Record<ESM::Faction>& record, int position) const
+    void FactionReactionsAdapter::addRow(Record<ESM::Faction>& record, std::int32_t position) const
     {
         ESM::Faction faction = record.get();
 
-        std::map<ESM::RefId, int>& reactions = faction.mReactions;
+        std::map<ESM::RefId, std::int32_t>& reactions = faction.mReactions;
 
         // blank row
         reactions.insert(std::make_pair(ESM::RefId(), 0));
@@ -254,19 +253,19 @@ namespace CSMWorld
         record.setModified(faction);
     }
 
-    void FactionReactionsAdapter::removeRow(Record<ESM::Faction>& record, int rowToRemove) const
+    void FactionReactionsAdapter::removeRow(Record<ESM::Faction>& record, std::int32_t rowToRemove) const
     {
         ESM::Faction faction = record.get();
 
-        std::map<ESM::RefId, int>& reactions = faction.mReactions;
+        std::map<ESM::RefId, std::int32_t>& reactions = faction.mReactions;
 
-        if (rowToRemove < 0 || rowToRemove >= static_cast<int>(reactions.size()))
+        if (rowToRemove < 0 || std::cmp_greater_equal(rowToRemove, reactions.size()))
             throw std::runtime_error("index out of range");
 
         // FIXME: how to ensure that the map entries correspond to table indicies?
         // WARNING: Assumed that the table view has the same order as std::map
         auto iter = reactions.begin();
-        for (int i = 0; i < rowToRemove; ++i)
+        for (std::int32_t i = 0; i < rowToRemove; ++i)
             ++iter;
         reactions.erase(iter);
 
@@ -278,8 +277,7 @@ namespace CSMWorld
     {
         ESM::Faction faction = record.get();
 
-        faction.mReactions
-            = static_cast<const NestedTableWrapper<std::map<ESM::RefId, int>>&>(nestedTable).mNestedTable;
+        faction.mReactions = nestedTable.get<std::map<ESM::RefId, std::int32_t>>();
 
         record.setModified(faction);
     }
@@ -287,23 +285,23 @@ namespace CSMWorld
     NestedTableWrapperBase* FactionReactionsAdapter::table(const Record<ESM::Faction>& record) const
     {
         // deleted by dtor of NestedTableStoring
-        return new NestedTableWrapper<std::map<ESM::RefId, int>>(record.get().mReactions);
+        return new NestedTableWrapper<std::map<ESM::RefId, std::int32_t>>(record.get().mReactions);
     }
 
     QVariant FactionReactionsAdapter::getData(
-        const Record<ESM::Faction>& record, int subRowIndex, int subColIndex) const
+        const Record<ESM::Faction>& record, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         ESM::Faction faction = record.get();
 
-        std::map<ESM::RefId, int>& reactions = faction.mReactions;
+        std::map<ESM::RefId, std::int32_t>& reactions = faction.mReactions;
 
-        if (subRowIndex < 0 || subRowIndex >= static_cast<int>(reactions.size()))
+        if (subRowIndex < 0 || std::cmp_greater_equal(subRowIndex, reactions.size()))
             throw std::runtime_error("index out of range");
 
         // FIXME: how to ensure that the map entries correspond to table indicies?
         // WARNING: Assumed that the table view has the same order as std::map
         auto iter = reactions.begin();
-        for (int i = 0; i < subRowIndex; ++i)
+        for (std::int32_t i = 0; i < subRowIndex; ++i)
             ++iter;
         switch (subColIndex)
         {
@@ -317,31 +315,30 @@ namespace CSMWorld
     }
 
     void FactionReactionsAdapter::setData(
-        Record<ESM::Faction>& record, const QVariant& value, int subRowIndex, int subColIndex) const
+        Record<ESM::Faction>& record, const QVariant& value, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         ESM::Faction faction = record.get();
 
-        std::map<ESM::RefId, int>& reactions = faction.mReactions;
+        std::map<ESM::RefId, std::int32_t>& reactions = faction.mReactions;
 
-        if (subRowIndex < 0 || subRowIndex >= static_cast<int>(reactions.size()))
+        if (subRowIndex < 0 || std::cmp_greater_equal(subRowIndex, reactions.size()))
             throw std::runtime_error("index out of range");
 
         // FIXME: how to ensure that the map entries correspond to table indicies?
         // WARNING: Assumed that the table view has the same order as std::map
         auto iter = reactions.begin();
-        for (int i = 0; i < subRowIndex; ++i)
+        for (std::int32_t i = 0; i < subRowIndex; ++i)
             ++iter;
 
         ESM::RefId factionId = (*iter).first;
-        int reaction = (*iter).second;
+        std::int32_t reaction = (*iter).second;
 
         switch (subColIndex)
         {
             case 0:
             {
                 reactions.erase(iter);
-                reactions.insert(
-                    std::make_pair(ESM::RefId::stringRefId(value.toString().toUtf8().constData()), reaction));
+                reactions.insert(std::make_pair(getRefId(value), reaction));
                 break;
             }
             case 1:
@@ -356,17 +353,17 @@ namespace CSMWorld
         record.setModified(faction);
     }
 
-    int FactionReactionsAdapter::getColumnsCount(const Record<ESM::Faction>& record) const
+    std::int32_t FactionReactionsAdapter::getColumnsCount(const Record<ESM::Faction>& record) const
     {
         return 2;
     }
 
-    int FactionReactionsAdapter::getRowsCount(const Record<ESM::Faction>& record) const
+    std::int32_t FactionReactionsAdapter::getRowsCount(const Record<ESM::Faction>& record) const
     {
-        return static_cast<int>(record.get().mReactions.size());
+        return static_cast<std::int32_t>(record.get().mReactions.size());
     }
 
-    void RegionSoundListAdapter::addRow(Record<ESM::Region>& record, int position) const
+    void RegionSoundListAdapter::addRow(Record<ESM::Region>& record, std::int32_t position) const
     {
         ESM::Region region = record.get();
 
@@ -382,13 +379,13 @@ namespace CSMWorld
         record.setModified(region);
     }
 
-    void RegionSoundListAdapter::removeRow(Record<ESM::Region>& record, int rowToRemove) const
+    void RegionSoundListAdapter::removeRow(Record<ESM::Region>& record, std::int32_t rowToRemove) const
     {
         ESM::Region region = record.get();
 
         std::vector<ESM::Region::SoundRef>& soundList = region.mSoundList;
 
-        if (rowToRemove < 0 || rowToRemove >= static_cast<int>(soundList.size()))
+        if (rowToRemove < 0 || std::cmp_greater_equal(rowToRemove, soundList.size()))
             throw std::runtime_error("index out of range");
 
         soundList.erase(soundList.begin() + rowToRemove);
@@ -400,8 +397,7 @@ namespace CSMWorld
     {
         ESM::Region region = record.get();
 
-        region.mSoundList
-            = static_cast<const NestedTableWrapper<std::vector<ESM::Region::SoundRef>>&>(nestedTable).mNestedTable;
+        region.mSoundList = nestedTable.get<std::vector<ESM::Region::SoundRef>>();
 
         record.setModified(region);
     }
@@ -412,17 +408,18 @@ namespace CSMWorld
         return new NestedTableWrapper<std::vector<ESM::Region::SoundRef>>(record.get().mSoundList);
     }
 
-    QVariant RegionSoundListAdapter::getData(const Record<ESM::Region>& record, int subRowIndex, int subColIndex) const
+    QVariant RegionSoundListAdapter::getData(
+        const Record<ESM::Region>& record, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         const ESM::Region& region = record.get();
 
         const std::vector<ESM::Region::SoundRef>& soundList = region.mSoundList;
 
-        const size_t index = static_cast<size_t>(subRowIndex);
+        const auto index = static_cast<std::size_t>(subRowIndex);
         if (subRowIndex < 0 || index >= soundList.size())
             throw std::runtime_error("index out of range");
 
-        const ESM::Region::SoundRef& soundRef = soundList[subRowIndex];
+        const ESM::Region::SoundRef& soundRef = soundList[static_cast<std::size_t>(subRowIndex)];
         switch (subColIndex)
         {
             case 0:
@@ -432,12 +429,12 @@ namespace CSMWorld
             case 2:
             {
                 float probability = 1.f;
-                for (size_t i = 0; i < index; ++i)
+                for (std::size_t i = 0; i < index; ++i)
                 {
-                    const float p = std::min(soundList[i].mChance / 100.f, 1.f);
+                    const float p = std::min(static_cast<float>(soundList[i].mChance) / 100.f, 1.f);
                     probability *= 1.f - p;
                 }
-                probability *= std::min(soundRef.mChance / 100.f, 1.f) * 100.f;
+                probability *= std::min(static_cast<float>(soundRef.mChance) / 100.f, 1.f) * 100.f;
                 return QString("%1%").arg(probability, 0, 'f', 2);
             }
             default:
@@ -446,49 +443,49 @@ namespace CSMWorld
     }
 
     void RegionSoundListAdapter::setData(
-        Record<ESM::Region>& record, const QVariant& value, int subRowIndex, int subColIndex) const
+        Record<ESM::Region>& record, const QVariant& value, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         ESM::Region region = record.get();
 
         std::vector<ESM::Region::SoundRef>& soundList = region.mSoundList;
 
-        if (subRowIndex < 0 || subRowIndex >= static_cast<int>(soundList.size()))
+        if (subRowIndex < 0 || std::cmp_greater_equal(subRowIndex, soundList.size()))
             throw std::runtime_error("index out of range");
 
-        ESM::Region::SoundRef soundRef = soundList[subRowIndex];
+        ESM::Region::SoundRef soundRef = soundList[static_cast<std::size_t>(subRowIndex)];
         switch (subColIndex)
         {
             case 0:
-                soundRef.mSound = ESM::RefId::stringRefId(value.toString().toUtf8().constData());
+                soundRef.mSound = getRefId(value);
                 break;
             case 1:
-                soundRef.mChance = static_cast<uint8_t>(value.toInt());
+                soundRef.mChance = static_cast<std::uint8_t>(value.toInt());
                 break;
             default:
                 throw std::runtime_error("Region sounds subcolumn index out of range");
         }
 
-        region.mSoundList[subRowIndex] = soundRef;
+        region.mSoundList[static_cast<std::size_t>(subRowIndex)] = soundRef;
 
         record.setModified(region);
     }
 
-    int RegionSoundListAdapter::getColumnsCount(const Record<ESM::Region>& record) const
+    std::int32_t RegionSoundListAdapter::getColumnsCount(const Record<ESM::Region>& record) const
     {
         return 3;
     }
 
-    int RegionSoundListAdapter::getRowsCount(const Record<ESM::Region>& record) const
+    std::int32_t RegionSoundListAdapter::getRowsCount(const Record<ESM::Region>& record) const
     {
-        return static_cast<int>(record.get().mSoundList.size());
+        return static_cast<std::int32_t>(record.get().mSoundList.size());
     }
 
-    void InfoListAdapter::addRow(Record<Info>& record, int position) const
+    void InfoListAdapter::addRow(Record<Info>& record, std::int32_t position) const
     {
         throw std::logic_error("cannot add a row to a fixed table");
     }
 
-    void InfoListAdapter::removeRow(Record<Info>& record, int rowToRemove) const
+    void InfoListAdapter::removeRow(Record<Info>& record, std::int32_t rowToRemove) const
     {
         throw std::logic_error("cannot remove a row to a fixed table");
     }
@@ -503,9 +500,10 @@ namespace CSMWorld
         throw std::logic_error("table operation not supported");
     }
 
-    QVariant InfoListAdapter::getData(const Record<Info>& record, int subRowIndex, int subColIndex) const
+    QVariant InfoListAdapter::getData(
+        const Record<Info>& record, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
-        Info info = record.get();
+        const Info& info = record.get();
 
         if (subColIndex == 0)
             return QString(info.mResultScript.c_str());
@@ -513,7 +511,8 @@ namespace CSMWorld
             throw std::runtime_error("Trying to access non-existing column in the nested table!");
     }
 
-    void InfoListAdapter::setData(Record<Info>& record, const QVariant& value, int subRowIndex, int subColIndex) const
+    void InfoListAdapter::setData(
+        Record<Info>& record, const QVariant& value, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         Info info = record.get();
 
@@ -525,17 +524,17 @@ namespace CSMWorld
         record.setModified(info);
     }
 
-    int InfoListAdapter::getColumnsCount(const Record<Info>& record) const
+    std::int32_t InfoListAdapter::getColumnsCount(const Record<Info>& record) const
     {
         return 1;
     }
 
-    int InfoListAdapter::getRowsCount(const Record<Info>& record) const
+    std::int32_t InfoListAdapter::getRowsCount(const Record<Info>& record) const
     {
         return 1; // fixed at size 1
     }
 
-    void InfoConditionAdapter::addRow(Record<Info>& record, int position) const
+    void InfoConditionAdapter::addRow(Record<Info>& record, std::int32_t position) const
     {
         Info info = record.get();
 
@@ -543,20 +542,20 @@ namespace CSMWorld
 
         // default row
         ESM::DialogueCondition condStruct;
-        condStruct.mIndex = static_cast<uint8_t>(conditions.size());
+        condStruct.mIndex = static_cast<std::uint8_t>(conditions.size());
 
         conditions.insert(conditions.begin() + position, condStruct);
 
         record.setModified(info);
     }
 
-    void InfoConditionAdapter::removeRow(Record<Info>& record, int rowToRemove) const
+    void InfoConditionAdapter::removeRow(Record<Info>& record, std::int32_t rowToRemove) const
     {
         Info info = record.get();
 
         auto& conditions = info.mSelects;
 
-        if (rowToRemove < 0 || rowToRemove >= static_cast<int>(conditions.size()))
+        if (rowToRemove < 0 || std::cmp_greater_equal(rowToRemove, conditions.size()))
             throw std::runtime_error("index out of range");
 
         conditions.erase(conditions.begin() + rowToRemove);
@@ -568,8 +567,7 @@ namespace CSMWorld
     {
         Info info = record.get();
 
-        info.mSelects
-            = static_cast<const NestedTableWrapper<std::vector<ESM::DialogueCondition>>&>(nestedTable).mNestedTable;
+        info.mSelects = nestedTable.get<std::vector<ESM::DialogueCondition>>();
 
         record.setModified(info);
     }
@@ -580,16 +578,17 @@ namespace CSMWorld
         return new NestedTableWrapper<std::vector<ESM::DialogueCondition>>(record.get().mSelects);
     }
 
-    QVariant InfoConditionAdapter::getData(const Record<Info>& record, int subRowIndex, int subColIndex) const
+    QVariant InfoConditionAdapter::getData(
+        const Record<Info>& record, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         Info info = record.get();
 
         auto& conditions = info.mSelects;
 
-        if (subRowIndex < 0 || subRowIndex >= static_cast<int>(conditions.size()))
+        if (subRowIndex < 0 || std::cmp_greater_equal(subRowIndex, conditions.size()))
             throw std::runtime_error("index out of range");
 
-        ConstInfoSelectWrapper infoSelectWrapper(conditions[subRowIndex]);
+        ConstInfoSelectWrapper infoSelectWrapper(conditions[static_cast<std::size_t>(subRowIndex)]);
 
         switch (subColIndex)
         {
@@ -618,16 +617,16 @@ namespace CSMWorld
     }
 
     void InfoConditionAdapter::setData(
-        Record<Info>& record, const QVariant& value, int subRowIndex, int subColIndex) const
+        Record<Info>& record, const QVariant& value, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         Info info = record.get();
 
         auto& conditions = info.mSelects;
 
-        if (subRowIndex < 0 || subRowIndex >= static_cast<int>(conditions.size()))
+        if (subRowIndex < 0 || std::cmp_greater_equal(subRowIndex, conditions.size()))
             throw std::runtime_error("index out of range");
 
-        InfoSelectWrapper infoSelectWrapper(conditions[subRowIndex]);
+        InfoSelectWrapper infoSelectWrapper(conditions[static_cast<std::size_t>(subRowIndex)]);
         bool conversionResult = false;
 
         switch (subColIndex)
@@ -639,7 +638,7 @@ namespace CSMWorld
             }
             case 1: // Variable
             {
-                infoSelectWrapper.setVariableName(value.toString().toUtf8().constData());
+                infoSelectWrapper.setVariableName(getString(value));
                 break;
             }
             case 2: // Relation
@@ -659,7 +658,7 @@ namespace CSMWorld
                         {
                             infoSelectWrapper.setValue(value.toInt());
                         }
-                        else if (value.toFloat(&conversionResult) && conversionResult)
+                        else if (static_cast<bool>(value.toFloat(&conversionResult)) && conversionResult)
                         {
                             infoSelectWrapper.setValue(value.toFloat());
                         }
@@ -686,22 +685,22 @@ namespace CSMWorld
         record.setModified(info);
     }
 
-    int InfoConditionAdapter::getColumnsCount(const Record<Info>& record) const
+    std::int32_t InfoConditionAdapter::getColumnsCount(const Record<Info>& record) const
     {
         return 4;
     }
 
-    int InfoConditionAdapter::getRowsCount(const Record<Info>& record) const
+    std::int32_t InfoConditionAdapter::getRowsCount(const Record<Info>& record) const
     {
-        return static_cast<int>(record.get().mSelects.size());
+        return static_cast<std::int32_t>(record.get().mSelects.size());
     }
 
-    void RaceAttributeAdapter::addRow(Record<ESM::Race>& record, int position) const
+    void RaceAttributeAdapter::addRow(Record<ESM::Race>& record, std::int32_t position) const
     {
         // Do nothing, this table cannot be changed by the user
     }
 
-    void RaceAttributeAdapter::removeRow(Record<ESM::Race>& record, int rowToRemove) const
+    void RaceAttributeAdapter::removeRow(Record<ESM::Race>& record, std::int32_t rowToRemove) const
     {
         // Do nothing, this table cannot be changed by the user
     }
@@ -710,8 +709,7 @@ namespace CSMWorld
     {
         ESM::Race race = record.get();
 
-        race.mData = static_cast<const NestedTableWrapper<std::vector<ESM::Race::RADTstruct>>&>(nestedTable)
-                         .mNestedTable.at(0);
+        race.mData = nestedTable.get<std::vector<ESM::Race::RADTstruct>>().at(0);
 
         record.setModified(race);
     }
@@ -724,9 +722,10 @@ namespace CSMWorld
         return new NestedTableWrapper<std::vector<ESM::Race::RADTstruct>>(wrap);
     }
 
-    QVariant RaceAttributeAdapter::getData(const Record<ESM::Race>& record, int subRowIndex, int subColIndex) const
+    QVariant RaceAttributeAdapter::getData(
+        const Record<ESM::Race>& record, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
-        ESM::Race race = record.get();
+        const ESM::Race& race = record.get();
         ESM::RefId attribute = ESM::Attribute::indexToRefId(subRowIndex);
         if (attribute.empty())
             throw std::runtime_error("index out of range");
@@ -745,7 +744,7 @@ namespace CSMWorld
     }
 
     void RaceAttributeAdapter::setData(
-        Record<ESM::Race>& record, const QVariant& value, int subRowIndex, int subColIndex) const
+        Record<ESM::Race>& record, const QVariant& value, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         ESM::Race race = record.get();
         ESM::RefId attribute = ESM::Attribute::indexToRefId(subRowIndex);
@@ -769,22 +768,22 @@ namespace CSMWorld
         record.setModified(race);
     }
 
-    int RaceAttributeAdapter::getColumnsCount(const Record<ESM::Race>& record) const
+    std::int32_t RaceAttributeAdapter::getColumnsCount(const Record<ESM::Race>& record) const
     {
         return 3; // attrib, male, female
     }
 
-    int RaceAttributeAdapter::getRowsCount(const Record<ESM::Race>& record) const
+    std::int32_t RaceAttributeAdapter::getRowsCount(const Record<ESM::Race>& record) const
     {
         return ESM::Attribute::Length; // there are 8 attributes
     }
 
-    void RaceSkillsBonusAdapter::addRow(Record<ESM::Race>& record, int position) const
+    void RaceSkillsBonusAdapter::addRow(Record<ESM::Race>& record, std::int32_t position) const
     {
         // Do nothing, this table cannot be changed by the user
     }
 
-    void RaceSkillsBonusAdapter::removeRow(Record<ESM::Race>& record, int rowToRemove) const
+    void RaceSkillsBonusAdapter::removeRow(Record<ESM::Race>& record, std::int32_t rowToRemove) const
     {
         // Do nothing, this table cannot be changed by the user
     }
@@ -793,8 +792,7 @@ namespace CSMWorld
     {
         ESM::Race race = record.get();
 
-        race.mData = static_cast<const NestedTableWrapper<std::vector<ESM::Race::RADTstruct>>&>(nestedTable)
-                         .mNestedTable.at(0);
+        race.mData = nestedTable.get<std::vector<ESM::Race::RADTstruct>>().at(0);
 
         record.setModified(race);
     }
@@ -807,39 +805,42 @@ namespace CSMWorld
         return new NestedTableWrapper<std::vector<ESM::Race::RADTstruct>>(wrap);
     }
 
-    QVariant RaceSkillsBonusAdapter::getData(const Record<ESM::Race>& record, int subRowIndex, int subColIndex) const
+    QVariant RaceSkillsBonusAdapter::getData(
+        const Record<ESM::Race>& record, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
-        ESM::Race race = record.get();
+        const ESM::Race& race = record.get();
 
-        if (subRowIndex < 0 || static_cast<size_t>(subRowIndex) >= race.mData.mBonus.size())
+        if (subRowIndex < 0 || static_cast<std::size_t>(subRowIndex) >= race.mData.mBonus.size())
             throw std::runtime_error("index out of range");
 
         switch (subColIndex)
         {
             case 0:
-                return ESM::Skill::refIdToIndex(race.mData.mBonus[subRowIndex].mSkill); // can be -1
+                return ESM::Skill::refIdToIndex(
+                    race.mData.mBonus[static_cast<std::size_t>(subRowIndex)].mSkill); // can be -1
             case 1:
-                return race.mData.mBonus[subRowIndex].mBonus;
+                return race.mData.mBonus[static_cast<std::size_t>(subRowIndex)].mBonus;
             default:
                 throw std::runtime_error("Race skill bonus subcolumn index out of range");
         }
     }
 
     void RaceSkillsBonusAdapter::setData(
-        Record<ESM::Race>& record, const QVariant& value, int subRowIndex, int subColIndex) const
+        Record<ESM::Race>& record, const QVariant& value, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         ESM::Race race = record.get();
 
-        if (subRowIndex < 0 || static_cast<size_t>(subRowIndex) >= race.mData.mBonus.size())
+        if (subRowIndex < 0 || static_cast<std::size_t>(subRowIndex) >= race.mData.mBonus.size())
             throw std::runtime_error("index out of range");
 
         switch (subColIndex)
         {
             case 0:
-                race.mData.mBonus[subRowIndex].mSkill = ESM::Skill::indexToRefId(value.toInt());
+                race.mData.mBonus[static_cast<std::size_t>(subRowIndex)].mSkill
+                    = ESM::Skill::indexToRefId(value.toInt());
                 break; // can be -1
             case 1:
-                race.mData.mBonus[subRowIndex].mBonus = value.toInt();
+                race.mData.mBonus[static_cast<std::size_t>(subRowIndex)].mBonus = value.toInt();
                 break;
             default:
                 throw std::runtime_error("Race skill bonus subcolumn index out of range");
@@ -848,22 +849,22 @@ namespace CSMWorld
         record.setModified(race);
     }
 
-    int RaceSkillsBonusAdapter::getColumnsCount(const Record<ESM::Race>& record) const
+    std::int32_t RaceSkillsBonusAdapter::getColumnsCount(const Record<ESM::Race>& record) const
     {
         return 2; // skill, bonus
     }
 
-    int RaceSkillsBonusAdapter::getRowsCount(const Record<ESM::Race>& record) const
+    std::int32_t RaceSkillsBonusAdapter::getRowsCount(const Record<ESM::Race>& record) const
     {
-        return static_cast<int>(record.get().mData.mBonus.size());
+        return static_cast<std::int32_t>(record.get().mData.mBonus.size());
     }
 
-    void CellListAdapter::addRow(Record<CSMWorld::Cell>& record, int position) const
+    void CellListAdapter::addRow(Record<CSMWorld::Cell>& record, std::int32_t position) const
     {
         throw std::logic_error("cannot add a row to a fixed table");
     }
 
-    void CellListAdapter::removeRow(Record<CSMWorld::Cell>& record, int rowToRemove) const
+    void CellListAdapter::removeRow(Record<CSMWorld::Cell>& record, std::int32_t rowToRemove) const
     {
         throw std::logic_error("cannot remove a row to a fixed table");
     }
@@ -878,9 +879,10 @@ namespace CSMWorld
         throw std::logic_error("table operation not supported");
     }
 
-    QVariant CellListAdapter::getData(const Record<CSMWorld::Cell>& record, int subRowIndex, int subColIndex) const
+    QVariant CellListAdapter::getData(
+        const Record<CSMWorld::Cell>& record, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
-        CSMWorld::Cell cell = record.get();
+        const CSMWorld::Cell& cell = record.get();
 
         bool isInterior = (cell.mData.mFlags & ESM::Cell::Interior) != 0;
         bool behaveLikeExterior = (cell.mData.mFlags & ESM::Cell::QuasiEx) != 0;
@@ -917,7 +919,7 @@ namespace CSMWorld
     }
 
     void CellListAdapter::setData(
-        Record<CSMWorld::Cell>& record, const QVariant& value, int subRowIndex, int subColIndex) const
+        Record<CSMWorld::Cell>& record, const QVariant& value, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         CSMWorld::Cell cell = record.get();
 
@@ -939,7 +941,7 @@ namespace CSMWorld
             {
                 if (isInterior && !behaveLikeExterior)
                 {
-                    cell.mAmbi.mAmbient = static_cast<int32_t>(value.toInt());
+                    cell.mAmbi.mAmbient = static_cast<ESM::Color>(value.toInt());
                     cell.setHasAmbient(true);
                 }
                 else
@@ -950,7 +952,7 @@ namespace CSMWorld
             {
                 if (isInterior && !behaveLikeExterior)
                 {
-                    cell.mAmbi.mSunlight = static_cast<int32_t>(value.toInt());
+                    cell.mAmbi.mSunlight = static_cast<ESM::Color>(value.toInt());
                     cell.setHasAmbient(true);
                 }
                 else
@@ -961,7 +963,7 @@ namespace CSMWorld
             {
                 if (isInterior && !behaveLikeExterior)
                 {
-                    cell.mAmbi.mFog = static_cast<int32_t>(value.toInt());
+                    cell.mAmbi.mFog = static_cast<ESM::Color>(value.toInt());
                     cell.setHasAmbient(true);
                 }
                 else
@@ -998,23 +1000,6 @@ namespace CSMWorld
                     return; // return without saving
                 break;
             }
-#if 0
-            // redundant since this flag is shown in the main table as "Interior Sky"
-            // keep here for documenting the logic based on vanilla
-            case 7:
-            {
-                if (isInterior)
-                {
-                    if (value.toBool())
-                        cell.mData.mFlags |= ESM::Cell::QuasiEx;
-                    else
-                        cell.mData.mFlags &= ~ESM::Cell::QuasiEx;
-                }
-                else
-                    return; // return without saving
-                break;
-            }
-#endif
             default:
                 throw std::runtime_error("Cell subcolumn index out of range");
         }
@@ -1022,22 +1007,22 @@ namespace CSMWorld
         record.setModified(cell);
     }
 
-    int CellListAdapter::getColumnsCount(const Record<CSMWorld::Cell>& record) const
+    std::int32_t CellListAdapter::getColumnsCount(const Record<CSMWorld::Cell>& record) const
     {
         return 7;
     }
 
-    int CellListAdapter::getRowsCount(const Record<CSMWorld::Cell>& record) const
+    std::int32_t CellListAdapter::getRowsCount(const Record<CSMWorld::Cell>& record) const
     {
         return 1; // fixed at size 1
     }
 
-    void RegionWeatherAdapter::addRow(Record<ESM::Region>& record, int position) const
+    void RegionWeatherAdapter::addRow(Record<ESM::Region>& record, std::int32_t position) const
     {
         throw std::logic_error("cannot add a row to a fixed table");
     }
 
-    void RegionWeatherAdapter::removeRow(Record<ESM::Region>& record, int rowToRemove) const
+    void RegionWeatherAdapter::removeRow(Record<ESM::Region>& record, std::int32_t rowToRemove) const
     {
         throw std::logic_error("cannot remove a row from a fixed table");
     }
@@ -1052,7 +1037,8 @@ namespace CSMWorld
         throw std::logic_error("table operation not supported");
     }
 
-    QVariant RegionWeatherAdapter::getData(const Record<ESM::Region>& record, int subRowIndex, int subColIndex) const
+    QVariant RegionWeatherAdapter::getData(
+        const Record<ESM::Region>& record, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         const char* weatherNames[]
             = { "Clear", "Cloudy", "Fog", "Overcast", "Rain", "Thunder", "Ash", "Blight", "Snow", "Blizzard" };
@@ -1079,10 +1065,10 @@ namespace CSMWorld
     }
 
     void RegionWeatherAdapter::setData(
-        Record<ESM::Region>& record, const QVariant& value, int subRowIndex, int subColIndex) const
+        Record<ESM::Region>& record, const QVariant& value, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         ESM::Region region = record.get();
-        uint8_t chance = static_cast<uint8_t>(value.toInt());
+        auto chance = static_cast<std::uint8_t>(value.toInt());
 
         if (subColIndex == 1)
         {
@@ -1094,22 +1080,22 @@ namespace CSMWorld
         }
     }
 
-    int RegionWeatherAdapter::getColumnsCount(const Record<ESM::Region>& record) const
+    std::int32_t RegionWeatherAdapter::getColumnsCount(const Record<ESM::Region>& record) const
     {
         return 2;
     }
 
-    int RegionWeatherAdapter::getRowsCount(const Record<ESM::Region>& record) const
+    std::int32_t RegionWeatherAdapter::getRowsCount(const Record<ESM::Region>& record) const
     {
         return 10;
     }
 
-    void FactionRanksAdapter::addRow(Record<ESM::Faction>& record, int position) const
+    void FactionRanksAdapter::addRow(Record<ESM::Faction>& record, std::int32_t position) const
     {
         throw std::logic_error("cannot add a row to a fixed table");
     }
 
-    void FactionRanksAdapter::removeRow(Record<ESM::Faction>& record, int rowToRemove) const
+    void FactionRanksAdapter::removeRow(Record<ESM::Faction>& record, std::int32_t rowToRemove) const
     {
         throw std::logic_error("cannot remove a row from a fixed table");
     }
@@ -1124,16 +1110,17 @@ namespace CSMWorld
         throw std::logic_error("table operation not supported");
     }
 
-    QVariant FactionRanksAdapter::getData(const Record<ESM::Faction>& record, int subRowIndex, int subColIndex) const
+    QVariant FactionRanksAdapter::getData(
+        const Record<ESM::Faction>& record, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         const ESM::Faction& faction = record.get();
 
-        const auto& rankData = faction.mData.mRankData.at(subRowIndex);
+        const auto& rankData = faction.mData.mRankData.at(static_cast<std::size_t>(subRowIndex));
 
         switch (subColIndex)
         {
             case 0:
-                return QString(faction.mRanks[subRowIndex].c_str());
+                return QString(faction.mRanks[static_cast<std::size_t>(subRowIndex)].c_str());
             case 1:
                 return rankData.mAttribute1;
             case 2:
@@ -1150,16 +1137,16 @@ namespace CSMWorld
     }
 
     void FactionRanksAdapter::setData(
-        Record<ESM::Faction>& record, const QVariant& value, int subRowIndex, int subColIndex) const
+        Record<ESM::Faction>& record, const QVariant& value, std::int32_t subRowIndex, std::int32_t subColIndex) const
     {
         ESM::Faction faction = record.get();
 
-        auto& rankData = faction.mData.mRankData.at(subRowIndex);
+        auto& rankData = faction.mData.mRankData.at(static_cast<std::size_t>(subRowIndex));
 
         switch (subColIndex)
         {
             case 0:
-                faction.mRanks[subRowIndex] = value.toString().toUtf8().constData();
+                faction.mRanks[static_cast<std::size_t>(subRowIndex)] = getString(value);
                 break;
             case 1:
                 rankData.mAttribute1 = value.toInt();
@@ -1183,12 +1170,12 @@ namespace CSMWorld
         record.setModified(faction);
     }
 
-    int FactionRanksAdapter::getColumnsCount(const Record<ESM::Faction>& record) const
+    std::int32_t FactionRanksAdapter::getColumnsCount(const Record<ESM::Faction>& record) const
     {
         return 6;
     }
 
-    int FactionRanksAdapter::getRowsCount(const Record<ESM::Faction>& record) const
+    std::int32_t FactionRanksAdapter::getRowsCount(const Record<ESM::Faction>& record) const
     {
         return 10;
     }

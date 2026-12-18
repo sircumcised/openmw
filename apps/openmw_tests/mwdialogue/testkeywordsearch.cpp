@@ -1,16 +1,18 @@
-#include "apps/openmw/mwdialogue/keywordsearch.hpp"
-
-#include <components/translation/translation.hpp>
-
 #include <gtest/gtest.h>
 
-struct KeywordSearchTest : public ::testing::Test
-{
-protected:
-    void SetUp() override {}
+#include <apps/openmw/mwdialogue/keywordsearch.hpp>
+#include <components/translation/translation.hpp>
 
-    void TearDown() override {}
-};
+namespace
+{
+    struct KeywordSearchTest : public ::testing::Test
+    {
+    protected:
+        void SetUp() override {}
+
+        void TearDown() override {}
+    };
+}
 
 TEST_F(KeywordSearchTest, keyword_test_conflict_resolution)
 {

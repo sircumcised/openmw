@@ -1,6 +1,8 @@
 #include "reporttable.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <ranges>
 #include <utility>
 
 #include <QAction>
@@ -16,25 +18,26 @@
 #include <apps/opencs/model/doc/document.hpp>
 #include <apps/opencs/model/prefs/category.hpp>
 #include <apps/opencs/model/prefs/setting.hpp>
+#include <apps/opencs/model/prefs/shortcut.hpp>
+#include <apps/opencs/model/prefs/state.hpp>
+#include <apps/opencs/model/tools/reportmodel.hpp>
 #include <apps/opencs/view/world/dragrecordtable.hpp>
+#include <apps/opencs/view/world/idtypedelegate.hpp>
 #include <apps/opencs/view/world/util.hpp>
-
-#include "../../model/tools/reportmodel.hpp"
-
-#include "../../model/prefs/shortcut.hpp"
-#include "../../model/prefs/state.hpp"
-
-#include "../../view/world/idtypedelegate.hpp"
 
 namespace CSVTools
 {
-    class RichTextDelegate : public QStyledItemDelegate
+    namespace
     {
-    public:
-        RichTextDelegate(QObject* parent = nullptr);
+        class RichTextDelegate : public QStyledItemDelegate
+        {
+        public:
+            explicit RichTextDelegate(QObject* parent = nullptr);
 
-        void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
-    };
+            void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
+        };
+    }
+
 }
 
 CSVTools::RichTextDelegate::RichTextDelegate(QObject* parent)
@@ -49,7 +52,7 @@ void CSVTools::RichTextDelegate::paint(
     QVariant value = index.data(Qt::DisplayRole);
     if (value.isValid() && !value.isNull())
     {
-        document.setHtml(Qt::convertFromPlainText(value.toString()));
+        document.setHtml(value.toString());
         painter->translate(option.rect.topLeft());
         document.drawContents(painter);
         painter->translate(-option.rect.topLeft());
@@ -69,9 +72,9 @@ void CSVTools::ReportTable::contextMenuEvent(QContextMenuEvent* event)
         menu.addAction(mRemoveAction);
 
         bool found = false;
-        for (QModelIndexList::const_iterator iter(selectedRows.begin()); iter != selectedRows.end(); ++iter)
+        for (const auto& modelIndex : selectedRows)
         {
-            QString hint = mProxyModel->data(mProxyModel->index(iter->row(), 2)).toString();
+            QString hint = mProxyModel->data(mProxyModel->index(modelIndex.row(), 2)).toString();
 
             if (!hint.isEmpty() && hint[0] == 'R')
             {
@@ -105,7 +108,7 @@ void CSVTools::ReportTable::mouseDoubleClickEvent(QMouseEvent* event)
     selectionModel()->select(
         index, QItemSelectionModel::Clear | QItemSelectionModel::Select | QItemSelectionModel::Rows);
 
-    std::map<Qt::KeyboardModifiers, DoubleClickAction>::iterator iter = mDoubleClickActions.find(modifiers);
+    auto iter = mDoubleClickActions.find(modifiers);
 
     if (iter == mDoubleClickActions.end())
     {
@@ -142,7 +145,7 @@ void CSVTools::ReportTable::mouseDoubleClickEvent(QMouseEvent* event)
 }
 
 CSVTools::ReportTable::ReportTable(CSMDoc::Document& document, const CSMWorld::UniversalId& id,
-    bool richTextDescription, int refreshState, QWidget* parent)
+    bool richTextDescription, std::int32_t refreshState, QWidget* parent)
     : CSVWorld::DragRecordTable(document, parent)
     , mModel(document.getReport(id))
     , mRefreshAction(nullptr)
@@ -173,19 +176,19 @@ CSVTools::ReportTable::ReportTable(CSMDoc::Document& document, const CSMWorld::U
     mShowAction = new QAction(tr("Show"), this);
     connect(mShowAction, &QAction::triggered, this, &ReportTable::showSelection);
     addAction(mShowAction);
-    CSMPrefs::Shortcut* showShortcut = new CSMPrefs::Shortcut("reporttable-show", this);
+    auto* showShortcut = new CSMPrefs::Shortcut("reporttable-show", this);
     showShortcut->associateAction(mShowAction);
 
     mRemoveAction = new QAction(tr("Remove from list"), this);
     connect(mRemoveAction, &QAction::triggered, this, &ReportTable::removeSelection);
     addAction(mRemoveAction);
-    CSMPrefs::Shortcut* removeShortcut = new CSMPrefs::Shortcut("reporttable-remove", this);
+    auto* removeShortcut = new CSMPrefs::Shortcut("reporttable-remove", this);
     removeShortcut->associateAction(mRemoveAction);
 
     mReplaceAction = new QAction(tr("Replace"), this);
     connect(mReplaceAction, &QAction::triggered, this, &ReportTable::replaceRequest);
     addAction(mReplaceAction);
-    CSMPrefs::Shortcut* replaceShortcut = new CSMPrefs::Shortcut("reporttable-replace", this);
+    auto* replaceShortcut = new CSMPrefs::Shortcut("reporttable-replace", this);
     replaceShortcut->associateAction(mReplaceAction);
 
     if (mRefreshState)
@@ -194,7 +197,7 @@ CSVTools::ReportTable::ReportTable(CSMDoc::Document& document, const CSMWorld::U
         mRefreshAction->setEnabled(!(mDocument.getState() & mRefreshState));
         connect(mRefreshAction, &QAction::triggered, this, &ReportTable::refreshRequest);
         addAction(mRefreshAction);
-        CSMPrefs::Shortcut* refreshShortcut = new CSMPrefs::Shortcut("reporttable-refresh", this);
+        auto* refreshShortcut = new CSMPrefs::Shortcut("reporttable-refresh", this);
         refreshShortcut->associateAction(mRefreshAction);
     }
 
@@ -212,42 +215,42 @@ std::vector<CSMWorld::UniversalId> CSVTools::ReportTable::getDraggedRecords() co
 
     QModelIndexList selectedRows = selectionModel()->selectedRows();
 
-    for (QModelIndexList::const_iterator iter(selectedRows.begin()); iter != selectedRows.end(); ++iter)
+    for (const auto& modelIndex : selectedRows)
     {
-        ids.push_back(mModel->getUniversalId(mProxyModel->mapToSource(*iter).row()));
+        ids.push_back(mModel->getUniversalId(mProxyModel->mapToSource(modelIndex).row()));
     }
 
     return ids;
 }
 
-std::vector<int> CSVTools::ReportTable::getReplaceIndices(bool selection) const
+std::vector<std::int32_t> CSVTools::ReportTable::getReplaceIndices(bool selection) const
 {
-    std::vector<int> indices;
+    std::vector<std::int32_t> indices;
 
     if (selection)
     {
         QModelIndexList selectedRows = selectionModel()->selectedRows();
 
-        std::vector<int> rows;
+        std::vector<std::int32_t> rows;
 
-        for (QModelIndexList::const_iterator iter(selectedRows.begin()); iter != selectedRows.end(); ++iter)
+        for (const auto& modelIndex : selectedRows)
         {
-            rows.push_back(mProxyModel->mapToSource(*iter).row());
+            rows.push_back(mProxyModel->mapToSource(modelIndex).row());
         }
 
         std::sort(rows.begin(), rows.end());
 
-        for (std::vector<int>::const_iterator iter(rows.begin()); iter != rows.end(); ++iter)
+        for (const auto& rowIndex : rows)
         {
-            QString hint = mModel->data(mModel->index(*iter, 2)).toString();
+            QString hint = mModel->data(mModel->index(rowIndex, 2)).toString();
 
             if (!hint.isEmpty() && hint[0] == 'R')
-                indices.push_back(*iter);
+                indices.push_back(rowIndex);
         }
     }
     else
     {
-        for (int i = 0; i < mModel->rowCount(); ++i)
+        for (std::int32_t i = 0; i < mModel->rowCount(); ++i)
         {
             QString hint = mModel->data(mModel->index(i, 2)).toString();
 
@@ -259,7 +262,7 @@ std::vector<int> CSVTools::ReportTable::getReplaceIndices(bool selection) const
     return indices;
 }
 
-void CSVTools::ReportTable::flagAsReplaced(int index)
+void CSVTools::ReportTable::flagAsReplaced(std::int32_t index)
 {
     mModel->flagAsReplaced(index);
 }
@@ -306,9 +309,9 @@ void CSVTools::ReportTable::showSelection()
 {
     QModelIndexList selectedRows = selectionModel()->selectedRows();
 
-    for (QModelIndexList::const_iterator iter(selectedRows.begin()); iter != selectedRows.end(); ++iter)
+    for (const auto& modelIndex : selectedRows)
     {
-        int row = mProxyModel->mapToSource(*iter).row();
+        std::int32_t row = mProxyModel->mapToSource(modelIndex).row();
         emit editRequest(mModel->getUniversalId(row), mModel->getHint(row));
     }
 }
@@ -317,17 +320,17 @@ void CSVTools::ReportTable::removeSelection()
 {
     QModelIndexList selectedRows = selectionModel()->selectedRows();
 
-    std::vector<int> rows;
+    std::vector<std::int32_t> rows;
 
-    for (QModelIndexList::iterator iter(selectedRows.begin()); iter != selectedRows.end(); ++iter)
+    for (auto& modelIndex : selectedRows)
     {
-        rows.push_back(mProxyModel->mapToSource(*iter).row());
+        rows.push_back(mProxyModel->mapToSource(modelIndex).row());
     }
 
     std::sort(rows.begin(), rows.end());
 
-    for (std::vector<int>::const_reverse_iterator iter(rows.rbegin()); iter != rows.rend(); ++iter)
-        mProxyModel->removeRows(*iter, 1);
+    for (std::int32_t row : std::views::reverse(rows))
+        mProxyModel->removeRows(row, 1);
 
     selectionModel()->clear();
 }
@@ -337,7 +340,7 @@ void CSVTools::ReportTable::clear()
     mModel->clear();
 }
 
-void CSVTools::ReportTable::stateChanged(int state, CSMDoc::Document* document)
+void CSVTools::ReportTable::stateChanged(std::int32_t state, CSMDoc::Document* document)
 {
     if (mRefreshAction)
         mRefreshAction->setEnabled(!(state & mRefreshState));

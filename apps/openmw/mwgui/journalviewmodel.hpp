@@ -1,6 +1,6 @@
-#ifndef MWGUI_JOURNALVIEWMODEL_HPP
-#define MWGUI_JOURNALVIEWMODEL_HPP
+#pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -36,7 +36,8 @@ namespace MWGui
             /// Visits each subset of text in the body, delivering the beginning
             /// and end of the span relative to the body, and a valid topic ID if
             /// the span represents a keyword, or zero if not.
-            virtual void visitSpans(std::function<void(const MWDialogue::Topic*, size_t, size_t)> visitor) const = 0;
+            virtual void visitSpans(
+                std::function<void(const MWDialogue::Topic*, std::size_t, std::size_t)> visitor) const = 0;
 
             virtual ~Entry() = default;
         };
@@ -48,7 +49,7 @@ namespace MWGui
             /// the name of the NPC this portion of dialog was heard from.
             virtual std::string_view source() const = 0;
 
-            virtual ~TopicEntry() = default;
+            ~TopicEntry() override = default;
         };
 
         /// An interface to journal data.
@@ -58,7 +59,7 @@ namespace MWGui
             /// the in-game date this entry was added to the journal.
             virtual std::string_view timestamp() const = 0;
 
-            virtual ~JournalEntry() = default;
+            ~JournalEntry() override = default;
         };
 
         /// called prior to journal opening
@@ -79,8 +80,8 @@ namespace MWGui
             std::string_view questName, std::function<void(JournalEntry const&)> visitor) const = 0;
 
         /// provides the name of the topic specified by its id
-        virtual void visitTopicName(
-            const MWDialogue::Topic& topic, std::function<void(std::string_view)> visitor) const = 0;
+        virtual void visitTopicName(const MWDialogue::Topic& topic, std::function<void(std::string_view)> visitor) const
+            = 0;
 
         /// walks over the topics whose names start with the character
         virtual void visitTopicNamesStartingWith(
@@ -96,5 +97,3 @@ namespace MWGui
         virtual ~JournalViewModel() = default;
     };
 }
-
-#endif // MWGUI_JOURNALVIEWMODEL_HPP

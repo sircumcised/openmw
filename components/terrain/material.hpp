@@ -1,5 +1,6 @@
-#ifndef COMPONENTS_TERRAIN_MATERIAL_H
-#define COMPONENTS_TERRAIN_MATERIAL_H
+#pragma once
+
+#include <cstdint>
 
 #include <osg/StateSet>
 
@@ -26,7 +27,5 @@ namespace Terrain
 
     std::vector<osg::ref_ptr<osg::StateSet>> createPasses(Resource::SceneManager* sceneManager,
         const std::vector<TextureLayer>& layers, const std::vector<osg::ref_ptr<osg::Texture2D>>& blendmaps,
-        int blendmapScale, float layerTileSize, bool isComposite, bool esm4terrain = false);
+        std::int32_t blendmapScale, float layerTileSize, bool isComposite, bool esm4terrain = false);
 }
-
-#endif

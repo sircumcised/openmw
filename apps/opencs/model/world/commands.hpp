@@ -1,8 +1,6 @@
-#ifndef CSM_WOLRD_COMMANDS_H
-#define CSM_WOLRD_COMMANDS_H
+#pragma once
 
-#include "record.hpp"
-
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
@@ -15,6 +13,7 @@
 #include <QVariant>
 
 #include "columnimp.hpp"
+#include "record.hpp"
 #include "universalid.hpp"
 
 namespace CSMWorld
@@ -26,7 +25,7 @@ namespace CSMWorld
     class TouchCommand : public QUndoCommand
     {
     public:
-        TouchCommand(IdTable& model, const std::string& id, QUndoCommand* parent = nullptr);
+        TouchCommand(IdTable& table, std::string id, QUndoCommand* parent = nullptr);
 
         void redo() override;
         void undo() override;
@@ -68,7 +67,7 @@ namespace CSMWorld
         IdTable& mLands;
         IdTable& mLtexs;
         DataType mOld;
-        int mOldState;
+        std::int32_t mOldState;
         std::vector<std::unique_ptr<RecordBase>> mTouchedTextures;
     };
 
@@ -78,8 +77,8 @@ namespace CSMWorld
     class CopyLandTexturesCommand : public ImportLandTexturesCommand
     {
     public:
-        CopyLandTexturesCommand(IdTable& landTable, IdTable& ltexTable, const std::string& origin,
-            const std::string& dest, QUndoCommand* parent = nullptr);
+        CopyLandTexturesCommand(IdTable& landTable, IdTable& ltexTable, std::string origin, std::string dest,
+            QUndoCommand* parent = nullptr);
 
     private:
         const std::string& getOriginId() const override;
@@ -98,7 +97,7 @@ namespace CSMWorld
     class TouchLandCommand : public ImportLandTexturesCommand
     {
     public:
-        TouchLandCommand(IdTable& landTable, IdTable& ltexTable, const std::string& id, QUndoCommand* parent = nullptr);
+        TouchLandCommand(IdTable& landTable, IdTable& ltexTable, std::string id, QUndoCommand* parent = nullptr);
 
     private:
         const std::string& getOriginId() const override;
@@ -125,8 +124,8 @@ namespace CSMWorld
         CSMWorld::RecordBase::State mOldRecordState;
 
     public:
-        explicit ModifyCommand(QAbstractItemModel& model, const QModelIndex& index, const QVariant& newValue,
-            QUndoCommand* parent = nullptr);
+        explicit ModifyCommand(
+            QAbstractItemModel& model, const QModelIndex& index, QVariant newValue, QUndoCommand* parent = nullptr);
 
         void redo() override;
 
@@ -135,8 +134,8 @@ namespace CSMWorld
 
     class CreateCommand : public QUndoCommand
     {
-        std::map<int, QVariant> mValues;
-        std::map<int, std::pair<int, QVariant>> mNestedValues;
+        std::map<std::int32_t, QVariant> mValues;
+        std::map<std::int32_t, std::pair<std::int32_t, QVariant>> mNestedValues;
         ///< Parameter order: a parent column, a nested column, a data.
         ///< A nested row has index of 0.
 
@@ -154,9 +153,9 @@ namespace CSMWorld
 
         void setType(UniversalId::Type type);
 
-        void addValue(int column, const QVariant& value);
+        void addValue(std::int32_t column, const QVariant& value);
 
-        void addNestedValue(int parentColumn, int nestedColumn, const QVariant& value);
+        void addNestedValue(std::int32_t parentColumn, std::int32_t nestedColumn, const QVariant& value);
 
         void redo() override;
 
@@ -166,7 +165,7 @@ namespace CSMWorld
     class CloneCommand : public CreateCommand
     {
         std::string mIdOrigin;
-        std::vector<std::pair<int, QVariant>> mOverrideValues;
+        std::vector<std::pair<std::int32_t, QVariant>> mOverrideValues;
 
     public:
         explicit CloneCommand(IdTable& model, const std::string& idOrigin, const std::string& idDestination,
@@ -176,7 +175,7 @@ namespace CSMWorld
 
         void undo() override;
 
-        void setOverrideValue(int column, QVariant value);
+        void setOverrideValue(std::int32_t column, const QVariant& value);
     };
 
     class RevertCommand : public QUndoCommand
@@ -186,10 +185,10 @@ namespace CSMWorld
         std::unique_ptr<RecordBase> mOld;
 
         // not implemented
-        RevertCommand(const RevertCommand&);
-        RevertCommand& operator=(const RevertCommand&);
 
     public:
+        RevertCommand(const RevertCommand&) = delete;
+        RevertCommand& operator=(const RevertCommand&) = delete;
         RevertCommand(IdTable& model, const std::string& id, QUndoCommand* parent = nullptr);
 
         ~RevertCommand() override = default;
@@ -207,10 +206,10 @@ namespace CSMWorld
         UniversalId::Type mType;
 
         // not implemented
-        DeleteCommand(const DeleteCommand&);
-        DeleteCommand& operator=(const DeleteCommand&);
 
     public:
+        DeleteCommand(const DeleteCommand&) = delete;
+        DeleteCommand& operator=(const DeleteCommand&) = delete;
         DeleteCommand(IdTable& model, const std::string& id, UniversalId::Type type = UniversalId::Type_None,
             QUndoCommand* parent = nullptr);
 
@@ -224,11 +223,11 @@ namespace CSMWorld
     class ReorderRowsCommand : public QUndoCommand
     {
         IdTable& mModel;
-        int mBaseIndex;
-        std::vector<int> mNewOrder;
+        std::int32_t mBaseIndex;
+        std::vector<std::int32_t> mNewOrder;
 
     public:
-        ReorderRowsCommand(IdTable& model, int baseIndex, const std::vector<int>& newOrder);
+        ReorderRowsCommand(IdTable& model, std::int32_t baseIndex, const std::vector<std::int32_t>& newOrder);
 
         void redo() override;
 
@@ -251,13 +250,13 @@ namespace CSMWorld
     class UpdateCellCommand : public QUndoCommand
     {
         IdTable& mModel;
-        int mRow;
+        std::int32_t mRow;
         QModelIndex mIndex;
         QVariant mNew; // invalid, if new cell ID has not been calculated yet
         QVariant mOld;
 
     public:
-        UpdateCellCommand(IdTable& model, int row, QUndoCommand* parent = nullptr);
+        UpdateCellCommand(IdTable& model, std::int32_t row, QUndoCommand* parent = nullptr);
 
         void redo() override;
 
@@ -269,9 +268,11 @@ namespace CSMWorld
         NestedTableWrapperBase* mOld;
 
     public:
-        NestedTableStoring(const IdTree& model, const std::string& id, int parentColumn);
+        NestedTableStoring(const IdTree& model, const std::string& id, std::int32_t parentColumn);
 
         ~NestedTableStoring();
+        NestedTableStoring(const NestedTableStoring&) = delete;
+        NestedTableStoring& operator=(const NestedTableStoring&) = delete;
 
     protected:
         const NestedTableWrapperBase& getOld() const;
@@ -283,16 +284,16 @@ namespace CSMWorld
 
         std::string mId;
 
-        int mParentColumn;
+        std::int32_t mParentColumn;
 
-        int mNestedRow;
+        std::int32_t mNestedRow;
 
         // The command to redo/undo the Modified status of a record
         ModifyCommand* mModifyParentCommand;
 
     public:
-        DeleteNestedCommand(
-            IdTree& model, const std::string& id, int nestedRow, int parentColumn, QUndoCommand* parent = nullptr);
+        DeleteNestedCommand(IdTree& model, const std::string& id, std::int32_t nestedRow, std::int32_t parentColumn,
+            QUndoCommand* parent = nullptr);
 
         void redo() override;
 
@@ -305,21 +306,19 @@ namespace CSMWorld
 
         std::string mId;
 
-        int mNewRow;
+        std::int32_t mNewRow;
 
-        int mParentColumn;
+        std::int32_t mParentColumn;
 
         // The command to redo/undo the Modified status of a record
         ModifyCommand* mModifyParentCommand;
 
     public:
-        AddNestedCommand(
-            IdTree& model, const std::string& id, int nestedRow, int parentColumn, QUndoCommand* parent = nullptr);
+        AddNestedCommand(IdTree& model, const std::string& id, std::int32_t nestedRow, std::int32_t parentColumn,
+            QUndoCommand* parent = nullptr);
 
         void redo() override;
 
         void undo() override;
     };
 }
-
-#endif

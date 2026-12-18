@@ -1,10 +1,11 @@
-#ifndef OPENMW_PROFILE_H
-#define OPENMW_PROFILE_H
-
-#include <components/misc/framestats.hpp>
+#pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
+#include <utility>
+
+#include <components/misc/framestats.hpp>
 
 namespace OMW
 {
@@ -15,8 +16,8 @@ namespace OMW
         const std::string mEnd;
         const std::string mTaken;
 
-        explicit UserStats(const std::string& label, const std::string& prefix)
-            : mLabel(label)
+        explicit UserStats(std::string label, const std::string& prefix)
+            : mLabel(std::move(label))
             , mBegin(prefix + "_time_begin")
             , mEnd(prefix + "_time_end")
             , mTaken(prefix + "_time_taken")
@@ -115,7 +116,7 @@ namespace OMW
     {
     public:
         explicit ScopedProfile(
-            Misc::FrameClock::time_point statsEpoch, unsigned int frameNumber, Misc::FrameStats& stats)
+            Misc::FrameClock::time_point statsEpoch, std::uint32_t frameNumber, Misc::FrameStats& stats)
             : mScopeStart(Misc::FrameClock::now())
             , mStatsEpoch(statsEpoch)
             , mFrameNumber(frameNumber)
@@ -142,9 +143,7 @@ namespace OMW
     private:
         const Misc::FrameClock::time_point mScopeStart;
         const Misc::FrameClock::time_point mStatsEpoch;
-        const unsigned int mFrameNumber;
+        const std::uint32_t mFrameNumber;
         Misc::FrameStats& mStats;
     };
 }
-
-#endif

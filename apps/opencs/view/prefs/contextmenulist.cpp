@@ -4,7 +4,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 
-#include "../../model/prefs/state.hpp"
+#include <apps/opencs/model/prefs/state.hpp>
 
 CSVPrefs::ContextMenuList::ContextMenuList(QWidget* parent)
     : QListWidget(parent)
@@ -13,7 +13,7 @@ CSVPrefs::ContextMenuList::ContextMenuList(QWidget* parent)
 
 void CSVPrefs::ContextMenuList::contextMenuEvent(QContextMenuEvent* e)
 {
-    QMenu* menu = new QMenu();
+    auto* menu = new QMenu();
 
     menu->addAction("Reset category to default", this, SLOT(resetCategory()));
     menu->addAction("Reset all to default", this, SLOT(resetAll()));

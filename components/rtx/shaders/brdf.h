@@ -28,10 +28,9 @@ namespace Rtx::Shaders
     /// `specularTableCosine` and `specularTableRoughness` where a node stands.
     ///
     /// **Nodes on the edges, and not cells about centres**, because the lobe's albedo moves fastest
-    /// there: from roughness 0.984 to one it falls by a sixteenth, which a table holding its outer
-    /// centres handed to every roughest surface. **The cosine by its square root**, because a smooth
-    /// lobe's albedo falls from 1 to 0.89 and climbs back within a cosine of 0.03 of grazing, where
-    /// the root puts eleven nodes and an even axis two.
+    /// there: from roughness 0.984 to one it falls by a sixteenth. **The cosine by its square root**,
+    /// because a smooth lobe's albedo falls from 1 to 0.89 and climbs back within a cosine of 0.03
+    /// of grazing, where the root puts eleven nodes and an even axis two.
     ///
     /// **Sixty-four**: against the integrals drawn with 2^15 samples a point, a white metal's
     /// compensation is then within 1e-2 under a cosine of 0.05 and 9e-4 elsewhere, three times
@@ -113,6 +112,36 @@ namespace Rtx::Shaders
         return sqrt(sqrt(2.0f / (exponent + 2.0f)));
     }
 
+    /// What of the indirect light a surface of `albedo` sends back from under an occlusion map's
+    /// `visibility`, per channel: Jimenez et al. 2016's fit to the light that bounces inside what the map
+    /// occludes, in the form Filament writes on a desktop (`gtaoMultiBounce`). No ray stands for that light,
+    /// since a ray meets the mesh and not the relief the map is of, so a bright crack is not a grey one.
+    ///
+    /// **Held to one**, which Filament's is not: its coefficients sum to `0.9996 + 0.0005 * albedo`, so an
+    /// open surface over an albedo of 0.8 would make light.
+    RTX_SHADER float indirectVisibility(float visibility, float albedo)
+    {
+        const float a = 2.0404f * albedo - 0.3324f;
+        const float b = -4.7951f * albedo + 0.6417f;
+        const float c = 2.7552f * albedo + 0.6903f;
+        return min(max(visibility, ((visibility * a + b) * visibility + c) * visibility), 1.0f);
+    }
+
+    /// What of the indirect light a lobe of GGX `alpha` reflects toward an eye at `toEye`, the cosine, comes back
+    /// from under an occlusion map's `visibility`: Lagarde and de Rousiers' fit ("Moving Frostbite to PBR", 2014),
+    /// `(n.v + ao)^(2^(-16 alpha - 1)) - 1 + ao`, held to the unit, as Filament (`SpecularAO_Lagarde`) and Unity's
+    /// HDRP (`GetSpecularOcclusionFromAmbientOcclusion`) take a material's own occlusion on its reflections.
+    ///
+    /// **A rough lobe is occluded as the diffuse half is, and a sharp one by where the eye looks from**: the exponent
+    /// falls from a half toward nought with the roughness, and the power with it toward one, which leaves the
+    /// visibility; a sharp lobe reflects one direction, out of a crack where the eye looks straight in and into its
+    /// wall where the eye grazes. A visibility of one occludes nothing and one of nought everything, at every cosine
+    /// and roughness.
+    RTX_SHADER float specularOcclusion(float toEye, float visibility, float alpha)
+    {
+        return clamp(pow(toEye + visibility, exp2(-16.0f * alpha - 1.0f)) - 1.0f + visibility, 0.0f, 1.0f);
+    }
+
     /// GGX's alpha for a perceptual roughness: its square, the roughness a map paints being
     /// perceptually linear — glTF 2.0 and Filament. Held at `ROUGHNESS_FLOOR`.
     RTX_SHADER float ggxAlpha(float roughness)
@@ -172,7 +201,6 @@ namespace Rtx::Shaders
     /// eye plus a point drawn evenly on the unit sphere's cap above minus the eye's height,
     /// normalised. Stretched back, that sum is the facet. Heitz 2018 draws the same normals off a
     /// disc it has to warp; the caps were measured up to 39% faster.
-    ///
     /// @param eye unit, with a positive z.
     /// @param raised in `[0, 1)`: how far down the cap the point stands, by height, from its top.
     /// @param turn the point's azimuth about the normal, as its cosine and its sine.
@@ -307,28 +335,49 @@ namespace Rtx::Shaders
     }
 
     /// What a mapped normal's light is kept of as the light nears the horizon of the surface the map
-    /// was laid on: Chiang, Li and Burley's shadowing term for bump and normal maps ("Taming the
-    /// Shadow Terminator", 2019), as Cycles takes it (`bump_shadowing_term`).
+    /// was laid on: Conty Estevez, Lecocq and Stein's GGX shadowing ("A Microfacet-Based Shadowing
+    /// Function to Solve the Bump Terminator Problem", 2019), as Cycles takes it
+    /// (`bump_shadowing_term`), `G = 2c / (c + sqrt(c^2 + a (1 - c^2)))` with `c` the base's cosine
+    /// and `a = tan^2(d) / 8` from the angle `d` between the two normals, held to one.
     ///
     /// **Why a ray tracer needs it.** A mapped normal tilts toward a light the surface under it has
     /// all but turned from, and the facets of a coarse solid stop that light with a hard edge where
-    /// one of them turns past it: their shadow rays leave into the solid. The round stone wall at
-    /// Seyda Neen's (-2, -9), under the PBR replacers, drew that edge as a razor line, lit stones on
-    /// one facet and dark ones on the next; vanilla, with no map, is already dark there. This fades
-    /// the mapped light with the surface's own cosine, so it meets the edge as dark as vanilla does.
+    /// one of them turns past it: their shadow rays leave into the solid.
     ///
-    /// `g` is the share of the mapped normal's cosine that the base normal's cosine explains, held
-    /// to one, and smoothed by `-g^3 + g^2 + g` so its slope is not cut at one. One wherever the two
-    /// normals are one, so a surface with no map keeps every light whole.
+    /// **A factor on the mapped cosine, and not a share of it.** Chiang, Li and Burley's term ("Taming
+    /// the Shadow Terminator", 2019) divides the base's cosine by the mapped one, so under a grazing
+    /// sun the light fell to nought within a sliver of the mapped terminator and relief went flat, in
+    /// hard-edged patches (`docs/research/2026-11-07-bump-terminator.md`).
     ///
-    /// @param baseToLight the cosine between the light and the normal under the map.
-    /// @param mappedToLight the cosine between the light and the mapped normal.
+    /// One to the bit where the two normals are one, so a surface with no map keeps every light whole:
+    /// `a` is then nought and the root is `c`.
+    ///
+    /// **Normals square or more apart keep what normals just short of square keep.** A replacer's map
+    /// paints texels whose own `z` is under nought, so it leans past the base. `a` is one from
+    /// `cos^2 d = 1/9` on, where `tan^2(d) / 8` reaches it, which also leaves nothing to divide by
+    /// nought; Cycles' answer of nought there stood a hard black patch beside `2c / (c + 1)`. And the
+    /// lobe takes it as the diffuse half does, where Cycles softens the diffuse half alone.
+    ///
+    /// **Held to one**: a cosine so small that its square underflows has a root of nought, and would read two.
+    ///
+    /// **In two halves, the surface's and a light's**: `a` is the two normals' alone, so a surface makes it once
+    /// (`bumpTerminator`) and each of its lights takes it (`bumpShadowingAt`), where one function made it again a
+    /// light.
     /// @param baseToMapped the cosine between the two normals.
-    RTX_SHADER float bumpShadowing(float baseToLight, float mappedToLight, float baseToMapped)
+    RTX_SHADER float bumpTerminator(float baseToMapped)
     {
-        const float explained = mappedToLight * baseToMapped;
-        const float share = explained > 0.0f ? clamp(baseToLight / explained, 0.0f, 1.0f) : 0.0f;
-        return share * (1.0f + share * (1.0f - share));
+        const float leaning = baseToMapped * baseToMapped;
+        return leaning > 1.0f / 9.0f ? max(0.125f * (1.0f / leaning - 1.0f), 0.0f) : 1.0f;
+    }
+
+    /// @param baseToLight the cosine between the light and the normal under the map.
+    /// @param terminator the surface's `a` (`bumpTerminator`).
+    RTX_SHADER float bumpShadowingAt(float baseToLight, float terminator)
+    {
+        const float cosine = min(baseToLight, 1.0f);
+        const float squared = cosine * cosine;
+        const float root = sqrt(squared + terminator * (1.0f - squared));
+        return baseToLight > 0.0f ? min(2.0f * cosine / (cosine + root), 1.0f) : 0.0f;
     }
 
     /// Schlick's Fresnel, from the reflectance at normal incidence to the one at grazing.
@@ -379,6 +428,12 @@ vec3 specularAlbedoOf(vec3 normal, float edge, float climbing, float whole)
 vec3 specularCompensation(vec3 normal, float whole)
 {
     return 1.0 + normal * (1.0 / whole - 1.0);
+}
+
+vec3 indirectVisibility(float visibility, vec3 albedo)
+{
+    return vec3(indirectVisibility(visibility, albedo.x), indirectVisibility(visibility, albedo.y),
+        indirectVisibility(visibility, albedo.z));
 }
 
 #endif

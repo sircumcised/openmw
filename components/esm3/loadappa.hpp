@@ -1,5 +1,4 @@
-#ifndef OPENMW_ESM_APPA_H
-#define OPENMW_ESM_APPA_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -35,14 +34,14 @@ namespace ESM
 
         struct AADTstruct
         {
-            int32_t mType;
+            std::int32_t mType;
             float mQuality;
             float mWeight;
-            int32_t mValue;
+            std::int32_t mValue;
         };
 
-        AADTstruct mData;
-        uint32_t mRecordFlags;
+        AADTstruct mData{};
+        std::uint32_t mRecordFlags{};
         RefId mId, mScript;
         std::string mName;
         Path mModel;
@@ -55,4 +54,3 @@ namespace ESM
         ///< Set record to default state (does not touch the ID).
     };
 }
-#endif

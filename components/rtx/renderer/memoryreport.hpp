@@ -5,13 +5,11 @@
 #include <cstdint>
 #include <string>
 
+#include <components/rtx/common/mebibytes.hpp>
+
 namespace Rtx
 {
-    /// `bytes` in mebibytes, which is the unit every report in this fork prints memory in.
-    inline double megabytes(std::uint64_t bytes)
-    {
-        return static_cast<double>(bytes) / (1024.0 * 1024.0);
-    }
+    struct SceneStats;
 
     /// One of the device's memory heaps, and what this renderer has taken out of it.
     struct HeapUse
@@ -33,15 +31,9 @@ namespace Rtx
 
         std::uint32_t mBlocks = 0;
 
-        /// Whether the heap is video memory at all, as the device states it. A card without
-        /// resizable BAR has three: its video memory, the system's, and a window of the first the
-        /// host writes into — and only the flag tells the second from the first.
+        /// Whether the heap is video memory at all, as the device states it: on a card with video
+        /// memory of its own, the flag alone tells it from the system's, which can be the larger.
         bool mDeviceLocal = false;
-
-        /// Whether the device reads this heap and the host writes into it directly: the one heap
-        /// a card without resizable BAR keeps at a couple of hundred megabytes, and the whole of
-        /// video memory on a card with it.
-        bool mHostVisible = false;
     };
 
     /// What the renderer holds of its video memory by what each part is for, in the order the room
@@ -49,8 +41,9 @@ namespace Rtx
     /// nought from a renderer that does not say.
     struct MemoryUses
     {
-        /// The frame's targets, and the most they take at any mode the output allows, which
-        /// content leaves room for.
+        /// The frame's targets, an upscaler's own memory among them where its runtime allocates it
+        /// (DLSS's feature), and the most they take at any mode the output allows, which content
+        /// leaves room for.
         std::uint64_t mFrame = 0;
         std::uint64_t mFrameReserve = 0;
 
@@ -58,10 +51,11 @@ namespace Rtx
         /// and the staging behind uploads.
         std::uint64_t mEssential = 0;
 
-        std::uint64_t mStructures = 0;
-        std::uint64_t mStructureRoom = 0;
-        std::uint64_t mTextures = 0;
-        std::uint64_t mTextureRoom = 0;
+        /// The largest next growth one essential table owes, which the arena's cap holds back.
+        std::uint64_t mEssentialGrowth = 0;
+
+        /// The content arena's blocks, whole: what residency stands every structure and texture in.
+        std::uint64_t mContent = 0;
     };
 
     /// Every heap of the device the renderer is running on.
@@ -74,12 +68,6 @@ namespace Rtx
         std::array<HeapUse, sMaxHeaps> mHeaps{};
         std::uint32_t mHeapCount = 0;
 
-        /// What the renderer put in memory the host writes into and the device reads: the figure
-        /// a card without resizable BAR runs out of, and one no heap line can state on a box whose
-        /// whole 16 GiB is host-visible. A property of the memory type asked for, not of the heap.
-        std::uint64_t mHostWrittenReserved = 0;
-        std::uint64_t mHostWrittenLive = 0;
-
         /// The video heap's memory by use.
         MemoryUses mUses{};
     };
@@ -87,4 +75,13 @@ namespace Rtx
     /// The report as the harness prints it, one line a heap and the uses' line under them where
     /// the renderer says, indented to sit under the place it belongs to.
     std::string describeMemory(const MemoryReport& report);
+
+    /// The uses as one line says them: what the frame holds of the room kept for it, what is essential and what
+    /// structures and textures hold, with the largest next growth one owner of the first two owes and the room the last
+    /// two may still take.
+    std::string describeUses(const MemoryUses& uses);
+
+    /// What the scene holds as one line says it: its instances, its structures and its textures. The harness
+    /// prints it after a place's cell, hour and weather, and the game's log at the session's end.
+    std::string describeSceneHeld(const SceneStats& scene);
 }

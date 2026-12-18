@@ -24,10 +24,11 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_COMMON_H
-#define ESM4_COMMON_H
+#pragma once
 
-#include "components/esm/fourcc.hpp"
+#include <cstdint>
+
+#include <components/esm/fourcc.hpp>
 
 namespace ESM4
 {
@@ -177,7 +178,7 @@ namespace ESM4
     };
 
     // Based on http://www.uesp.net/wiki/Tes5Mod:Mod_File_Format#Records
-    enum RecordFlag
+    enum RecordFlag : std::uint32_t
     {
         Rec_ESM = 0x00000001, // (TES4 record only) Master (ESM) file.
         Rec_Deleted = 0x00000020, // Deleted
@@ -195,7 +196,8 @@ namespace ESM4
         Rec_DispMenu = 0x00000400, // (LSCR) Displays in Main Menu
         Rec_Disabled = 0x00000800, // Initially disabled
         Rec_Ignored = 0x00001000, // Ignored
-        Rec_VisDistant = 0x00008000, // Visible when distant
+        Rec_HasDistantLOD = 0x00008000, // Visible when distant (TES4-FNV), Has Distant LOD (TES5, FO4)
+        Rec_HasFullLOD = 0x00010000, // (REFR, TES5, FO4) Has Full LOD
         Rec_RandAnim = 0x00010000, // (ACTI) Random Animation Start
         Rec_Danger = 0x00020000, // (ACTI) Dangerous / Off limits (Interior cell)
                                  //   Dangerous Can't be set withough Ignore Object Interaction
@@ -216,5 +218,3 @@ namespace ESM4
         Rec_MultiBound = 0x80000000 // (REFR) MultiBound
     };
 }
-
-#endif // ESM4_COMMON_H

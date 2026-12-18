@@ -1,6 +1,6 @@
-#include <components/esm3/infoorder.hpp>
-
 #include <gtest/gtest.h>
+
+#include <components/esm3/infoorder.hpp>
 
 namespace ESM
 {
@@ -16,6 +16,7 @@ namespace ESM
             Value(Value&&) = default;
             Value& operator=(const Value&) = delete;
             Value& operator=(Value&&) = default;
+            ~Value() = default;
         };
 
         TEST(Esm3InfoOrderTest, insertInfoShouldNotCopyValue)

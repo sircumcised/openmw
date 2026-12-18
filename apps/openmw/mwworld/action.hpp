@@ -1,5 +1,4 @@
-#ifndef GAME_MWWORLD_ACTION_H
-#define GAME_MWWORLD_ACTION_H
+#pragma once
 
 #include <string>
 #include <string_view>
@@ -17,8 +16,6 @@ namespace MWWorld
         Ptr mTarget;
 
         // not implemented
-        Action(const Action& action);
-        Action& operator=(const Action& action);
 
         virtual void executeImp(const Ptr& actor) = 0;
 
@@ -26,9 +23,11 @@ namespace MWWorld
         void setTarget(const Ptr&);
 
     public:
+        Action(const Action& action) = delete;
+        Action& operator=(const Action& action) = delete;
         const Ptr& getTarget() const;
 
-        Action(bool keepSound = false, const Ptr& target = Ptr());
+        explicit Action(bool keepSound = false, const Ptr& target = Ptr());
         ///< \param keepSound Keep playing the sound even if the object the sound is played on is removed.
 
         virtual ~Action();
@@ -42,5 +41,3 @@ namespace MWWorld
         void setSoundOffset(float offset);
     };
 }
-
-#endif

@@ -1,29 +1,40 @@
 #pragma once
 
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
-
-#include <osg/Vec3f>
 
 #include <apps/rtxtool/model/benchrun.hpp>
 #include <apps/rtxtool/model/benchspec.hpp>
-#include <apps/rtxtool/model/maprules.hpp>
+#include <apps/rtxtool/model/expectations.hpp>
+#include <apps/rtxtool/model/film.hpp>
+#include <apps/rtxtool/model/findingkind.hpp>
+#include <apps/rtxtool/model/legselection.hpp>
+#include <apps/rtxtool/model/tour.hpp>
 #include <components/fallback/validate.hpp>
 #include <components/files/multidircollection.hpp>
+#include <components/misc/worldposition.hpp>
+#include <components/rtx/frame/exposurerule.hpp>
 #include <components/rtx/frame/reconstruction.hpp>
 #include <components/rtx/frame/surfaceview.hpp>
 #include <components/rtx/frame/upscale.hpp>
 #include <components/rtx/renderer/renderer.hpp>
+#include <components/rtx/renderer/rendereroptions.hpp>
 #include <components/rtx/world/frameworld.hpp>
 #include <components/rtx/world/weather.hpp>
 
-#include "film.hpp"
-
 namespace RtxTool
 {
+    /// What a frame is upscaled by when nobody names a mode. The one knob whose default is the
+    /// harness's own and not `settings-default.cfg`'s. Quality rather than Performance, so a plain
+    /// run is the renderer with everything on and not one that quietly quartered its pixels.
+    inline constexpr Rtx::Upscale sUpscaleByDefault = Rtx::Upscale::Quality;
+
     /// An option's value, and whether the line or a configuration file named it rather than leaving
     /// it at its default: what a verb reads where it answers an option nobody named another way.
     template <class T>
@@ -31,6 +42,30 @@ namespace RtxTool
     {
         T mValue{};
         bool mNamed = false;
+    };
+
+    /// `--content-cache=game`: the store the game keeps under the user's cache directory.
+    struct GameContentCache
+    {
+        bool operator==(const GameContentCache&) const = default;
+    };
+
+    /// `--content-cache=off`: no store, so every pass runs.
+    struct NoContentCache
+    {
+        bool operator==(const NoContentCache&) const = default;
+    };
+
+    /// What `--content-cache` names: the game's store, none, or a directory of the run's own.
+    using ContentCacheChoice = std::variant<GameContentCache, NoContentCache, std::filesystem::path>;
+
+    /// `--transparent-huge-pages`: what the system gives every mapping, or none (`Platform::Process::
+    /// refuseTransparentHugePages`), for a run that asks what a kernel that gives every mapping huge pages adds to the
+    /// heap's free memory.
+    enum class TransparentHugePages : std::uint8_t
+    {
+        System,
+        Off,
     };
 
     /// What `--size` names.
@@ -50,15 +85,18 @@ namespace RtxTool
         /// What frames the world, which `frameFrom` makes a `Framed` of.
         struct Frame
         {
+            /// `--size`, or where the line names none, `check`'s own frame under `check` (`sCheckFrame`) and `tour`'s
+            /// under `tour` (`sTourFrame`).
             FrameSize mSize;
             float mFieldOfView = 0.0f;
-            Named<int> mDay;
+            Named<std::int32_t> mDay;
 
-            /// `--maps`, or where it is not given, nothing for the player's own under `view`, which
-            /// is the played game, and `MapRules::Shipped` under every other verb.
-            std::optional<MapRules> mMaps;
+            Named<Rtx::Upscale> mUpscale{ sUpscaleByDefault };
 
-            Named<Rtx::Upscale> mUpscale;
+            /// `--upscaler`: which backend runs, FSR by default so a measured picture does not
+            /// change with the card it was measured on.
+            Named<Rtx::UpscalerChoice> mUpscaler{ Rtx::UpscalerChoice::Fsr };
+
             std::optional<bool> mGrass;
             std::optional<float> mDistantCells;
             std::optional<bool> mDistantStatics;
@@ -67,8 +105,20 @@ namespace RtxTool
             /// `--memory-budget`, in bytes.
             std::optional<std::uint64_t> mMemoryBudget;
 
+            /// `--cache-budget`, in bytes.
+            std::optional<std::uint64_t> mCacheBudget;
+
+            TransparentHugePages mTransparentHugePages = TransparentHugePages::System;
+
+            /// `--hang-seconds`: how long without a frame is a hang over this run, nought for never. Not named, the
+            /// profile's `crash hang seconds`.
+            std::optional<std::chrono::seconds> mHangLimit;
+
             std::filesystem::path mPipelineCode;
-            float mDelight = 0.0f;
+
+            /// `--content-cache`.
+            ContentCacheChoice mContentCache{};
+
             Rtx::SurfaceView mShow{};
             Rtx::ExposureRule mExposure;
             Named<bool> mHold;
@@ -93,11 +143,11 @@ namespace RtxTool
             /// `--view`, `--cell`, `--pos` and `--look`: the one place a line names.
             std::string mView;
             CellAddress mCell;
-            std::optional<osg::Vec3f> mPos;
-            std::optional<osg::Vec3f> mLook;
+            std::optional<Misc::WorldPosition> mPos;
+            std::optional<Misc::WorldPosition> mLook;
 
-            /// `--views`, split, or nothing where the line names none: named with nothing in it, it
-            /// is every view (`chooseViews`). And `--suite`.
+            /// `--views`, split, or nothing where the line names none: `all` is every view, and a list
+            /// that names none is refused (`chooseViews`). And `--suite`.
             std::optional<std::vector<std::string>> mViews;
             std::optional<std::string> mSuite;
 
@@ -120,18 +170,25 @@ namespace RtxTool
         struct Session
         {
             bool mHud = false;
+            bool mSpellHands = false;
             bool mVanity = false;
-            int mNightEye = 0;
-            unsigned int mRandomSeed = 0;
+            std::int32_t mNightEye = 0;
+            std::uint32_t mRandomSeed = 0;
         };
 
         /// How long a stop runs, and what `bench` writes beside its numbers.
         struct Bench
         {
-            /// `--frames`, `--seconds`, and the span they come to, which only one of them names.
+            /// `--frames`, or nought where it was not named, and `--seconds`, which is the line's own or its
+            /// default: only one of the two is named.
             std::uint32_t mFrames = 0;
             float mSeconds = 0.0f;
-            BenchSpan mSpan;
+
+            /// How long a stop runs: its frames where the line names them and its seconds otherwise.
+            BenchSpan getSpan() const
+            {
+                return mFrames > 0 ? BenchSpan::frames(mFrames) : BenchSpan::seconds(mSeconds);
+            }
 
             float mWarmup = 0.0f;
             bool mWindow = false;
@@ -149,7 +206,6 @@ namespace RtxTool
             std::uint32_t mRepeat = 0;
             std::string mDoll;
             bool mMap = false;
-            bool mTextures = false;
         };
 
         /// How `noise` takes its frame, and what its other side changes.
@@ -165,26 +221,39 @@ namespace RtxTool
             std::optional<Rtx::ReconstructionRequest> mVersus;
         };
 
-        /// What paces a film, `FilmPacing` but for what the run frames.
+        /// What a film's line states.
         struct Film
         {
             bool mPlan = false;
-            float mFramesPerSecond = 0.0f;
-            float mSpeed = 0.0f;
 
-            /// `--length`, or `FilmPacing::sLengthByDefault` where neither it nor `--speed` is
-            /// named, or nothing where `--speed` is.
-            std::optional<FilmLength> mLength;
+            /// How the film is paced, as the line names it: the step one over `--fps`, and
+            /// `--length` or `FilmPacing::sLengthByDefault` where neither it nor `--speed` is named.
+            /// The frame's field of view and aspect, the day and the weathers' turn are the run's,
+            /// set where the run is framed.
+            FilmPacing mPacing;
 
-            float mEase = 0.0f;
-            float mPanSeconds = 0.0f;
-            float mHourSeconds = 0.0f;
-            float mCrossingSeconds = 0.0f;
-            std::optional<float> mClock;
-            float mWeatherHold = 0.0f;
-            float mStillSeconds = 0.0f;
-            float mCutDistance = 0.0f;
             bool mEncode = false;
+        };
+
+        /// What a tour is asked, as the line names it: its pacing, where the timescale and the grid's radius are the
+        /// world's and set where the world stands; the legs it flies; and the frame time its plan's cost is worked
+        /// out at.
+        struct Tour
+        {
+            bool mPlan = false;
+            TourPacing mPacing;
+            LegSelection mLegs;
+            float mFrameMs = 7.0f;
+
+            /// The costs that fail the run beside the faults (`--fail-on`).
+            std::vector<FindingKind> mFailOn;
+
+            /// What the content is known to meet (`--expected`), which fails no run.
+            Expectations mExpected;
+
+            /// Whether the frames are held to the step, the world's second the wall's (`--pace=real`), or flown as
+            /// fast as the card draws them.
+            bool mPaced = false;
         };
 
         /// What the hosted game is started with, as `apps/openmw/main.cpp` reads it.
@@ -200,7 +269,13 @@ namespace RtxTool
         };
 
         bool mShaderSource = false;
+
+        /// `--shaders`: a folder whose set the run reads in place of the build's own, or none.
+        std::filesystem::path mShaders;
         bool mFolders = false;
+
+        /// `info --prices`: what the device charges for what content stands in, after the device's report.
+        bool mPrices = false;
         std::filesystem::path mResources;
 
         /// `--out`, or nothing for a folder named after the verb.
@@ -222,6 +297,7 @@ namespace RtxTool
         Shot mShot;
         Noise mNoise;
         Film mFilm;
+        Tour mTour;
         Game mGame;
     };
 }

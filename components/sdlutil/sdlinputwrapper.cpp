@@ -1,6 +1,7 @@
 #include "sdlinputwrapper.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <ios>
 #include <string_view>
 
@@ -56,8 +57,6 @@ namespace SDLUtil
         mWindowShown = isWindowShown(flags);
         _setWindowScale();
     }
-
-    InputWrapper::~InputWrapper() = default;
 
     void InputWrapper::_setWindowScale()
     {
@@ -127,7 +126,7 @@ namespace SDLUtil
                     mKeyboardListener->keyPressed(evt.key);
 
                     if (!isModifierHeld(SDL_KMOD_ALT) && evt.key.key >= SDLK_F1 && evt.key.key <= SDLK_F12)
-                        mGraphics.functionKey(static_cast<int>(evt.key.key - SDLK_F1),
+                        mGraphics.functionKey(static_cast<std::int32_t>(evt.key.key - SDLK_F1),
                             evt.key.repeat ? KeyChange::Repeated : KeyChange::Pressed);
 
                     break;
@@ -137,7 +136,8 @@ namespace SDLUtil
                         mKeyboardListener->keyReleased(evt.key);
 
                         if (!isModifierHeld(SDL_KMOD_ALT) && evt.key.key >= SDLK_F1 && evt.key.key <= SDLK_F12)
-                            mGraphics.functionKey(static_cast<int>(evt.key.key - SDLK_F1), KeyChange::Released);
+                            mGraphics.functionKey(
+                                static_cast<std::int32_t>(evt.key.key - SDLK_F1), KeyChange::Released);
                     }
 
                     break;
@@ -149,6 +149,8 @@ namespace SDLUtil
                 case SDL_EVENT_TEXT_INPUT:
                     mKeyboardListener->textInput(evt.text);
                     break;
+                // Each branch states its own case, kept apart to be read and changed as its own.
+                // NOLINTBEGIN(bugprone-branch-clone)
                 case SDL_EVENT_KEYMAP_CHANGED:
                 case SDL_EVENT_KEYBOARD_ADDED:
                 case SDL_EVENT_KEYBOARD_REMOVED:
@@ -166,6 +168,7 @@ namespace SDLUtil
                 case SDL_EVENT_JOYSTICK_BATTERY_UPDATED:
                 case SDL_EVENT_JOYSTICK_UPDATE_COMPLETE:
                     break;
+                // NOLINTEND(bugprone-branch-clone)
                 case SDL_EVENT_GAMEPAD_ADDED:
                     if (mConListener)
                         mConListener->controllerAdded(
@@ -218,6 +221,8 @@ namespace SDLUtil
                     if (mWindowListener && evt.display.displayID == SDL_GetDisplayForWindow(mSDLWindow))
                         mWindowListener->windowDisplayChanged();
                     break;
+                // Each branch states its own case, kept apart to be read and changed as its own.
+                // NOLINTBEGIN(bugprone-branch-clone)
                 case SDL_EVENT_DISPLAY_ADDED:
                 case SDL_EVENT_DISPLAY_REMOVED:
                 case SDL_EVENT_DISPLAY_MOVED:
@@ -268,6 +273,7 @@ namespace SDLUtil
                 case SDL_EVENT_TERMINATING:
                     // There is nothing we can do here.
                     break;
+                    // NOLINTEND(bugprone-branch-clone)
 
                 case SDL_EVENT_LOW_MEMORY:
                     Log(Debug::Warning) << "System reports that free RAM on device is running low. You may encounter "
@@ -303,8 +309,8 @@ namespace SDLUtil
             {
                 // From the window and not the event: SDL drops a superseded resize from its queue,
                 // and the window holds the latest.
-                int width = 0;
-                int height = 0;
+                std::int32_t width = 0;
+                std::int32_t height = 0;
                 SDL_GetWindowSize(mSDLWindow, &width, &height);
                 if (mWindowListener)
                     mWindowListener->windowSized(width, height);
@@ -312,14 +318,14 @@ namespace SDLUtil
             }
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             {
-                const int w = evt.window.data1;
-                const int h = evt.window.data2;
+                const std::int32_t w = evt.window.data1;
+                const std::int32_t h = evt.window.data2;
 
                 // Happens when you Alt-Tab out of game
                 if (w == 0 && h == 0)
                     return;
 
-                int x, y;
+                std::int32_t x = 0, y = 0;
                 SDL_GetWindowPosition(mSDLWindow, &x, &y);
                 mGraphics.windowResized(x, y, w, h);
 
@@ -365,10 +371,12 @@ namespace SDLUtil
                 mWindowListener->windowVisibilityChange(shown);
                 break;
             }
+            default:
+                break;
         }
     }
 
-    bool InputWrapper::isModifierHeld(int mod)
+    bool InputWrapper::isModifierHeld(std::int32_t mod)
     {
         return (SDL_GetModState() & mod) != 0;
     }
@@ -473,8 +481,8 @@ namespace SDLUtil
         if (!mMouseRelative || !mWrapPointer || !mGrabPointer)
             return;
 
-        int width = 0;
-        int height = 0;
+        std::int32_t width = 0;
+        std::int32_t height = 0;
 
         SDL_GetWindowSize(mSDLWindow, &width, &height);
 
@@ -513,7 +521,7 @@ namespace SDLUtil
         else if (evt.type == SDL_EVENT_MOUSE_WHEEL)
         {
             mPendingWheelY += static_cast<double>(evt.wheel.y) * 120.0;
-            const int zrel = static_cast<int>(mPendingWheelY);
+            const auto zrel = static_cast<std::int32_t>(mPendingWheelY);
             mPendingWheelY -= zrel;
 
             mMouseZ += zrel;

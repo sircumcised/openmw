@@ -1,5 +1,6 @@
-#ifndef OPENMW_COMPONENTS_WATERUTIL_H
-#define OPENMW_COMPONENTS_WATERUTIL_H
+#pragma once
+
+#include <cstdint>
 
 #include <osg/ref_ptr>
 
@@ -11,9 +12,7 @@ namespace osg
 
 namespace SceneUtil
 {
-    osg::ref_ptr<osg::Geometry> createWaterGeometry(float size, int segments, float textureRepeats);
+    osg::ref_ptr<osg::Geometry> createWaterGeometry(float size, std::int32_t segments, float textureRepeats);
 
-    osg::ref_ptr<osg::StateSet> createSimpleWaterStateSet(float alpha, int renderBin);
+    osg::ref_ptr<osg::StateSet> createSimpleWaterStateSet(float alpha, std::int32_t renderBin);
 }
-
-#endif

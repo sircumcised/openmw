@@ -1,28 +1,27 @@
-#ifndef COMPONENTS_SETTINGS_H
-#define COMPONENTS_SETTINGS_H
+#pragma once
 
-#include "categories.hpp"
-#include "gyroscopeaxis.hpp"
-#include "hrtfmode.hpp"
-#include "navmeshrendermode.hpp"
-#include "windowmode.hpp"
-
-#include <components/detournavigator/collisionshapetype.hpp>
-#include <components/rtx/frame/upscale.hpp>
-#include <components/rtx/scene/specularlayout.hpp>
-#include <components/sdlutil/vsyncmode.hpp>
-#include <components/vfs/pathutil.hpp>
-
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <set>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include <MyGUI_Colour.h>
 #include <osg/Vec2f>
 #include <osg/Vec3f>
 
-#include <MyGUI_Colour.h>
+#include <components/detournavigator/collisionshapetype.hpp>
+#include <components/rtx/frame/upscale.hpp>
+#include <components/sdlutil/vsyncmode.hpp>
+#include <components/vfs/pathutil.hpp>
+
+#include "categories.hpp"
+#include "gyroscopeaxis.hpp"
+#include "hrtfmode.hpp"
+#include "navmeshrendermode.hpp"
+#include "windowmode.hpp"
 
 namespace Files
 {
@@ -64,11 +63,13 @@ namespace Settings
         static CategorySettingVector getPendingChanges(const CategorySettingVector& filter);
         ///< returns the list of changed settings intersecting with the filter
 
-        static int getInt(std::string_view setting, std::string_view category);
+        static std::int32_t getInt(std::string_view setting, std::string_view category);
         static std::uint64_t getUInt64(std::string_view setting, std::string_view category);
         static std::size_t getSize(std::string_view setting, std::string_view category);
-        static unsigned getUnsigned(std::string_view setting, std::string_view category);
+        static std::uint32_t getUnsigned(std::string_view setting, std::string_view category);
+        // NOLINTNEXTLINE(google-runtime-int): a setting may be of each integer type
         static unsigned long getUnsignedLong(std::string_view setting, std::string_view category);
+        // NOLINTNEXTLINE(google-runtime-int): a setting may be of each integer type
         static unsigned long long getUnsignedLongLong(std::string_view setting, std::string_view category);
         static float getFloat(std::string_view setting, std::string_view category);
         static double getDouble(std::string_view setting, std::string_view category);
@@ -94,7 +95,7 @@ namespace Settings
             return getImpl<T>(setting, category);
         }
 
-        static void setInt(std::string_view setting, std::string_view category, int value);
+        static void setInt(std::string_view setting, std::string_view category, std::int32_t value);
         static void setUInt64(std::string_view setting, std::string_view category, std::uint64_t value);
         static void setFloat(std::string_view setting, std::string_view category, float value);
         static void setDouble(std::string_view setting, std::string_view category, double value);
@@ -105,9 +106,11 @@ namespace Settings
         static void setVector2(std::string_view setting, std::string_view category, osg::Vec2f value);
         static void setVector3(std::string_view setting, std::string_view category, osg::Vec3f value);
 
-        static void set(std::string_view setting, std::string_view category, int value);
-        static void set(std::string_view setting, std::string_view category, unsigned value);
+        static void set(std::string_view setting, std::string_view category, std::int32_t value);
+        static void set(std::string_view setting, std::string_view category, std::uint32_t value);
+        // NOLINTNEXTLINE(google-runtime-int): a setting may be of each integer type
         static void set(std::string_view setting, std::string_view category, unsigned long value);
+        // NOLINTNEXTLINE(google-runtime-int): a setting may be of each integer type
         static void set(std::string_view setting, std::string_view category, unsigned long long value);
         static void set(std::string_view setting, std::string_view category, float value);
         static void set(std::string_view setting, std::string_view category, double value);
@@ -122,7 +125,7 @@ namespace Settings
         static void set(std::string_view setting, std::string_view category, WindowMode value);
         static void set(std::string_view setting, std::string_view category, SDLUtil::VSyncMode value);
         static void set(std::string_view setting, std::string_view category, Rtx::Upscale value);
-        static void set(std::string_view setting, std::string_view category, Rtx::SpecularLayout value);
+        static void set(std::string_view setting, std::string_view category, Rtx::UpscalerChoice value);
 
     private:
         static std::set<std::pair<std::string_view, std::string_view>> sInitialized;
@@ -134,24 +137,26 @@ namespace Settings
     };
 
     template <>
-    inline int Manager::getImpl<int>(std::string_view setting, std::string_view category)
+    inline std::int32_t Manager::getImpl<std::int32_t>(std::string_view setting, std::string_view category)
     {
         return getInt(setting, category);
     }
 
     template <>
-    inline unsigned Manager::getImpl<unsigned>(std::string_view setting, std::string_view category)
+    inline std::uint32_t Manager::getImpl<std::uint32_t>(std::string_view setting, std::string_view category)
     {
         return getUnsigned(setting, category);
     }
 
     template <>
+    // NOLINTNEXTLINE(google-runtime-int): a setting may be of each integer type
     inline unsigned long Manager::getImpl<unsigned long>(std::string_view setting, std::string_view category)
     {
         return getUnsignedLong(setting, category);
     }
 
     template <>
+    // NOLINTNEXTLINE(google-runtime-int): a setting may be of each integer type
     inline unsigned long long Manager::getImpl<unsigned long long>(std::string_view setting, std::string_view category)
     {
         return getUnsignedLongLong(setting, category);
@@ -232,7 +237,7 @@ namespace Settings
     template <>
     inline HrtfMode Manager::getImpl<HrtfMode>(std::string_view setting, std::string_view category)
     {
-        const int value = getInt(setting, category);
+        const std::int32_t value = getInt(setting, category);
         if (value < 0)
             return HrtfMode::Auto;
         if (value > 0)
@@ -243,7 +248,7 @@ namespace Settings
     template <>
     inline WindowMode Manager::getImpl<WindowMode>(std::string_view setting, std::string_view category)
     {
-        const int value = getInt(setting, category);
+        const std::int32_t value = getInt(setting, category);
         if (value < 0 || 2 < value)
             return WindowMode::Fullscreen;
         return static_cast<WindowMode>(value);
@@ -252,25 +257,30 @@ namespace Settings
     template <>
     inline SDLUtil::VSyncMode Manager::getImpl<SDLUtil::VSyncMode>(std::string_view setting, std::string_view category)
     {
-        const int value = getInt(setting, category);
+        const std::int32_t value = getInt(setting, category);
         if (value < 0 || 2 < value)
             return SDLUtil::VSyncMode::Disabled;
         return static_cast<SDLUtil::VSyncMode>(value);
     }
 
     /// By the one spelling list, which refuses a name it does not hold rather than default: a
-    /// misspelt mode is the player's to correct, and a default chosen here would hide it.
+    /// misspelt mode is the player's to correct, and a default chosen here would hide it. An older
+    /// build's `off` is moved to the upscaler as the file is read (`migrateUserSettings`).
     template <>
     inline Rtx::Upscale Manager::getImpl<Rtx::Upscale>(std::string_view setting, std::string_view category)
     {
-        return Rtx::sUpscaleNames.require(getString(setting, category), "an upscale mode");
+        return Rtx::sUpscaleModeNames.require(getString(setting, category), "an upscale mode");
     }
 
+    /// `[RTX] upscaler` by its spelling list, and a name it does not hold as `Rtx::sUpscalerUnread`, said in the
+    /// log, by the user's decision: a file an older build wrote holds `auto`, and a player's game starts anyway.
+    Rtx::UpscalerChoice readUpscalerChoice(std::string_view setting, std::string_view category);
+
     template <>
-    inline Rtx::SpecularLayout Manager::getImpl<Rtx::SpecularLayout>(
+    inline Rtx::UpscalerChoice Manager::getImpl<Rtx::UpscalerChoice>(
         std::string_view setting, std::string_view category)
     {
-        return Rtx::sSpecularLayoutNames.require(getString(setting, category), "a specular map layout");
+        return readUpscalerChoice(setting, category);
     }
 
     template <>
@@ -280,5 +290,3 @@ namespace Settings
         return VFS::Path::Normalized(getString(setting, category));
     }
 }
-
-#endif // COMPONENTS_SETTINGS_H

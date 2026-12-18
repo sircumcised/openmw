@@ -1,16 +1,15 @@
-#ifndef OPENMW_COMPONENTS_SETTINGS_CATEGORIES_PHYSICS_H
-#define OPENMW_COMPONENTS_SETTINGS_CATEGORIES_PHYSICS_H
+#pragma once
 
-#include <components/settings/sanitizerimpl.hpp>
-#include <components/settings/settingvalue.hpp>
+#include <cstdint>
+#include <string>
+#include <string_view>
 
 #include <osg/Math>
 #include <osg/Vec2f>
 #include <osg/Vec3f>
 
-#include <cstdint>
-#include <string>
-#include <string_view>
+#include <components/settings/sanitizerimpl.hpp>
+#include <components/settings/settingvalue.hpp>
 
 namespace Settings
 {
@@ -18,8 +17,8 @@ namespace Settings
     {
         using WithIndex::WithIndex;
 
-        SettingValue<int> mAsyncNumThreads{ mIndex, "Physics", "async num threads", makeMaxSanitizerInt(0) };
-        SettingValue<int> mLineofsightKeepInactiveCache{ mIndex, "Physics", "lineofsight keep inactive cache",
+        SettingValue<std::int32_t> mAsyncNumThreads{ mIndex, "Physics", "async num threads", makeMaxSanitizerInt(0) };
+        SettingValue<std::int32_t> mLineofsightKeepInactiveCache{ mIndex, "Physics", "lineofsight keep inactive cache",
             makeMaxSanitizerInt(-1) };
         // NerevarMoon: Jolt Physics for dynamic bodies (ragdolls); false leaves Bullet alone as in stock OpenMW
         SettingValue<bool> mJolt{ mIndex, "Physics", "jolt" };
@@ -27,5 +26,3 @@ namespace Settings
         SettingValue<bool> mRagdoll{ mIndex, "Physics", "ragdoll" };
     };
 }
-
-#endif

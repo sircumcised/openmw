@@ -37,12 +37,10 @@ namespace Rtx
             return {};
         }
 
-        /// **The one reader takes a module as its words and refuses anything else, naming the file**
-        /// — for the renderer's modules and for the build's pin tool alike, which read no magic
-        /// number while each had a reader of its own.
-        ///
-        /// By hand: the magic 0x07230203 then 0x00010600 is two words, little-endian on the file;
-        /// six bytes is a word and a half; two whole words of anything else begin with no magic.
+        /// **The one reader takes a module as its words and refuses anything else, naming the file**, for the
+        /// renderer's modules and for the build's pinning alike. By hand: the magic 0x07230203 then 0x00010600 is two
+        /// words, little-endian on the file; six bytes is a word and a half; two whole words of anything else begin
+        /// with no magic.
         TEST(RtxSpirvFileTest, aModuleIsItsWordsAndAnythingElseIsRefusedByName)
         {
             const std::filesystem::path root = TestingOpenMW::currentTestDirPath();
@@ -63,7 +61,7 @@ namespace Rtx
                 << textRefusal;
 
             const std::string missingRefusal = refusalOf(root / "missing.spv");
-            EXPECT_NE(missingRefusal.find("cannot open"), std::string::npos) << missingRefusal;
+            EXPECT_NE(missingRefusal.find("cannot read"), std::string::npos) << missingRefusal;
         }
     }
 }

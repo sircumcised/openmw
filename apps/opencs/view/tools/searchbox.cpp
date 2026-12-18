@@ -1,12 +1,12 @@
 #include "searchbox.hpp"
 
+#include <cstdint>
 #include <stdexcept>
 
 #include <QGridLayout>
 
-#include "../../model/world/columns.hpp"
-
-#include "../../model/tools/search.hpp"
+#include <apps/opencs/model/tools/search.hpp>
+#include <apps/opencs/model/world/columns.hpp>
 
 void CSVTools::SearchBox::updateSearchButtons()
 {
@@ -17,7 +17,7 @@ void CSVTools::SearchBox::updateSearchButtons()
         return;
     }
 
-    const CSMTools::Search::Type type = static_cast<CSMTools::Search::Type>(mMode.currentIndex());
+    const auto type = static_cast<CSMTools::Search::Type>(mMode.currentIndex());
     if (type == CSMTools::Search::Type_RecordState)
     {
         mSearch.setEnabled(true);
@@ -39,7 +39,9 @@ void CSVTools::SearchBox::updateSearchButtons()
 
     mText.setStyleSheet(style);
     mSearch.setEnabled(canSearch);
-    mReplace.setEnabled(mAllowReplace && mSearchResultCount > 0);
+
+    bool typeAllowsReplace = type == CSMTools::Search::Type_Text || type == CSMTools::Search::Type_TextRegEx;
+    mReplace.setEnabled(mAllowReplace && mSearchResultCount > 0 && typeAllowsReplace);
 }
 
 CSVTools::SearchBox::SearchBox(QWidget* parent)
@@ -51,19 +53,19 @@ CSVTools::SearchBox::SearchBox(QWidget* parent)
     mLayout = new QGridLayout(this);
 
     // search panel
-    std::vector<std::pair<int, std::string>> states
+    std::vector<std::pair<std::int32_t, std::string>> states
         = CSMWorld::Columns::getEnums(CSMWorld::Columns::ColumnId_Modification);
     states.resize(states.size() - 1); // ignore erased state
 
-    for (std::vector<std::pair<int, std::string>>::const_iterator iter(states.begin()); iter != states.end(); ++iter)
-        mRecordState.addItem(QString::fromUtf8(iter->second.c_str()));
+    for (const auto& [_, stateId] : states)
+        mRecordState.addItem(QString::fromUtf8(stateId.c_str()));
 
     mMode.addItem(tr("Text"));
     mMode.addItem(tr("Text (RegEx)"));
     mMode.addItem(tr("ID"));
     mMode.addItem(tr("ID (RegEx)"));
     mMode.addItem(tr("Record State"));
-    connect(&mMode, qOverload<int>(&QComboBox::activated), this, &SearchBox::modeSelected);
+    connect(&mMode, qOverload<std::int32_t>(&QComboBox::activated), this, &SearchBox::modeSelected);
     mLayout->addWidget(&mMode, 0, 0);
 
     connect(&mText, &QLineEdit::textChanged, this, &SearchBox::textChanged);
@@ -114,9 +116,9 @@ void CSVTools::SearchBox::setSearchMode(bool enabled)
     updateSearchButtons();
 }
 
-void CSVTools::SearchBox::setSearchResultCount(int resultCount)
+void CSVTools::SearchBox::setSearchResultCount(std::int32_t resultCount)
 {
-    int priorResultCount = mSearchResultCount;
+    std::int32_t priorResultCount = mSearchResultCount;
     mSearchResultCount = resultCount;
 
     // Update search buttons only if we're changing between zero and non-zero
@@ -126,7 +128,7 @@ void CSVTools::SearchBox::setSearchResultCount(int resultCount)
 
 CSMTools::Search CSVTools::SearchBox::getSearch() const
 {
-    CSMTools::Search::Type type = static_cast<CSMTools::Search::Type>(mMode.currentIndex());
+    auto type = static_cast<CSMTools::Search::Type>(mMode.currentIndex());
     bool caseSensitive = mCaseSensitive.isChecked();
 
     switch (type)
@@ -156,7 +158,7 @@ CSMTools::Search CSVTools::SearchBox::getSearch() const
 
 std::string CSVTools::SearchBox::getReplaceText() const
 {
-    CSMTools::Search::Type type = static_cast<CSMTools::Search::Type>(mMode.currentIndex());
+    auto type = static_cast<CSMTools::Search::Type>(mMode.currentIndex());
 
     switch (type)
     {
@@ -178,7 +180,7 @@ void CSVTools::SearchBox::focus()
     mInput.currentWidget()->setFocus();
 }
 
-void CSVTools::SearchBox::modeSelected(int index)
+void CSVTools::SearchBox::modeSelected(std::int32_t index)
 {
     switch (index)
     {
@@ -194,6 +196,8 @@ void CSVTools::SearchBox::modeSelected(int index)
         case CSMTools::Search::Type_RecordState:
             mInput.setCurrentIndex(1);
             mReplaceInput.setCurrentIndex(1);
+            break;
+        default:
             break;
     }
 

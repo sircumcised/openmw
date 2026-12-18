@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -34,46 +35,51 @@ namespace Rtx
     public:
         /// Throws `Unsupported` where the surface or the swapchain will not come up. The blit is a
         /// submit of the device's pool like any other, so it signals the timeline and carries what
-        /// was deferred ahead of it — a submit of its own that took a timeline value would let the
-        /// graveyard free what a deferred batch names before it ran.
-        Presenter(const Device& device, Surface& surface, SDL_Window* window, VerticalSync verticalSync);
+        /// was deferred ahead of it; one that did not could let the graveyard free what a deferred
+        /// batch names before it ran.
+        /// @param surface the window's, which the device was chosen to present to: this one's from
+        ///        here on, which a rebuild makes again where it was lost.
+        Presenter(
+            const Device& device, std::unique_ptr<Surface> surface, SDL_Window* window, VerticalSync verticalSync);
         ~Presenter();
 
         /// Blits `frame` onto the next swapchain image where `Misc::present` places it, black beside
         /// it, and queues it: taken in `frameAt`, the use `first` leaves it in, and left in
-        /// `PresentTarget::sResting`. A surface that no
-        /// longer matches the window is not an error: the swapchain is marked stale, the one record
-        /// of it, and `wantsResize` answers yes.
+        /// `PresentTarget::sResting`. A surface that no longer matches the window is not an
+        /// error: the swapchain is marked stale, the one record of it, and `wantsResize` answers yes.
         ///
-        /// **`first` records into the blit's own command buffer, ahead of the blit**: what draws
-        /// `frame` goes in the one submit with what shows it, and not in a submit and a head barrier
-        /// of its own. It is handed the open buffer, and called only where an image was taken.
-        /// `first` may leave `frame` where the blit reads it, `Use::sBlitRead`, which saves the blit
-        /// a barrier of its own: the swapchain image's is the one batch then.
+        /// `first` records into the blit's own command buffer, ahead of the blit, so what draws
+        /// `frame` goes in the one submit with what shows it. It is handed the open buffer, and
+        /// called only where an image was taken. It may leave `frame` where the blit reads it,
+        /// `Use::sBlitRead`, which saves the blit a barrier of its own.
+        ///
+        /// @return whether an image was taken. Where none was, nothing was recorded and **nothing submitted**: what
+        ///         the caller deferred for this submit still waits for one, which is the caller's to make.
         template <class First>
-        void present(const Image& frame, const ImageUse& frameAt, First&& first)
+        [[nodiscard]] bool present(const Image& frame, const ImageUse& frameAt, First&& first)
         {
             std::optional<Taken> taken = take();
             if (!taken.has_value())
-                return;
+                return false;
 
             first(taken->mRecording.get());
             hand(std::move(*taken), frame, frameAt);
+            return true;
         }
 
         /// Holds the next frame's input to two presents behind the screen (`Swapchain::awaitLatency`),
         /// on a swapchain that stands.
         void awaitLatency()
         {
-            if (!mLost)
+            if (mFit != Fit::Lost)
                 mSwapchain.awaitLatency();
         }
 
         /// Whether the swapchain has to be remade to show `extent`, or the surface with it where the
         /// window system lost it. Split from `rebuild` because a rebuild frees the command buffers a
-        /// handed-over batch may be sitting beside, so the caller has to drain first, and that drain
-        /// costs more than the rebuild it guards. Not const, because a hidden window takes no
-        /// swapchain and the staleness carries the rebuild to the frame the window comes back on.
+        /// handed-over batch may be sitting beside, so the caller drains first, and that drain costs
+        /// more than the rebuild it guards. Not const, because a hidden window takes no swapchain
+        /// and the staleness carries the rebuild to the frame the window comes back on.
         bool wantsResize(VkExtent2D extent);
 
         /// Remakes the swapchain at `extent`, unconditionally, and the surface first where it was
@@ -102,7 +108,7 @@ namespace Rtx
         bool setVerticalSync(VerticalSync mode, BeforeRebuild&& beforeRebuild)
         {
             // A lost surface takes the setting with the rebuild that makes it again.
-            if (!mSwapchain.setVerticalSync(mode) || mLost)
+            if (!mSwapchain.setVerticalSync(mode) || mFit == Fit::Lost)
                 return false;
 
             beforeRebuild();
@@ -151,9 +157,9 @@ namespace Rtx
         /// that, every frame the two differed waited the device idle and made the swapchain again.
         VkExtent2D mAsked;
 
-        /// What the swapchain is made on: the renderer's, which outlives this, and which a rebuild
-        /// makes again where it was lost.
-        Surface& mSurface;
+        /// What the swapchain is made on, and outlives it: this one's alone, which a rebuild makes
+        /// again where it was lost.
+        std::unique_ptr<Surface> mSurface;
         Swapchain mSwapchain;
 
         /// What an acquire signals and the blit behind it waits.
@@ -167,9 +173,8 @@ namespace Rtx
         };
 
         /// One per swapchain image, taken in turn and never indexed by the image, which an acquire
-        /// cannot be keyed on. A semaphore handed to `vkAcquireNextImageKHR` must carry no operation
-        /// still pending, and the acquire's signal stays pending until the blit that waits it has
-        /// run — behind a whole frame of tracing — so one semaphore for every acquire is
+        /// cannot be keyed on. The acquire's signal stays pending until the blit that waits it has
+        /// run, behind a whole frame of tracing, so one semaphore for every acquire is
         /// `VUID-vkAcquireNextImageKHR-semaphore-01779`. A slot comes free when the timeline has
         /// passed its blit.
         std::vector<Acquisition> mAcquiring;
@@ -201,20 +206,31 @@ namespace Rtx
         /// device's pool, which allows a buffer to be reset by beginning it again.
         LentCommands mCommands;
 
-        /// Whether the surface stopped matching the window since the last rebuild. An acquire or a
-        /// present can fail at a size nothing asked to change, and a resize that only rebuilt when
-        /// the extent differed would leave that one unrecoverable.
-        bool mStale = false;
+        /// How the swapchain stands to the window's surface since the last rebuild.
+        enum class Fit : std::uint8_t
+        {
+            Matches,
 
-        /// Whether the surface is lost: the one record of it, which `rebuild` clears.
-        bool mLost = false;
+            /// The surface stopped matching the window. An acquire or a present can fail at a size nothing asked to
+            /// change, and a resize that only rebuilt when the extent differed would leave that one unrecoverable.
+            Stale,
+
+            /// The surface is lost: the one record of it, which `rebuild` answers by making it again.
+            Lost,
+        };
+        Fit mFit = Fit::Matches;
 
         /// Whether the surface was made again and no present showed on it yet.
         bool mRemade = false;
 
-        /// Whether a suboptimal present at the extent asked has rebuilt the swapchain already, and
-        /// whether the log has said one went on after it: `suboptimal`. Cleared by a new extent.
-        bool mSuboptimalRebuilt = false;
-        bool mSuboptimalSaid = false;
+        /// How far a suboptimal present at the extent asked went (`suboptimal`): none yet, one that rebuilt the
+        /// swapchain, and one after it the log has said went on. Opened again by a new extent.
+        enum class Suboptimal : std::uint8_t
+        {
+            None,
+            Rebuilt,
+            Said,
+        };
+        Suboptimal mSuboptimal = Suboptimal::None;
     };
 }

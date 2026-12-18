@@ -1,9 +1,8 @@
-#ifndef CSV_DOC_ADJUSTERWIDGET_H
-#define CSV_DOC_ADJUSTERWIDGET_H
-
-#include <QWidget>
+#pragma once
 
 #include <filesystem>
+
+#include <QWidget>
 
 class QLabel;
 
@@ -27,10 +26,10 @@ namespace CSVDoc
         bool mValid;
         std::filesystem::path mResultPath;
         ContentAction mAction;
-        bool mDoFilenameCheck;
+        bool mDoFilenameCheck{};
 
     public:
-        AdjusterWidget(QWidget* parent = nullptr);
+        explicit AdjusterWidget(QWidget* parent = nullptr);
 
         void setLocalData(const std::filesystem::path& localData);
         void setAction(ContentAction action);
@@ -50,5 +49,3 @@ namespace CSVDoc
         void stateChanged(bool valid);
     };
 }
-
-#endif

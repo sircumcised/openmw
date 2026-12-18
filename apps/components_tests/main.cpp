@@ -1,28 +1,19 @@
-#include <components/debug/debugging.hpp>
-#include <components/misc/strings/conversion.hpp>
-#include <components/settings/parser.hpp>
-#include <components/settings/values.hpp>
-#include <components/testing/util.hpp>
+#include <cstdint>
+#include <filesystem>
 
 #include <gtest/gtest.h>
 
-#include <filesystem>
+#include <apps/components_tests/settings/registry.hpp>
+#include <components/debug/debugging.hpp>
+#include <components/testing/util.hpp>
 
-int main(int argc, char** argv)
+// An exception here ends the process, which is what this function means.
+// NOLINTNEXTLINE(bugprone-exception-escape)
+int main(std::int32_t argc, char** argv)
 {
     Log::sMinDebugLevel = Debug::getDebugLevel();
 
-    const std::filesystem::path settingsDefaultPath = std::filesystem::path{ OPENMW_PROJECT_SOURCE_DIR } / "files"
-        / Misc::StringUtils::stringToU8String("settings-default.cfg");
-
-    Settings::SettingsFileParser parser;
-    parser.loadSettingsFile(settingsDefaultPath, Settings::Manager::mDefaultSettings);
-
-    Settings::StaticValues::initDefaults();
-
-    Settings::Manager::mUserSettings = Settings::Manager::mDefaultSettings;
-
-    Settings::StaticValues::init();
+    Settings::standShippedSettings();
 
     // **Death tests run the binary again rather than fork it.** A fork copies the one thread that
     // forked, so a lock another thread held stays held in the child: gtest warns of it at every death
@@ -33,7 +24,7 @@ int main(int argc, char** argv)
     testing::InitGoogleTest(&argc, argv);
     testing::UnitTest::GetInstance()->listeners().Append(new TestingOpenMW::FreshTestDirs);
 
-    const int result = RUN_ALL_TESTS();
+    const std::int32_t result = RUN_ALL_TESTS();
     if (result == 0)
         std::filesystem::remove_all(TestingOpenMW::outputDir());
     return result;

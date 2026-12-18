@@ -1,5 +1,6 @@
-#ifndef LOADORDERERROR_HPP
-#define LOADORDERERROR_HPP
+#pragma once
+
+#include <utility>
 
 #include <QString>
 
@@ -21,9 +22,9 @@ namespace ContentSelectorModel
             : mErrorCode(ErrorCode_None)
         {
         }
-        inline LoadOrderError(ErrorCode errorCode, const QString& fileName)
+        inline LoadOrderError(ErrorCode errorCode, QString fileName)
             : mErrorCode(errorCode)
-            , mFileName(fileName)
+            , mFileName(std::move(fileName))
         {
         }
         inline ErrorCode errorCode() const { return mErrorCode; }
@@ -35,5 +36,3 @@ namespace ContentSelectorModel
         static QString sErrorToolTips[ErrorCode_LoadOrder];
     };
 }
-
-#endif // LOADORDERERROR_HPP

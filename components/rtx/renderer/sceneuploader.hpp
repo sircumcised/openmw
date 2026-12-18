@@ -3,9 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
-#include <components/rtx/scene/scenetextures.hpp>
-
 #include "framespend.hpp"
+#include "residency.hpp"
 #include "sceneholder.hpp"
 #include "slot.hpp"
 
@@ -13,75 +12,66 @@ namespace Rtx
 {
     class CompositeQueue;
     class SceneDesc;
+    class TextureFeed;
 
     /// What handing a mirrored scene to a renderer came to.
     struct SceneUpload
     {
         enum class Kind
         {
-            /// Nothing arrived: the slots that moved had their transforms rewritten and that is all.
+            /// Nothing arrived: what residency issued was done and the slots that moved had their transforms
+            /// rewritten.
             Placed,
-            /// Geometry arrived and was appended — new structures built, new textures added to the
-            /// array, everything already there left where it was.
+            /// Geometry arrived and was appended — new structures built, everything already there left where it
+            /// was.
             Extended,
-            /// This uploader had built nothing for this renderer and this scene, so there was
-            /// nothing to append to and every array was made from the whole table.
+            /// This uploader had built nothing for this renderer and this scene, so the slot was built from the whole
+            /// table, every texture drawing the stand-in until residency stands it.
             Rebuilt,
         };
 
         Kind mKind = Kind::Placed;
 
-        /// How many meshes the scene gained since the last hand-over, which an `Extended` or a
-        /// `Rebuilt` upload built structures for on the frame's own queue. Nought for a `Placed`.
+        /// How many meshes the scene gained since the last hand-over, which an `Extended` or a `Rebuilt` upload built
+        /// structures for on the frame's own queue. Nought for a `Placed`.
         std::uint32_t mArrivedMeshes = 0;
 
-        /// How many textures had to be described, which is zero on a `Placed`.
-        std::size_t mDescribed = 0;
-
-        /// How many texture slots the scene gave back, whose images the renderer was told to drop.
-        /// Not zero on a `Placed`: leaving a region is a frame where nothing arrives.
+        /// How many texture slots the scene gave back.
         std::size_t mDropped = 0;
     };
 
-    /// Takes, once a frame, the cheapest of the three ways to hand a mirrored scene over, written
-    /// once for the game and the harness: a place is under a millisecond, an extend a few, a
-    /// rebuild a fifth of a second, and choosing wrongly is fatal rather than slow. Stateless
-    /// against the backend, which says what it holds and which description it holds it from
-    /// through `SceneHolder::describeHeld`.
-    class SceneUploader
+    /// What one hand-over is of.
+    struct SceneHanding
     {
-    public:
-        /// What one hand-over is of. The three pointers are what a caller may not have.
-        struct Handing
-        {
-            /// Which of the renderer's scenes. A doll takes the same three branches a cell does: a
-            /// slider drag redraws the same subject sixty times a second.
-            SceneSlot mSlot;
+        /// Which of the renderer's scenes. A doll takes the same branches a cell does: a slider drag redraws the
+        /// same subject sixty times a second.
+        SceneSlot mSlot;
 
-            /// Walked this frame, and mutable because its arrivals are consumed here, so a caller
-            /// cannot upload them twice or lose them.
-            SceneDesc& mScene;
+        /// Walked this frame, and mutable because its arrivals are consumed here, so a caller cannot upload them
+        /// twice or lose them.
+        SceneDesc& mScene;
 
-            /// The world's terrain baker, or null for a scene with no distant ground: a doll and a
-            /// map tile have none to flatten.
-            CompositeQueue* mComposites = nullptr;
+        /// What decides what stands, and where the texels come from: one each for every scene of a renderer.
+        Residency& mResidency;
+        TextureFeed& mFeed;
 
-            /// Where the three halves of the hand-over are timed into, or null — `Bake`, `Textures`
-            /// and `Upload`. Timed here, because a backend that timed itself would be answering a
-            /// question about the host's frame.
-            FrameSpend* mSpend = nullptr;
-        };
+        /// The world's terrain baker, or null for a scene with no distant ground: a doll and a map tile have none
+        /// to flatten.
+        CompositeQueue* mComposites = nullptr;
 
-        /// Hands the scene to `scenes`, building only what has to be built, and ends the
-        /// placement it handed over — `PlacementTable::advance`, so what moved becomes where
-        /// things were. Here and nowhere else, because the hand-over is the one thing that reads
-        /// the change lists through a backend, and a slot that left the lists unread would stand
-        /// on the device as it stood before.
-        SceneUpload hand(SceneHolder& scenes, const Handing& handing);
+        /// Where the halves of the hand-over are timed into, or null — `Bake` and `Upload`. Timed here, because a
+        /// backend that timed itself would be answering a question about the host's frame.
+        FrameSpend* mSpend = nullptr;
 
-    private:
-        /// What an arrival is described into, and the storage the descriptions point at. Held, so
-        /// an arrival frame does not pay for the buffers; nothing reads them between calls.
-        SceneTextures mTextures;
+        /// What the frame issues at most.
+        Residency::Shares mShares{};
     };
+
+    /// **Hands a mirrored scene to a renderer once a frame**, written once for the game and the harness: a first build
+    /// where the backend holds nothing of the scene, and otherwise residency's hand-over, which appends what arrived,
+    /// does its operations and places (`Residency::handOver`). It builds only what has to be built, and ends the
+    /// placement it handed over — `PlacementTable::advance` — here and nowhere else, because the hand-over is the one
+    /// thing that reads the change lists through a backend. **A function and no object**: it keeps nothing, the
+    /// backend saying what it holds through `SceneHolder::describeHeld`.
+    SceneUpload handScene(SceneHolder& scenes, const SceneHanding& handing);
 }

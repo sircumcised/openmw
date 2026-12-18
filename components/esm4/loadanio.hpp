@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_ANIO_H
-#define ESM4_ANIO_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -42,12 +41,12 @@ namespace ESM4
     struct AnimObject
     {
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
         ESM::Path mModel;
 
-        float mBoundRadius;
+        float mBoundRadius{};
 
         ESM::FormId mIdleAnim; // only in TES4
         std::string mUnloadEvent; // only in TES5
@@ -59,5 +58,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_ANIO4;
     };
 }
-
-#endif // ESM4_ANIO_H

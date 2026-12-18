@@ -1,6 +1,6 @@
-#ifndef OPENMW_COMPONENTS_MISC_ALGORITHM_H
-#define OPENMW_COMPONENTS_MISC_ALGORITHM_H
+#pragma once
 
+#include <cstdint>
 #include <iterator>
 #include <type_traits>
 
@@ -9,7 +9,7 @@
 namespace Misc
 {
     template <typename Iterator, typename BinaryPredicate, typename Function>
-    inline Iterator forEachUnique(Iterator begin, Iterator end, BinaryPredicate predicate, Function function)
+    inline Iterator forEachUnique(Iterator begin, const Iterator& end, BinaryPredicate predicate, Function function)
     {
         static_assert(
             std::is_base_of_v<std::forward_iterator_tag, typename std::iterator_traits<Iterator>::iterator_category>);
@@ -40,7 +40,7 @@ namespace Misc
         {
             const Iterator middle = begin + (std::distance(begin, end) / 2);
 
-            int comp = Misc::StringUtils::ciCompareLen((*middle), key, (*middle).size());
+            std::int32_t comp = Misc::StringUtils::ciCompareLen((*middle), key, (*middle).size());
 
             if (comp == 0)
                 return middle;
@@ -54,5 +54,3 @@ namespace Misc
     }
 
 }
-
-#endif

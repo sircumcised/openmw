@@ -1,5 +1,4 @@
-#ifndef GAME_MWWORLD_ACTIONEAT_H
-#define GAME_MWWORLD_ACTIONEAT_H
+#pragma once
 
 #include "action.hpp"
 
@@ -10,8 +9,6 @@ namespace MWWorld
         void executeImp(const Ptr& actor) override;
 
     public:
-        ActionEat(const MWWorld::Ptr& object);
+        explicit ActionEat(const MWWorld::Ptr& object);
     };
 }
-
-#endif

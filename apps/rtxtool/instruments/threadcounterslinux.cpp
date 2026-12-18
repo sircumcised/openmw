@@ -3,17 +3,21 @@
 #include <array>
 #include <cassert>
 #include <cerrno>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
 #include <optional>
 #include <span>
+#include <string>
+#include <system_error>
 #include <vector>
 
 #include <linux/perf_event.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+
+#include <components/platform/wholefile.hpp>
 
 namespace RtxTool
 {
@@ -26,11 +30,15 @@ namespace RtxTool
         /// other. Nothing where the kernel lists no such kind.
         std::optional<std::uint64_t> kindNumbered(const char* path)
         {
-            std::ifstream file(path);
+            std::string text;
+            if (!Platform::readWhole(path, text, Platform::sUnbounded).isOk())
+                return std::nullopt;
+
             std::uint64_t type = 0;
-            if (file >> type)
-                return type;
-            return std::nullopt;
+            const char* const end = text.data() + text.size();
+            if (std::from_chars(text.data(), end, type).ec != std::errc())
+                return std::nullopt;
+            return type;
         }
 
         perf_event_attr eventOf(const std::uint64_t config, const bool countKernel)
@@ -58,7 +66,7 @@ namespace RtxTool
         /// Cycles, the group's leader, then instructions and cache misses, on one kind of core.
         struct Group
         {
-            std::array<int, sEvents> mFds{ -1, -1, -1 };
+            std::array<std::int32_t, sEvents> mFds{ -1, -1, -1 };
 
             /// The kind's number in the events' upper half, nought on a part with one kind.
             std::uint64_t mKind = 0;
@@ -92,14 +100,17 @@ namespace RtxTool
         pid_t mThread = 0;
 
         /// Why the kernel refused the last event it refused, kept before a close could change it.
-        int mRefusal = 0;
+        std::int32_t mRefusal = 0;
+
+        /// Why the window `start` opened counts nothing: the kernel refused to reset, read or enable a group.
+        std::string_view mStartRefused{};
 
         ~Events() { closeAll(); }
 
         void closeAll()
         {
             for (Group& group : mGroups)
-                for (int& fd : group.mFds)
+                for (std::int32_t& fd : group.mFds)
                     if (fd >= 0)
                     {
                         close(fd);
@@ -126,7 +137,8 @@ namespace RtxTool
                         attr.read_format
                             = PERF_FORMAT_GROUP | PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING;
                     }
-                    group.mFds[at] = static_cast<int>(syscall(
+                    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): Linux's syscall
+                    group.mFds[at] = static_cast<std::int32_t>(syscall(
                         SYS_perf_event_open, &attr, mThread, -1, at == 0 ? -1 : group.mFds[0], PERF_FLAG_FD_CLOEXEC));
                     if (group.mFds[at] < 0)
                     {
@@ -140,12 +152,18 @@ namespace RtxTool
             mKernelCounted = countKernel;
             return true;
         }
+
+    public:
+        Events() = default;
+        Events(const Events&) = delete;
+        Events& operator=(const Events&) = delete;
     };
 
     ThreadCounters::ThreadCounters()
         : mEvents(std::make_unique<Events>())
     {
         Events& events = *mEvents;
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): Linux's syscall
         events.mThread = static_cast<pid_t>(syscall(SYS_gettid));
 
         const std::optional<std::uint64_t> performance = kindNumbered("/sys/devices/cpu_core/type");
@@ -177,14 +195,33 @@ namespace RtxTool
         if (mEvents == nullptr)
             return;
 
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): Linux's syscall
         assert(static_cast<pid_t>(syscall(SYS_gettid)) == mEvents->mThread && "counted on another thread");
+        mEvents->mStartRefused = {};
         for (Group& group : mEvents->mGroups)
         {
-            ioctl(group.mFds[0], PERF_EVENT_IOC_RESET, PERF_IOC_FLAG_GROUP);
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): Linux's ioctl
+            if (ioctl(group.mFds[0], PERF_EVENT_IOC_RESET, PERF_IOC_FLAG_GROUP) == -1)
+            {
+                mEvents->mStartRefused = "the kernel refused to reset the counters";
+                return;
+            }
+            // The times at the window's start, which a reset leaves running: without them the window's would be
+            // every one since the group opened.
             const std::optional<GroupRead> before = readGroup(group);
-            group.mEnabledAt = before.has_value() ? before->mEnabled : 0;
-            group.mRunningAt = before.has_value() ? before->mRunning : 0;
-            ioctl(group.mFds[0], PERF_EVENT_IOC_ENABLE, PERF_IOC_FLAG_GROUP);
+            if (!before.has_value())
+            {
+                mEvents->mStartRefused = "the kernel's read of the counters came back short";
+                return;
+            }
+            group.mEnabledAt = before->mEnabled;
+            group.mRunningAt = before->mRunning;
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): Linux's ioctl
+            if (ioctl(group.mFds[0], PERF_EVENT_IOC_ENABLE, PERF_IOC_FLAG_GROUP) == -1)
+            {
+                mEvents->mStartRefused = "the kernel refused to start the counters";
+                return;
+            }
         }
     }
 
@@ -193,8 +230,15 @@ namespace RtxTool
         if (mEvents == nullptr)
             return ThreadCounts{ .mWhyNot = mWhyNot };
 
+        // Every group stopped, whatever `start` managed: a group it enabled before one it could not counts on.
+        bool stopped = true;
         for (const Group& group : mEvents->mGroups)
-            ioctl(group.mFds[0], PERF_EVENT_IOC_DISABLE, PERF_IOC_FLAG_GROUP);
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): Linux's ioctl
+            stopped = ioctl(group.mFds[0], PERF_EVENT_IOC_DISABLE, PERF_IOC_FLAG_GROUP) != -1 && stopped;
+        if (!mEvents->mStartRefused.empty())
+            return ThreadCounts{ .mWhyNot = mEvents->mStartRefused };
+        if (!stopped)
+            return ThreadCounts{ .mWhyNot = "the kernel refused to stop the counters" };
 
         // A group for each kind of core at most, which a part has one or two of.
         std::array<GroupCounts, 2> reads{};

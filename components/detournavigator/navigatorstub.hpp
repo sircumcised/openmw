@@ -1,5 +1,7 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_NAVIGATORSTUB_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_NAVIGATORSTUB_H
+#pragma once
+
+#include <chrono>
+#include <cstdint>
 
 #include "navigator.hpp"
 #include "settings.hpp"
@@ -30,12 +32,12 @@ namespace DetourNavigator
         }
 
         void addObject(const ObjectId /*id*/, const ObjectShapes& /*shapes*/, const btTransform& /*transform*/,
-            const UpdateGuard* /*guard*/) override
+            ObjectPlacement /*placement*/, const UpdateGuard* /*guard*/) override
         {
         }
 
         void addObject(const ObjectId /*id*/, const DoorShapes& /*shapes*/, const btTransform& /*transform*/,
-            const UpdateGuard* /*guard*/) override
+            ObjectPlacement /*placement*/, const UpdateGuard* /*guard*/) override
         {
         }
 
@@ -49,17 +51,19 @@ namespace DetourNavigator
         {
         }
 
+        void settle(std::chrono::nanoseconds /*elapsed*/, const UpdateGuard* /*guard*/) override {}
+
         void removeObject(const ObjectId /*id*/, const UpdateGuard* /*guard*/) override {}
 
-        void addWater(const osg::Vec2i& /*cellPosition*/, int /*cellSize*/, float /*level*/,
+        void addWater(const osg::Vec2i& /*cellPosition*/, std::int32_t /*cellSize*/, float /*level*/,
             const UpdateGuard* /*guard*/) override
         {
         }
 
         void removeWater(const osg::Vec2i& /*cellPosition*/, const UpdateGuard* /*guard*/) override {}
 
-        void addHeightfield(const osg::Vec2i& /*cellPosition*/, int /*cellSize*/, const HeightfieldShape& /*height*/,
-            const UpdateGuard* /*guard*/) override
+        void addHeightfield(const osg::Vec2i& /*cellPosition*/, std::int32_t /*cellSize*/,
+            const HeightfieldShape& /*height*/, const UpdateGuard* /*guard*/) override
         {
         }
 
@@ -93,5 +97,3 @@ namespace DetourNavigator
         SharedNavMeshCacheItem mEmptyNavMeshCacheItem;
     };
 }
-
-#endif

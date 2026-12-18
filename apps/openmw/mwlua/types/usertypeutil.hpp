@@ -1,16 +1,14 @@
-#ifndef MWLUA_USERTYPEUTIL_H
-#define MWLUA_USERTYPEUTIL_H
+#pragma once
 
-#include "../contentbindings.hpp"
-#include "modelproperty.hpp"
+#include <concepts>
 
-#include "apps/openmw/mwbase/environment.hpp"
-
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwlua/contentbindings.hpp>
 #include <components/esm/path.hpp>
 #include <components/misc/finitevalues.hpp>
 #include <components/resource/resourcesystem.hpp>
 
-#include <concepts>
+#include "modelproperty.hpp"
 
 namespace MWLua::Types
 {
@@ -92,6 +90,8 @@ namespace MWLua::Types
         using Record = T;
         constexpr static bool isMutable = false;
 
+        // Hands back the record it was given, which its callers hold.
+        // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
         static const Record& asRecord(const T& rec) { return rec; }
         static Record& asRecord(T& rec) { return rec; }
     };
@@ -110,8 +110,7 @@ namespace MWLua::Types
     void addProperty(sol::usertype<Type>& type, std::string_view key, Member... members)
     {
         using Record = RecordType<Type>::Record;
-        const auto getter = [=](const Type& rec) -> const auto&
-        {
+        const auto getter = [=](const Type& rec) -> const auto& {
             const Record& record = RecordType<Type>::asRecord(rec);
             return (record.*....*members);
         };
@@ -211,5 +210,3 @@ namespace MWLua::Types
         return out;
     }
 }
-
-#endif

@@ -1,5 +1,6 @@
-#ifndef OPENMW_GAME_MWGUI_ITEMSELECTION_H
-#define OPENMW_GAME_MWGUI_ITEMSELECTION_H
+#pragma once
+
+#include <cstdint>
 
 #include <MyGUI_Delegate.h>
 
@@ -18,7 +19,7 @@ namespace MWGui
     class ItemSelectionDialog : public WindowModal
     {
     public:
-        ItemSelectionDialog(const std::string& label);
+        explicit ItemSelectionDialog(const std::string& label);
 
         bool exit() override;
 
@@ -29,21 +30,19 @@ namespace MWGui
         EventHandle_Void eventDialogCanceled;
 
         void openContainer(const MWWorld::Ptr& container);
-        void setCategory(int category);
-        void setFilter(int filter);
+        void setCategory(std::int32_t category);
+        void setFilter(std::int32_t filter);
 
         SortFilterItemModel* getSortModel() { return mSortModel; }
 
     private:
-        ItemView* mItemView;
+        ItemView* mItemView{};
         SortFilterItemModel* mSortModel;
 
-        void onSelectedItem(int index);
+        void onSelectedItem(std::int32_t index);
 
         void onCancelButtonClicked(MyGUI::Widget* sender);
         bool onControllerButtonEvent(const SDL_GamepadButtonEvent& arg) override;
     };
 
 }
-
-#endif

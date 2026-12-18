@@ -1,15 +1,22 @@
-#ifndef OPENMW_COMPONENTS_ESMTERRAIN_STORAGE_H
-#define OPENMW_COMPONENTS_ESMTERRAIN_STORAGE_H
+#pragma once
 
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <mutex>
-
-#include <components/terrain/defs.hpp>
-#include <components/terrain/storage.hpp>
 
 #include <components/esm/esmterrain.hpp>
 #include <components/esm/exteriorcelllocation.hpp>
 #include <components/esm3/loadltex.hpp>
+#include <components/terrain/defs.hpp>
+#include <components/terrain/storage.hpp>
+
+namespace Bgsm
+{
+    struct MaterialFile;
+    using MaterialFilePtr = std::shared_ptr<const MaterialFile>;
+}
 
 namespace ESM4
 {
@@ -43,10 +50,10 @@ namespace ESMTerrain
     {
     public:
         LandObject() = default;
-        LandObject(const ESM::Land& land, int loadFlags);
-        LandObject(const ESM4::Land& land, int loadFlags);
+        LandObject(const ESM::Land& land, std::int32_t loadFlags);
+        LandObject(const ESM4::Land& land, std::int32_t loadFlags);
 
-        const ESM::LandData* getData(int flags) const
+        const ESM::LandData* getData(std::int32_t flags) const
         {
             if ((mData.getLoadFlags() & flags) != flags)
                 return nullptr;
@@ -54,7 +61,7 @@ namespace ESMTerrain
             return &mData;
         }
 
-        int getPlugin() const { return mData.getPlugin(); }
+        std::int32_t getPlugin() const { return mData.getPlugin(); }
 
         const Terrain::LayerInfo& getEsm4DefaultLayerInfo() const { return mEsm4DefaultLayerInfo; }
 
@@ -67,24 +74,27 @@ namespace ESMTerrain
     // Since plugins can define new texture palettes, we need to know the plugin index too
     // in order to retrieve the correct texture name.
     // pair  <texture id, plugin id>
-    using UniqueTextureId = std::pair<std::uint16_t, int>;
+    using UniqueTextureId = std::pair<std::uint16_t, std::int32_t>;
 
     /// @brief Feeds data from ESM terrain records (ESM::Land, ESM::LandTexture)
     ///        into the terrain component, converting it on the fly as needed.
     class Storage : public Terrain::Storage
     {
     public:
-        Storage(const VFS::Manager* vfs, std::string_view normalMapPattern = {},
+        explicit Storage(const VFS::Manager* vfs, std::string_view normalMapPattern = {},
             std::string_view normalHeightMapPattern = {}, bool autoUseNormalMaps = false,
             std::string_view specularMapPattern = {}, bool autoUseSpecularMaps = false);
 
         // Not implemented in this class, because we need different Store implementations for game and editor
         virtual std::shared_ptr<const LandObject> getLand(ESM::ExteriorCellLocation cellLocation) = 0;
-        virtual const VFS::Path::Normalized* getLandTexture(std::uint16_t index, int plugin) = 0;
+        virtual const VFS::Path::Normalized* getLandTexture(std::uint16_t index, std::int32_t plugin) = 0;
 
         // Not implemented in this class because requires ESMStore
-        virtual const ESM4::LandTexture* getEsm4LandTexture(ESM::RefId ltexId) const { return nullptr; }
-        virtual const ESM4::TextureSet* getEsm4TextureSet(ESM::RefId txstId) const { return nullptr; }
+        virtual const ESM4::LandTexture* getEsm4LandTexture(ESM::RefId ltexId) const = 0;
+        virtual const ESM4::TextureSet* getEsm4TextureSet(ESM::RefId txstId) const = 0;
+
+        // Not implemented in this class because requires ResourceSystem
+        virtual Bgsm::MaterialFilePtr getEsm4Material(VFS::Path::NormalizedView path) const = 0;
 
         /// Get bounds of the whole terrain in cell units
         void getBounds(float& minX, float& maxX, float& minY, float& maxY, ESM::RefId worldspace) override = 0;
@@ -110,7 +120,7 @@ namespace ESMTerrain
         /// @param positions buffer to write vertices
         /// @param normals buffer to write vertex normals
         /// @param colours buffer to write vertex colours
-        void fillVertexBuffers(int lodLevel, float size, const osg::Vec2f& center, ESM::RefId worldspace,
+        void fillVertexBuffers(std::int32_t lodLevel, float size, const osg::Vec2f& center, ESM::RefId worldspace,
             osg::Vec3Array& positions, osg::Vec3Array& normals, osg::Vec4ubArray& colours) override;
 
         /// Create textures holding layer blend values for a terrain chunk.
@@ -130,33 +140,39 @@ namespace ESMTerrain
         float getCellWorldSize(ESM::RefId worldspace) override;
 
         /// Get the number of vertices on one side for each cell. Should be (power of two)+1
-        int getCellVertices(ESM::RefId worldspace) override;
+        std::int32_t getCellVertices(ESM::RefId worldspace) override;
 
-        int getTextureTileCount(float chunkSize, ESM::RefId worldspace) override;
+        std::int32_t getTextureTileCount(float chunkSize, ESM::RefId worldspace) override;
 
-        float getVertexHeight(const ESM::LandData* data, int x, int y)
+        /// The files a ground layer of `texture` is drawn with: its diffuse, or the specular map that
+        /// stands for it, and its normal map, as the auto-use settings find them beside it. Thread-safe.
+        Terrain::LayerInfo getLayerInfo(VFS::Path::NormalizedView texture);
+
+        float getVertexHeight(const ESM::LandData* data, std::int32_t x, std::int32_t y)
         {
-            const int landSize = data->getLandSize();
+            const std::int32_t landSize = data->getLandSize();
             assert(x < landSize);
             assert(y < landSize);
-            return data->getHeights()[y * landSize + x];
+            return data->getHeights()[static_cast<std::size_t>(y) * static_cast<std::size_t>(landSize)
+                + static_cast<std::size_t>(x)];
         }
 
     private:
         const VFS::Manager* mVFS;
 
-        inline void fixNormal(
-            osg::Vec3f& normal, ESM::ExteriorCellLocation cellLocation, int col, int row, LandCache& cache);
-        inline void fixColour(
-            osg::Vec4ub& colour, ESM::ExteriorCellLocation cellLocation, int col, int row, LandCache& cache);
-        inline void averageNormal(
-            osg::Vec3f& normal, ESM::ExteriorCellLocation cellLocation, int col, int row, LandCache& cache);
+        inline void fixNormal(osg::Vec3f& normal, ESM::ExteriorCellLocation cellLocation, std::int32_t col,
+            std::int32_t row, LandCache& cache);
+        inline void fixColour(osg::Vec4ub& color, ESM::ExteriorCellLocation cellLocation, std::int32_t col,
+            std::int32_t row, LandCache& cache);
+        inline void averageNormal(osg::Vec3f& normal, ESM::ExteriorCellLocation cellLocation, std::int32_t col,
+            std::int32_t row, LandCache& cache);
 
         inline const LandObject* getLand(ESM::ExteriorCellLocation cellLocation, LandCache& cache);
 
         virtual bool useAlteration() const { return false; }
-        virtual void adjustColor(int col, int row, const ESM::LandData* heightData, osg::Vec4ub& color) const;
-        virtual float getAlteredHeight(int col, int row) const;
+        virtual void adjustColor(
+            std::int32_t col, std::int32_t row, const ESM::LandData* heightData, osg::Vec4ub& color) const;
+        virtual float getAlteredHeight(std::int32_t col, std::int32_t row) const;
 
         VFS::Path::Normalized getTextureName(UniqueTextureId id);
 
@@ -170,7 +186,6 @@ namespace ESMTerrain
         std::string mSpecularMapPattern;
         bool mAutoUseSpecularMaps;
 
-        Terrain::LayerInfo getLayerInfo(VFS::Path::NormalizedView texture);
         Terrain::LayerInfo getTextureSetLayerInfo(const ESM4::TextureSet& txst);
         Terrain::LayerInfo getLandTextureLayerInfo(ESM::FormId id);
 
@@ -179,5 +194,3 @@ namespace ESMTerrain
     };
 
 }
-
-#endif

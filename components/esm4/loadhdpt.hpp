@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_HDPT_H
-#define ESM4_HDPT_H
+#pragma once
 
 #include <array>
 #include <cstdint>
@@ -33,6 +32,7 @@
 
 #include <components/esm/defs.hpp>
 #include <components/esm/formid.hpp>
+#include <components/esm/gameformat.hpp>
 #include <components/esm/path.hpp>
 
 namespace ESM4
@@ -43,15 +43,16 @@ namespace ESM4
     struct HeadPart
     {
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
-        std::uint64_t mExtraFlags2;
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
+        ESM::GameFormat mGameFormat = ESM::GameFormat::Unknown; // assumed per-file from context clues
+        std::uint64_t mExtraFlags2{};
 
         std::string mEditorId;
         std::string mFullName;
         ESM::Path mModel;
 
-        std::uint8_t mData;
-        std::uint32_t mType;
+        std::uint8_t mData{};
+        std::uint32_t mType{};
 
         enum Type : std::uint32_t
         {
@@ -74,6 +75,14 @@ namespace ESM4
 
         std::vector<ESM::FormId> mExtraParts;
 
+        struct TextureSwap // FO3, FNV, TES5
+        {
+            std::string mShape; // target shape e.g. BeardGoatee:0
+            ESM::FormId mTextureSet; // new texture set
+            std::int32_t mIndex{}; // index in the model
+        };
+        std::vector<TextureSwap> mTextureSwaps;
+
         std::array<std::string, 3> mTriFile;
         ESM::FormId mBaseTexture;
         ESM::FormId mColor;
@@ -86,5 +95,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_HDPT4;
     };
 }
-
-#endif // ESM4_HDPT_H

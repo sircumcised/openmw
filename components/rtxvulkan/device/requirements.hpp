@@ -11,6 +11,8 @@
 
 #include <vulkan/vulkan_core.h>
 
+#include <components/rtx/common/namedenum.hpp>
+
 namespace Rtx
 {
     /// Whether this build names its Vulkan objects, labels its command buffers and sets checkpoints:
@@ -41,6 +43,7 @@ namespace Rtx
 
         DeviceFeatures(const DeviceFeatures&) = delete;
         DeviceFeatures& operator=(const DeviceFeatures&) = delete;
+        ~DeviceFeatures() = default;
 
         VkPhysicalDeviceFeatures2 mFeatures2{};
         VkPhysicalDeviceVulkan12Features mVulkan12{};
@@ -62,6 +65,9 @@ namespace Rtx
         /// against.
         VkPhysicalDeviceShaderClockFeaturesKHR mShaderClock{};
 
+        /// What the pinned modules' `MaximallyReconvergesKHR` is gated on.
+        VkPhysicalDeviceShaderMaximalReconvergenceFeaturesKHR mMaximalReconvergence{};
+
     private:
         DeviceFeatures(std::span<const std::string> offered, bool every);
     };
@@ -79,9 +85,12 @@ namespace Rtx
 
         DeviceProperties(const DeviceProperties&) = delete;
         DeviceProperties& operator=(const DeviceProperties&) = delete;
+        ~DeviceProperties() = default;
 
         VkPhysicalDeviceProperties2 mProperties2{};
         VkPhysicalDeviceVulkan11Properties mVulkan11{};
+        // Zeroed, as the API means its structures and flag sets to start.
+        // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization)
         VkPhysicalDeviceVulkan12Properties mVulkan12{};
 
         /// The subgroup sizes a pipeline may ask for, and in which stages: what the trace's 32 lanes
@@ -155,14 +164,39 @@ namespace Rtx
         MemoryPriority,
         PageableMemory,
         PresentFences,
+
+        /// The same as the extensions spelled before their promotion, which a driver of before it
+        /// offers alone: taken where the promoted spelling is not, as DXVK takes either.
+        PresentFencesExt,
         PresentIds,
         PresentWait,
         Checkpoints,
         BufferMarkers,
+        UncachedMarkers,
         PerformanceQuery,
     };
 
     inline constexpr std::size_t sDeviceOptions = static_cast<std::size_t>(DeviceOption::PerformanceQuery) + 1;
+
+    /// How an option is named in the log, which says once which a device took.
+    inline constexpr NamedEnum sDeviceOptionNames{ std::array{
+        std::pair{ DeviceOption::FaultReport, std::string_view("fault report") },
+        std::pair{ DeviceOption::MemoryBudget, std::string_view("memory budget") },
+        std::pair{ DeviceOption::MemoryPriority, std::string_view("memory priority") },
+        std::pair{ DeviceOption::PageableMemory, std::string_view("pageable memory") },
+        std::pair{ DeviceOption::PresentFences, std::string_view("present fences") },
+        std::pair{ DeviceOption::PresentFencesExt, std::string_view("present fences (EXT)") },
+        std::pair{ DeviceOption::PresentIds, std::string_view("present ids") },
+        std::pair{ DeviceOption::PresentWait, std::string_view("present wait") },
+        std::pair{ DeviceOption::Checkpoints, std::string_view("checkpoints") },
+        std::pair{ DeviceOption::BufferMarkers, std::string_view("buffer markers") },
+        std::pair{ DeviceOption::UncachedMarkers, std::string_view("uncached markers") },
+        std::pair{ DeviceOption::PerformanceQuery, std::string_view("performance query") },
+    } };
+    static_assert(sDeviceOptionNames.mNames.size() == sDeviceOptions, "every option named");
+
+    /// The options `taken` holds, as the log says them: their names, a comma between, or "none".
+    std::string describeTaken(std::span<const bool> taken);
 
     /// The features the options bring, each in its own structure: what a device that took an option
     /// is asked for, and enabled with where it has it. Outside `DeviceFeatures`, which is what the
@@ -173,6 +207,7 @@ namespace Rtx
         OptionalFeatures();
         OptionalFeatures(const OptionalFeatures&) = delete;
         OptionalFeatures& operator=(const OptionalFeatures&) = delete;
+        ~OptionalFeatures() = default;
 
         VkPhysicalDeviceFaultFeaturesEXT mFault{};
         VkPhysicalDeviceMemoryPriorityFeaturesEXT mPriority{};
@@ -180,6 +215,7 @@ namespace Rtx
         VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR mPresentFences{};
         VkPhysicalDevicePresentIdFeaturesKHR mPresentIds{};
         VkPhysicalDevicePresentWaitFeaturesKHR mPresentWait{};
+        VkPhysicalDeviceCoherentMemoryFeaturesAMD mCoherent{};
         VkPhysicalDevicePerformanceQueryFeaturesKHR mPerformanceQuery{};
     };
 
@@ -197,14 +233,9 @@ namespace Rtx
     /// offers: a present fence rests on a swapchain, which a device with no window has none of.
     struct OptionalExtensions
     {
-        DeviceOption mOption;
+        DeviceOption mOption{};
         std::span<const char* const> mExtensions;
         std::span<const char* const> mNeeds;
-
-        /// Whether this build reads the option at all. One it does not is never taken: an
-        /// extension enabled for nothing, and for checkpoints and markers a fault report that says
-        /// the queue passed none where none was set.
-        bool mRead = true;
 
         /// The feature the option is no use without, or nothing where its extensions are all it is.
         const OptionalFeature* mFeature = nullptr;
@@ -214,14 +245,22 @@ namespace Rtx
     /// compile time (`pushRangeOf`) and a device that reports less is refused for.
     inline constexpr std::uint32_t sPushConstantsFloor = 256;
 
+    /// The widest workgroup a kernel declares and the most shared memory one holds, each past what Vulkan 1.4
+    /// guarantees a device (256 invocations and 16384 bytes): the sprites' scan and their shade run 1024 lanes a
+    /// workgroup, and the shade keeps 28 bytes a lane beside them (`spriteshade.comp`). A device that reports
+    /// less is refused for it, where it would fail at the kernel's pipeline. Held to every module the build
+    /// ships (`RtxSpirvInterfaceTest`).
+    inline constexpr std::uint32_t sWorkgroupLanesFloor = 1024;
+    inline constexpr std::uint32_t sSharedMemoryFloor = 28672;
+
     /// Every option, in the order of `DeviceOption`. Reported by `openmw-rtxtool info`, so it is
     /// visible which a device offers; `Device`'s constructor takes each it can and keeps what the
     /// frame asks of them (`Device::hasPresentFences`).
     std::span<const OptionalExtensions> getOptionalExtensions();
 
     /// Takes out of `taken` every option a need of which is neither `given` nor an extension of an
-    /// option still taken, until nothing more falls: an option rests on what it needs and falls
-    /// with it, whatever order the table lists them in. `taken` is indexed as `options` is.
+    /// option still taken, until nothing more falls, whatever order the table lists them in.
+    /// `taken` is indexed as `options` is.
     ///
     /// @param given whether an extension is enabled whatever the options are: the instance's, and
     ///        the device's required ones.

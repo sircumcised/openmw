@@ -7,26 +7,26 @@
 #include <osg/Vec2f>
 #include <vulkan/vulkan_core.h>
 
-#include <components/rtx/environment/wavecascade.hpp>
-#include <components/rtx/environment/wavespectrum.hpp>
 #include <components/rtx/shaders/wave.h>
+#include <components/rtx/world/wavecascade.hpp>
+#include <components/rtx/world/wavespectrum.hpp>
 #include <components/rtxvulkan/device/handles.hpp>
 #include <components/rtxvulkan/device/memory/buffer.hpp>
 #include <components/rtxvulkan/device/memory/image.hpp>
 #include <components/rtxvulkan/pipeline/computepipeline.hpp>
 #include <components/rtxvulkan/shaders/shared/wavetransform.h>
+#include <components/rtxvulkan/texture/mipchainpass.hpp>
 
 namespace Rtx
 {
     class Device;
     class GpuTimer;
 
-    /// The sea, synthesised into textures a trace reads: one tile a cascade, three textures a tile.
-    /// A frame turns the phases and inverse-transforms them, and that is all it does. What comes
-    /// out is a height field and its first two derivatives, because the normal is the gradient and
-    /// the caustics are the curvature, with the second moments beside them: a mip level carries the
-    /// mean of what it covers and the mean of its square, and the difference is the variance that
-    /// was averaged away — LEAN mapping, for one fetch that was happening anyway.
+    /// The sea, synthesised into textures a trace reads: one tile a cascade, three textures a tile. A frame turns the
+    /// phases and inverse-transforms them, and that is all it does. What comes out is a height field and its first two
+    /// derivatives, because the normal is the gradient and the caustics are the curvature, with the second moments
+    /// beside them: a mip level carries the mean of what it covers and of its square, and the difference is the
+    /// variance averaged away — LEAN mapping, for one fetch that was happening anyway.
     class WavePass
     {
     public:
@@ -48,11 +48,10 @@ namespace Rtx
         /// samples them, so it need not synthesise them.
         void record(VkCommandBuffer commands, const osg::Vec2f& seconds, GpuTimer* timer);
 
-        /// Whether the tiles already hold the sea at `seconds`, which a trace then reads as they
-        /// are: **every picture of the world shares its frame's water time**, and a cell crossing
-        /// traces a row of map tiles beside the frame, each of which synthesised the same sea again
-        /// — a fifth of a millisecond apiece, on the frame that already carries the arrival.
-        /// Whatever reads them after is behind the write on the one queue.
+        /// Whether the tiles already hold the sea at `seconds`, which a trace then reads as they are: every picture of
+        /// the world shares its frame's water time, and a cell crossing traces a row of map tiles beside the frame,
+        /// each of which synthesised the same sea again — a fifth of a millisecond apiece. Whatever reads them after is
+        /// behind the write on the one queue.
         bool holds(const osg::Vec2f& seconds) const { return mSynthesised == seconds; }
 
         /// Linear, mipmapped and wrapping — a tile lays the same water down every `getExtent` units,
@@ -99,12 +98,15 @@ namespace Rtx
         };
 
         /// Orders the dispatches just recorded against the ones about to read what they wrote.
-        void handOver(VkCommandBuffer commands) const;
+        void orderForReaders(VkCommandBuffer commands) const;
 
         const Device& mDevice;
 
+        PipelineLayout mRowsLayout;
         ComputePipeline<Shaders::WaveRowsConstants> mRowsPipeline;
+        PipelineLayout mColumnsLayout;
         ComputePipeline<Shaders::WaveColumnsConstants> mColumnsPipeline;
+        MipChainPass mMips;
 
         Sampler mSampler;
 
@@ -116,8 +118,7 @@ namespace Rtx
         SeaState mSea;
 
         /// The moment the tiles were last synthesised at, or nothing where they hold no sea of
-        /// `mSea`'s. Mutable as the tiles are: `record` writes both, and a record is const because
-        /// it changes nothing a caller holds.
+        /// `mSea`'s, which `record` writes with the tiles.
         std::optional<osg::Vec2f> mSynthesised;
 
         float mSlope = 0.0f;

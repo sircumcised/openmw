@@ -1,6 +1,7 @@
-#ifndef MWGUI_SPELLCREATION_H
-#define MWGUI_SPELLCREATION_H
+#pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 
 #include <components/esm3/loadmgef.hpp>
@@ -43,30 +44,30 @@ namespace MWGui
         EventHandle_Effect eventEffectRemoved;
 
     protected:
-        MyGUI::Button* mCancelButton;
-        MyGUI::Button* mOkButton;
-        MyGUI::Button* mDeleteButton;
+        MyGUI::Button* mCancelButton{};
+        MyGUI::Button* mOkButton{};
+        MyGUI::Button* mDeleteButton{};
 
-        MyGUI::Button* mRangeButton;
+        MyGUI::Button* mRangeButton{};
 
-        MyGUI::Widget* mDurationBox;
-        MyGUI::Widget* mMagnitudeBox;
-        MyGUI::Widget* mAreaBox;
+        MyGUI::Widget* mDurationBox{};
+        MyGUI::Widget* mMagnitudeBox{};
+        MyGUI::Widget* mAreaBox{};
 
-        MyGUI::TextBox* mMagnitudeMinValue;
-        MyGUI::TextBox* mMagnitudeMaxValue;
-        MyGUI::TextBox* mDurationValue;
-        MyGUI::TextBox* mAreaValue;
+        MyGUI::TextBox* mMagnitudeMinValue{};
+        MyGUI::TextBox* mMagnitudeMaxValue{};
+        MyGUI::TextBox* mDurationValue{};
+        MyGUI::TextBox* mAreaValue{};
 
-        MyGUI::ScrollBar* mMagnitudeMinSlider;
-        MyGUI::ScrollBar* mMagnitudeMaxSlider;
-        MyGUI::ScrollBar* mDurationSlider;
-        MyGUI::ScrollBar* mAreaSlider;
+        MyGUI::ScrollBar* mMagnitudeMinSlider{};
+        MyGUI::ScrollBar* mMagnitudeMaxSlider{};
+        MyGUI::ScrollBar* mDurationSlider{};
+        MyGUI::ScrollBar* mAreaSlider{};
 
-        MyGUI::TextBox* mAreaText;
+        MyGUI::TextBox* mAreaText{};
 
-        MyGUI::ImageBox* mEffectImage;
-        MyGUI::TextBox* mEffectName;
+        MyGUI::ImageBox* mEffectImage{};
+        MyGUI::TextBox* mEffectName{};
 
         bool mEditing;
 
@@ -76,10 +77,10 @@ namespace MWGui
         void onOkButtonClicked(MyGUI::Widget* sender);
         void onCancelButtonClicked(MyGUI::Widget* sender);
 
-        void onMagnitudeMinChanged(MyGUI::ScrollBar* sender, size_t pos);
-        void onMagnitudeMaxChanged(MyGUI::ScrollBar* sender, size_t pos);
-        void onDurationChanged(MyGUI::ScrollBar* sender, size_t pos);
-        void onAreaChanged(MyGUI::ScrollBar* sender, size_t pos);
+        void onMagnitudeMinChanged(MyGUI::ScrollBar* sender, std::size_t pos);
+        void onMagnitudeMaxChanged(MyGUI::ScrollBar* sender, std::size_t pos);
+        void onDurationChanged(MyGUI::ScrollBar* sender, std::size_t pos);
+        void onAreaChanged(MyGUI::ScrollBar* sender, std::size_t pos);
         void setMagicEffect(const ESM::MagicEffect* effect);
 
         void updateBoxes();
@@ -93,8 +94,8 @@ namespace MWGui
         bool mConstantEffect;
 
         bool onControllerButtonEvent(const SDL_GamepadButtonEvent& arg) override;
-        void updateControllerFocus(int prevFocus, int newFocus);
-        int mControllerFocus = 0;
+        void updateControllerFocus(std::int32_t prevFocus, std::int32_t newFocus);
+        std::int32_t mControllerFocus = 0;
         std::vector<MyGUI::TextBox*> mButtons;
     };
 
@@ -107,14 +108,12 @@ namespace MWGui
             Enchanting
         };
 
-        EffectEditorBase(Type type);
+        explicit EffectEditorBase(Type type);
         virtual ~EffectEditorBase();
 
         void setConstantEffect(bool constant);
 
     protected:
-        std::map<int, ESM::RefId> mButtonMapping; // maps button ID to effect ID
-
         Gui::MWList* mAvailableEffectsList;
         MyGUI::ScrollView* mUsedEffectsView;
 
@@ -122,7 +121,7 @@ namespace MWGui
         std::unique_ptr<SelectAttributeDialog> mSelectAttributeDialog;
         std::unique_ptr<SelectSkillDialog> mSelectSkillDialog;
 
-        int mSelectedEffect;
+        std::int32_t mSelectedEffect;
         ESM::RefId mSelectedKnownEffectId;
 
         bool mConstantEffect;
@@ -153,8 +152,8 @@ namespace MWGui
     private:
         Type mType;
 
-        size_t mAvailableFocus = 0;
-        size_t mEffectFocus = 0;
+        std::size_t mAvailableFocus = 0;
+        std::size_t mEffectFocus = 0;
         bool mRightColumn = false;
         std::vector<MyGUI::Button*> mAvailableButtons;
         std::vector<std::pair<Widgets::MWSpellEffectPtr, MyGUI::Button*>> mEffectButtons;
@@ -184,17 +183,15 @@ namespace MWGui
 
         void notifyEffectsChanged() override;
 
-        MyGUI::EditBox* mNameEdit;
-        MyGUI::TextBox* mMagickaCost;
-        MyGUI::TextBox* mSuccessChance;
-        MyGUI::Button* mBuyButton;
-        MyGUI::Button* mCancelButton;
-        MyGUI::TextBox* mPriceLabel;
-        MyGUI::TextBox* mPlayerGold;
+        MyGUI::EditBox* mNameEdit{};
+        MyGUI::TextBox* mMagickaCost{};
+        MyGUI::TextBox* mSuccessChance{};
+        MyGUI::Button* mBuyButton{};
+        MyGUI::Button* mCancelButton{};
+        MyGUI::TextBox* mPriceLabel{};
+        MyGUI::TextBox* mPlayerGold{};
 
         ESM::Spell mSpell;
     };
 
 }
-
-#endif

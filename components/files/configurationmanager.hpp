@@ -1,16 +1,12 @@
-#ifndef COMPONENTS_FILES_CONFIGURATIONMANAGER_HPP
-#define COMPONENTS_FILES_CONFIGURATIONMANAGER_HPP
+#pragma once
 
+#include <cstdint>
 #include <optional>
 #include <stack>
-#include <string>
 #include <string_view>
-#include <vector>
 
-#include <boost/program_options/value_semantic.hpp>
-
-#include <components/files/collections.hpp>
-#include <components/files/fixedpath.hpp>
+#include "collections.hpp"
+#include "fixedpath.hpp"
 
 // NOLINTBEGIN(readability-identifier-naming)
 namespace boost::program_options
@@ -32,7 +28,7 @@ namespace Files
      */
     struct ConfigurationManager
     {
-        ConfigurationManager(bool silent = false); /// @param silent Emit log messages to cout?
+        explicit ConfigurationManager(bool silent = false); /// @param silent Emit log messages to cout?
         virtual ~ConfigurationManager();
 
         void readConfiguration(boost::program_options::variables_map& variables,
@@ -56,6 +52,7 @@ namespace Files
         const std::vector<std::filesystem::path>& getActiveConfigPaths() const { return mActiveConfigPaths; }
 
         const std::filesystem::path& getCachePath() const;
+        const std::filesystem::path& getUserLocalDataPath() const;
 
         const std::filesystem::path& getLogPath() const { return getUserConfigPath(); }
         const std::filesystem::path& getScreenshotPath() const;
@@ -87,7 +84,7 @@ namespace Files
     void mergeComposingVariables(boost::program_options::variables_map& first,
         boost::program_options::variables_map& second, const boost::program_options::options_description& description);
 
-    void parseArgs(int argc, const char* const argv[], boost::program_options::variables_map& variables,
+    void parseArgs(std::int32_t argc, const char* const argv[], boost::program_options::variables_map& variables,
         const boost::program_options::options_description& description);
 
     void parseConfig(std::istream& stream, boost::program_options::variables_map& variables,
@@ -104,15 +101,3 @@ namespace Files
     PathContainer asPathContainer(const MaybeQuotedPathContainer& value);
 
 } /* namespace Files */
-
-// **Instantiated once, in `configurationmanager.cpp`.** `typed_value::notify` stores through a pointer
-// that is null unless a notifier was asked for, and GCC reports the store as a null dereference in
-// every file that inlines it. Declared here, beside what every program's options read, it is compiled
-// in that one file, which the one check is taken off.
-extern template void boost::program_options::typed_value<std::string, char>::notify(const boost::any&) const;
-extern template void boost::program_options::typed_value<std::vector<std::string>, char>::notify(
-    const boost::any&) const;
-extern template void boost::program_options::typed_value<Files::MaybeQuotedPathContainer, char>::notify(
-    const boost::any&) const;
-
-#endif /* COMPONENTS_FILES_CONFIGURATIONMANAGER_HPP */

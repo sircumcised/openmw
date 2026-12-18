@@ -21,8 +21,9 @@
 
  */
 
-#ifndef OPENMW_COMPONENTS_NIF_EFFECT_HPP
-#define OPENMW_COMPONENTS_NIF_EFFECT_HPP
+#pragma once
+
+#include <cstdint>
 
 #include "node.hpp"
 
@@ -39,7 +40,7 @@ namespace Nif
     // Abstract light source
     struct NiLight : NiDynamicEffect
     {
-        float mDimmer;
+        float mDimmer{};
         osg::Vec3f mAmbient;
         osg::Vec3f mDiffuse;
         osg::Vec3f mSpecular;
@@ -49,24 +50,24 @@ namespace Nif
 
     struct NiPointLight : public NiLight
     {
-        float mConstantAttenuation;
-        float mLinearAttenuation;
-        float mQuadraticAttenuation;
+        float mConstantAttenuation{};
+        float mLinearAttenuation{};
+        float mQuadraticAttenuation{};
 
         void read(NIFStream* nif) override;
     };
 
     struct NiSpotLight : public NiPointLight
     {
-        float mOuterSpotAngle;
+        float mOuterSpotAngle{};
         float mInnerSpotAngle{ 0.f };
-        float mExponent;
+        float mExponent{};
         void read(NIFStream* nif) override;
     };
 
     struct NiTextureEffect : NiDynamicEffect
     {
-        enum class TextureType : uint32_t
+        enum class TextureType : std::uint32_t
         {
             ProjectedLight = 0,
             ProjectedShadow = 1,
@@ -74,7 +75,7 @@ namespace Nif
             FogMap = 3,
         };
 
-        enum class CoordGenType : uint32_t
+        enum class CoordGenType : std::uint32_t
         {
             WorldParallel = 0,
             WorldPerspective = 1,
@@ -85,13 +86,13 @@ namespace Nif
 
         Matrix3 mProjectionRotation;
         osg::Vec3f mProjectionPosition;
-        uint32_t mFilterMode;
+        std::uint32_t mFilterMode{};
         NiSourceTexturePtr mTexture;
-        uint16_t mMaxAnisotropy{ 0 };
-        uint32_t mClampMode;
-        TextureType mTextureType;
-        CoordGenType mCoordGenType;
-        uint8_t mEnableClipPlane;
+        std::uint16_t mMaxAnisotropy{ 0 };
+        std::uint32_t mClampMode{};
+        TextureType mTextureType{};
+        CoordGenType mCoordGenType{};
+        std::uint8_t mEnableClipPlane{};
         osg::Plane mClipPlane;
 
         void read(NIFStream* nif) override;
@@ -102,4 +103,3 @@ namespace Nif
     };
 
 } // Namespace
-#endif

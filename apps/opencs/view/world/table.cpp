@@ -1,5 +1,11 @@
 #include "table.hpp"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <utility>
+
 #include <QAction>
 #include <QContextMenuEvent>
 #include <QHeaderView>
@@ -7,39 +13,31 @@
 #include <QMetaObject>
 #include <QString>
 
-#include <algorithm>
-#include <stdexcept>
-#include <type_traits>
-#include <utility>
-
+#include <apps/opencs/model/doc/document.hpp>
 #include <apps/opencs/model/prefs/category.hpp>
 #include <apps/opencs/model/prefs/setting.hpp>
+#include <apps/opencs/model/prefs/shortcut.hpp>
+#include <apps/opencs/model/prefs/state.hpp>
 #include <apps/opencs/model/world/columnbase.hpp>
 #include <apps/opencs/model/world/columns.hpp>
+#include <apps/opencs/model/world/commanddispatcher.hpp>
+#include <apps/opencs/model/world/commands.hpp>
 #include <apps/opencs/model/world/data.hpp>
 #include <apps/opencs/model/world/idcollection.hpp>
+#include <apps/opencs/model/world/idtable.hpp>
+#include <apps/opencs/model/world/idtablebase.hpp>
 #include <apps/opencs/model/world/idtableproxymodel.hpp>
+#include <apps/opencs/model/world/infotableproxymodel.hpp>
+#include <apps/opencs/model/world/landtexturetableproxymodel.hpp>
 #include <apps/opencs/model/world/record.hpp>
 #include <apps/opencs/model/world/universalid.hpp>
-#include <apps/opencs/view/world/dragrecordtable.hpp>
-
+#include <apps/opencs/model/world/variantconversion.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/misc/helpviewer.hpp>
 #include <components/misc/scalableicon.hpp>
 #include <components/misc/strings/algorithm.hpp>
 
-#include "../../model/doc/document.hpp"
-
-#include "../../model/world/commanddispatcher.hpp"
-#include "../../model/world/commands.hpp"
-#include "../../model/world/idtable.hpp"
-#include "../../model/world/idtablebase.hpp"
-#include "../../model/world/infotableproxymodel.hpp"
-#include "../../model/world/landtexturetableproxymodel.hpp"
-
-#include "../../model/prefs/shortcut.hpp"
-#include "../../model/prefs/state.hpp"
-
+#include "dragrecordtable.hpp"
 #include "tableeditidaction.hpp"
 #include "tableheadermouseeventhandler.hpp"
 #include "util.hpp"
@@ -64,8 +62,8 @@ void CSVWorld::Table::contextMenuEvent(QContextMenuEvent* event)
 
     ///  \todo add menu items for select all and clear selection
 
-    int currentRow = rowAt(event->y());
-    int currentColumn = columnAt(event->x());
+    std::int32_t currentRow = rowAt(event->y());
+    std::int32_t currentColumn = columnAt(event->x());
     if (mEditIdAction->setCell(currentRow, currentColumn))
     {
         menu.addAction(mEditIdAction);
@@ -109,19 +107,20 @@ void CSVWorld::Table::contextMenuEvent(QContextMenuEvent* event)
             /// \todo allow reordering of multiple rows
             if (selectedRows.size() == 1)
             {
-                int column = mModel->searchColumnIndex(CSMWorld::Columns::ColumnId_Topic);
+                std::int32_t column = mModel->searchColumnIndex(CSMWorld::Columns::ColumnId_Topic);
 
                 if (column == -1)
                     column = mModel->searchColumnIndex(CSMWorld::Columns::ColumnId_Journal);
 
                 if (column != -1)
                 {
-                    int row = mProxyModel->mapToSource(mProxyModel->index(selectedRows.begin()->row(), 0)).row();
-                    QString curData = mModel->data(mModel->index(row, column)).toString();
+                    std::int32_t row
+                        = mProxyModel->mapToSource(mProxyModel->index(selectedRows.begin()->row(), 0)).row();
+                    QString curData = mModel->getData(row, column).toString();
 
                     if (row > 0)
                     {
-                        QString prevData = mModel->data(mModel->index(row - 1, column)).toString();
+                        QString prevData = mModel->getData(row - 1, column).toString();
                         if (Misc::StringUtils::ciEqual(curData.toStdString(), prevData.toStdString()))
                         {
                             menu.addAction(mMoveUpAction);
@@ -130,7 +129,7 @@ void CSVWorld::Table::contextMenuEvent(QContextMenuEvent* event)
 
                     if (row < mModel->rowCount() - 1)
                     {
-                        QString nextData = mModel->data(mModel->index(row + 1, column)).toString();
+                        QString nextData = mModel->getData(row + 1, column).toString();
                         if (Misc::StringUtils::ciEqual(curData.toStdString(), nextData.toStdString()))
                         {
                             menu.addAction(mMoveDownAction);
@@ -143,7 +142,7 @@ void CSVWorld::Table::contextMenuEvent(QContextMenuEvent* event)
 
     if (selectedRows.size() == 1)
     {
-        int row = selectedRows.begin()->row();
+        std::int32_t row = selectedRows.begin()->row();
 
         row = mProxyModel->mapToSource(mProxyModel->index(row, 0)).row();
 
@@ -151,7 +150,7 @@ void CSVWorld::Table::contextMenuEvent(QContextMenuEvent* event)
         {
             CSMWorld::UniversalId id = mModel->view(row).first;
 
-            const int index = mDocument.getData().getCells().searchId(ESM::RefId::stringRefId(id.getId()));
+            const std::int32_t index = mDocument.getData().getCells().searchId(ESM::RefId::stringRefId(id.getId()));
             // index==-1: the ID references a worldspace instead of a cell (ignore for now and go
             // ahead)
 
@@ -188,7 +187,7 @@ void CSVWorld::Table::mouseDoubleClickEvent(QMouseEvent* event)
     selectionModel()->select(
         index, QItemSelectionModel::Clear | QItemSelectionModel::Select | QItemSelectionModel::Rows);
 
-    std::map<Qt::KeyboardModifiers, DoubleClickAction>::iterator iter = mDoubleClickActions.find(modifiers);
+    auto iter = mDoubleClickActions.find(modifiers);
 
     if (iter == mDoubleClickActions.end())
     {
@@ -250,7 +249,8 @@ void CSVWorld::Table::mouseDoubleClickEvent(QMouseEvent* event)
     }
 }
 
-CSVWorld::Table::Table(const CSMWorld::UniversalId& id, bool createAndDelete, bool sorting, CSMDoc::Document& document)
+CSVWorld::Table::Table(const CSMWorld::UniversalId& id, bool createAndDelete, bool sorting, CSMDoc::Document& document,
+    CSMWorld::IdTableProxyModel* proxyModel)
     : DragRecordTable(document)
     , mCreateAction(nullptr)
     , mCloneAction(nullptr)
@@ -260,12 +260,17 @@ CSVWorld::Table::Table(const CSMWorld::UniversalId& id, bool createAndDelete, bo
     , mUnselectAfterJump(false)
     , mAutoJump(false)
 {
-    mModel = &dynamic_cast<CSMWorld::IdTableBase&>(*mDocument.getData().getTableModel(id));
+    mModel = &mDocument.getData().getTableModel<CSMWorld::IdTableBase>(id);
 
     bool isInfoTable = id.getType() == CSMWorld::UniversalId::Type_TopicInfos
         || id.getType() == CSMWorld::UniversalId::Type_JournalInfos;
     bool isLtexTable = (id.getType() == CSMWorld::UniversalId::Type_LandTextures);
-    if (isInfoTable)
+    if (proxyModel)
+    {
+        mProxyModel = proxyModel;
+        mProxyModel->setParent(this);
+    }
+    else if (isInfoTable)
     {
         mProxyModel = new CSMWorld::InfoTableProxyModel(id.getType(), this);
         connect(this, &CSVWorld::DragRecordTable::moveRecordsFromSameTable, this, &CSVWorld::Table::moveRecords);
@@ -287,22 +292,21 @@ CSVWorld::Table::Table(const CSMWorld::UniversalId& id, bool createAndDelete, bo
     setModel(mProxyModel);
     horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     // The number is arbitrary but autoresize would be way too slow otherwise.
-    constexpr int autoResizePrecision = 500;
+    constexpr std::int32_t autoResizePrecision = 500;
     horizontalHeader()->setResizeContentsPrecision(autoResizePrecision);
     resizeColumnsToContents();
     verticalHeader()->hide();
     setSelectionBehavior(QAbstractItemView::SelectRows);
     setSelectionMode(QAbstractItemView::ExtendedSelection);
 
-    int columns = mModel->columnCount();
-    for (int i = 0; i < columns; ++i)
+    std::int32_t columns = mModel->columnCount();
+    for (std::int32_t i = 0; i < columns; ++i)
     {
-        int flags = mModel->headerData(i, Qt::Horizontal, CSMWorld::ColumnBase::Role_Flags).toInt();
+        std::int32_t flags = mModel->headerData(i, Qt::Horizontal, CSMWorld::ColumnBase::Role_Flags).toInt();
 
         if (flags & CSMWorld::ColumnBase::Flag_Table)
         {
-            CSMWorld::ColumnBase::Display display = static_cast<CSMWorld::ColumnBase::Display>(
-                mModel->headerData(i, Qt::Horizontal, CSMWorld::ColumnBase::Role_Display).toInt());
+            const auto display = mModel->getColumnDisplay(i);
 
             CommandDelegate* delegate
                 = CommandDelegateFactoryCollection::get().makeDelegate(display, mDispatcher, document, this);
@@ -325,7 +329,7 @@ CSVWorld::Table::Table(const CSMWorld::UniversalId& id, bool createAndDelete, bo
     connect(mEditAction, &QAction::triggered, this, &Table::editRecord);
     mEditAction->setIcon(Misc::ScalableIcon::load(":edit-edit"));
     addAction(mEditAction);
-    CSMPrefs::Shortcut* editShortcut = new CSMPrefs::Shortcut("table-edit", this);
+    auto* editShortcut = new CSMPrefs::Shortcut("table-edit", this);
     editShortcut->associateAction(mEditAction);
 
     if (createAndDelete)
@@ -334,14 +338,14 @@ CSVWorld::Table::Table(const CSMWorld::UniversalId& id, bool createAndDelete, bo
         connect(mCreateAction, &QAction::triggered, this, &Table::createRequest);
         mCreateAction->setIcon(Misc::ScalableIcon::load(":edit-add"));
         addAction(mCreateAction);
-        CSMPrefs::Shortcut* createShortcut = new CSMPrefs::Shortcut("table-add", this);
+        auto* createShortcut = new CSMPrefs::Shortcut("table-add", this);
         createShortcut->associateAction(mCreateAction);
 
         mCloneAction = new QAction(tr("Clone Record"), this);
         connect(mCloneAction, &QAction::triggered, this, &Table::cloneRecord);
         mCloneAction->setIcon(Misc::ScalableIcon::load(":edit-clone"));
         addAction(mCloneAction);
-        CSMPrefs::Shortcut* cloneShortcut = new CSMPrefs::Shortcut("table-clone", this);
+        auto* cloneShortcut = new CSMPrefs::Shortcut("table-clone", this);
         cloneShortcut->associateAction(mCloneAction);
     }
 
@@ -351,7 +355,7 @@ CSVWorld::Table::Table(const CSMWorld::UniversalId& id, bool createAndDelete, bo
         connect(mTouchAction, &QAction::triggered, this, &Table::touchRecord);
         mTouchAction->setIcon(Misc::ScalableIcon::load(":edit-touch"));
         addAction(mTouchAction);
-        CSMPrefs::Shortcut* touchShortcut = new CSMPrefs::Shortcut("table-touch", this);
+        auto* touchShortcut = new CSMPrefs::Shortcut("table-touch", this);
         touchShortcut->associateAction(mTouchAction);
     }
 
@@ -359,56 +363,56 @@ CSVWorld::Table::Table(const CSMWorld::UniversalId& id, bool createAndDelete, bo
     connect(mRevertAction, &QAction::triggered, mDispatcher, &CSMWorld::CommandDispatcher::executeRevert);
     mRevertAction->setIcon(Misc::ScalableIcon::load(":edit-undo"));
     addAction(mRevertAction);
-    CSMPrefs::Shortcut* revertShortcut = new CSMPrefs::Shortcut("table-revert", this);
+    auto* revertShortcut = new CSMPrefs::Shortcut("table-revert", this);
     revertShortcut->associateAction(mRevertAction);
 
     mDeleteAction = new QAction(tr("Delete Record"), this);
     connect(mDeleteAction, &QAction::triggered, mDispatcher, &CSMWorld::CommandDispatcher::executeDelete);
     mDeleteAction->setIcon(Misc::ScalableIcon::load(":edit-delete"));
     addAction(mDeleteAction);
-    CSMPrefs::Shortcut* deleteShortcut = new CSMPrefs::Shortcut("table-remove", this);
+    auto* deleteShortcut = new CSMPrefs::Shortcut("table-remove", this);
     deleteShortcut->associateAction(mDeleteAction);
 
     mMoveUpAction = new QAction(tr("Move Up"), this);
     connect(mMoveUpAction, &QAction::triggered, this, &Table::moveUpRecord);
     mMoveUpAction->setIcon(Misc::ScalableIcon::load(":record-up"));
     addAction(mMoveUpAction);
-    CSMPrefs::Shortcut* moveUpShortcut = new CSMPrefs::Shortcut("table-moveup", this);
+    auto* moveUpShortcut = new CSMPrefs::Shortcut("table-moveup", this);
     moveUpShortcut->associateAction(mMoveUpAction);
 
     mMoveDownAction = new QAction(tr("Move Down"), this);
     connect(mMoveDownAction, &QAction::triggered, this, &Table::moveDownRecord);
     mMoveDownAction->setIcon(Misc::ScalableIcon::load(":record-down"));
     addAction(mMoveDownAction);
-    CSMPrefs::Shortcut* moveDownShortcut = new CSMPrefs::Shortcut("table-movedown", this);
+    auto* moveDownShortcut = new CSMPrefs::Shortcut("table-movedown", this);
     moveDownShortcut->associateAction(mMoveDownAction);
 
     mViewAction = new QAction(tr("View"), this);
     connect(mViewAction, &QAction::triggered, this, &Table::viewRecord);
     mViewAction->setIcon(Misc::ScalableIcon::load(":cell"));
     addAction(mViewAction);
-    CSMPrefs::Shortcut* viewShortcut = new CSMPrefs::Shortcut("table-view", this);
+    auto* viewShortcut = new CSMPrefs::Shortcut("table-view", this);
     viewShortcut->associateAction(mViewAction);
 
     mPreviewAction = new QAction(tr("Preview"), this);
     connect(mPreviewAction, &QAction::triggered, this, &Table::previewRecord);
     mPreviewAction->setIcon(Misc::ScalableIcon::load(":edit-preview"));
     addAction(mPreviewAction);
-    CSMPrefs::Shortcut* previewShortcut = new CSMPrefs::Shortcut("table-preview", this);
+    auto* previewShortcut = new CSMPrefs::Shortcut("table-preview", this);
     previewShortcut->associateAction(mPreviewAction);
 
     mExtendedDeleteAction = new QAction(tr("Extended Delete Record"), this);
     connect(mExtendedDeleteAction, &QAction::triggered, this, &Table::executeExtendedDelete);
     mExtendedDeleteAction->setIcon(Misc::ScalableIcon::load(":edit-delete"));
     addAction(mExtendedDeleteAction);
-    CSMPrefs::Shortcut* extendedDeleteShortcut = new CSMPrefs::Shortcut("table-extendeddelete", this);
+    auto* extendedDeleteShortcut = new CSMPrefs::Shortcut("table-extendeddelete", this);
     extendedDeleteShortcut->associateAction(mExtendedDeleteAction);
 
     mExtendedRevertAction = new QAction(tr("Extended Revert Record"), this);
     connect(mExtendedRevertAction, &QAction::triggered, this, &Table::executeExtendedRevert);
     mExtendedRevertAction->setIcon(Misc::ScalableIcon::load(":edit-undo"));
     addAction(mExtendedRevertAction);
-    CSMPrefs::Shortcut* extendedRevertShortcut = new CSMPrefs::Shortcut("table-extendedrevert", this);
+    auto* extendedRevertShortcut = new CSMPrefs::Shortcut("table-extendedrevert", this);
     extendedRevertShortcut->associateAction(mExtendedRevertAction);
 
     mEditIdAction = new TableEditIdAction(*this, mDocument.getData(), this);
@@ -419,7 +423,7 @@ CSVWorld::Table::Table(const CSMWorld::UniversalId& id, bool createAndDelete, bo
     connect(mHelpAction, &QAction::triggered, this, &Table::openHelp);
     mHelpAction->setIcon(Misc::ScalableIcon::load(":info"));
     addAction(mHelpAction);
-    CSMPrefs::Shortcut* openHelpShortcut = new CSMPrefs::Shortcut("help", this);
+    auto* openHelpShortcut = new CSMPrefs::Shortcut("help", this);
     openHelpShortcut->associateAction(mHelpAction);
 
     connect(mProxyModel, &CSMWorld::IdTableProxyModel::rowsRemoved, this, &Table::tableSizeUpdate);
@@ -447,35 +451,30 @@ CSVWorld::Table::Table(const CSMWorld::UniversalId& id, bool createAndDelete, bo
 
 void CSVWorld::Table::setEditLock(bool locked)
 {
-    for (std::vector<CommandDelegate*>::iterator iter(mDelegates.begin()); iter != mDelegates.end(); ++iter)
-        (*iter)->setEditLock(locked);
+    for (auto* delegate : mDelegates)
+        delegate->setEditLock(locked);
 
     DragRecordTable::setEditLock(locked);
     mDispatcher->setEditLock(locked);
 }
 
-CSMWorld::UniversalId CSVWorld::Table::getUniversalId(int row) const
+CSMWorld::UniversalId CSVWorld::Table::getUniversalId(std::int32_t row) const
 {
     row = mProxyModel->mapToSource(mProxyModel->index(row, 0)).row();
 
-    int idColumn = mModel->findColumnIndex(CSMWorld::Columns::ColumnId_Id);
-    int typeColumn = mModel->findColumnIndex(CSMWorld::Columns::ColumnId_RecordType);
-
-    return CSMWorld::UniversalId(
-        static_cast<CSMWorld::UniversalId::Type>(mModel->data(mModel->index(row, typeColumn)).toInt()),
-        mModel->data(mModel->index(row, idColumn)).toString().toUtf8().constData());
+    return mModel->getUniversalId(row);
 }
 
 std::vector<std::string> CSVWorld::Table::getSelectedIds() const
 {
     std::vector<std::string> ids;
     QModelIndexList selectedRows = selectionModel()->selectedRows();
-    int columnIndex = mModel->findColumnIndex(CSMWorld::Columns::ColumnId_Id);
+    std::int32_t columnIndex = mModel->findColumnIndex(CSMWorld::Columns::ColumnId_Id);
 
-    for (QModelIndexList::const_iterator iter(selectedRows.begin()); iter != selectedRows.end(); ++iter)
+    for (const auto& modelIndex : selectedRows)
     {
-        int row = mProxyModel->mapToSource(mProxyModel->index(iter->row(), 0)).row();
-        ids.emplace_back(mModel->data(mModel->index(row, columnIndex)).toString().toUtf8().constData());
+        std::int32_t row = mProxyModel->mapToSource(mProxyModel->index(modelIndex.row(), 0)).row();
+        ids.emplace_back(CSMWorld::getString(mModel->getData(row, columnIndex)));
     }
     return ids;
 }
@@ -529,11 +528,11 @@ void CSVWorld::Table::moveUpRecord()
 
     if (selectedRows.size() == 1)
     {
-        int row2 = selectedRows.begin()->row();
+        std::int32_t row2 = selectedRows.begin()->row();
 
         if (row2 > 0)
         {
-            int row = row2 - 1;
+            std::int32_t row = row2 - 1;
 
             row = mProxyModel->mapToSource(mProxyModel->index(row, 0)).row();
             row2 = mProxyModel->mapToSource(mProxyModel->index(row2, 0)).row();
@@ -541,11 +540,11 @@ void CSVWorld::Table::moveUpRecord()
             if (row2 <= row)
                 throw std::runtime_error("Inconsistent row order");
 
-            std::vector<int> newOrder(row2 - row + 1);
+            std::vector<std::int32_t> newOrder(static_cast<std::size_t>(row2 - row + 1));
             newOrder[0] = row2 - row;
-            newOrder[row2 - row] = 0;
-            for (int i = 1; i < row2 - row; ++i)
-                newOrder[i] = i;
+            newOrder[static_cast<std::size_t>(row2 - row)] = 0;
+            for (std::int32_t i = 1; i < row2 - row; ++i)
+                newOrder[static_cast<std::size_t>(i)] = i;
 
             mDocument.getUndoStack().push(
                 new CSMWorld::ReorderRowsCommand(dynamic_cast<CSMWorld::IdTable&>(*mModel), row, newOrder));
@@ -562,11 +561,11 @@ void CSVWorld::Table::moveDownRecord()
 
     if (selectedRows.size() == 1)
     {
-        int row = selectedRows.begin()->row();
+        std::int32_t row = selectedRows.begin()->row();
 
         if (row < mProxyModel->rowCount() - 1)
         {
-            int row2 = row + 1;
+            std::int32_t row2 = row + 1;
 
             row = mProxyModel->mapToSource(mProxyModel->index(row, 0)).row();
             row2 = mProxyModel->mapToSource(mProxyModel->index(row2, 0)).row();
@@ -574,11 +573,11 @@ void CSVWorld::Table::moveDownRecord()
             if (row2 <= row)
                 throw std::runtime_error("Inconsistent row order");
 
-            std::vector<int> newOrder(row2 - row + 1);
+            std::vector<std::int32_t> newOrder(static_cast<std::size_t>(row2 - row + 1));
             newOrder[0] = row2 - row;
-            newOrder[row2 - row] = 0;
-            for (int i = 1; i < row2 - row; ++i)
-                newOrder[i] = i;
+            newOrder[static_cast<std::size_t>(row2 - row)] = 0;
+            for (std::int32_t i = 1; i < row2 - row; ++i)
+                newOrder[static_cast<std::size_t>(i)] = i;
 
             mDocument.getUndoStack().push(
                 new CSMWorld::ReorderRowsCommand(dynamic_cast<CSMWorld::IdTable&>(*mModel), row, newOrder));
@@ -594,26 +593,24 @@ void CSVWorld::Table::moveRecords(QDropEvent* event)
     QModelIndex targedIndex = indexAt(event->position().toPoint());
 
     QModelIndexList selectedRows = selectionModel()->selectedRows();
-    int targetRowRaw = targedIndex.row();
-    int targetRow = mProxyModel->mapToSource(mProxyModel->index(targetRowRaw, 0)).row();
-    int baseRowRaw = targedIndex.row() - 1;
-    int baseRow = mProxyModel->mapToSource(mProxyModel->index(baseRowRaw, 0)).row();
-    int highestDifference = 0;
+    std::int32_t targetRowRaw = targedIndex.row();
+    std::int32_t targetRow = mProxyModel->mapToSource(mProxyModel->index(targetRowRaw, 0)).row();
+    std::int32_t baseRowRaw = targedIndex.row() - 1;
+    std::int32_t baseRow = mProxyModel->mapToSource(mProxyModel->index(baseRowRaw, 0)).row();
+    std::int32_t highestDifference = 0;
 
     for (const auto& thisRowData : selectedRows)
     {
-        int thisRow = mProxyModel->mapToSource(mProxyModel->index(thisRowData.row(), 0)).row();
-        if (std::abs(targetRow - thisRow) > highestDifference)
-            highestDifference = std::abs(targetRow - thisRow);
-        if (thisRow - 1 < baseRow)
-            baseRow = thisRow - 1;
+        std::int32_t thisRow = mProxyModel->mapToSource(mProxyModel->index(thisRowData.row(), 0)).row();
+        highestDifference = std::max(std::abs(targetRow - thisRow), highestDifference);
+        baseRow = std::min(thisRow - 1, baseRow);
     }
 
-    std::vector<int> newOrder(highestDifference + 1);
+    std::vector<std::int32_t> newOrder(static_cast<std::size_t>(highestDifference + 1));
 
-    for (int i = 0; i <= highestDifference; ++i)
+    for (std::int32_t i = 0; i <= highestDifference; ++i)
     {
-        newOrder[i] = i;
+        newOrder[static_cast<std::size_t>(i)] = i;
     }
 
     if (selectedRows.size() > 1)
@@ -633,24 +630,24 @@ void CSVWorld::Table::moveRecords(QDropEvent* event)
             d_DEC)  decrease all members after the ORIGIN by one, stop after hitting address TARGET
         */
 
-        int originRowRaw = thisRowData.row();
-        int originRow = mProxyModel->mapToSource(mProxyModel->index(originRowRaw, 0)).row();
+        std::int32_t originRowRaw = thisRowData.row();
+        std::int32_t originRow = mProxyModel->mapToSource(mProxyModel->index(originRowRaw, 0)).row();
 
         newOrder.erase(newOrder.begin() + originRow - baseRow - 1);
         newOrder.emplace(newOrder.begin() + originRow - baseRow - 1, targetRow - baseRow - 1);
 
         if (originRow > targetRow)
         {
-            for (int i = targetRow - baseRow - 1; i < originRow - baseRow - 1; ++i)
+            for (std::int32_t i = targetRow - baseRow - 1; i < originRow - baseRow - 1; ++i)
             {
-                ++newOrder[i];
+                ++newOrder[static_cast<std::size_t>(i)];
             }
         }
         else
         {
-            for (int i = originRow - baseRow; i <= targetRow - baseRow - 1; ++i)
+            for (std::int32_t i = originRow - baseRow; i <= targetRow - baseRow - 1; ++i)
             {
-                --newOrder[i];
+                --newOrder[static_cast<std::size_t>(i)];
             }
         }
     }
@@ -677,7 +674,7 @@ void CSVWorld::Table::viewRecord()
 
     if (selectedRows.size() == 1)
     {
-        int row = selectedRows.begin()->row();
+        std::int32_t row = selectedRows.begin()->row();
 
         row = mProxyModel->mapToSource(mProxyModel->index(row, 0)).row();
 
@@ -750,16 +747,16 @@ void CSVWorld::Table::settingChanged(const CSMPrefs::Setting* setting)
     }
     else if (*setting == "Records/type-format" || *setting == "Records/status-format")
     {
-        int columns = mModel->columnCount();
+        std::int32_t columns = mModel->columnCount();
 
-        for (int i = 0; i < columns; ++i)
+        for (std::int32_t i = 0; i < columns; ++i)
             if (QAbstractItemDelegate* delegate = itemDelegateForColumn(i))
             {
                 dynamic_cast<CommandDelegate&>(*delegate).settingChanged(setting);
                 emit dataChanged(mModel->index(0, i), mModel->index(mModel->rowCount() - 1, i));
             }
     }
-    else if (setting->getParent()->getKey() == "ID Tables" && setting->getKey().substr(0, 6) == "double")
+    else if (setting->getParent()->getKey() == "ID Tables" && setting->getKey().starts_with("double"))
     {
         std::string modifierString = setting->getKey().substr(6);
 
@@ -797,23 +794,23 @@ void CSVWorld::Table::settingChanged(const CSMPrefs::Setting* setting)
 
 void CSVWorld::Table::tableSizeUpdate()
 {
-    int size = 0;
-    int deleted = 0;
-    int modified = 0;
+    std::int32_t size = 0;
+    std::int32_t deleted = 0;
+    std::int32_t modified = 0;
 
     if (mProxyModel->columnCount() > 0)
     {
-        int rows = mProxyModel->rowCount();
+        std::int32_t rows = mProxyModel->rowCount();
 
-        int columnIndex = mModel->searchColumnIndex(CSMWorld::Columns::ColumnId_Modification);
+        std::int32_t columnIndex = mModel->searchColumnIndex(CSMWorld::Columns::ColumnId_Modification);
 
         if (columnIndex != -1)
         {
-            for (int i = 0; i < rows; ++i)
+            for (std::int32_t i = 0; i < rows; ++i)
             {
                 QModelIndex index = mProxyModel->mapToSource(mProxyModel->index(i, 0));
 
-                int state = mModel->data(mModel->index(index.row(), columnIndex)).toInt();
+                std::int32_t state = mModel->getData(index.row(), columnIndex).toInt();
 
                 switch (state)
                 {
@@ -821,9 +818,6 @@ void CSVWorld::Table::tableSizeUpdate()
                         ++size;
                         break;
                     case CSMWorld::RecordBase::State_Modified:
-                        ++size;
-                        ++modified;
-                        break;
                     case CSMWorld::RecordBase::State_ModifiedOnly:
                         ++size;
                         ++modified;
@@ -831,6 +825,8 @@ void CSVWorld::Table::tableSizeUpdate()
                     case CSMWorld::RecordBase::State_Deleted:
                         ++deleted;
                         ++modified;
+                        break;
+                    default:
                         break;
                 }
             }
@@ -844,7 +840,7 @@ void CSVWorld::Table::tableSizeUpdate()
 
 void CSVWorld::Table::selectionSizeUpdate()
 {
-    emit selectionSizeChanged(selectionModel()->selectedRows().size());
+    emit selectionSizeChanged(static_cast<std::int32_t>(selectionModel()->selectedRows().size()));
 }
 
 void CSVWorld::Table::requestFocus(const std::string& id)
@@ -860,7 +856,7 @@ void CSVWorld::Table::requestFocus(const std::string& id)
     }
 }
 
-void CSVWorld::Table::recordFilterChanged(std::shared_ptr<CSMFilter::Node> filter)
+void CSVWorld::Table::recordFilterChanged(const std::shared_ptr<CSMFilter::Node>& filter)
 {
     mProxyModel->setFilter(filter);
     tableSizeUpdate();
@@ -877,17 +873,16 @@ void CSVWorld::Table::mouseMoveEvent(QMouseEvent* event)
 
 std::vector<std::string> CSVWorld::Table::getColumnsWithDisplay(CSMWorld::ColumnBase::Display display) const
 {
-    const int count = mModel->columnCount();
+    const std::int32_t count = mModel->columnCount();
 
     std::vector<std::string> titles;
-    for (int i = 0; i < count; ++i)
+    for (std::int32_t i = 0; i < count; ++i)
     {
-        CSMWorld::ColumnBase::Display columndisplay = static_cast<CSMWorld::ColumnBase::Display>(
-            mModel->headerData(i, Qt::Horizontal, CSMWorld::ColumnBase::Role_Display).toInt());
+        const auto columndisplay = mModel->getColumnDisplay(i);
 
         if (display == columndisplay)
         {
-            titles.emplace_back(mModel->headerData(i, Qt::Horizontal).toString().toUtf8().constData());
+            titles.emplace_back(CSMWorld::getString(mModel->headerData(i, Qt::Horizontal)));
         }
     }
     return titles;
@@ -913,19 +908,19 @@ void CSVWorld::Table::rowAdded(const std::string& id)
     tableSizeUpdate();
     if (mJumpToAddedRecord)
     {
-        int idColumn = mModel->findColumnIndex(CSMWorld::Columns::ColumnId_Id);
-        int end = mProxyModel->getModelIndex(id, idColumn).row();
+        std::int32_t idColumn = mModel->findColumnIndex(CSMWorld::Columns::ColumnId_Id);
+        std::int32_t end = mProxyModel->getModelIndex(id, idColumn).row();
         selectRow(end);
 
         // without this delay the scroll works but goes to top for add/clone
-        QMetaObject::invokeMethod(this, "queuedScrollTo", Qt::QueuedConnection, Q_ARG(int, end));
+        QMetaObject::invokeMethod(this, [this, end] { queuedScrollTo(end); }, Qt::QueuedConnection);
 
         if (mUnselectAfterJump)
             clearSelection();
     }
 }
 
-void CSVWorld::Table::queuedScrollTo(int row)
+void CSVWorld::Table::queuedScrollTo(std::int32_t row)
 {
     scrollTo(mProxyModel->index(row, 0), QAbstractItemView::PositionAtCenter);
 }
@@ -941,7 +936,7 @@ void CSVWorld::Table::dataChangedEvent(const QModelIndex& topLeft, const QModelI
     }
 }
 
-void CSVWorld::Table::jumpAfterModChanged(int state)
+void CSVWorld::Table::jumpAfterModChanged(std::int32_t state)
 {
     if (state == Qt::Checked)
         mAutoJump = true;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -30,10 +31,10 @@ namespace Rtx::Testing
         return positions;
     }
 
-    inline osg::ref_ptr<osg::DrawElementsUInt> makeTriangles(std::initializer_list<unsigned int> indices)
+    inline osg::ref_ptr<osg::DrawElementsUInt> makeTriangles(std::initializer_list<std::uint32_t> indices)
     {
         osg::ref_ptr<osg::DrawElementsUInt> triangles = new osg::DrawElementsUInt(osg::PrimitiveSet::TRIANGLES);
-        for (const unsigned int index : indices)
+        for (const std::uint32_t index : indices)
             triangles->push_back(index);
         return triangles;
     }
@@ -65,7 +66,7 @@ namespace Rtx::Testing
         texture->setWrap(osg::Texture::WRAP_S, osg::Texture::REPEAT);
         texture->setWrap(osg::Texture::WRAP_T, osg::Texture::REPEAT);
 
-        const unsigned int unit = static_cast<unsigned int>(state.getTextureAttributeList().size());
+        const auto unit = static_cast<std::uint32_t>(state.getTextureAttributeList().size());
         state.setTextureAttributeAndModes(unit, texture, osg::StateAttribute::ON);
         state.setTextureAttribute(
             unit, new SceneUtil::TextureType(std::string(sTextureRoleNames.name(role))), osg::StateAttribute::ON);
@@ -81,15 +82,16 @@ namespace Rtx::Testing
         paint(state, *image, role);
     }
 
-    /// A unit quad in the xy plane: four vertices, two triangles.
-    inline osg::ref_ptr<osg::Geometry> makeQuad()
+    /// A unit quad in the xy plane at height `z`: four vertices, two triangles. Two at one height are one mesh, as a
+    /// static mesh is the one its content is (`SceneDesc::addMesh`); at two heights, two.
+    inline osg::ref_ptr<osg::Geometry> makeQuad(const float z = 0.0f)
     {
         osg::ref_ptr<osg::Geometry> geometry = new osg::Geometry;
         geometry->setVertexArray(makePositions({
-            osg::Vec3f(0.0f, 0.0f, 0.0f),
-            osg::Vec3f(1.0f, 0.0f, 0.0f),
-            osg::Vec3f(1.0f, 1.0f, 0.0f),
-            osg::Vec3f(0.0f, 1.0f, 0.0f),
+            osg::Vec3f(0.0f, 0.0f, z),
+            osg::Vec3f(1.0f, 0.0f, z),
+            osg::Vec3f(1.0f, 1.0f, z),
+            osg::Vec3f(0.0f, 1.0f, z),
         }));
         geometry->addPrimitiveSet(makeTriangles({ 0, 1, 2, 0, 2, 3 }));
         return geometry;

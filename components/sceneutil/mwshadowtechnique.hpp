@@ -17,9 +17,9 @@
  * OpenSceneGraph Public License for more details.
 */
 
-#ifndef COMPONENTS_SCENEUTIL_MWSHADOWTECHNIQUE_H
-#define COMPONENTS_SCENEUTIL_MWSHADOWTECHNIQUE_H 1
+#pragma once
 
+#include <cstdint>
 #include <array>
 #include <memory>
 #include <mutex>
@@ -46,6 +46,7 @@ namespace SceneUtil {
         MWShadowTechnique();
 
         MWShadowTechnique(const MWShadowTechnique& vdsm, const osg::CopyOp& copyop = osg::CopyOp::SHALLOW_COPY);
+        MWShadowTechnique& operator=(const MWShadowTechnique&) = delete;
 
         META_Object(SceneUtil, MWShadowTechnique)
 
@@ -59,7 +60,7 @@ namespace SceneUtil {
         void cull(osgUtil::CullVisitor& cv) override;
 
         /** Resize any per context GLObject buffers to specified size. */
-        void resizeGLObjectBuffers(unsigned int maxSize) override;
+        void resizeGLObjectBuffers(std::uint32_t maxSize) override;
 
         /** If State is non-zero, this function releases any associated OpenGL objects for
         * the specified graphics context. Otherwise, releases OpenGL objects
@@ -98,17 +99,17 @@ namespace SceneUtil {
         public:
             ComputeLightSpaceBounds();
 
-            void apply(osg::Node& node) override final;
+            void apply(osg::Node& node) final;
             void apply(osg::Group& node) override;
 
-            void apply(osg::Drawable& drawable) override final;
+            void apply(osg::Drawable& drawable) final;
             void apply(osg::Geometry& drawable) override;
 
             void apply(osg::Billboard&) override;
 
             void apply(osg::Projection&) override;
 
-            void apply(osg::Transform& transform) override final;
+            void apply(osg::Transform& transform) final;
             void apply(osg::MatrixTransform& transform) override;
 
             void apply(osg::Camera&) override;
@@ -137,7 +138,7 @@ namespace SceneUtil {
             typedef std::vector<osg::Vec3d> Vertices;
             Vertices corners;
 
-            typedef std::vector<unsigned int> Indices;
+            typedef std::vector<std::uint32_t> Indices;
             typedef std::vector<Indices> Faces;
             Faces faces;
 
@@ -169,7 +170,7 @@ namespace SceneUtil {
 
         struct LightData : public osg::Referenced
         {
-            LightData(ViewDependentData* vdd);
+            explicit LightData(ViewDependentData* vdd);
 
             virtual void setLightData(osg::RefMatrix* lm, std::shared_ptr<const Light> l, const osg::Matrixd& modelViewMatrix);
 
@@ -183,7 +184,7 @@ namespace SceneUtil {
             osg::Vec3d                          lightDir;
             bool                                directionalLight;
 
-            typedef std::vector<unsigned int> ActiveTextureUnits;
+            typedef std::vector<std::uint32_t> ActiveTextureUnits;
             ActiveTextureUnits                   textureUnits;
         };
 
@@ -191,7 +192,7 @@ namespace SceneUtil {
 
         struct ShadowData : public osg::Referenced
         {
-            ShadowData(ViewDependentData* vdd);
+            explicit ShadowData(ViewDependentData* vdd);
 
             virtual void releaseGLObjects(osg::State* = nullptr) const;
 
@@ -199,8 +200,8 @@ namespace SceneUtil {
 
             ViewDependentData*                  _viewDependentData;
 
-            unsigned int                        _textureUnit;
-            unsigned int                        _sm_i;
+            std::uint32_t                        _textureUnit;
+            std::uint32_t                        _sm_i;
             osg::ref_ptr<osg::Texture2D>        _texture;
             osg::ref_ptr<osg::Camera>           _camera;
         };
@@ -211,7 +212,7 @@ namespace SceneUtil {
         class ViewDependentData : public osg::Referenced
         {
         public:
-            ViewDependentData(MWShadowTechnique* vdsm);
+            explicit ViewDependentData(MWShadowTechnique* vdsm);
 
             const MWShadowTechnique* getViewDependentShadowMap() const { return _viewDependentShadowMap; }
 
@@ -219,17 +220,17 @@ namespace SceneUtil {
 
             ShadowDataList& getShadowDataList() { return _shadowDataList; }
 
-            osg::StateSet* getStateSet(unsigned int traversalNumber) { return _stateset[traversalNumber % 2].get(); }
+            osg::StateSet* getStateSet(std::uint32_t traversalNumber) { return _stateset[traversalNumber % 2].get(); }
 
             virtual void releaseGLObjects(osg::State* = nullptr) const;
 
-            unsigned int numValidShadows(void) const { return _numValidShadows; }
+            std::uint32_t numValidShadows(void) const { return _numValidShadows; }
 
-            void setNumValidShadows(unsigned int numValidShadows) { _numValidShadows = numValidShadows; }
+            void setNumValidShadows(std::uint32_t numValidShadows) { _numValidShadows = numValidShadows; }
 
         protected:
             friend class MWShadowTechnique;
-            virtual ~ViewDependentData() {}
+            ~ViewDependentData() override = default;
 
             MWShadowTechnique*          _viewDependentShadowMap;
 
@@ -239,7 +240,7 @@ namespace SceneUtil {
             ShadowDataList              _shadowDataList;
             std::array<Uniforms, 2>     _uniforms;
 
-            unsigned int _numValidShadows;
+            std::uint32_t _numValidShadows{};
         };
 
         virtual ViewDependentData* createViewDependentData(osgUtil::CullVisitor* cv);
@@ -264,17 +265,17 @@ namespace SceneUtil {
 
         virtual bool adjustPerspectiveShadowMapCameraSettings(osgUtil::RenderStage* renderStage, Frustum& frustum, LightData& positionedLight, osg::Camera* camera, double viewNear, double viewFar);
         
-        virtual void assignShadowStateSettings(osgUtil::CullVisitor& cv, osg::Camera* camera, unsigned int sm_i, Uniforms& uniforms);
+        virtual void assignShadowStateSettings(osgUtil::CullVisitor& cv, osg::Camera* camera, std::uint32_t sm_i, Uniforms& uniforms);
         
-        virtual void assignValidRegionSettings(osgUtil::CullVisitor& cv, osg::Camera* camera, unsigned int sm_i, Uniforms& uniforms);
+        virtual void assignValidRegionSettings(osgUtil::CullVisitor& cv, osg::Camera* camera, std::uint32_t sm_i, Uniforms& uniforms);
 
         virtual void cullShadowReceivingScene(osgUtil::CullVisitor* cv) const;
 
         virtual void cullShadowCastingScene(osgUtil::CullVisitor* cv, osg::Camera* camera) const;
 
-        virtual osg::StateSet* prepareStateSetForRenderingShadow(ViewDependentData& vdd, unsigned int traversalNumber) const;
+        virtual osg::StateSet* prepareStateSetForRenderingShadow(ViewDependentData& vdd, std::uint32_t traversalNumber) const;
 
-        void setWorldMask(unsigned int worldMask) { _worldMask = worldMask; }
+        void setWorldMask(std::uint32_t worldMask) { _worldMask = worldMask; }
 
         // NerevarMoon: casters the viewing camera culls but the shadow pass keeps
         void setShadowOnlyMask(unsigned int mask) { _shadowOnlyMask = mask; }
@@ -282,7 +283,7 @@ namespace SceneUtil {
         osg::ref_ptr<osg::StateSet> getOrCreateShadowsBinStateSet();
 
     protected:
-        virtual ~MWShadowTechnique();
+        ~MWShadowTechnique() override;
 
         osg::ref_ptr<ComputeLightSpaceBounds>   _clsb;
 
@@ -315,23 +316,23 @@ namespace SceneUtil {
 
         float                                   _shadowFadeStart = 0.0f;
 
-        unsigned int                            _worldMask = ~0u;
-        unsigned int                            _shadowOnlyMask = 0;
+        std::uint32_t                            _worldMask = ~0u;
+        std::uint32_t                            _shadowOnlyMask = 0;
 
         class DebugHUD final : public osg::Referenced
         {
         public:
-            DebugHUD(int numberOfShadowMapsPerLight);
+            explicit DebugHUD(std::int32_t numberOfShadowMapsPerLight);
 
-            void draw(osg::ref_ptr<osg::Texture2D> texture, unsigned int shadowMapNumber, const osg::Matrixd &matrix, osgUtil::CullVisitor& cv);
+            void draw(const osg::ref_ptr<osg::Texture2D>& texture, std::uint32_t shadowMapNumber, const osg::Matrixd &matrix, osgUtil::CullVisitor& cv);
 
             void releaseGLObjects(osg::State* state = nullptr) const;
 
-            void setFrustumVertices(osg::ref_ptr<osg::Vec3Array> vertices, unsigned int traversalNumber);
+            void setFrustumVertices(const osg::ref_ptr<osg::Vec3Array>& vertices, std::uint32_t traversalNumber);
         protected:
             void addAnotherShadowMap();
 
-            static const int sDebugTextureUnit = 0;
+            static const std::int32_t sDebugTextureUnit = 0;
 
             std::vector<osg::ref_ptr<osg::Camera>> mDebugCameras;
             osg::ref_ptr<osg::Program> mDebugProgram;
@@ -352,5 +353,4 @@ namespace SceneUtil {
 
 // NOLINTEND(readability-identifier-naming)
 
-#endif
 // clang-format on

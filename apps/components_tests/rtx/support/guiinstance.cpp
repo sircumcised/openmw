@@ -59,7 +59,7 @@ namespace Rtx::Testing
         {
         public:
             CountedArchive(const std::filesystem::path& path, VFS::FileMap overrides, std::uint32_t& reads)
-                : mArchive(path)
+                : mArchive(path, {})
                 , mOverrides(std::move(overrides))
                 , mReads(reads)
             {
@@ -90,7 +90,7 @@ namespace Rtx::Testing
     }
 
     GuiInstance::GuiInstance(GuiSetup setup)
-        : mImages(&mVfs, 0.0)
+        : mImages(&mVfs, mBudget)
     {
         mVfs.addArchive(
             std::make_unique<CountedArchive>(std::filesystem::path{ OPENMW_PROJECT_SOURCE_DIR } / "files" / "data",

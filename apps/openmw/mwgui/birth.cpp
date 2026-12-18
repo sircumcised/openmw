@@ -1,23 +1,24 @@
 #include "birth.hpp"
 
+#include <cstddef>
+#include <cstdint>
+
 #include <MyGUI_Gui.h>
 #include <MyGUI_ImageBox.h>
 #include <MyGUI_ListBox.h>
 #include <MyGUI_ScrollView.h>
 #include <MyGUI_UString.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/player.hpp>
 #include <components/esm3/loadbsgn.hpp>
 #include <components/esm3/loadspel.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/settings/values.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/player.hpp"
 
 #include "widgets.hpp"
 
@@ -71,7 +72,7 @@ namespace MWGui
 
     void BirthDialog::setNextButtonShow(bool shown)
     {
-        MyGUI::Button* okButton;
+        MyGUI::Button* okButton = nullptr;
         getWidget(okButton, "OKButton");
 
         if (shown)
@@ -109,8 +110,8 @@ namespace MWGui
     {
         mCurrentBirthId = birthId;
         mBirthList->setIndexSelected(MyGUI::ITEM_NONE);
-        size_t count = mBirthList->getItemCount();
-        for (size_t i = 0; i < count; ++i)
+        std::size_t count = mBirthList->getItemCount();
+        for (std::size_t i = 0; i < count; ++i)
         {
             if (*mBirthList->getItemDataAt<ESM::RefId>(i) == birthId)
             {
@@ -131,7 +132,7 @@ namespace MWGui
         eventDone(this);
     }
 
-    void BirthDialog::onAccept(MyGUI::ListBox* sender, size_t index)
+    void BirthDialog::onAccept(MyGUI::ListBox* sender, std::size_t index)
     {
         onSelectBirth(sender, index);
         if (mBirthList->getIndexSelected() == MyGUI::ITEM_NONE)
@@ -144,7 +145,7 @@ namespace MWGui
         eventBack();
     }
 
-    void BirthDialog::onSelectBirth(MyGUI::ListBox* /*sender*/, size_t index)
+    void BirthDialog::onSelectBirth(MyGUI::ListBox* /*sender*/, std::size_t index)
     {
         if (index == MyGUI::ITEM_NONE)
             return;
@@ -174,18 +175,18 @@ namespace MWGui
         }
         std::sort(birthSigns.begin(), birthSigns.end(), sortBirthSigns);
 
-        int index = 0;
+        std::int32_t index = 0;
         for (auto& birthsignPair : birthSigns)
         {
             mBirthList->addItem(birthsignPair.second->mName, birthsignPair.first);
             if (mCurrentBirthId.empty())
             {
-                mBirthList->setIndexSelected(index);
+                mBirthList->setIndexSelected(static_cast<std::size_t>(index));
                 mCurrentBirthId = birthsignPair.first;
             }
             else if (birthsignPair.first == mCurrentBirthId)
             {
-                mBirthList->setIndexSelected(index);
+                mBirthList->setIndexSelected(static_cast<std::size_t>(index));
             }
 
             index++;
@@ -203,8 +204,8 @@ namespace MWGui
         if (mCurrentBirthId.empty())
             return;
 
-        Widgets::MWSpellPtr spellWidget;
-        const int lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
+        Widgets::MWSpellPtr spellWidget = nullptr;
+        const std::int32_t lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
         MyGUI::IntCoord coord(0, 0, mSpellArea->getWidth(), lineHeight);
 
         const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
@@ -216,15 +217,15 @@ namespace MWGui
 
         std::vector<ESM::RefId> abilities, powers, spells;
 
-        std::vector<ESM::RefId>::const_iterator it = birth->mPowers.mList.begin();
-        std::vector<ESM::RefId>::const_iterator end = birth->mPowers.mList.end();
+        auto it = birth->mPowers.mList.begin();
+        auto end = birth->mPowers.mList.end();
         for (; it != end; ++it)
         {
             const ESM::RefId& spellId = *it;
             const ESM::Spell* spell = store.get<ESM::Spell>().search(spellId);
             if (!spell)
                 continue; // Skip spells which cannot be found
-            ESM::Spell::SpellType type = static_cast<ESM::Spell::SpellType>(spell->mData.mType);
+            auto type = static_cast<ESM::Spell::SpellType>(spell->mData.mType);
             if (type != ESM::Spell::ST_Spell && type != ESM::Spell::ST_Ability && type != ESM::Spell::ST_Power)
                 continue; // We only want spell, ability and powers.
 
@@ -236,7 +237,7 @@ namespace MWGui
                 spells.push_back(spellId);
         }
 
-        int i = 0;
+        std::int32_t i = 0;
 
         struct
         {
@@ -244,11 +245,11 @@ namespace MWGui
             std::string_view label;
         } categories[3] = { { abilities, "sBirthsignmenu1" }, { powers, "sPowers" }, { spells, "sBirthsignmenu2" } };
 
-        for (size_t category = 0; category < 3; ++category)
+        for (std::size_t category = 0; category < 3; ++category)
         {
             if (!categories[category].spells.empty())
             {
-                MyGUI::TextBox* label
+                auto* label
                     = mSpellArea->createWidget<MyGUI::TextBox>("SandBrightText", coord, MyGUI::Align::Default, "Label");
                 label->setCaption(MyGUI::UString(MWBase::Environment::get().getWindowManager()->getGameSettingString(
                     categories[category].label, {})));

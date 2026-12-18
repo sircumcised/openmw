@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -12,19 +13,23 @@
 #include <volk.h>
 
 #include <apps/components_tests/rtx/support/death.hpp>
-#include <apps/components_tests/rtx/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
 #include <components/files/conversion.hpp>
 #include <components/rtx/common/error.hpp>
+#include <components/rtx/renderer/shaderset.hpp>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
+#include <components/rtxvulkan/device/faultreport.hpp>
 #include <components/rtxvulkan/device/graveyard.hpp>
 #include <components/rtxvulkan/device/instance.hpp>
 #include <components/rtxvulkan/device/loaderlayers.hpp>
 #include <components/rtxvulkan/device/notfinitecensus.hpp>
 #include <components/rtxvulkan/device/owned.hpp>
 #include <components/rtxvulkan/device/physicaldevice.hpp>
+#include <components/rtxvulkan/device/pipelinecache.hpp>
 #include <components/rtxvulkan/device/requirements.hpp>
 #include <components/rtxvulkan/device/result.hpp>
+#include <components/rtxvulkan/vulkanrenderer.hpp>
 
 namespace Rtx
 {
@@ -34,9 +39,12 @@ namespace Rtx
         /// suite these tests are reported under.
         using RtxDeviceTest = Testing::DeviceTest;
 
+        // An ending with nothing of its own takes no room beside its handle, under MSVC's ABI as under the others
+        // (`OMW_NO_UNIQUE_ADDRESS`).
+        static_assert(sizeof(Root<VkInstance, vkDestroyInstance>) == sizeof(VkInstance));
+
         /// **A wait for a value past every submit is a call out of its turn**, and not a device that
-        /// stopped answering: nothing will signal it, and waited, it sat out its patience and then
-        /// blamed the device.
+        /// stopped answering: nothing will signal it.
         TEST_F(RtxDeviceTest, aWaitForAValueNoSubmitSignalsIsAContractBroken)
         {
             const Device& device = *mHarness.mDevice;
@@ -48,24 +56,20 @@ namespace Rtx
         /// was.
         ///
         /// **The alternative cannot be told from success.** `vkWaitForFences` with no timeout makes a
-        /// device that will never signal and one still working the same call, and a stalled submit
-        /// took the whole suite with it — a wedged process, a GPU at full tilt, and no message. Every
-        /// wait in this renderer now has a deadline; this is the one that proves the deadline fires
-        /// rather than being a number nobody has ever reached.
-        ///
-        /// A fence nothing submits against, and a patience short enough that the test does not sit
-        /// out the real one. **The report says where the queue stands**, from what a device still
-        /// answering can be asked: the buffer markers, which both stages pass at a checkpoint once the
-        /// queue is done with it, where the build marks and the driver offers them
-        /// (`Device::checkpoint`), and nothing anywhere else — NVIDIA's checkpoints are asked only of
-        /// a lost device.
+        /// device that will never signal and one still working the same call, so every wait in this
+        /// renderer has a deadline; this proves the deadline fires rather than being a number nobody has
+        /// reached. A fence nothing submits against, and a patience short enough not to sit out the real
+        /// one. **The report says where the queue stands**, from what a device still answering can be
+        /// asked: the buffer markers both stages pass at a checkpoint once the queue is done with it,
+        /// where the build marks and the driver offers them (`FaultReport::checkpoint`), and nothing anywhere
+        /// else, NVIDIA's checkpoints being asked only of a lost device.
         TEST_F(RtxDeviceTest, aWaitOnADeviceThatNeverAnswersEndsAndNamesItself)
         {
             const Device& device = *mHarness.mDevice;
             const Checkpoint checkpoint{ "probe", 9 };
-            getPool().submitAndWait([&](VkCommandBuffer commands) { device.checkpoint(commands, &checkpoint); });
-            const bool marks
-                = sDebugNames && device.getPhysicalDevice().hasOptionalExtension(VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
+            getPool().submitAndWait(
+                [&](VkCommandBuffer commands) { device.getFaults().checkpoint(commands, checkpoint); });
+            const bool marks = device.getPhysicalDevice().hasOptionalExtension(VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
 
             const VkFenceCreateInfo unsignalled{
                 .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .pNext = nullptr, .flags = 0
@@ -81,7 +85,16 @@ namespace Rtx
                 std::string("a submit nobody made did not complete within 1 ms; the device has stopped answering")
                     + (marks ? "\n  the top of the pipe last passed `probe` of frame 9"
                                "\n  the bottom of the pipe last passed `probe` of frame 9"
-                             : ""));
+                             : "")
+                    + "\nsubmits in flight: 0 \\(");
+
+            // A picture's checkpoint names the picture, and not a frame.
+            const Checkpoint picture{ "probe", sPictureCheckpoint | 4 };
+            getPool().submitAndWait(
+                [&](VkCommandBuffer commands) { device.getFaults().checkpoint(commands, picture); });
+            if (marks)
+                Testing::expectDies([&] { awaitVk(device, fence, "a submit nobody made", 1'000'000ull); },
+                    "the top of the pipe last passed `probe` of picture 4");
 
             vkDestroyFence(device.getHandle(), fence, nullptr);
         }
@@ -141,7 +154,7 @@ namespace Rtx
             // The one optional entry point, present exactly where the driver offers its extension.
             // An extension enabled and never read is what this proves gone.
             const PhysicalDevice& physical = mHarness.mDevice->getPhysicalDevice();
-            EXPECT_EQ(mHarness.mDevice->canDescribeFault(),
+            EXPECT_EQ(mHarness.mDevice->getFaults().canDescribeFault(),
                 physical.hasOptionalExtension(VK_EXT_DEVICE_FAULT_EXTENSION_NAME));
 
             // Which card it is, as the card watch opens it: the vendor the device states, and a PCI
@@ -185,19 +198,18 @@ namespace Rtx
         }
 
         /// **A module's census word is its place among the census set's modules, sorted by name**,
-        /// whichever compile hand asked first, so a pipeline is the same to the driver's cache from
-        /// run to run: words handed out in the order pipelines were made moved with the trace's
-        /// compile threads, and the cache missed the trace's every pipeline. `accumulate` sorts
-        /// before `accumulateclamp`, `.` before `c`, and the `.spv` is no part of the name. A module
-        /// the directory does not hold is refused by name.
-        TEST_F(RtxDeviceTest, aModulesCensusWordIsItsPlaceInTheSortedDirectory)
+        /// whichever compile thread asked first, so a pipeline is the same to the driver's cache from run
+        /// to run. `accumulate` sorts before `accumulateclamp`, `.` before `c`, and the `.spv` is no part
+        /// of the name, here listed off the folder the set was read from. A module the set does not hold is
+        /// refused by name.
+        TEST_F(RtxDeviceTest, aModulesCensusWordIsItsPlaceInTheSortedSet)
         {
             const NotFiniteCensus* const census = getDevice().getCensus();
             ASSERT_NE(census, nullptr) << "the tests' device reads the census set";
 
             std::vector<std::string> modules;
             for (const std::filesystem::directory_entry& entry :
-                std::filesystem::directory_iterator(getDevice().getShaderDirectory()))
+                std::filesystem::directory_iterator(std::filesystem::path(OPENMW_RTX_CENSUS_SHADER_DIR)))
                 if (entry.path().extension() == ".spv")
                     modules.push_back(Files::pathToUnicodeString(entry.path().filename()));
             std::sort(modules.begin(), modules.end());
@@ -209,6 +221,25 @@ namespace Rtx
             EXPECT_EQ(census->kernelOf("accumulate.comp.spv") + 1, census->kernelOf("accumulateclamp.comp.spv"));
             EXPECT_EQ(census->kernelOf("accumulate.comp"), census->kernelOf("accumulate.comp.spv"));
             EXPECT_THROW(census->kernelOf("nothing.comp.spv"), InputError);
+        }
+
+        /// **A set out of name order, or naming a module twice, is refused where the device is made**: `find`
+        /// would miss a module the set holds, and the census would give two modules one word.
+        TEST_F(RtxDeviceTest, aShaderSetOutOfNameOrderOrNamingAModuleTwiceIsRefused)
+        {
+            constexpr std::array<std::uint32_t, 1> words{ 0x07230203 };
+            const std::array<std::array<ShaderModule, 2>, 2> refused{ {
+                { { { "b.spv", words }, { "a.spv", words } } },
+                { { { "a.spv", words }, { "a.spv", words } } },
+            } };
+            const Instance& instance = *mHarness.mInstance;
+            for (const std::array<ShaderModule, 2>& modules : refused)
+                Testing::expectDies(
+                    [&] {
+                        const Device device(instance, PhysicalDevice::select(instance.getHandle(), {}),
+                            ShaderSet{ .mModules = modules }, PipelineCacheSpec{}, DeviceReport{});
+                    },
+                    "a shader set out of name order, or naming a module twice");
         }
 
         TEST_F(RtxDeviceTest, everyRequiredFeatureIsActuallySupported)
@@ -230,6 +261,13 @@ namespace Rtx
                 report.find(mHarness.mDevice->getPhysicalDevice().getProperties().mProperties2.properties.deviceName),
                 std::string::npos);
             EXPECT_NE(report.find("max primitive count"), std::string::npos);
+
+            // **The renderer's description holds it and ends with its own last line**, which the game's log writes
+            // under a heading and `info` ends itself: a newline after it was a blank line in every log.
+            const std::string description = Testing::getRenderer().describeDevice();
+            EXPECT_NE(description.find(report), std::string::npos);
+            EXPECT_TRUE(description.starts_with("loader:")) << description;
+            EXPECT_TRUE(description.ends_with("logical device and every required entry point: ok")) << description;
         }
     }
 }

@@ -1,10 +1,11 @@
-#ifndef CSV_RENDER_BRUSHDRAW_H
-#define CSV_RENDER_BRUSHDRAW_H
+#pragma once
+
+#include <cstdint>
 
 #include <osg/Vec3d>
 #include <osg/ref_ptr>
 
-#include "../widget/brushshapes.hpp"
+#include <apps/opencs/view/widget/brushshapes.hpp>
 
 namespace osg
 {
@@ -17,10 +18,12 @@ namespace CSVRender
     class BrushDraw
     {
     public:
-        BrushDraw(osg::ref_ptr<osg::Group> parentNode, bool textureMode = false);
+        explicit BrushDraw(osg::ref_ptr<osg::Group> parentNode, bool textureMode = false);
         ~BrushDraw();
+        BrushDraw(const BrushDraw&) = delete;
+        BrushDraw& operator=(const BrushDraw&) = delete;
 
-        void update(osg::Vec3d point, int brushSize, CSVWidget::BrushShape toolShape);
+        void update(osg::Vec3d point, std::int32_t brushSize, CSVWidget::BrushShape toolShape);
         void hide();
 
     private:
@@ -37,5 +40,3 @@ namespace CSVRender
         float mLandSizeFactor;
     };
 }
-
-#endif

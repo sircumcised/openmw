@@ -1,3 +1,6 @@
+#include "projectile.hpp"
+
+#include <cstdint>
 #include <memory>
 
 #include <BulletCollision/CollisionShapes/btSphereShape.h>
@@ -8,13 +11,12 @@
 #include "collisiontype.hpp"
 #include "mtphysics.hpp"
 #include "object.hpp"
-#include "projectile.hpp"
 
 namespace MWPhysics
 {
     Projectile::Projectile(const MWWorld::Ptr& caster, const osg::Vec3f& position, float radius,
         PhysicsTaskScheduler* scheduler, PhysicsSystem* physicssystem)
-        : PtrHolder(MWWorld::Ptr(), position)
+        : PtrHolder(MWWorld::Ptr(), Misc::WorldPosition(position))
         , mHitWater(false)
         , mActive(true)
         , mHitTarget(nullptr)
@@ -32,10 +34,10 @@ namespace MWPhysics
 
         mPosition = position;
         mPreviousPosition = position;
-        mSimulationPosition = position;
+        mSimulationPosition = Misc::WorldPosition(position);
         setCaster(caster);
 
-        const int collisionMask = CollisionType_World | CollisionType_HeightMap | CollisionType_Actor
+        const std::int32_t collisionMask = CollisionType_World | CollisionType_HeightMap | CollisionType_Actor
             | CollisionType_Door | CollisionType_Water | CollisionType_Projectile;
         mTaskScheduler->addCollisionObject(mCollisionObject.get(), CollisionType_Projectile, collisionMask);
 

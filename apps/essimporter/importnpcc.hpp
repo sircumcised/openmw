@@ -1,8 +1,8 @@
-#ifndef OPENMW_ESSIMPORT_NPCC_H
-#define OPENMW_ESSIMPORT_NPCC_H
+#pragma once
+
+#include <cstdint>
 
 #include <components/esm3/aipackage.hpp>
-#include <cstdint>
 
 #include "importinventory.hpp"
 
@@ -18,12 +18,12 @@ namespace ESSImport
     {
         struct NPDT
         {
-            unsigned char mDisposition;
-            unsigned char unknown;
-            unsigned char mReputation;
-            unsigned char unknown2;
-            int32_t mIndex;
-        } mNPDT;
+            std::uint8_t mDisposition;
+            std::uint8_t unknown;
+            std::uint8_t mReputation;
+            std::uint8_t unknown2;
+            std::int32_t mIndex;
+        } mNPDT{};
 
         Inventory mInventory;
         ESM::AIPackageList mAiPackages;
@@ -32,5 +32,3 @@ namespace ESSImport
     };
 
 }
-
-#endif

@@ -1,17 +1,13 @@
 #include "visitor.hpp"
 
+#include <string_view>
+
 #include <osg/Drawable>
 #include <osg/MatrixTransform>
-
-#include <osgParticle/ParticleSystem>
-
 #include <osgAnimation/Bone>
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/strings/algorithm.hpp>
-
-#include <cstring>
-#include <string_view>
 
 namespace SceneUtil
 {
@@ -66,10 +62,10 @@ namespace SceneUtil
 
     void RemoveVisitor::remove()
     {
-        for (RemoveVec::iterator it = mToRemove.begin(); it != mToRemove.end(); ++it)
+        for (auto& entry : mToRemove)
         {
-            if (!it->second->removeChild(it->first))
-                Log(Debug::Error) << "error removing " << it->first->getName();
+            if (!entry.second->removeChild(entry.first))
+                Log(Debug::Error) << "error removing " << entry.first->getName();
         }
     }
 
@@ -106,9 +102,9 @@ namespace SceneUtil
 
     void CleanObjectRootVisitor::applyDrawable(osg::Node& node)
     {
-        osg::NodePath::iterator parent = getNodePath().end() - 2;
+        auto parent = getNodePath().end() - 2;
         // We know that the parent is a Group because only Groups can have children.
-        osg::Group* parentGroup = static_cast<osg::Group*>(*parent);
+        auto* parentGroup = static_cast<osg::Group*>(*parent);
 
         // Try to prune nodes that would be empty after the removal
         if (parent != getNodePath().begin())

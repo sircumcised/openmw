@@ -28,9 +28,10 @@
 
 #include <stdexcept>
 
-#include "reader.hpp"
 #include <components/esm/refid.hpp> // FIXME: for workaround
-//#include "writer.hpp"
+
+#include "reader.hpp"
+// #include "writer.hpp"
 
 void ESM4::Road::load(ESM4::Reader& reader)
 {
@@ -59,14 +60,14 @@ void ESM4::Road::load(ESM4::Reader& reader)
             }
             case ESM::fourCC("PGRR"):
             {
-                PGRR link;
-                RDRP linkPt;
+                PGRR link{};
+                RDRP linkPt{};
 
                 for (std::size_t i = 0; i < mNodes.size(); ++i)
                 {
                     for (std::size_t j = 0; j < mNodes[i].numLinks; ++j)
                     {
-                        link.startNode = std::int16_t(i);
+                        link.startNode = static_cast<std::int16_t>(i);
 
                         reader.get(linkPt);
 
@@ -78,7 +79,7 @@ void ESM4::Road::load(ESM4::Reader& reader)
                                 continue;
                             else
                             {
-                                link.endNode = std::int16_t(k);
+                                link.endNode = static_cast<std::int16_t>(k);
                                 mLinks.push_back(link);
 
                                 found = true;

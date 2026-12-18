@@ -1,17 +1,19 @@
 #include "cellref.hpp"
 
+#include <algorithm>
 #include <cassert>
+#include <cstdint>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/spellutil.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/esm/refid.hpp>
 #include <components/esm3/loadcell.hpp>
 #include <components/esm3/objectstate.hpp>
 #include <components/esm4/loadrefr.hpp>
 
-#include "apps/openmw/mwbase/environment.hpp"
-#include "apps/openmw/mwbase/world.hpp"
-#include "apps/openmw/mwmechanics/spellutil.hpp"
-#include "apps/openmw/mwworld/esmstore.hpp"
+#include "esmstore.hpp"
 
 namespace MWWorld
 {
@@ -30,6 +32,16 @@ namespace MWWorld
     {
     }
 
+    CellRef CellRef::loadedOver(const CellRef& made, const ESM::CellRef& saved)
+    {
+        CellRef loaded(saved);
+        loaded.mPlacementWritten = made.mPlacementWritten || made.getRefNum() != saved.mRefNum
+            || made.getPosition() != saved.mPos || made.getScale() != saved.mScale;
+        return loaded;
+    }
+
+    // An exception here ends the process, which is what this function means.
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     ESM::RefNum CellRef::getRefNum() const noexcept
     {
         return std::visit(ESM::VisitOverload{
@@ -55,7 +67,7 @@ namespace MWWorld
             lastAssignedRefNum.mIndex++;
             if (lastAssignedRefNum.mIndex == 0) // mIndex overflow, so mContentFile should be changed
             {
-                if (lastAssignedRefNum.mContentFile > std::numeric_limits<int32_t>::min())
+                if (lastAssignedRefNum.mContentFile > std::numeric_limits<std::int32_t>::min())
                     lastAssignedRefNum.mContentFile--;
                 else
                     Log(Debug::Error) << "RefNum counter overflow in CellRef::getOrAssignRefNum";
@@ -123,6 +135,7 @@ namespace MWWorld
         if (scale != getScale())
         {
             mChanged = true;
+            mPlacementWritten = true;
             std::visit([scale](auto&& ref) { ref.mScale = scale; }, mCellRef.mVariant);
         }
     }
@@ -130,6 +143,7 @@ namespace MWWorld
     void CellRef::setPosition(const ESM::Position& position)
     {
         mChanged = true;
+        mPlacementWritten = mPlacementWritten || position != getPosition();
         std::visit([&position](auto&& ref) { ref.mPos = position; }, mCellRef.mVariant);
     }
 
@@ -145,7 +159,7 @@ namespace MWWorld
 
     float CellRef::getNormalizedEnchantmentCharge(const ESM::Enchantment& enchantment) const
     {
-        const int maxCharge = MWMechanics::getEnchantmentCharge(enchantment);
+        const std::int32_t maxCharge = MWMechanics::getEnchantmentCharge(enchantment);
         if (maxCharge == 0)
         {
             return 0;
@@ -175,14 +189,19 @@ namespace MWWorld
         }
     }
 
-    void CellRef::setCharge(int charge)
+    void CellRef::setCharge(std::int32_t charge)
     {
-        std::visit(ESM::VisitOverload{
-                       [&](ESM4::Reference& /*ref*/) {},
-                       [&](ESM4::ActorCharacter&) {},
-                       [&](ESM::CellRef& ref) { ref.mChargeInt = charge; },
-                   },
-            mCellRef.mVariant);
+        if (charge != getCharge())
+        {
+            mChanged = true;
+
+            std::visit(ESM::VisitOverload{
+                           [&](ESM4::Reference& /*ref*/) {},
+                           [&](ESM4::ActorCharacter&) {},
+                           [&](ESM::CellRef& ref) { ref.mChargeInt = charge; },
+                       },
+                mCellRef.mVariant);
+        }
     }
 
     void CellRef::applyChargeRemainderToBeSubtracted(float chargeRemainder)
@@ -192,10 +211,10 @@ namespace MWWorld
             if (cellRef3.mChargeIntRemainder <= -1.0f)
             {
                 float newChargeRemainder = std::modf(cellRef3.mChargeIntRemainder, &cellRef3.mChargeIntRemainder);
-                cellRef3.mChargeInt += static_cast<int>(cellRef3.mChargeIntRemainder);
+                cellRef3.mChargeInt += static_cast<std::int32_t>(cellRef3.mChargeIntRemainder);
                 cellRef3.mChargeIntRemainder = newChargeRemainder;
-                if (cellRef3.mChargeInt < 0)
-                    cellRef3.mChargeInt = 0;
+                cellRef3.mChargeInt = std::max(cellRef3.mChargeInt, 0);
+                mChanged = true;
             }
         };
         std::visit(ESM::VisitOverload{
@@ -218,12 +237,17 @@ namespace MWWorld
 
     void CellRef::setChargeFloat(float charge)
     {
-        std::visit(ESM::VisitOverload{
-                       [&](ESM4::Reference& /*ref*/) {},
-                       [&](ESM4::ActorCharacter&) {},
-                       [&](ESM::CellRef& ref) { ref.mChargeFloat = charge; },
-                   },
-            mCellRef.mVariant);
+        if (charge != getChargeFloat())
+        {
+            mChanged = true;
+
+            std::visit(ESM::VisitOverload{
+                           [&](ESM4::Reference& /*ref*/) {},
+                           [&](ESM4::ActorCharacter&) {},
+                           [&](ESM::CellRef& ref) { ref.mChargeFloat = charge; },
+                       },
+                mCellRef.mVariant);
+        }
     }
 
     const std::string& CellRef::getGlobalVariable() const
@@ -250,7 +274,7 @@ namespace MWWorld
         }
     }
 
-    void CellRef::setFactionRank(int factionRank)
+    void CellRef::setFactionRank(std::int32_t factionRank)
     {
         if (factionRank != getFactionRank())
         {
@@ -265,6 +289,7 @@ namespace MWWorld
     {
         if (owner != getOwner())
         {
+            mChanged = true;
             std::visit(ESM::VisitOverload{
                            [&](ESM4::Reference& /*ref*/) {},
                            [&](ESM4::ActorCharacter&) {},
@@ -302,13 +327,13 @@ namespace MWWorld
         }
     }
 
-    void CellRef::setLockLevel(int lockLevel)
+    void CellRef::setLockLevel(std::int32_t lockLevel)
     {
         if (lockLevel != getLockLevel())
         {
             mChanged = true;
             std::visit(ESM::VisitOverload{
-                           [&](ESM4::Reference& ref) { ref.mLockLevel = static_cast<int8_t>(lockLevel); },
+                           [&](ESM4::Reference& ref) { ref.mLockLevel = static_cast<std::int8_t>(lockLevel); },
                            [&](ESM4::ActorCharacter&) {},
                            [&](ESM::CellRef& ref) { ref.mLockLevel = lockLevel; },
                        },
@@ -316,7 +341,7 @@ namespace MWWorld
         }
     }
 
-    void CellRef::lock(int lockLevel)
+    void CellRef::lock(std::int32_t lockLevel)
     {
         setLockLevel(lockLevel);
         setLocked(true);
@@ -377,7 +402,7 @@ namespace MWWorld
         }
     }
 
-    void CellRef::setCount(int value)
+    void CellRef::setCount(std::int32_t value)
     {
         if (value != getCount(false))
         {

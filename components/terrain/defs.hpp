@@ -1,5 +1,4 @@
-#ifndef COMPONENTS_TERRAIN_DEFS_HPP
-#define COMPONENTS_TERRAIN_DEFS_HPP
+#pragma once
 
 #include <components/vfs/pathutil.hpp>
 
@@ -18,12 +17,10 @@ namespace Terrain
     {
         VFS::Path::Normalized mDiffuseMap;
         VFS::Path::Normalized mNormalMap;
-        bool mParallax; // Height info in normal map alpha channel?
-        bool mSpecular; // Specular info in diffuse map alpha channel?
+        bool mParallax{}; // Height info in normal map alpha channel?
+        bool mSpecular{}; // Specular info in diffuse map alpha channel?
 
         bool requiresShaders() const { return !mNormalMap.empty() || mSpecular; }
     };
 
 }
-
-#endif

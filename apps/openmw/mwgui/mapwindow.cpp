@@ -1,5 +1,10 @@
 #include "mapwindow.hpp"
 
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <numeric>
+
 #include <MyGUI_Button.h>
 #include <MyGUI_FactoryManager.h>
 #include <MyGUI_Gui.h>
@@ -12,31 +17,25 @@
 #include <MyGUI_TextIterator.h>
 #include <MyGUI_Window.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwrender/globalmap.hpp>
+#include <apps/openmw/mwrender/localmap.hpp>
+#include <apps/openmw/mwrender/offscreenview.hpp>
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/player.hpp>
+#include <apps/openmw/mwworld/worldmodel.hpp>
 #include <components/esm3/esmwriter.hpp>
 #include <components/esm3/globalmap.hpp>
 #include <components/settings/values.hpp>
 
-#include "../mwbase/environment.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/player.hpp"
-#include "../mwworld/worldmodel.hpp"
-
-#include "../mwrender/globalmap.hpp"
-#include "../mwrender/localmap.hpp"
-#include "../mwrender/offscreenview.hpp"
-
 #include "confirmationdialog.hpp"
-
-#include <numeric>
 
 namespace
 {
-
-    constexpr int cellSize = Constants::CellSizeInUnits;
+    constexpr std::int32_t cellSize = Constants::CellSizeInUnits;
     constexpr float speed = 1.08f; // the zoom speed, it should be greater than 1
 
     enum LocalMapWidgetDepth
@@ -82,30 +81,34 @@ namespace MWGui
         void onMouseSetFocus(MyGUI::Widget* /*oldWidget*/) override { setColour(mHoverColour); }
     };
 
-    MyGUI::IntRect createRect(const MyGUI::IntPoint& center, int radius)
+    namespace
     {
-        return { center.left - radius, center.top - radius, center.left + radius, center.top + radius };
-    }
+        MyGUI::IntRect createRect(const MyGUI::IntPoint& center, std::int32_t radius)
+        {
+            return { center.left - radius, center.top - radius, center.left + radius, center.top + radius };
+        }
 
-    int getLocalViewingDistance(const MWRender::LocalMap& map)
-    {
-        if (!Settings::map().mAllowZooming)
-            return Constants::CellGridRadius;
-        const int viewingDistanceInCells = static_cast<int>(map.getGroundReach() / Constants::CellSizeInUnits);
-        return std::clamp(
-            viewingDistanceInCells, Constants::CellGridRadius, Settings::map().mMaxLocalViewingDistance.get());
-    }
+        std::int32_t getLocalViewingDistance(const MWRender::LocalMap& map)
+        {
+            if (!Settings::map().mAllowZooming)
+                return Constants::CellGridRadius;
+            const auto viewingDistanceInCells
+                = static_cast<std::int32_t>(map.getGroundReach() / Constants::CellSizeInUnits);
+            return std::clamp(
+                viewingDistanceInCells, Constants::CellGridRadius, Settings::map().mMaxLocalViewingDistance.get());
+        }
 
-    ESM::RefId getCellIdInWorldSpace(const MWWorld::Cell& cell, int x, int y)
-    {
-        if (cell.isExterior())
-            return ESM::Cell::generateIdForCell(true, {}, x, y);
-        return cell.getId();
-    }
+        ESM::RefId getCellIdInWorldSpace(const MWWorld::Cell& cell, std::int32_t x, std::int32_t y)
+        {
+            if (cell.isExterior())
+                return ESM::Cell::generateIdForCell(true, {}, x, y);
+            return cell.getId();
+        }
 
-    void setCanvasSize(MyGUI::ScrollView* scrollView, const MyGUI::IntRect& grid, int widgetSize)
-    {
-        scrollView->setCanvasSize(widgetSize * (grid.width() + 1), widgetSize * (grid.height() + 1));
+        void setCanvasSize(MyGUI::ScrollView* scrollView, const MyGUI::IntRect& grid, std::int32_t widgetSize)
+        {
+            scrollView->setCanvasSize(widgetSize * (grid.width() + 1), widgetSize * (grid.height() + 1));
+        }
     }
 
     void CustomMarkerCollection::addMarker(const ESM::CustomMarker& marker, bool triggerEvent)
@@ -119,7 +122,7 @@ namespace MWGui
     {
         std::pair<ContainerType::iterator, ContainerType::iterator> range = mMarkers.equal_range(marker.mCell);
 
-        for (ContainerType::iterator it = range.first; it != range.second; ++it)
+        for (auto it = range.first; it != range.second; ++it)
         {
             if (it->second == marker)
             {
@@ -135,7 +138,7 @@ namespace MWGui
     {
         std::pair<ContainerType::iterator, ContainerType::iterator> range = mMarkers.equal_range(marker.mCell);
 
-        for (ContainerType::iterator it = range.first; it != range.second; ++it)
+        for (auto it = range.first; it != range.second; ++it)
         {
             if (it->second == marker)
             {
@@ -168,7 +171,7 @@ namespace MWGui
         return mMarkers.equal_range(cellId);
     }
 
-    size_t CustomMarkerCollection::size() const
+    std::size_t CustomMarkerCollection::size() const
     {
         return mMarkers.size();
     }
@@ -191,12 +194,12 @@ namespace MWGui
 
     MWGui::LocalMapBase::MapEntry& LocalMapBase::addMapEntry()
     {
-        const int mapWidgetSize = static_cast<int>(getWidgetSize());
-        MyGUI::ImageBox* map = mLocalMap->createWidget<MyGUI::ImageBox>(
+        const auto mapWidgetSize = static_cast<std::int32_t>(getWidgetSize());
+        auto* map = mLocalMap->createWidget<MyGUI::ImageBox>(
             "ImageBox", MyGUI::IntCoord(0, 0, mapWidgetSize, mapWidgetSize), MyGUI::Align::Top | MyGUI::Align::Left);
         map->setDepth(Local_MapLayer);
 
-        MyGUI::ImageBox* fog = mLocalMap->createWidget<MyGUI::ImageBox>(
+        auto* fog = mLocalMap->createWidget<MyGUI::ImageBox>(
             "ImageBox", MyGUI::IntCoord(0, 0, mapWidgetSize, mapWidgetSize), MyGUI::Align::Top | MyGUI::Align::Left);
         fog->setDepth(Local_FogLayer);
         fog->setColour(MyGUI::Colour(0, 0, 0));
@@ -207,20 +210,20 @@ namespace MWGui
         return mMaps.emplace_back(map, fog);
     }
 
-    void LocalMapBase::init(MyGUI::ScrollView* widget, MyGUI::ImageBox* compass, int cellDistance)
+    void LocalMapBase::init(MyGUI::ScrollView* widget, MyGUI::ImageBox* compass, std::int32_t cellDistance)
     {
         mLocalMap = widget;
         mCompass = compass;
         mGrid = createRect({ 0, 0 }, cellDistance);
 
-        const int mapWidgetSize = static_cast<int>(getWidgetSize());
+        const auto mapWidgetSize = static_cast<std::int32_t>(getWidgetSize());
         setCanvasSize(mLocalMap, mGrid, mapWidgetSize);
 
         mCompass->setDepth(Local_CompassLayer);
         mCompass->setNeedMouseFocus(false);
 
-        int numCells = (mGrid.width() + 1) * (mGrid.height() + 1);
-        for (int i = 0; i < numCells; ++i)
+        std::int32_t numCells = (mGrid.width() + 1) * (mGrid.height() + 1);
+        for (std::int32_t i = 0; i < numCells; ++i)
             addMapEntry();
     }
 
@@ -245,19 +248,21 @@ namespace MWGui
         redraw();
     }
 
-    MyGUI::IntPoint LocalMapBase::getPosition(int cellX, int cellY, float nX, float nY) const
+    MyGUI::IntPoint LocalMapBase::getPosition(std::int32_t cellX, std::int32_t cellY, float nX, float nY) const
     {
         // normalized cell coordinates
         auto mapWidgetSize = getWidgetSize();
-        return MyGUI::IntPoint(static_cast<int>(std::round((nX + cellX - mGrid.left) * mapWidgetSize)),
-            static_cast<int>(std::round((nY - cellY + mGrid.bottom) * mapWidgetSize)));
+        return MyGUI::IntPoint(static_cast<std::int32_t>(std::round(
+                                   (nX + static_cast<float>(cellX) - static_cast<float>(mGrid.left)) * mapWidgetSize)),
+            static_cast<std::int32_t>(
+                std::round((nY - static_cast<float>(cellY) + static_cast<float>(mGrid.bottom)) * mapWidgetSize)));
     }
 
     MyGUI::IntPoint LocalMapBase::getMarkerPosition(float worldX, float worldY, MarkerUserData& markerPos) const
     {
         osg::Vec2i cellIndex;
         // normalized cell coordinates
-        float nX, nY;
+        float nX = NAN, nY = NAN;
 
         if (mActiveCell->isExterior())
         {
@@ -265,9 +270,9 @@ namespace MWGui
             cellIndex.x() = cellPos.mX;
             cellIndex.y() = cellPos.mY;
 
-            nX = (worldX - cellSize * cellIndex.x()) / cellSize;
+            nX = (worldX - static_cast<float>(cellSize * cellIndex.x())) / cellSize;
             // Image space is -Y up, cells are Y up
-            nY = 1 - (worldY - cellSize * cellIndex.y()) / cellSize;
+            nY = 1 - (worldY - static_cast<float>(cellSize * cellIndex.y())) / cellSize;
         }
         else
             mLocalMapRender->worldToInteriorMapPosition({ worldX, worldY }, nX, nY, cellIndex.x(), cellIndex.y());
@@ -280,9 +285,9 @@ namespace MWGui
     }
 
     MyGUI::IntCoord LocalMapBase::getMarkerCoordinates(
-        float worldX, float worldY, MarkerUserData& markerPos, unsigned short markerSize) const
+        float worldX, float worldY, MarkerUserData& markerPos, std::uint16_t markerSize) const
     {
-        int halfMarkerSize = markerSize / 2;
+        std::int32_t halfMarkerSize = markerSize / 2;
         auto position = getMarkerPosition(worldX, worldY, markerPos);
         return MyGUI::IntCoord(position.left - halfMarkerSize, position.top - halfMarkerSize, markerSize, markerSize);
     }
@@ -291,7 +296,7 @@ namespace MWGui
     {
         MarkerUserData data(mLocalMapRender);
         data.caption = name;
-        MarkerWidget* markerWidget = mLocalMap->createWidget<MarkerWidget>(
+        auto* markerWidget = mLocalMap->createWidget<MarkerWidget>(
             "MarkerButton", getMarkerCoordinates(x, y, data, 8), MyGUI::Align::Default);
         markerWidget->setNormalColour(
             MyGUI::Colour::parse(MyGUI::LanguageManager::getInstance().replaceTags("#{fontcolour=normal}")));
@@ -314,7 +319,7 @@ namespace MWGui
         mLocalMap->setViewOffset(viewOffset);
     }
 
-    void LocalMapBase::updateMarkerCoordinates(MyGUI::Widget* widget, unsigned short markerSize) const
+    void LocalMapBase::updateMarkerCoordinates(MyGUI::Widget* widget, std::uint16_t markerSize) const
     {
         MarkerUserData& markerPos(*widget->getUserData<MarkerUserData>());
         auto position = getPosition(markerPos.cellX, markerPos.cellY, markerPos.nX, markerPos.nY);
@@ -339,7 +344,7 @@ namespace MWGui
             {
                 const ESM::CustomMarker& marker = it->second;
                 MarkerUserData markerPos(mLocalMapRender);
-                MarkerWidget* markerWidget = mLocalMap->createWidget<MarkerWidget>("CustomMarkerButton",
+                auto* markerWidget = mLocalMap->createWidget<MarkerWidget>("CustomMarkerButton",
                     getMarkerCoordinates(marker.mWorldX, marker.mWorldY, markerPos, 16), MyGUI::Align::Default);
                 markerWidget->setDepth(Local_MarkerAboveFogLayer);
                 markerWidget->setUserString("ToolTipType", "Layout");
@@ -355,9 +360,9 @@ namespace MWGui
         };
         if (mActiveCell->isExterior())
         {
-            for (int x = mGrid.left; x <= mGrid.right; ++x)
+            for (std::int32_t x = mGrid.left; x <= mGrid.right; ++x)
             {
-                for (int y = mGrid.top; y <= mGrid.bottom; ++y)
+                for (std::int32_t y = mGrid.top; y <= mGrid.bottom; ++y)
                 {
                     ESM::RefId cellRefId = getCellIdInWorldSpace(*mActiveCell, x, y);
                     updateMarkers(mCustomMarkers.getMarkers(cellRefId));
@@ -382,8 +387,8 @@ namespace MWGui
             widget->setVisible(false);
         mInteriorDoorMarkerWidgets.clear();
 
-        const int x = cell.getGridX();
-        const int y = cell.getGridY();
+        const std::int32_t x = cell.getGridX();
+        const std::int32_t y = cell.getGridY();
 
         const MyGUI::IntRect prevGrid = mGrid;
 
@@ -421,9 +426,9 @@ namespace MWGui
 
             if (mActiveCell && mActiveCell->isExterior())
             {
-                for (int cx = prevGrid.left; cx <= prevGrid.right; ++cx)
+                for (std::int32_t cx = prevGrid.left; cx <= prevGrid.right; ++cx)
                 {
-                    for (int cy = prevGrid.top; cy <= prevGrid.bottom; ++cy)
+                    for (std::int32_t cy = prevGrid.top; cy <= prevGrid.bottom; ++cy)
                     {
                         if (!mGrid.inside({ cx, cy }))
                             mLocalMapRender->removeExteriorCell(cx, cy);
@@ -460,9 +465,9 @@ namespace MWGui
         };
 
         std::size_t usedEntries = 0;
-        for (int cx = mGrid.left; cx <= mGrid.right; ++cx)
+        for (std::int32_t cx = mGrid.left; cx <= mGrid.right; ++cx)
         {
-            for (int cy = mGrid.top; cy <= mGrid.bottom; ++cy)
+            for (std::int32_t cy = mGrid.top; cy <= mGrid.bottom; ++cy)
             {
                 MapEntry& entry = usedEntries < mMaps.size() ? mMaps[usedEntries] : addMapEntry();
                 entry.mCellX = cx;
@@ -513,10 +518,10 @@ namespace MWGui
 
     float LocalMapBase::getWidgetSize() const
     {
-        return mLocalMapZoom * Settings::map().mLocalMapWidgetSize;
+        return mLocalMapZoom * static_cast<float>(Settings::map().mLocalMapWidgetSize);
     }
 
-    void LocalMapBase::setPlayerPos(int cellX, int cellY, const float nx, const float ny)
+    void LocalMapBase::setPlayerPos(std::int32_t cellX, std::int32_t cellY, const float nx, const float ny)
     {
         MyGUI::IntPoint pos = getPosition(cellX, cellY, nx, ny) - MyGUI::IntPoint{ 16, 16 };
 
@@ -526,7 +531,7 @@ namespace MWGui
 
             mCompass->setPosition(pos);
         }
-        osg::Vec2f curPos((cellX + nx) * cellSize, (cellY + 1 - ny) * cellSize);
+        osg::Vec2f curPos((static_cast<float>(cellX) + nx) * cellSize, (static_cast<float>(cellY + 1) - ny) * cellSize);
         if (static_cast<double>((curPos - mCurPos).length2()) > 0.001)
         {
             mCurPos = curPos;
@@ -542,7 +547,7 @@ namespace MWGui
         notifyPlayerUpdate();
 
         MyGUI::ISubWidget* main = mCompass->getSubWidgetMain();
-        MyGUI::RotatingSkin* rotatingSubskin = main->castType<MyGUI::RotatingSkin>();
+        auto* rotatingSubskin = main->castType<MyGUI::RotatingSkin>();
         rotatingSubskin->setCenter(MyGUI::IntPoint(16, 16));
         float angle = std::atan2(x, y);
         rotatingSubskin->setAngle(angle);
@@ -551,7 +556,7 @@ namespace MWGui
         mLastDirectionY = y;
     }
 
-    void LocalMapBase::addDetectionMarkers(int type)
+    void LocalMapBase::addDetectionMarkers(std::int32_t type)
     {
         std::vector<MWWorld::Ptr> markers;
         MWBase::World* world = MWBase::Environment::get().getWorld();
@@ -577,7 +582,7 @@ namespace MWGui
         {
             const ESM::Position& worldPos = ptr.getRefData().getPosition();
             MarkerUserData markerPos(mLocalMapRender);
-            MyGUI::ImageBox* markerWidget = mLocalMap->createWidget<MyGUI::ImageBox>("ImageBox",
+            auto* markerWidget = mLocalMap->createWidget<MyGUI::ImageBox>("ImageBox",
                 getMarkerCoordinates(worldPos.pos[0], worldPos.pos[1], markerPos, 8), MyGUI::Align::Default);
             markerWidget->setDepth(Local_MarkerAboveFogLayer);
             markerWidget->setImageTexture(markerTexture);
@@ -607,11 +612,14 @@ namespace MWGui
         updateRequiredMaps();
     }
 
-    bool widgetCropped(MyGUI::Widget* widget, MyGUI::Widget* cropTo)
+    namespace
     {
-        MyGUI::IntRect coord = widget->getAbsoluteRect();
-        MyGUI::IntRect croppedCoord = cropTo->getAbsoluteRect();
-        return !coord.intersect(croppedCoord);
+        bool widgetCropped(MyGUI::Widget* widget, MyGUI::Widget* cropTo)
+        {
+            MyGUI::IntRect coord = widget->getAbsoluteRect();
+            MyGUI::IntRect croppedCoord = cropTo->getAbsoluteRect();
+            return !coord.intersect(croppedCoord);
+        }
     }
 
     void LocalMapBase::updateRequiredMaps()
@@ -692,7 +700,7 @@ namespace MWGui
                 destNotes.push_back(iter->second.mNote);
 
             MarkerWidget* markerWidget = nullptr;
-            MarkerUserData* data;
+            MarkerUserData* data = nullptr;
             if (mDoorMarkersToRecycle.empty())
             {
                 markerWidget = createDoorMarker(marker.name, marker.x, marker.y);
@@ -739,7 +747,7 @@ namespace MWGui
         if (markedCell && markedCell->getCell()->getWorldSpace() == mActiveCell->getWorldSpace())
         {
             MarkerUserData markerPos(mLocalMapRender);
-            MyGUI::ImageBox* markerWidget = mLocalMap->createWidget<MyGUI::ImageBox>("ImageBox",
+            auto* markerWidget = mLocalMap->createWidget<MyGUI::ImageBox>("ImageBox",
                 getMarkerCoordinates(markedPosition.pos[0], markedPosition.pos[1], markerPos, 8),
                 MyGUI::Align::Default);
             markerWidget->setDepth(Local_MarkerAboveFogLayer);
@@ -755,10 +763,10 @@ namespace MWGui
     void LocalMapBase::updateLocalMap()
     {
         auto mapWidgetSize = getWidgetSize();
-        setCanvasSize(mLocalMap, mGrid, static_cast<int>(getWidgetSize()));
+        setCanvasSize(mLocalMap, mGrid, static_cast<std::int32_t>(getWidgetSize()));
 
-        const auto size
-            = MyGUI::IntSize(static_cast<int>(std::ceil(mapWidgetSize)), static_cast<int>(std::ceil(mapWidgetSize)));
+        const auto size = MyGUI::IntSize(
+            static_cast<std::int32_t>(std::ceil(mapWidgetSize)), static_cast<std::int32_t>(std::ceil(mapWidgetSize)));
         for (auto& entry : mMaps)
         {
             if (!entry.mMapWidget->getVisible())
@@ -785,11 +793,7 @@ namespace MWGui
     // ------------------------------------------------------------------------------------------
     MapWindow::MapWindow(CustomMarkerCollection& customMarkers, DragAndDrop* drag, MWRender::LocalMap* localMapRender,
         const std::shared_ptr<SceneUtil::WorkQueue>& workQueue)
-#ifdef USE_OPENXR
-        : WindowPinnableBase("openmw_map_window_vr.layout")
-#else
         : WindowPinnableBase("openmw_map_window.layout")
-#endif
         , LocalMapBase(customMarkers, localMapRender, true)
         , NoDrop(drag, mMainWidget)
         , mGlobalMap(nullptr)
@@ -910,10 +914,12 @@ namespace MWGui
 
         MyGUI::IntPoint widgetPos = clickedPos - mEventBoxLocal->getAbsolutePosition();
         auto mapWidgetSize = getWidgetSize();
-        int x = int(widgetPos.left / float(mapWidgetSize)) + mGrid.left;
-        int y = mGrid.bottom - int(widgetPos.top / float(mapWidgetSize));
-        float nX = widgetPos.left / float(mapWidgetSize) - int(widgetPos.left / float(mapWidgetSize));
-        float nY = widgetPos.top / float(mapWidgetSize) - int(widgetPos.top / float(mapWidgetSize));
+        std::int32_t x = static_cast<std::int32_t>(static_cast<float>(widgetPos.left) / mapWidgetSize) + mGrid.left;
+        std::int32_t y = mGrid.bottom - static_cast<std::int32_t>(static_cast<float>(widgetPos.top) / mapWidgetSize);
+        float nX = static_cast<float>(widgetPos.left) / mapWidgetSize
+            - static_cast<float>(static_cast<std::int32_t>(static_cast<float>(widgetPos.left) / mapWidgetSize));
+        float nY = static_cast<float>(widgetPos.top) / mapWidgetSize
+            - static_cast<float>(static_cast<std::int32_t>(static_cast<float>(widgetPos.top) / mapWidgetSize));
 
         osg::Vec2f worldPos;
         if (!mActiveCell->isExterior())
@@ -922,8 +928,8 @@ namespace MWGui
         }
         else
         {
-            worldPos.x() = (x + nX) * cellSize;
-            worldPos.y() = (y + (1.0f - nY)) * cellSize;
+            worldPos.x() = (static_cast<float>(x) + nX) * cellSize;
+            worldPos.y() = (static_cast<float>(y) + (1.0f - nY)) * cellSize;
         }
 
         mEditingMarker.mWorldX = worldPos.x();
@@ -937,24 +943,25 @@ namespace MWGui
         mEditNoteDialog.setText({});
     }
 
-    void MapWindow::onMapZoomed(MyGUI::Widget* /*sender*/, int rel)
+    void MapWindow::onMapZoomed(MyGUI::Widget* /*sender*/, std::int32_t rel)
     {
-        const int localWidgetSize = Settings::map().mLocalMapWidgetSize;
+        const std::int32_t localWidgetSize = Settings::map().mLocalMapWidgetSize;
         const bool zoomOut = rel < 0;
         const bool zoomIn = !zoomOut;
         const float speedDiff = zoomOut ? 1.f / speed : speed;
 
-        const float currentMinLocalMapZoom
-            = std::max({ (float(Settings::map().mGlobalMapCellSize) * 4.f) / float(localWidgetSize),
-                float(mLocalMap->getWidth()) / (localWidgetSize * (mGrid.width() + 1)),
-                float(mLocalMap->getHeight()) / (localWidgetSize * (mGrid.height() + 1)) });
+        const float currentMinLocalMapZoom = std::max(
+            { (static_cast<float>(Settings::map().mGlobalMapCellSize) * 4.f) / static_cast<float>(localWidgetSize),
+                static_cast<float>(mLocalMap->getWidth()) / static_cast<float>((localWidgetSize * (mGrid.width() + 1))),
+                static_cast<float>(mLocalMap->getHeight())
+                    / static_cast<float>((localWidgetSize * (mGrid.height() + 1))) });
 
         if (Settings::map().mGlobal)
         {
             const float currentGlobalZoom = mGlobalMapZoom;
-            const float currentMinGlobalMapZoom
-                = std::min(float(mGlobalMap->getWidth()) / float(mGlobalMapRender->getWidth()),
-                    float(mGlobalMap->getHeight()) / float(mGlobalMapRender->getHeight()));
+            const float currentMinGlobalMapZoom = std::min(
+                static_cast<float>(mGlobalMap->getWidth()) / static_cast<float>(mGlobalMapRender->getWidth()),
+                static_cast<float>(mGlobalMap->getHeight()) / static_cast<float>(mGlobalMapRender->getHeight()));
 
             mGlobalMapZoom *= speedDiff;
 
@@ -1001,8 +1008,11 @@ namespace MWGui
 
         Settings::map().mGlobal ? updateGlobalMap() : updateLocalMap();
 
-        map->setViewOffset(MyGUI::IntPoint(static_cast<int>(std::round(centerView.left * speedDiff) + cursor.left),
-            static_cast<int>(std::round(centerView.top * speedDiff) + cursor.top)));
+        map->setViewOffset(
+            MyGUI::IntPoint(static_cast<std::int32_t>(std::round(static_cast<float>(centerView.left) * speedDiff)
+                                + static_cast<float>(cursor.left)),
+                static_cast<std::int32_t>(
+                    std::round(static_cast<float>(centerView.top) * speedDiff) + static_cast<float>(cursor.top))));
     }
 
     void MapWindow::updateGlobalMap()
@@ -1051,12 +1061,12 @@ namespace MWGui
         if (Settings::gui().mControllerMenus && mode == MWGui::GM_None && pinned() && visible)
         {
             // Restore the window to pinned size.
-            MyGUI::Window* window = mMainWidget->castType<MyGUI::Window>();
+            auto* window = mMainWidget->castType<MyGUI::Window>();
             MyGUI::IntSize viewSize = MyGUI::RenderManager::getInstance().getViewSize();
-            const int x = static_cast<int>(Settings::windows().mMapX * viewSize.width);
-            const int y = static_cast<int>(Settings::windows().mMapY * viewSize.height);
-            const int w = static_cast<int>(Settings::windows().mMapW * viewSize.width);
-            const int h = static_cast<int>(Settings::windows().mMapH * viewSize.height);
+            const auto x = static_cast<std::int32_t>(Settings::windows().mMapX * static_cast<float>(viewSize.width));
+            const auto y = static_cast<std::int32_t>(Settings::windows().mMapY * static_cast<float>(viewSize.height));
+            const auto w = static_cast<std::int32_t>(Settings::windows().mMapW * static_cast<float>(viewSize.width));
+            const auto h = static_cast<std::int32_t>(Settings::windows().mMapH * static_cast<float>(viewSize.height));
             window->setCoord(x, y, w, h);
         }
     }
@@ -1076,23 +1086,24 @@ namespace MWGui
 
     MyGUI::IntCoord MapWindow::createMarkerCoords(float x, float y, float agregatedWeight) const
     {
-        float worldX, worldY;
+        float worldX = NAN, worldY = NAN;
         worldPosToGlobalMapImageSpace(
             (x + 0.5f) * Constants::CellSizeInUnits, (y + 0.5f) * Constants::CellSizeInUnits, worldX, worldY);
 
-        const float markerSize = getMarkerSize(static_cast<size_t>(agregatedWeight));
+        const float markerSize = getMarkerSize(static_cast<std::size_t>(agregatedWeight));
         const float halfMarkerSize = markerSize / 2.0f;
-        return MyGUI::IntCoord(static_cast<int>(worldX - halfMarkerSize), static_cast<int>(worldY - halfMarkerSize),
-            static_cast<int>(markerSize), static_cast<int>(markerSize));
+        return MyGUI::IntCoord(static_cast<std::int32_t>(worldX - halfMarkerSize),
+            static_cast<std::int32_t>(worldY - halfMarkerSize), static_cast<std::int32_t>(markerSize),
+            static_cast<std::int32_t>(markerSize));
     }
 
     MyGUI::Widget* MapWindow::createMarker(const std::string& name, float x, float y, float agregatedWeight)
     {
-        MyGUI::Widget* markerWidget = mGlobalMap->createWidget<MyGUI::Widget>(
+        auto* markerWidget = mGlobalMap->createWidget<MyGUI::Widget>(
             "MarkerButton", createMarkerCoords(x, y, agregatedWeight), MyGUI::Align::Default);
         markerWidget->setVisible(markerWidget->getHeight() >= 6.0);
         markerWidget->setUserString("Caption_TextOneLine", "#{sCell=" + name + "}");
-        setGlobalMapMarkerTooltip(markerWidget, static_cast<int>(x), static_cast<int>(y));
+        setGlobalMapMarkerTooltip(markerWidget, static_cast<std::int32_t>(x), static_cast<std::int32_t>(y));
 
         markerWidget->setUserString("ToolTipLayout", "TextToolTipOneLine");
 
@@ -1108,7 +1119,7 @@ namespace MWGui
         return markerWidget;
     }
 
-    void MapWindow::addVisitedLocation(const std::string& name, int x, int y)
+    void MapWindow::addVisitedLocation(const std::string& name, std::int32_t x, std::int32_t y)
     {
         CellId cell;
         cell.first = x;
@@ -1139,7 +1150,7 @@ namespace MWGui
                 // agregated widget
                 marker.position = std::accumulate(elements.begin(), elements.end(), osg::Vec2f(0.f, 0.f),
                                       [](const auto& left, const auto& right) { return left + right.position; })
-                    / float(elements.size());
+                    / static_cast<float>(elements.size());
 
                 marker.widget->setCoord(
                     createMarkerCoords(marker.position.x(), marker.position.y(), static_cast<float>(elements.size())));
@@ -1148,7 +1159,7 @@ namespace MWGui
         }
     }
 
-    void MapWindow::cellExplored(int x, int y)
+    void MapWindow::cellExplored(std::int32_t x, std::int32_t y)
     {
         mGlobalMapRender->exploreCell(x, y, *mLocalMapRender);
     }
@@ -1159,12 +1170,12 @@ namespace MWGui
         NoDrop::onFrame(dt);
     }
 
-    void MapWindow::setGlobalMapMarkerTooltip(MyGUI::Widget* markerWidget, int x, int y)
+    void MapWindow::setGlobalMapMarkerTooltip(MyGUI::Widget* markerWidget, std::int32_t x, std::int32_t y)
     {
         ESM::RefId cellRefId = ESM::RefId::esm3ExteriorCell(x, y);
         CustomMarkerCollection::RangeType markers = mCustomMarkers.getMarkers(cellRefId);
         std::vector<std::string> destNotes;
-        for (CustomMarkerCollection::ContainerType::const_iterator it = markers.first; it != markers.second; ++it)
+        for (auto it = markers.first; it != markers.second; ++it)
             destNotes.push_back(it->second.mNote);
 
         if (!destNotes.empty())
@@ -1181,7 +1192,7 @@ namespace MWGui
         }
     }
 
-    float MapWindow::getMarkerSize(size_t agregatedWeight) const
+    float MapWindow::getMarkerSize(std::size_t agregatedWeight) const
     {
         float markerSize = 12.f * mGlobalMapZoom;
         if (mGlobalMapZoom < 1)
@@ -1192,8 +1203,8 @@ namespace MWGui
 
     void MapWindow::resizeGlobalMap()
     {
-        int width = static_cast<int>(mGlobalMapRender->getWidth() * mGlobalMapZoom);
-        int height = static_cast<int>(mGlobalMapRender->getHeight() * mGlobalMapZoom);
+        auto width = static_cast<std::int32_t>(static_cast<float>(mGlobalMapRender->getWidth()) * mGlobalMapZoom);
+        auto height = static_cast<std::int32_t>(static_cast<float>(mGlobalMapRender->getHeight()) * mGlobalMapZoom);
         mGlobalMap->setCanvasSize(width, height);
         mGlobalMapImage->setSize(width, height);
     }
@@ -1210,18 +1221,18 @@ namespace MWGui
         LocalMapBase::updateCustomMarkers();
 
         for (auto& [widgetPair, ignore] : mGlobalMapMarkers)
-            setGlobalMapMarkerTooltip(widgetPair.widget, static_cast<int>(widgetPair.position.x()),
-                static_cast<int>(widgetPair.position.y()));
+            setGlobalMapMarkerTooltip(widgetPair.widget, static_cast<std::int32_t>(widgetPair.position.x()),
+                static_cast<std::int32_t>(widgetPair.position.y()));
     }
 
-    void MapWindow::onDragStart(MyGUI::Widget* /*sender*/, int left, int top, MyGUI::MouseButton id)
+    void MapWindow::onDragStart(MyGUI::Widget* /*sender*/, std::int32_t left, std::int32_t top, MyGUI::MouseButton id)
     {
         if (id != MyGUI::MouseButton::Left)
             return;
         mLastDragPos = MyGUI::IntPoint(left, top);
     }
 
-    void MapWindow::onMouseDrag(MyGUI::Widget* /*sender*/, int left, int top, MyGUI::MouseButton id)
+    void MapWindow::onMouseDrag(MyGUI::Widget* /*sender*/, std::int32_t left, std::int32_t top, MyGUI::MouseButton id)
     {
         if (id != MyGUI::MouseButton::Left)
             return;
@@ -1301,21 +1312,23 @@ namespace MWGui
         MyGUI::IntSize viewsize = mGlobalMap->getSize();
         MyGUI::IntPoint pos = mPlayerArrowGlobal->getPosition() + MyGUI::IntPoint{ 16, 16 };
         MyGUI::IntPoint viewoffs(
-            static_cast<int>(viewsize.width * 0.5f - pos.left), static_cast<int>(viewsize.height * 0.5f - pos.top));
+            static_cast<std::int32_t>(static_cast<float>(viewsize.width) * 0.5f - static_cast<float>(pos.left)),
+            static_cast<std::int32_t>(static_cast<float>(viewsize.height) * 0.5f - static_cast<float>(pos.top)));
         mGlobalMap->setViewOffset(viewoffs);
     }
 
     void MapWindow::setGlobalMapPlayerPosition(float worldX, float worldY)
     {
-        float x, y;
+        float x = NAN, y = NAN;
         worldPosToGlobalMapImageSpace(worldX, worldY, x, y);
-        mPlayerArrowGlobal->setPosition(MyGUI::IntPoint(static_cast<int>(x - 16), static_cast<int>(y - 16)));
+        mPlayerArrowGlobal->setPosition(
+            MyGUI::IntPoint(static_cast<std::int32_t>(x - 16), static_cast<std::int32_t>(y - 16)));
     }
 
     void MapWindow::setGlobalMapPlayerDir(const float x, const float y)
     {
         MyGUI::ISubWidget* main = mPlayerArrowGlobal->getSubWidgetMain();
-        MyGUI::RotatingSkin* rotatingSubskin = main->castType<MyGUI::RotatingSkin>();
+        auto* rotatingSubskin = main->castType<MyGUI::RotatingSkin>();
         rotatingSubskin->setCenter(MyGUI::IntPoint(16, 16));
         float angle = std::atan2(x, y);
         rotatingSubskin->setAngle(angle);
@@ -1365,7 +1378,7 @@ namespace MWGui
         writer.endRecord(ESM::REC_GMAP);
     }
 
-    void MapWindow::readRecord(ESM::ESMReader& reader, uint32_t type)
+    void MapWindow::readRecord(ESM::ESMReader& reader, std::uint32_t type)
     {
         if (type == ESM::REC_GMAP)
         {
@@ -1440,7 +1453,7 @@ namespace MWGui
         return true;
     }
 
-    void MapWindow::shiftMap(int dx, int dy)
+    void MapWindow::shiftMap(std::int32_t dx, std::int32_t dy)
     {
         if (dx == 0 && dy == 0)
             return;
@@ -1469,12 +1482,12 @@ namespace MWGui
             MyGUI::IntSize canvasSize = mLocalMap->getCanvasSize();
             MyGUI::IntSize borderSize = mMainWidget->getSize() - mMainWidget->getClientWidget()->getSize();
 
-            int width = std::min(viewSize.width, canvasSize.width + borderSize.width);
-            int height = std::min(winMgr->getControllerMenuHeight(), canvasSize.height + borderSize.height);
-            int x = (viewSize.width - width) / 2;
-            int y = (viewSize.height - height) / 2;
+            std::int32_t width = std::min(viewSize.width, canvasSize.width + borderSize.width);
+            std::int32_t height = std::min(winMgr->getControllerMenuHeight(), canvasSize.height + borderSize.height);
+            std::int32_t x = (viewSize.width - width) / 2;
+            std::int32_t y = (viewSize.height - height) / 2;
 
-            MyGUI::Window* window = mMainWidget->castType<MyGUI::Window>();
+            auto* window = mMainWidget->castType<MyGUI::Window>();
             window->setCoord(x, active ? y : viewSize.height + 1, width, height);
         }
 

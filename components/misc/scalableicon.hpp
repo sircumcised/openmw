@@ -1,5 +1,4 @@
-#ifndef SCALABLEICON_HPP
-#define SCALABLEICON_HPP
+#pragma once
 
 #include <QIconEngine>
 #include <QProcess>
@@ -19,12 +18,15 @@ namespace Misc
 
         static void updateAllIcons();
 
-        virtual ~ScalableIcon();
+        ~ScalableIcon() override;
+        /// A clone, registered as the original is, so that `updateAllIcons` reaches it too.
+        ScalableIcon(const ScalableIcon& other);
+        ScalableIcon& operator=(const ScalableIcon&) = delete;
 
         static QIcon load(const QString& fileName);
 
     private:
-        explicit ScalableIcon(const QByteArray& svgContent);
+        explicit ScalableIcon(QByteArray svgContent);
 
         void update();
 
@@ -32,5 +34,3 @@ namespace Misc
         QByteArray mContent;
     };
 }
-
-#endif // SCALABLEICON_HPP

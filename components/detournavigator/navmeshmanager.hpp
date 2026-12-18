@@ -1,18 +1,21 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_NAVMESHMANAGER_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_NAVMESHMANAGER_H
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+
+#include <osg/Vec3f>
 
 #include "agentbounds.hpp"
 #include "asyncnavmeshupdater.hpp"
 #include "cellgridbounds.hpp"
 #include "heightfieldshape.hpp"
+#include "objectplacement.hpp"
 #include "offmeshconnectionsmanager.hpp"
 #include "recastmeshtiles.hpp"
 #include "waitconditiontype.hpp"
-
-#include <osg/Vec3f>
-
-#include <map>
-#include <memory>
 
 class dtNavMesh;
 
@@ -21,7 +24,8 @@ namespace DetourNavigator
     class NavMeshManager
     {
     public:
-        explicit NavMeshManager(const Settings& settings, std::unique_ptr<NavMeshDb>&& db);
+        NavMeshManager(
+            const Settings& settings, std::unique_ptr<NavMeshTileStore>&& store, Resource::CacheBudget& budget);
 
         ScopedUpdateGuard makeUpdateGuard() { return mRecastMeshManager.makeUpdateGuard(); }
 
@@ -29,20 +33,24 @@ namespace DetourNavigator
             const osg::Vec3f& playerPosition, const UpdateGuard* guard);
 
         bool addObject(const ObjectId id, const CollisionShape& shape, const btTransform& transform,
-            const AreaType areaType, const UpdateGuard* guard);
+            const AreaType areaType, ObjectPlacement placement, const UpdateGuard* guard);
 
         bool updateObject(ObjectId id, const btTransform& transform, AreaType areaType, const UpdateGuard* guard);
+
+        /// The world has run `elapsed` longer, and what was told elsewhere and has gone the settings'
+        /// `mMinUpdateInterval` of its time untold rests where it stands.
+        void settle(std::chrono::nanoseconds elapsed, const UpdateGuard* guard);
 
         void removeObject(const ObjectId id, const UpdateGuard* guard);
 
         void addAgent(const AgentBounds& agentBounds);
 
-        void addWater(const osg::Vec2i& cellPosition, int cellSize, float level, const UpdateGuard* guard);
+        void addWater(const osg::Vec2i& cellPosition, std::int32_t cellSize, float level, const UpdateGuard* guard);
 
         void removeWater(const osg::Vec2i& cellPosition, const UpdateGuard* guard);
 
-        void addHeightfield(
-            const osg::Vec2i& cellPosition, int cellSize, const HeightfieldShape& shape, const UpdateGuard* guard);
+        void addHeightfield(const osg::Vec2i& cellPosition, std::int32_t cellSize, const HeightfieldShape& shape,
+            const UpdateGuard* guard);
 
         void removeHeightfield(const osg::Vec2i& cellPosition, const UpdateGuard* guard);
 
@@ -67,7 +75,7 @@ namespace DetourNavigator
 
     private:
         const Settings& mSettings;
-        const int mMaxRadius;
+        const std::int32_t mMaxRadius;
         ESM::RefId mWorldspace;
         std::optional<CellGridBounds> mCellGridBounds;
         TileCachedRecastMeshManager mRecastMeshManager;
@@ -77,6 +85,9 @@ namespace DetourNavigator
         std::size_t mGenerationCounter = 0;
         std::optional<TilePosition> mPlayerTile;
         std::size_t mLastRecastMeshManagerRevision = 0;
+        /// The time the world has run, which a rest is measured in: no wall clock, so a pause or a slow frame
+        /// is no rest.
+        std::chrono::nanoseconds mWorldTime{ 0 };
 
         inline SharedNavMeshCacheItem getCached(const AgentBounds& agentBounds) const;
 
@@ -85,5 +96,3 @@ namespace DetourNavigator
             const std::map<osg::Vec2i, ChangeType>& changedTiles);
     };
 }
-
-#endif

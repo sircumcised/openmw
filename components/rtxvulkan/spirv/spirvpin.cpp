@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <functional>
 #include <map>
@@ -22,13 +23,17 @@
 #include <spirv/unified1/GLSL.std.450.h>
 #include <spirv/unified1/spirv.hpp>
 
+#include <components/rtx/common/error.hpp>
+
 #include "spirvfile.hpp"
 
 namespace Rtx
 {
     namespace
     {
-        struct Instruction
+        /// An instruction the pass owns and rewrites, read through `operandAt` alone as a module's is through
+        /// `Instruction::operand`.
+        struct OwnedInstruction
         {
             spv::Op mOp;
 
@@ -51,15 +56,15 @@ namespace Rtx
             return layout;
         }
 
-        std::uint32_t operandAt(const Instruction& instruction, std::size_t at)
+        std::uint32_t operandAt(const OwnedInstruction& instruction, std::size_t at)
         {
             if (at >= instruction.mOperands.size())
-                throw std::runtime_error(
+                throw Rtx::InputError(
                     std::format("{} is missing its operand {}", spv::OpToString(instruction.mOp), at));
             return instruction.mOperands[at];
         }
 
-        std::optional<std::uint32_t> resultOf(const Instruction& instruction)
+        std::optional<std::uint32_t> resultOf(const OwnedInstruction& instruction)
         {
             const Layout layout = layoutOf(instruction.mOp);
             if (!layout.mResult)
@@ -67,7 +72,7 @@ namespace Rtx
             return operandAt(instruction, layout.mType ? 1 : 0);
         }
 
-        std::optional<std::uint32_t> resultTypeOf(const Instruction& instruction)
+        std::optional<std::uint32_t> resultTypeOf(const OwnedInstruction& instruction)
         {
             if (!layoutOf(instruction.mOp).mType)
                 return std::nullopt;
@@ -85,7 +90,7 @@ namespace Rtx
         {
             std::vector<std::uint32_t> words(text.size() / 4 + 1, 0);
             for (std::size_t at = 0; at < text.size(); ++at)
-                words[at / 4] |= static_cast<std::uint32_t>(static_cast<unsigned char>(text[at])) << (8 * (at % 4));
+                words[at / 4] |= static_cast<std::uint32_t>(static_cast<std::uint8_t>(text[at])) << (8 * (at % 4));
             return words;
         }
 
@@ -93,7 +98,7 @@ namespace Rtx
         {
             std::string text;
             for (const std::uint32_t word : words)
-                for (int byte = 0; byte < 4; ++byte)
+                for (std::int32_t byte = 0; byte < 4; ++byte)
                 {
                     const char letter = static_cast<char>((word >> (8 * byte)) & 0xFFu);
                     if (letter == '\0')
@@ -118,7 +123,7 @@ namespace Rtx
             Bounded,
 
             /// Inherited from a formula whose order or fusions the specification leaves free:
-            /// rewritten in the order `pinFloatArithmetic` states.
+            /// rewritten in the order `pinModule` states.
             Lowered,
 
             /// Inherited from such a formula and not rewritten, because nothing here uses it yet:
@@ -237,11 +242,10 @@ namespace Rtx
             }
         }
 
-        /// A float instruction outside `GLSL.std.450` that nothing here pins: a derivative — a plain
-        /// one fine or coarse at the compile's choice, and none of them taken by a shader here — and
-        /// an image read whose level of detail is worked out from derivatives, which carries the same
-        /// choice; a float sum or product across a subgroup, a float atomic, and a cooperative matrix
-        /// or vector, whose order is the hardware's.
+        /// A float instruction outside `GLSL.std.450` that nothing here pins: a derivative or an image read whose level
+        /// of detail is worked out from derivatives (the compile's choice, and none is taken by a shader here); a float
+        /// sum or product across a subgroup, a float atomic, and a cooperative matrix or vector, whose order is the
+        /// hardware's.
         bool isUnpinnable(spv::Op op)
         {
             switch (op)
@@ -284,14 +288,9 @@ namespace Rtx
             }
         }
 
-        /// **What may make a float and pass through as it is: an allowlist, so a float result no
-        /// rule here knows stops the build** (`Pinner::rewriteOne`), as a validator that must not
-        /// miss a case is written, and a new opcode is refused until a rule names it. A move of a
-        /// float, a selection among floats, a conversion the specification rounds correctly, a read
-        /// at a stated level of detail, the hardware's ray query answers, and the rounding steps
-        /// `isRounding` names, which the pinning decorates. Not a float atomic or a subgroup's sum,
-        /// minimum or maximum, whose order or whose answer to a signed zero or a NaN is the
-        /// hardware's.
+        /// What may make a float and pass through as it is: an allowlist, so a float result no rule here knows stops
+        /// the build (`Pinner::rewriteOne`) and a new opcode is refused until a rule names it. Not a float atomic or a
+        /// subgroup's sum, minimum or maximum, whose order or whose answer to a signed zero or a NaN is the hardware's.
         bool passesFloat(spv::Op op)
         {
             switch (op)
@@ -387,6 +386,32 @@ namespace Rtx
         /// from the source's `precise`.
         constexpr std::string_view sGuardMark = "rtx-pin-guard";
 
+        constexpr std::string_view sMaximalReconvergence = "SPV_KHR_maximal_reconvergence";
+
+        /// Whether a module that declares `capability` may run a subgroup operation: the non-uniform group
+        /// operations of SPIR-V 1.3 and the extensions before them.
+        constexpr bool isSubgroupCapability(const spv::Capability capability)
+        {
+            switch (capability)
+            {
+                case spv::CapabilityGroupNonUniform:
+                case spv::CapabilityGroupNonUniformVote:
+                case spv::CapabilityGroupNonUniformArithmetic:
+                case spv::CapabilityGroupNonUniformBallot:
+                case spv::CapabilityGroupNonUniformShuffle:
+                case spv::CapabilityGroupNonUniformShuffleRelative:
+                case spv::CapabilityGroupNonUniformClustered:
+                case spv::CapabilityGroupNonUniformQuad:
+                case spv::CapabilityGroupNonUniformPartitionedNV:
+                case spv::CapabilityGroupNonUniformRotateKHR:
+                case spv::CapabilitySubgroupBallotKHR:
+                case spv::CapabilitySubgroupVoteKHR:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         bool isAnnotation(spv::Op op)
         {
             switch (op)
@@ -439,8 +464,8 @@ namespace Rtx
             std::array<std::uint32_t, sSpirvHeaderWords> mHeader{};
 
             /// Everything before the first function, and the functions.
-            std::vector<Instruction> mGlobal;
-            std::vector<Instruction> mFunctions;
+            std::vector<OwnedInstruction> mGlobal;
+            std::vector<OwnedInstruction> mFunctions;
 
             std::optional<std::uint32_t> mGlsl;
 
@@ -468,26 +493,32 @@ namespace Rtx
             std::optional<std::uint32_t> mBool;
 
             /// The declarations the rewrites add before the first function.
-            std::vector<Instruction> mDeclared;
+            std::vector<OwnedInstruction> mDeclared;
 
             /// Every entry point, and each (entry point, float width) the module already preserves
             /// signed zeros, infinities and NaNs for.
             std::vector<std::uint32_t> mEntryPoints;
             std::set<std::pair<std::uint32_t, std::uint32_t>> mPreserved;
 
+            /// Whether the module declares a subgroup operation's capability, whether it already names
+            /// `SPV_KHR_maximal_reconvergence`, and the entry points that already reconverge maximally.
+            bool mUsesSubgroups = false;
+            bool mNamesReconvergence = false;
+            std::set<std::uint32_t> mReconverges;
+
             /// The functions as the rewrites leave them.
-            std::vector<Instruction> mOut;
+            std::vector<OwnedInstruction> mOut;
 
             void read(std::span<const std::uint32_t> words);
             void survey();
             void rewrite();
-            void rewriteOne(const Instruction& instruction);
-            void rewriteGlsl(const Instruction& instruction);
+            void rewriteOne(const OwnedInstruction& instruction);
+            void rewriteGlsl(const OwnedInstruction& instruction);
             void fold();
-            bool foldOne(Instruction& instruction);
+            bool foldOne(OwnedInstruction& instruction);
             void dropFoldedDecorations();
 
-            [[noreturn]] void refuse(const Instruction& instruction, std::string_view why) const;
+            [[noreturn]] void refuse(const OwnedInstruction& instruction, std::string_view why) const;
 
             std::uint32_t fresh();
             const Type& typeNamed(std::uint32_t type) const;
@@ -496,10 +527,10 @@ namespace Rtx
 
             /// Whether `instruction` makes a float, a vector of floats or a matrix: what
             /// `passesFloat` is asked of.
-            bool returnsFloat(const Instruction& instruction) const;
+            bool returnsFloat(const OwnedInstruction& instruction) const;
 
             /// Refuses a decoration of an id or a member that sets a float environment of its own.
-            void refuseFloatDecoration(const Instruction& instruction, spv::Decoration decoration) const;
+            void refuseFloatDecoration(const OwnedInstruction& instruction, spv::Decoration decoration) const;
             std::uint32_t floatConstant(std::uint32_t type, float value);
             std::uint32_t floatValue(std::uint32_t type, const std::vector<std::uint32_t>& bits);
             std::optional<std::vector<std::uint32_t>> componentsOf(std::uint32_t value, std::size_t count) const;
@@ -532,32 +563,33 @@ namespace Rtx
         void Pinner::read(std::span<const std::uint32_t> words)
         {
             bool inFunctions = false;
-            forEachInstruction(
-                words, [&](const spv::Op op, const std::span<const std::uint32_t> operands, std::size_t) {
-                    // **An instruction newer than these headers is one nothing here can classify**, and
-                    // the float arithmetic it might hold is exactly what a newer header would name.
-                    if (nameOf(op) == "Unknown")
-                        throw std::runtime_error(std::format(
-                            "opcode {} is newer than the SPIR-V headers this build has, so what it computes cannot "
-                            "be pinned; build against the headers that name it",
-                            static_cast<std::uint32_t>(op)));
+            forEachInstruction(words, [&](const Instruction& read) {
+                // **An instruction newer than these headers is one nothing here can classify**, and
+                // the float arithmetic it might hold is exactly what a newer header would name.
+                const spv::Op op = read.getOp();
+                if (nameOf(op) == "Unknown")
+                    throw Rtx::InputError(std::format(
+                        "opcode {} is newer than the SPIR-V headers this build has, so what it computes cannot "
+                        "be pinned; build against the headers that name it",
+                        static_cast<std::uint32_t>(op)));
 
-                    inFunctions = inFunctions || op == spv::OpFunction;
-                    (inFunctions ? mFunctions : mGlobal)
-                        .push_back(Instruction{ op, std::vector<std::uint32_t>(operands.begin(), operands.end()) });
-                });
+                inFunctions = inFunctions || op == spv::OpFunction;
+                const std::span<const std::uint32_t> operands = read.operandsFrom(0);
+                (inFunctions ? mFunctions : mGlobal)
+                    .push_back(OwnedInstruction{ op, std::vector<std::uint32_t>(operands.begin(), operands.end()) });
+            });
             std::copy_n(words.begin(), sSpirvHeaderWords, mHeader.begin());
         }
 
         void Pinner::survey()
         {
-            for (const std::vector<Instruction>* section : { &mGlobal, &mFunctions })
-                for (const Instruction& instruction : *section)
+            for (const std::vector<OwnedInstruction>* section : { &mGlobal, &mFunctions })
+                for (const OwnedInstruction& instruction : *section)
                     if (const std::optional<std::uint32_t> type = resultTypeOf(instruction))
                         mTypeOf[*resultOf(instruction)] = *type;
 
             std::unordered_set<std::uint32_t> guarded;
-            for (const Instruction& instruction : mGlobal)
+            for (const OwnedInstruction& instruction : mGlobal)
             {
                 const std::vector<std::uint32_t>& operands = instruction.mOperands;
                 switch (instruction.mOp)
@@ -591,48 +623,63 @@ namespace Rtx
                         mBool = operandAt(instruction, 0);
                         break;
                     case spv::OpConstant:
-                        if (operands.size() == 3)
-                            mConstants.emplace(std::pair(operands[0], operands[2]), operands[1]);
-                        if (const auto shape = mTypes.find(operands[0]); operands.size() == 3 && shape != mTypes.end()
-                            && shape->second.mKind == Kind::Float && shape->second.mWidth == 32)
-                            mValues[operands[1]] = { operands[2] };
+                    {
+                        // A constant of one word alone: a wider one is no float this pass folds.
+                        const std::uint32_t type = operandAt(instruction, 0);
+                        const std::uint32_t result = operandAt(instruction, 1);
+                        if (operands.size() != 3)
+                            break;
+                        mConstants.emplace(std::pair(type, operands[2]), result);
+                        if (const auto shape = mTypes.find(type);
+                            shape != mTypes.end() && shape->second.mKind == Kind::Float && shape->second.mWidth == 32)
+                            mValues[result] = { operands[2] };
                         break;
+                    }
                     case spv::OpConstantComposite:
                     {
-                        const auto found = mTypes.find(operands[0]);
+                        const std::uint32_t type = operandAt(instruction, 0);
+                        const std::uint32_t result = operandAt(instruction, 1);
+                        const auto found = mTypes.find(type);
                         if (found == mTypes.end() || found->second.mKind != Kind::Vector)
                             break;
                         const Type& shape = found->second;
+                        const std::span<const std::uint32_t> parts = std::span(operands).subspan(2);
                         std::vector<std::uint32_t> bits;
-                        for (std::size_t at = 2; at < operands.size(); ++at)
+                        for (const std::uint32_t part : parts)
                         {
-                            const auto value = mValues.find(operands[at]);
+                            const auto value = mValues.find(part);
                             if (value == mValues.end())
                                 break;
                             bits.push_back(value->second.front());
                         }
                         if (bits.size() == shape.mCount)
                         {
-                            mComposites.emplace(
-                                std::pair(operands[0], std::vector(operands.begin() + 2, operands.end())), operands[1]);
-                            mValues[operands[1]] = std::move(bits);
+                            mComposites.emplace(std::pair(type, std::vector(parts.begin(), parts.end())), result);
+                            mValues[result] = std::move(bits);
                         }
                         break;
                     }
                     case spv::OpDecorateString:
                         if (static_cast<spv::Decoration>(operandAt(instruction, 1)) == spv::DecorationUserSemantic
                             && readString(std::span(operands).subspan(2)) == sGuardMark)
-                            guarded.insert(operands[0]);
+                            guarded.insert(operandAt(instruction, 0));
                         break;
                     case spv::OpCapability:
-                        if (static_cast<spv::Capability>(operandAt(instruction, 0)) == spv::CapabilityFMAKHR)
+                    {
+                        const auto capability = static_cast<spv::Capability>(operandAt(instruction, 0));
+                        if (capability == spv::CapabilityFMAKHR)
                             refuse(instruction, "a module that fuses runs only on a device with SPV_KHR_fma");
+                        mUsesSubgroups = mUsesSubgroups || isSubgroupCapability(capability);
+                        break;
+                    }
+                    case spv::OpExtension:
+                        mNamesReconvergence = mNamesReconvergence || readString(operands) == sMaximalReconvergence;
                         break;
                     case spv::OpDecorate:
                     {
                         const auto decoration = static_cast<spv::Decoration>(operandAt(instruction, 1));
                         if (decoration == spv::DecorationNoContraction)
-                            mDecorated.insert(operands[0]);
+                            mDecorated.insert(operandAt(instruction, 0));
                         refuseFloatDecoration(instruction, decoration);
                         break;
                     }
@@ -659,6 +706,9 @@ namespace Rtx
                             case spv::ExecutionModeSignedZeroInfNanPreserve:
                                 mPreserved.insert(std::pair(operandAt(instruction, 0), operandAt(instruction, 2)));
                                 break;
+                            case spv::ExecutionModeMaximallyReconvergesKHR:
+                                mReconverges.insert(operandAt(instruction, 0));
+                                break;
                             default:
                                 break;
                         }
@@ -676,7 +726,7 @@ namespace Rtx
             // step is.
             for (const std::uint32_t id : guarded)
                 mDecorated.erase(id);
-            std::erase_if(mGlobal, [&](const Instruction& instruction) {
+            std::erase_if(mGlobal, [&](const OwnedInstruction& instruction) {
                 if (instruction.mOperands.size() < 2 || !guarded.contains(instruction.mOperands[0]))
                     return false;
                 const auto decoration = static_cast<spv::Decoration>(instruction.mOperands[1]);
@@ -688,11 +738,11 @@ namespace Rtx
         void Pinner::rewrite()
         {
             mOut.reserve(mFunctions.size());
-            for (const Instruction& instruction : mFunctions)
+            for (const OwnedInstruction& instruction : mFunctions)
                 rewriteOne(instruction);
         }
 
-        void Pinner::rewriteOne(const Instruction& instruction)
+        void Pinner::rewriteOne(const OwnedInstruction& instruction)
         {
             const auto result = [&] { return *resultOf(instruction); };
             const auto type = [&] { return *resultTypeOf(instruction); };
@@ -717,6 +767,7 @@ namespace Rtx
                     const std::vector<std::uint32_t> vector = split(operandAt(instruction, 3));
                     perComponent(type(), result(), [&](std::uint32_t row, std::uint32_t into) {
                         std::vector<std::uint32_t> elements;
+                        elements.reserve(shape.mCount);
                         for (std::uint32_t column = 0; column < shape.mCount; ++column)
                             elements.push_back(
                                 make(spv::OpCompositeExtract, scalarOf(shape.mPart), { matrix, column, row }));
@@ -752,6 +803,7 @@ namespace Rtx
                         for (std::uint32_t row = 0; row < typeNamed(product.mPart).mCount; ++row)
                         {
                             std::vector<std::uint32_t> elements;
+                            elements.reserve(leftShape.mCount);
                             for (std::uint32_t inner = 0; inner < leftShape.mCount; ++inner)
                                 elements.push_back(
                                     make(spv::OpCompositeExtract, scalarOf(leftShape.mPart), { left, inner, row }));
@@ -793,7 +845,7 @@ namespace Rtx
             mOut.push_back(instruction);
         }
 
-        void Pinner::refuseFloatDecoration(const Instruction& instruction, const spv::Decoration decoration) const
+        void Pinner::refuseFloatDecoration(const OwnedInstruction& instruction, const spv::Decoration decoration) const
         {
             switch (decoration)
             {
@@ -810,7 +862,7 @@ namespace Rtx
             }
         }
 
-        bool Pinner::returnsFloat(const Instruction& instruction) const
+        bool Pinner::returnsFloat(const OwnedInstruction& instruction) const
         {
             const std::optional<std::uint32_t> type = resultTypeOf(instruction);
             if (!type.has_value())
@@ -825,7 +877,7 @@ namespace Rtx
             return false;
         }
 
-        void Pinner::rewriteGlsl(const Instruction& instruction)
+        void Pinner::rewriteGlsl(const OwnedInstruction& instruction)
         {
             const std::uint32_t type = *resultTypeOf(instruction);
             const std::uint32_t result = *resultOf(instruction);
@@ -843,7 +895,7 @@ namespace Rtx
                 case Treatment::Unpinned:
                     refuse(instruction,
                         "it is inherited from a formula whose order the compile chooses and nothing here rewrites "
-                        "it yet; write it out in the shader or teach Rtx::pinFloatArithmetic its order");
+                        "it yet; write it out in the shader or teach Rtx::pinModule its order");
                 case Treatment::Interpolation:
                     refuse(instruction, "interpolation is the rasterizer's and nothing here pins it");
                 case Treatment::Fused:
@@ -885,6 +937,7 @@ namespace Rtx
                     const std::vector<std::uint32_t> left = split(argument(0));
                     const std::vector<std::uint32_t> right = split(argument(1));
                     std::vector<std::uint32_t> apart;
+                    apart.reserve(left.size());
                     for (std::size_t at = 0; at < left.size(); ++at)
                         apart.push_back(make(spv::OpFSub, scalar, { left[at], right[at] }));
                     if (apart.size() == 1)
@@ -1031,11 +1084,12 @@ namespace Rtx
         std::vector<std::uint32_t> Pinner::assemble()
         {
             // Every rounding step that is left, `NoContraction`, beside whatever the source decorated.
-            std::vector<Instruction> decorations;
-            for (const Instruction& instruction : mOut)
+            std::vector<OwnedInstruction> decorations;
+            for (const OwnedInstruction& instruction : mOut)
                 if (isRounding(instruction.mOp))
                     if (const std::uint32_t result = *resultOf(instruction); !mDecorated.contains(result))
-                        decorations.push_back(Instruction{ spv::OpDecorate, { result, spv::DecorationNoContraction } });
+                        decorations.push_back(
+                            OwnedInstruction{ spv::OpDecorate, { result, spv::DecorationNoContraction } });
 
             const auto lastOf = [&](const auto& matches) -> std::optional<std::size_t> {
                 std::optional<std::size_t> last;
@@ -1053,20 +1107,40 @@ namespace Rtx
             for (const auto& [id, type] : mTypes)
                 if (type.mKind == Kind::Float)
                     widths.insert(type.mWidth);
-            std::vector<Instruction> preserved;
+            std::vector<OwnedInstruction> preserved;
             for (const std::uint32_t entry : mEntryPoints)
                 for (const std::uint32_t width : widths)
                     if (!mPreserved.contains(std::pair(entry, width)))
-                        preserved.push_back(Instruction{
+                        preserved.push_back(OwnedInstruction{
                             spv::OpExecutionMode, { entry, spv::ExecutionModeSignedZeroInfNanPreserve, width } });
             const bool hasPreservation
-                = std::any_of(mGlobal.begin(), mGlobal.end(), [](const Instruction& instruction) {
+                = std::any_of(mGlobal.begin(), mGlobal.end(), [](const OwnedInstruction& instruction) {
                       return instruction.mOp == spv::OpCapability
                           && instruction.mOperands.at(0) == spv::CapabilitySignedZeroInfNanPreserve;
                   });
 
-            std::vector<Instruction> global;
-            global.reserve(mGlobal.size() + mDeclared.size() + decorations.size() + preserved.size() + 2);
+            // **A subgroup reconverges where the source's control flow does, at every entry point of a module
+            // that uses a subgroup operation.** Core Vulkan promises no reconvergence after a branch, so a stage
+            // that elects a lane after one and broadcasts its answer reads a lane the driver may have left apart
+            // (`bounce.comp`, `visibility.comp`). `SubgroupUniformControlFlowKHR` promises it only for a subgroup
+            // uniform at a structured construct's entry and leaving by its merge, which says nothing certain of
+            // an early return or a traversal loop; `MaximallyReconvergesKHR` reconverges as the control flow
+            // graph reads
+            // (https://github.khronos.org/SPIRV-Registry/extensions/KHR/SPV_KHR_maximal_reconvergence.html). A device
+            // without it is refused at its creation (`getRequiredDeviceExtensions`).
+            std::vector<OwnedInstruction> reconverging;
+            if (mUsesSubgroups)
+                for (const std::uint32_t entry : mEntryPoints)
+                    if (!mReconverges.contains(entry))
+                        reconverging.push_back(OwnedInstruction{
+                            spv::OpExecutionMode, { entry, spv::ExecutionModeMaximallyReconvergesKHR } });
+            std::optional<OwnedInstruction> reconvergence;
+            if (!reconverging.empty() && !mNamesReconvergence)
+                reconvergence = OwnedInstruction{ spv::OpExtension, spell(sMaximalReconvergence) };
+
+            std::vector<OwnedInstruction> global;
+            global.reserve(
+                mGlobal.size() + mDeclared.size() + decorations.size() + preserved.size() + reconverging.size() + 3);
 
             // Where each addition goes: a capability among the capabilities, an import after the
             // extensions and the other imports, the decorations among the annotations or before the
@@ -1087,7 +1161,8 @@ namespace Rtx
                     break;
                 }
 
-            const std::size_t importAfter = lastImport.value_or(lastExtension.value_or(lastCapability.value_or(0)));
+            const std::size_t extensionAfter = lastExtension.value_or(lastCapability.value_or(0));
+            const std::size_t importAfter = lastImport.value_or(extensionAfter);
             for (std::size_t at = 0; at < mGlobal.size(); ++at)
             {
                 if (at == firstType && !lastAnnotation.has_value())
@@ -1096,12 +1171,18 @@ namespace Rtx
                 global.push_back(std::move(mGlobal[at]));
 
                 if (!preserved.empty() && !hasPreservation && lastCapability == at)
-                    global.push_back(Instruction{ spv::OpCapability, { spv::CapabilitySignedZeroInfNanPreserve } });
+                    global.push_back(
+                        OwnedInstruction{ spv::OpCapability, { spv::CapabilitySignedZeroInfNanPreserve } });
+                if (reconvergence.has_value() && at == extensionAfter)
+                    global.push_back(*reconvergence);
                 if (lastMode == at)
+                {
                     global.insert(global.end(), preserved.begin(), preserved.end());
+                    global.insert(global.end(), reconverging.begin(), reconverging.end());
+                }
                 if (mImportsGlsl && at == importAfter)
                 {
-                    Instruction import{ spv::OpExtInstImport, { *mGlsl } };
+                    OwnedInstruction import{ spv::OpExtInstImport, { *mGlsl } };
                     const std::vector<std::uint32_t> name = spell("GLSL.std.450");
                     import.mOperands.insert(import.mOperands.end(), name.begin(), name.end());
                     global.push_back(std::move(import));
@@ -1114,14 +1195,14 @@ namespace Rtx
             verify();
 
             std::vector<std::uint32_t> words(mHeader.begin(), mHeader.end());
-            const auto write = [&](const Instruction& instruction) {
+            const auto write = [&](const OwnedInstruction& instruction) {
                 words.push_back(static_cast<std::uint32_t>(instruction.mOperands.size() + 1) << spv::WordCountShift
                     | static_cast<std::uint32_t>(instruction.mOp));
                 words.insert(words.end(), instruction.mOperands.begin(), instruction.mOperands.end());
             };
-            for (const Instruction& instruction : global)
+            for (const OwnedInstruction& instruction : global)
                 write(instruction);
-            for (const Instruction& instruction : mOut)
+            for (const OwnedInstruction& instruction : mOut)
                 write(instruction);
             return words;
         }
@@ -1130,7 +1211,7 @@ namespace Rtx
         {
             // What the rewrites exist to remove, found in what they left, is this file's mistake
             // and not the module's.
-            for (const Instruction& instruction : mOut)
+            for (const OwnedInstruction& instruction : mOut)
             {
                 bool left = false;
                 switch (instruction.mOp)
@@ -1156,7 +1237,7 @@ namespace Rtx
             }
         }
 
-        void Pinner::refuse(const Instruction& instruction, std::string_view why) const
+        void Pinner::refuse(const OwnedInstruction& instruction, std::string_view why) const
         {
             const std::optional<std::uint32_t> result = resultOf(instruction);
             std::string what(nameOf(instruction.mOp));
@@ -1164,7 +1245,7 @@ namespace Rtx
                 what += std::format(" {}", instruction.mOperands[3]);
             if (result.has_value())
                 what += std::format(" %{}", *result);
-            throw std::runtime_error(std::format("{} cannot be pinned: {}", what, why));
+            throw Rtx::InputError(std::format("{} cannot be pinned: {}", what, why));
         }
 
         std::uint32_t Pinner::fresh()
@@ -1176,8 +1257,7 @@ namespace Rtx
         {
             const auto found = mTypes.find(type);
             if (found == mTypes.end())
-                throw std::runtime_error(
-                    std::format("%{} is used as a float, vector or matrix type and is none", type));
+                throw Rtx::InputError(std::format("%{} is used as a float, vector or matrix type and is none", type));
             return found->second;
         }
 
@@ -1185,40 +1265,48 @@ namespace Rtx
         {
             const auto found = mTypeOf.find(value);
             if (found == mTypeOf.end())
-                throw std::runtime_error(std::format("%{} is read and never made", value));
+                throw Rtx::InputError(std::format("%{} is read and never made", value));
             return found->second;
         }
 
-        std::uint32_t Pinner::scalarOf(std::uint32_t type) const
+        std::uint32_t Pinner::scalarOf(const std::uint32_t type) const
         {
-            const Type& shape = typeNamed(type);
-            switch (shape.mKind)
+            // A matrix's part is a vector and a vector's a scalar, so the scalar is two parts down at most: a
+            // module that nests deeper is not SPIR-V.
+            constexpr std::uint32_t sDeepest = 2;
+            std::uint32_t at = type;
+            for (std::uint32_t depth = 0; depth <= sDeepest; ++depth)
             {
-                case Kind::Float:
-                    return type;
-                case Kind::Vector:
-                    return scalarOf(shape.mPart);
-                case Kind::Matrix:
-                    return scalarOf(shape.mPart);
-                default:
-                    throw std::runtime_error(std::format("%{} is no float, vector or matrix type", type));
+                const Type& shape = typeNamed(at);
+                switch (shape.mKind)
+                {
+                    case Kind::Float:
+                        return at;
+                    case Kind::Vector:
+                    case Kind::Matrix:
+                        at = shape.mPart;
+                        break;
+                    default:
+                        throw Rtx::InputError(std::format("%{} is no float, vector or matrix type", type));
+                }
             }
+            throw Rtx::InputError(std::format("%{} nests its scalar deeper than a matrix's", type));
         }
 
         std::uint32_t Pinner::floatConstant(std::uint32_t type, float value)
         {
             if (typeNamed(type).mWidth != 32)
-                throw std::runtime_error(
+                throw Rtx::InputError(
                     std::format("a rewrite needs a constant of the {}-bit float %{}, and only 32 bits are pinned",
                         typeNamed(type).mWidth, type));
 
-            const std::uint32_t bits = std::bit_cast<std::uint32_t>(value);
+            const auto bits = std::bit_cast<std::uint32_t>(value);
             const auto found = mConstants.find(std::pair(type, bits));
             if (found != mConstants.end())
                 return found->second;
 
             const std::uint32_t made = fresh();
-            mDeclared.push_back(Instruction{ spv::OpConstant, { type, made, bits } });
+            mDeclared.push_back(OwnedInstruction{ spv::OpConstant, { type, made, bits } });
             mConstants.emplace(std::pair(type, bits), made);
             mValues[made] = { bits };
             mTypeOf[made] = type;
@@ -1232,6 +1320,7 @@ namespace Rtx
                 return floatConstant(type, std::bit_cast<float>(bits.front()));
 
             std::vector<std::uint32_t> components;
+            components.reserve(bits.size());
             for (const std::uint32_t component : bits)
                 components.push_back(floatConstant(shape.mPart, std::bit_cast<float>(component)));
             const auto found = mComposites.find(std::pair(type, components));
@@ -1241,7 +1330,7 @@ namespace Rtx
             const std::uint32_t made = fresh();
             std::vector<std::uint32_t> operands{ type, made };
             operands.insert(operands.end(), components.begin(), components.end());
-            mDeclared.push_back(Instruction{ spv::OpConstantComposite, std::move(operands) });
+            mDeclared.push_back(OwnedInstruction{ spv::OpConstantComposite, std::move(operands) });
             mComposites.emplace(std::pair(type, components), made);
             mValues[made] = bits;
             mTypeOf[made] = type;
@@ -1273,7 +1362,7 @@ namespace Rtx
             return shape.mKind == Kind::Vector ? shape.mCount : 1;
         }
 
-        bool Pinner::foldOne(Instruction& instruction)
+        bool Pinner::foldOne(OwnedInstruction& instruction)
         {
             const spv::Op op = instruction.mOp;
             if (op != spv::OpFAdd && op != spv::OpFSub && op != spv::OpFMul && op != spv::OpFDiv
@@ -1294,15 +1383,15 @@ namespace Rtx
             // infinity, and never a subnormal, which the device may flush, or a NaN, whose bits are
             // each machine's own.
             const auto foldable = [](std::uint32_t bits) {
-                const float value = std::bit_cast<float>(bits);
+                const auto value = std::bit_cast<float>(bits);
                 return std::fpclassify(value) != FP_SUBNORMAL && !std::isnan(value);
             };
 
             std::vector<std::uint32_t> bits;
             for (std::size_t at = 0; at < *count; ++at)
             {
-                const float a = std::bit_cast<float>((*left)[at]);
-                const float b = std::bit_cast<float>((*right)[at]);
+                const auto a = std::bit_cast<float>((*left)[at]);
+                const auto b = std::bit_cast<float>((*right)[at]);
                 const float made = op == spv::OpFAdd ? a + b
                     : op == spv::OpFSub              ? a - b
                     : op == spv::OpFDiv              ? a / b
@@ -1313,7 +1402,7 @@ namespace Rtx
             }
 
             const std::uint32_t result = operandAt(instruction, 1);
-            instruction = Instruction{ spv::OpCopyObject, { type, result, floatValue(type, bits) } };
+            instruction = OwnedInstruction{ spv::OpCopyObject, { type, result, floatValue(type, bits) } };
             mValues[result] = std::move(bits);
             mFolded.insert(result);
             return true;
@@ -1325,16 +1414,14 @@ namespace Rtx
             // module states: what the device owes an add, a subtract and a multiply exactly, and what
             // a driver handed constants folds its own way. In the functions' order, so a division
             // sees the constant its divisor folds to.
-            for (Instruction& instruction : mOut)
+            for (OwnedInstruction& instruction : mOut)
             {
                 if (foldOne(instruction))
                     continue;
 
-                // **A division by a constant is the multiply by its reciprocal, rounded once here**:
-                // exactly the quotient where the constant is a power of two, and within an ulp and a
-                // half of it elsewhere, where the device owes a division two and a half and each
-                // device rounds its own — so the same answer on every device. Only where the
-                // constant and its reciprocal are normal floats.
+                // A division by a constant is the multiply by its reciprocal, rounded once here: exactly the quotient
+                // for a power of two, within an ulp and a half elsewhere, where the device owes a division two and a
+                // half and each rounds its own. Only where the constant and its reciprocal are normal floats.
                 if (instruction.mOp != spv::OpFDiv)
                     continue;
                 const std::uint32_t type = operandAt(instruction, 0);
@@ -1347,7 +1434,7 @@ namespace Rtx
                 std::vector<std::uint32_t> reciprocal;
                 for (const std::uint32_t bits : *divisor)
                 {
-                    const float value = std::bit_cast<float>(bits);
+                    const auto value = std::bit_cast<float>(bits);
                     const float inverse = 1.0f / value;
                     if (!std::isnormal(value) || !std::isnormal(inverse))
                         break;
@@ -1364,7 +1451,7 @@ namespace Rtx
         void Pinner::dropFoldedDecorations()
         {
             // A source's `precise` on what folded to a copy decorates no arithmetic any more.
-            std::erase_if(mGlobal, [&](const Instruction& instruction) {
+            std::erase_if(mGlobal, [&](const OwnedInstruction& instruction) {
                 return instruction.mOp == spv::OpDecorate && instruction.mOperands.size() >= 2
                     && instruction.mOperands[1] == spv::DecorationNoContraction
                     && mFolded.contains(instruction.mOperands[0]);
@@ -1376,7 +1463,7 @@ namespace Rtx
             if (!mBool.has_value())
             {
                 mBool = fresh();
-                mDeclared.push_back(Instruction{ spv::OpTypeBool, { *mBool } });
+                mDeclared.push_back(OwnedInstruction{ spv::OpTypeBool, { *mBool } });
                 mTypes[*mBool] = Type{ .mKind = Kind::Bool };
             }
             return *mBool;
@@ -1395,7 +1482,7 @@ namespace Rtx
         std::uint32_t Pinner::emit(
             spv::Op op, std::uint32_t type, std::uint32_t result, std::vector<std::uint32_t> operands)
         {
-            Instruction instruction{ op, { type, result } };
+            OwnedInstruction instruction{ op, { type, result } };
             instruction.mOperands.insert(instruction.mOperands.end(), operands.begin(), operands.end());
             mOut.push_back(std::move(instruction));
             mTypeOf[result] = type;
@@ -1421,9 +1508,10 @@ namespace Rtx
             if (shape.mKind == Kind::Float)
                 return { value };
             if (shape.mKind != Kind::Vector)
-                throw std::runtime_error(std::format("%{} is read as a float vector and is not one", value));
+                throw Rtx::InputError(std::format("%{} is read as a float vector and is not one", value));
 
             std::vector<std::uint32_t> parts;
+            parts.reserve(shape.mCount);
             for (std::uint32_t at = 0; at < shape.mCount; ++at)
                 parts.push_back(make(spv::OpCompositeExtract, shape.mPart, { value, at }));
             return parts;
@@ -1434,7 +1522,7 @@ namespace Rtx
         {
             const std::uint32_t scalar = typeOfValue(left[0]);
             if (typeNamed(scalar).mWidth != 32)
-                throw std::runtime_error("a rewrite of a sum of products over a float that is not 32 bits wide");
+                throw Rtx::InputError("a rewrite of a sum of products over a float that is not 32 bits wide");
 
             if (left.size() == 1)
                 return emit(spv::OpFMul, scalar, result.has_value() ? *result : fresh(), { left[0], right[0] });
@@ -1460,13 +1548,14 @@ namespace Rtx
             }
 
             std::vector<std::uint32_t> parts;
+            parts.reserve(shape.mCount);
             for (std::uint32_t at = 0; at < shape.mCount; ++at)
                 parts.push_back(component(at, fresh()));
             emit(spv::OpCompositeConstruct, type, result, parts);
         }
     }
 
-    std::vector<std::uint32_t> pinFloatArithmetic(std::span<const std::uint32_t> module)
+    std::vector<std::uint32_t> pinModule(std::span<const std::uint32_t> module)
     {
         return Pinner(module).assemble();
     }
@@ -1501,17 +1590,17 @@ namespace Rtx
         std::unordered_set<std::uint32_t> decorated;
         std::vector<std::uint32_t> rounding;
         std::optional<std::size_t> types;
-        forEachInstruction(
-            module, [&](const spv::Op op, const std::span<const std::uint32_t> operands, std::size_t at) {
-                if (op == spv::OpDecorate && operands.size() >= 2 && operands[1] == spv::DecorationNoContraction)
-                    decorated.insert(operands[0]);
-                if (!types.has_value() && !beforeTypes(op))
-                    types = at;
-                if (isRounding(op))
-                    rounding.push_back(operands[1]);
-            });
+        forEachInstruction(module, [&](const Instruction& instruction) {
+            const spv::Op op = instruction.getOp();
+            if (op == spv::OpDecorate && instruction.operand(1) == spv::DecorationNoContraction)
+                decorated.insert(instruction.operand(0));
+            if (!types.has_value() && !beforeTypes(op))
+                types = instruction.getAt();
+            if (isRounding(op))
+                rounding.push_back(instruction.operand(1));
+        });
         if (module[1] < 0x00010400u)
-            throw std::runtime_error("a module older than SPIR-V 1.4 has no UserSemantic to mark the guard with");
+            throw Rtx::InputError("a module older than SPIR-V 1.4 has no UserSemantic to mark the guard with");
 
         const std::size_t split = types.value_or(module.size());
         std::vector<std::uint32_t> guarded(module.begin(), module.begin() + static_cast<std::ptrdiff_t>(split));
@@ -1529,5 +1618,30 @@ namespace Rtx
         }
         guarded.insert(guarded.end(), module.begin() + static_cast<std::ptrdiff_t>(split), module.end());
         return guarded;
+    }
+
+    std::vector<std::uint32_t> withoutRayQueryReconvergence(const std::span<const std::uint32_t> module)
+    {
+        bool traces = false;
+        forEachInstruction(module, [&](const Instruction& instruction) {
+            traces = traces
+                || (instruction.getOp() == spv::OpCapability
+                    && static_cast<spv::Capability>(instruction.operand(0)) == spv::CapabilityRayQueryKHR);
+        });
+
+        std::vector<std::uint32_t> kept(
+            module.begin(), module.begin() + static_cast<std::ptrdiff_t>(std::min(module.size(), sSpirvHeaderWords)));
+        kept.reserve(module.size());
+        forEachInstruction(module, [&](const Instruction& instruction) {
+            const bool reconverges = instruction.getOp() == spv::OpExecutionMode
+                && static_cast<spv::ExecutionMode>(instruction.operand(1)) == spv::ExecutionModeMaximallyReconvergesKHR;
+            if (!traces || !reconverges)
+            {
+                const auto begins = module.begin() + static_cast<std::ptrdiff_t>(instruction.getAt());
+                kept.insert(
+                    kept.end(), begins, begins + static_cast<std::ptrdiff_t>(1 + instruction.getOperandCount()));
+            }
+        });
+        return kept;
     }
 }

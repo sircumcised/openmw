@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -14,31 +15,31 @@
 #include <osg/LOD>
 #include <osg/Matrix>
 #include <osg/MatrixTransform>
-#include <osg/Matrixf>
 #include <osg/Node>
+#include <osg/PolygonMode>
 #include <osg/StateSet>
 #include <osg/Switch>
 #include <osg/Vec3f>
 #include <osg/ref_ptr>
 
-#include <apps/components_tests/rtx/mirror/extractor/fixture.hpp>
 #include <apps/components_tests/rtx/support/graph.hpp>
-#include <components/rtx/mirror/cells/cellring.hpp>
-#include <components/rtx/mirror/cells/cellworld.hpp>
+#include <components/rtx/common/steadymap.hpp>
+#include <components/rtx/mirror/cells/cellstreamer.hpp>
+#include <components/rtx/mirror/cells/worldaround.hpp>
 #include <components/rtx/mirror/extractionstats.hpp>
 #include <components/rtx/mirror/sceneextractor.hpp>
 #include <components/rtx/scene/placementtable.hpp>
 #include <components/rtx/scene/refusal.hpp>
 #include <components/rtx/scene/refusals.hpp>
 
+#include "fixture.hpp"
+
 namespace Rtx::Testing
 {
     namespace
     {
-        /// The world's shape as the game builds it — a root, a cell group, and the references
-        /// under it, each a transform over its shapes — walked as the world is: through
-        /// `extractWorld`, the one walk that freezes, with the reference roots at the stamp depth
-        /// production states, two, and a ring told of no world, so the graph is all it stands.
+        /// The world's shape as the game builds it (root, cell group, a transform per reference), walked
+        /// through `extractWorld`, the one walk that freezes, at the stamp depth production states.
         class RtxFrozenSubtreeTest : public RtxSceneExtractorTest
         {
         protected:
@@ -68,7 +69,7 @@ namespace Rtx::Testing
             {
                 mScene.clearPlacement();
                 mRing.follow(WorldAround{});
-                const ExtractionStats stats = mExtractor.extractWorld(*mRoot, 0, mFrame++, mRing);
+                const ExtractionStats stats = mExtractor.extractWorld(*mRoot, 0, WalkTold{ .mFrame = mFrame++ }, mRing);
                 mExtractor.retire();
                 return stats;
             }
@@ -77,15 +78,16 @@ namespace Rtx::Testing
             osg::Vec3f standing() const
             {
                 osg::Vec3f found(-1.0f, -1.0f, -1.0f);
-                mScene.placements().forEachPlaced(
-                    [&](Index, const PlacementRow& row) { found = osg::Vec3f() * row.mInstance.mTransform; });
+                mScene.placements().forEachPlaced([&](PlacementIndex, const PlacementRow& row) {
+                    found = row.mInstance.mTransform.getTrans().narrowed();
+                });
                 return found;
             }
 
             osg::ref_ptr<osg::Group> mRoot = new osg::Group;
             osg::ref_ptr<osg::Group> mCell = new osg::Group;
             std::size_t mFrame = 1;
-            CellRing mRing{ mExtractor };
+            CellStreamer mRing{ mExtractor };
         };
 
         /// **A reference nothing changes is walked once and passed after**, its rows kept through
@@ -93,9 +95,8 @@ namespace Rtx::Testing
         /// again on the frame it first stands still there, and frozen then; **taken off the graph,
         /// it is swept.**
         ///
-        /// What a walk resolved is what `mMeshesReused` counts: one for the quad on a frame that
-        /// walks the reference, and nought on one that passes it, while `mInstances` counts the
-        /// placement either way, as the report reads it, and `mPassedFrozen` the quad a pass stood.
+        /// `mMeshesReused` counts what a walk resolved, so a passed reference adds none; `mInstances`
+        /// counts the placement either way, and `mPassedFrozen` the quad a pass stood.
         TEST_F(RtxFrozenSubtreeTest, aStillReferenceIsPassedAndKeptAndAMovedOneIsWalkedAgain)
         {
             const osg::ref_ptr<osg::MatrixTransform> reference = addReference(osg::Vec3f(10.0f, 0.0f, 0.0f));
@@ -104,7 +105,7 @@ namespace Rtx::Testing
             EXPECT_EQ(first.mMeshesAdded, 1u);
             EXPECT_EQ(first.mInstances, 1u);
 
-            for (int again = 0; again < 3; ++again)
+            for (std::int32_t again = 0; again < 3; ++again)
             {
                 const ExtractionStats passed = frame();
                 EXPECT_EQ(passed.mMeshesReused, 0u) << "a frozen reference was walked";
@@ -144,12 +145,38 @@ namespace Rtx::Testing
             reference->addChild(nowhere);
 
             EXPECT_EQ(frame().mInstances, 1u);
-            for (int again = 0; again < 3; ++again)
+            for (std::int32_t again = 0; again < 3; ++again)
             {
                 const ExtractionStats passed = frame();
                 EXPECT_EQ(passed.mPassedFrozen, 1u) << "the reference did not freeze";
                 EXPECT_EQ(mScene.placements().getCounts().mPlaced, 1u);
                 EXPECT_EQ(standing(), osg::Vec3f(10.0f, 0.0f, 0.0f));
+                EXPECT_EQ(mScene.refusals().count(Refused::Mesh), 1u);
+            }
+
+            mCell->removeChild(reference);
+            frame();
+            EXPECT_EQ(mScene.placements().getCounts().mPlaced, 0u);
+        }
+
+        /// **A reference whose quad a wireframe draws as lines freezes, the quad refused once by the mesh reader**,
+        /// its two keys passed from the second frame on — the quad beside it, which stands, and the refused drawable,
+        /// whose refusal the resolver keeps and the frozen root holds, where a T_Test_PC cube under the repack refused
+        /// past the resolver left the root holding a mesh nothing had resolved.
+        TEST_F(RtxFrozenSubtreeTest, aReferenceWithAWireframeQuadFreezesWithTheQuadRefusedOnce)
+        {
+            const osg::ref_ptr<osg::MatrixTransform> reference = addReference(osg::Vec3f(10.0f, 0.0f, 0.0f));
+            osg::ref_ptr<osg::Geometry> wire = makeQuad();
+            wire->getOrCreateStateSet()->setAttribute(
+                new osg::PolygonMode(osg::PolygonMode::FRONT_AND_BACK, osg::PolygonMode::LINE));
+            reference->addChild(wire);
+
+            EXPECT_EQ(frame().mInstances, 1u);
+            for (std::int32_t again = 0; again < 3; ++again)
+            {
+                const ExtractionStats passed = frame();
+                EXPECT_EQ(passed.mPassedFrozen, 2u) << "the reference did not freeze";
+                EXPECT_EQ(mScene.placements().getCounts().mPlaced, 1u);
                 EXPECT_EQ(mScene.refusals().count(Refused::Mesh), 1u);
             }
 
@@ -185,7 +212,7 @@ namespace Rtx::Testing
                 make(*reference);
 
                 frame();
-                for (int again = 0; again < 2; ++again)
+                for (std::int32_t again = 0; again < 2; ++again)
                     EXPECT_GT(frame().mMeshesReused, 0u) << what << " froze";
 
                 mCell->removeChild(reference);
@@ -247,15 +274,14 @@ namespace Rtx::Testing
         /// **A reference the game moves on every frame — a door turning — is walked on every frame
         /// and freezes on none**, placed where each frame put it; the first frame it stands still is
         /// walked once more, and the one after passes it. Freezing it on each frame it moved held
-        /// and gave back every entry it stands on, and allocated and freed its run, on every frame
-        /// of the motion.
+        /// and gave back every entry it stands on, and allocated and freed its run, on every frame.
         TEST_F(RtxFrozenSubtreeTest, aReferenceMovedOnEveryFrameIsWalkedAndFreezesOnceItStandsStill)
         {
             const osg::ref_ptr<osg::MatrixTransform> reference = addReference(osg::Vec3f());
             frame();
             ASSERT_EQ(frame().mMeshesReused, 0u) << "a still reference froze";
 
-            for (int step = 1; step <= 4; ++step)
+            for (std::int32_t step = 1; step <= 4; ++step)
             {
                 reference->setMatrix(osg::Matrix::translate(static_cast<float>(step), 0.0f, 0.0f));
                 EXPECT_EQ(frame().mMeshesReused, 1u) << "step " << step << " passed a moving reference";
@@ -282,7 +308,7 @@ namespace Rtx::Testing
             reference->addChild(hidden);
 
             frame();
-            for (int again = 0; again < 2; ++again)
+            for (std::int32_t again = 0; again < 2; ++again)
             {
                 EXPECT_EQ(frame().mMeshesReused, 1u) << "a root with a hidden controller under it froze";
                 EXPECT_EQ(mScene.placements().getCounts().mPlaced, 1u) << "the hidden part stood";
@@ -310,18 +336,12 @@ namespace Rtx::Testing
             mCell->removeChild(before);
             frame();
             std::vector<float> standingAt;
-            mScene.placements().forEachPlaced([&](Index, const PlacementRow& row) {
-                standingAt.push_back((osg::Vec3f() * row.mInstance.mTransform).x());
+            mScene.placements().forEachPlaced([&](PlacementIndex, const PlacementRow& row) {
+                standingAt.push_back((row.mInstance.mTransform.getTrans().narrowed()).x());
             });
             std::sort(standingAt.begin(), standingAt.end());
             EXPECT_EQ(standingAt, (std::vector<float>{ 10.0f, 20.0f })) << "the two that stayed did not both stand";
         }
-
-        /// A node a walk cannot read, which throws where the walk reaches it.
-        struct Throwing : osg::Node
-        {
-            void accept(osg::NodeVisitor&) override { throw std::runtime_error("a node the walk cannot read"); }
-        };
 
         /// **A walk that threw in the middle of a reference's record leaves no record open**: the
         /// walk after it records its own references as any walk does, where a record left open
@@ -336,6 +356,141 @@ namespace Rtx::Testing
             addReference(osg::Vec3f(10.0f, 0.0f, 0.0f));
             EXPECT_EQ(frame().mInstances, 1u);
             EXPECT_EQ(frame().mPassedFrozen, 1u) << "the walk after the throw recorded nothing";
+        }
+
+        /// **A reference a walk froze before it threw is filed once, and lets go of all it held**: the walk after
+        /// meets it again, and the two freezes of it file as one; taken off the graph, nothing of it stays.
+        TEST_F(RtxFrozenSubtreeTest, aReferenceFrozenBeforeAThrowFilesOnceAndLetsGoOfEverything)
+        {
+            const osg::ref_ptr<osg::MatrixTransform> kept = addReference(osg::Vec3f(10.0f, 0.0f, 0.0f));
+            const osg::ref_ptr<osg::MatrixTransform> broken = addReference(osg::Vec3f());
+            broken->addChild(new Throwing);
+            EXPECT_THROW(frame(), std::runtime_error);
+
+            mCell->removeChild(broken);
+            EXPECT_EQ(frame().mMeshesReused, 1u) << "frozen before the throw, and walked again";
+            const ExtractionStats passed = frame();
+            EXPECT_EQ(passed.mPassedFrozen, 1u) << "filed once and frozen";
+            EXPECT_EQ(passed.mMeshesReused, 0u);
+            EXPECT_EQ(mScene.placements().getCounts().mPlaced, 1u);
+
+            mCell->removeChild(kept);
+            frame();
+            EXPECT_EQ(mScene.placements().getCounts().mPlaced, 0u) << "a hold of the throw's freeze outlived it";
+            EXPECT_EQ(mExtractor.countPastRoom(), PastRoom{});
+        }
+
+        /// A world whose frozen roots have room for sixteen, which the table rounds up to what a table reserved alike
+        /// holds.
+        class RtxFrozenRootsRoomTest : public testing::Test
+        {
+        protected:
+            static constexpr std::size_t sRoom = 16;
+
+            RtxFrozenRootsRoomTest()
+            {
+                mExtractor.setStampDepth(2);
+                mRoot->addChild(mCell);
+            }
+
+            ~RtxFrozenRootsRoomTest() override
+            {
+                mRing.follow(WorldAround{});
+                mExtractor.detach(mRing);
+            }
+
+            static ExtractorRoom room()
+            {
+                ExtractorRoom world = sWorldExtractorRoom;
+                world.mFrozen = sRoom;
+                return world;
+            }
+
+            /// How many roots the table holds before a new one moves every entry.
+            static std::size_t tableRoom()
+            {
+                SteadyMap<std::int32_t, std::int32_t> alike;
+                alike.reserve(sRoom);
+                return alike.max_load();
+            }
+
+            ExtractionStats walk()
+            {
+                mScene.clearPlacement();
+                mRing.follow(WorldAround{});
+                const ExtractionStats stats = mExtractor.extractWorld(*mRoot, 0, WalkTold{ .mFrame = mFrame++ }, mRing);
+                mExtractor.retire();
+                return stats;
+            }
+
+            /// One more reference, apart from every other, holding one quad of its own.
+            osg::ref_ptr<osg::MatrixTransform> addReference(float x)
+            {
+                osg::ref_ptr<osg::MatrixTransform> reference = new osg::MatrixTransform(
+                    osg::Matrix::translate(x, static_cast<float>(mCell->getNumChildren()), 0.0f));
+                reference->addChild(makeQuad());
+                mCell->addChild(reference);
+                return reference;
+            }
+
+            WalkContext mContext{};
+            SceneIdentities mIdentities;
+            SceneDesc mScene{ mIdentities };
+            SceneExtractor mExtractor{ mScene, mContext, room(), HoldTier::Shown };
+            CellStreamer mRing{ mExtractor };
+            osg::ref_ptr<osg::Group> mRoot = new osg::Group;
+            osg::ref_ptr<osg::Group> mCell = new osg::Group;
+            std::size_t mFrame = 1;
+        };
+
+        /// **A walk that replaces every reference keeps the frozen roots in their room**: the roots it left are
+        /// thawed before the ones it met are filed, so the map holds one grid and never two. Sixteen references in
+        /// a room of sixteen; sixteen others in their place on one walk, 32 with the grid they replaced, arrive past
+        /// none of it, and freeze.
+        TEST_F(RtxFrozenRootsRoomTest, aWalkThatReplacesEveryReferenceKeepsTheFrozenRootsInTheirRoom)
+        {
+            ASSERT_LT(tableRoom(), 2 * sRoom) << "two grids fit the table, and the walk proves nothing";
+            const auto fill = [&](float x) {
+                mCell->removeChildren(0, mCell->getNumChildren());
+                for (std::size_t at = 0; at < sRoom; ++at)
+                    addReference(x);
+            };
+
+            fill(0.0f);
+            walk();
+            EXPECT_EQ(walk().mPassedFrozen, sRoom) << "the first grid froze";
+            fill(100.0f);
+            walk();
+            EXPECT_EQ(mExtractor.countPastRoom(), PastRoom{}) << "the grid left and the grid met were held at once";
+            EXPECT_EQ(walk().mPassedFrozen, sRoom) << "the second grid froze";
+            EXPECT_EQ(mScene.placements().getCounts().mPlaced, sRoom);
+        }
+
+        /// **A root filed twice takes no room the second time**: frozen by a walk that threw and again by the walk
+        /// after, it files once, and its second filing adds no key, so it moves nothing even where the table
+        /// stands full once the first is in.
+        TEST_F(RtxFrozenRootsRoomTest, aRootFiledTwiceIntoATableItFillsIsNotPastItsRoom)
+        {
+            // One root short of full, no more than the room's worth arriving a walk.
+            const std::size_t full = tableRoom();
+            while (mCell->getNumChildren() + 1 < full)
+            {
+                const std::size_t arriving = std::min(sRoom, full - 1 - mCell->getNumChildren());
+                for (std::size_t at = 0; at < arriving; ++at)
+                    addReference(0.0f);
+                walk();
+            }
+
+            addReference(0.0f);
+            const osg::ref_ptr<osg::MatrixTransform> broken = addReference(0.0f);
+            broken->addChild(new Throwing);
+            EXPECT_THROW(walk(), std::runtime_error);
+
+            mCell->removeChild(broken);
+            walk();
+            EXPECT_EQ(mExtractor.countPastRoom(), PastRoom{})
+                << "the second filing of one root was counted as a new key";
+            EXPECT_EQ(walk().mPassedFrozen, full) << "every root filed, the last of them once";
         }
 
         /// **A view that sees another part of the world walks every reference again**: a mask

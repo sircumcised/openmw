@@ -1,5 +1,15 @@
 #include "tilecachedrecastmeshmanager.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <memory>
+
+#include <boost/geometry/geometry.hpp> // IWYU pragma: keep: the strategies the R-tree's queries instantiate
+
+#include <components/misc/convert.hpp>
 
 #include "changetype.hpp"
 #include "gettilespositions.hpp"
@@ -8,27 +18,19 @@
 #include "stats.hpp"
 #include "updateguard.hpp"
 
-#include <components/bullethelpers/aabb.hpp>
-#include <components/misc/convert.hpp>
-
-#include <boost/geometry/geometry.hpp>
-
-#include <algorithm>
-#include <limits>
-
 namespace DetourNavigator
 {
     namespace
     {
         const TilesPositionsRange infiniteRange{
-            .mBegin = TilePosition(std::numeric_limits<int>::min(), std::numeric_limits<int>::min()),
-            .mEnd = TilePosition(std::numeric_limits<int>::max(), std::numeric_limits<int>::max()),
+            .mBegin = TilePosition(std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::min()),
+            .mEnd = TilePosition(std::numeric_limits<std::int32_t>::max(), std::numeric_limits<std::int32_t>::max()),
         };
 
         struct AddHeightfield
         {
             osg::Vec2i mCellPosition;
-            int mCellSize;
+            std::int32_t mCellSize;
             RecastMeshBuilder& mBuilder;
 
             void operator()(const HeightfieldSurface& v)
@@ -39,7 +41,19 @@ namespace DetourNavigator
             void operator()(HeightfieldPlane v) { mBuilder.addHeightfield(mCellPosition, mCellSize, v.mHeight); }
         };
 
-        TilePosition makeTilePosition(const boost::geometry::model::point<int, 2, boost::geometry::cs::cartesian>& v)
+        /// Adds a shape with its parts where the manager holds them, not where a compound's stand in the shape
+        /// now. A shape's scale is Bullet's to keep, so that alone is read as it is.
+        void addHeld(RecastMeshBuilder& builder, const ChildRecastMeshObject& object, const btTransform& parent)
+        {
+            const btTransform transform = parent * object.getTransform();
+            if (!object.getShape().isCompound())
+                return builder.addObject(object.getShape(), transform, object.getAreaType());
+            for (const ChildRecastMeshObject& child : object.getChildren())
+                addHeld(builder, child, transform);
+        }
+
+        TilePosition makeTilePosition(
+            const boost::geometry::model::point<std::int32_t, 2, boost::geometry::cs::cartesian>& v)
         {
             return TilePosition(v.get<0>(), v.get<1>());
         }
@@ -152,6 +166,7 @@ namespace DetourNavigator
         ++mGeneration;
         ++mRevision;
         mObjectIndex.clear();
+        mStirring.clear();
         mObjects.clear();
         mWater.clear();
         mHeightfields.clear();
@@ -160,7 +175,7 @@ namespace DetourNavigator
     }
 
     bool TileCachedRecastMeshManager::addObject(ObjectId id, const CollisionShape& shape, const btTransform& transform,
-        const AreaType areaType, const UpdateGuard* guard)
+        const AreaType areaType, const ObjectPlacement placement, const UpdateGuard* guard)
     {
         const TilesPositionsRange range = makeTilesPositionsRange(shape.getShape(), transform, mSettings);
         {
@@ -168,23 +183,18 @@ namespace DetourNavigator
             const auto it = mObjects.find(id);
             if (it != mObjects.end())
                 return false;
-            const std::size_t revision = mRevision + 1;
-            ObjectData* const dataPtr
-                = mObjects
-                      .emplace_hint(it, id,
-                          std::unique_ptr<ObjectData>(new ObjectData{
-                              .mObject = RecastMeshObject(shape, transform, areaType),
-                              .mRange = range,
-                              .mAabb = CommulativeAabb(revision, BulletHelpers::getAabb(shape.getShape(), transform)),
-                              .mGeneration = mGeneration,
-                              .mRevision = revision,
-                              .mLastNavMeshReportedChange = {},
-                              .mLastNavMeshReport = {},
-                          }))
-                      ->second.get();
+            ObjectData* const dataPtr = mObjects
+                                            .emplace_hint(it, id,
+                                                std::make_unique<ObjectData>(ObjectData{
+                                                    .mObject = RecastMeshObject(shape, transform, areaType),
+                                                    .mRange = range,
+                                                    .mPlacement = placement,
+                                                    .mStir = {},
+                                                }))
+                                            ->second.get();
             assert(range.mBegin != range.mEnd);
             mObjectIndex.insert(makeObjectIndexValue(range, dataPtr));
-            mRevision = revision;
+            ++mRevision;
         }
         getTilesPositions(getIntersection(range, mRange), [&](const TilePosition& v) { addChangedTile(v); });
         return true;
@@ -193,45 +203,68 @@ namespace DetourNavigator
     bool TileCachedRecastMeshManager::updateObject(
         ObjectId id, const btTransform& transform, const AreaType areaType, const UpdateGuard* guard)
     {
-        TilesPositionsRange newRange;
-        TilesPositionsRange oldRange;
+        const MaybeLockGuard lock(mMutex, guard);
+        const auto it = mObjects.find(id);
+        if (it == mObjects.end())
+            return false;
+        ObjectData& object = *it->second;
+        if (!object.mStir.has_value())
         {
-            const MaybeLockGuard lock(mMutex, guard);
-            const auto it = mObjects.find(id);
-            if (it == mObjects.end())
+            RecastMeshObject told = object.mObject;
+            if (!told.update(transform, areaType))
                 return false;
-            if (!it->second->mObject.update(transform, areaType))
+            object.mStir.emplace(Stir{ .mTold = std::move(told), .mSeenAt = {} });
+            mStirring.push_back(&object);
+            return true;
+        }
+        Stir& stir = *object.mStir;
+        if (!stir.mTold.update(transform, areaType))
+            return false;
+        if (stir.mTold == object.mObject)
+        {
+            std::erase(mStirring, &object);
+            object.mStir.reset();
+            return false;
+        }
+        stir.mSeenAt.reset();
+        return true;
+    }
+
+    void TileCachedRecastMeshManager::settle(
+        const std::chrono::nanoseconds worldTime, const std::chrono::nanoseconds restTime, const UpdateGuard* guard)
+    {
+        const MaybeLockGuard lock(mMutex, guard);
+        std::erase_if(mStirring, [&](ObjectData* const object) {
+            Stir& stir = *object->mStir;
+            if (!stir.mSeenAt.has_value())
+            {
+                stir.mSeenAt = worldTime;
                 return false;
-            const std::size_t lastChangeRevision = it->second->mLastNavMeshReportedChange.has_value()
-                ? it->second->mLastNavMeshReportedChange->mRevision
-                : mRevision;
-            const btCollisionShape& shape = it->second->mObject.getShape();
-            if (!it->second->mAabb.update(lastChangeRevision, BulletHelpers::getAabb(shape, transform)))
+            }
+            if (worldTime - *stir.mSeenAt < restTime)
                 return false;
-            newRange = makeTilesPositionsRange(shape, transform, mSettings);
-            oldRange = it->second->mRange;
+
+            assert(!(stir.mTold == object->mObject));
+            const TilesPositionsRange oldRange = object->mRange;
+            object->mObject = std::move(stir.mTold);
+            object->mStir.reset();
+            object->mPlacement = ObjectPlacement::Moved;
+            const TilesPositionsRange newRange
+                = makeTilesPositionsRange(object->mObject.getShape(), object->mObject.getTransform(), mSettings);
             if (newRange != oldRange)
             {
-                mObjectIndex.remove(makeObjectIndexValue(oldRange, it->second.get()));
-                mObjectIndex.insert(makeObjectIndexValue(newRange, it->second.get()));
-                it->second->mRange = newRange;
+                mObjectIndex.remove(makeObjectIndexValue(oldRange, object));
+                mObjectIndex.insert(makeObjectIndexValue(newRange, object));
+                object->mRange = newRange;
             }
             ++mRevision;
-            it->second->mRevision = mRevision;
-        }
-        if (newRange == oldRange)
-        {
-            getTilesPositions(getIntersection(newRange, mRange), [&](const TilePosition& v) { addChangedTile(v); });
-        }
-        else
-        {
             getTilesPositions(getIntersection(newRange, mRange), [&](const TilePosition& v) { addChangedTile(v); });
             getTilesPositions(getIntersection(oldRange, mRange), [&](const TilePosition& v) {
                 if (!isInTilesPositionsRange(newRange, v))
                     addChangedTile(v);
             });
-        }
-        return true;
+            return true;
+        });
     }
 
     void TileCachedRecastMeshManager::removeObject(ObjectId id, const UpdateGuard* guard)
@@ -244,6 +277,8 @@ namespace DetourNavigator
                 return;
             range = it->second->mRange;
             mObjectIndex.remove(makeObjectIndexValue(range, it->second.get()));
+            if (it->second->mStir.has_value())
+                std::erase(mStirring, it->second.get());
             mObjects.erase(it);
             ++mRevision;
         }
@@ -251,10 +286,10 @@ namespace DetourNavigator
     }
 
     void TileCachedRecastMeshManager::addWater(
-        const osg::Vec2i& cellPosition, const int cellSize, const float level, const UpdateGuard* guard)
+        const osg::Vec2i& cellPosition, const std::int32_t cellSize, const float level, const UpdateGuard* guard)
     {
         const btVector3 shift = Misc::Convert::toBullet(getWaterShift3d(cellPosition, cellSize, level));
-        const std::optional<TilesPositionsRange> range = cellSize == std::numeric_limits<int>::max()
+        const std::optional<TilesPositionsRange> range = cellSize == std::numeric_limits<std::int32_t>::max()
             ? std::optional<TilesPositionsRange>()
             : makeTilesPositionsRange(cellSize, shift, mSettings);
         {
@@ -297,11 +332,11 @@ namespace DetourNavigator
         addChangedTiles(range);
     }
 
-    void TileCachedRecastMeshManager::addHeightfield(
-        const osg::Vec2i& cellPosition, const int cellSize, const HeightfieldShape& shape, const UpdateGuard* guard)
+    void TileCachedRecastMeshManager::addHeightfield(const osg::Vec2i& cellPosition, const std::int32_t cellSize,
+        const HeightfieldShape& shape, const UpdateGuard* guard)
     {
         const btVector3 shift = getHeightfieldShift(shape, cellPosition, cellSize);
-        const std::optional<TilesPositionsRange> range = cellSize == std::numeric_limits<int>::max()
+        const std::optional<TilesPositionsRange> range = cellSize == std::numeric_limits<std::int32_t>::max()
             ? std::optional<TilesPositionsRange>()
             : makeTilesPositionsRange(cellSize, shift, mSettings);
         {
@@ -349,7 +384,7 @@ namespace DetourNavigator
         ESM::RefId worldspace, const TilePosition& tilePosition)
     {
         {
-            const std::lock_guard lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             if (mWorldspace != worldspace)
                 return nullptr;
             if (!isInTilesPositionsRange(mRange, tilePosition))
@@ -361,7 +396,7 @@ namespace DetourNavigator
         auto result = makeMesh(tilePosition);
         if (result != nullptr)
         {
-            const std::lock_guard lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             mCache.insert_or_assign(tilePosition,
                 CachedTile{
                     .mVersion = result->getVersion(),
@@ -374,7 +409,7 @@ namespace DetourNavigator
     std::shared_ptr<RecastMesh> TileCachedRecastMeshManager::getCachedMesh(
         ESM::RefId worldspace, const TilePosition& tilePosition) const
     {
-        const std::lock_guard lock(mMutex);
+        const std::scoped_lock lock(mMutex);
         if (mWorldspace != worldspace)
             return nullptr;
         if (!isInTilesPositionsRange(mRange, tilePosition))
@@ -389,29 +424,11 @@ namespace DetourNavigator
         ESM::RefId worldspace, const TilePosition& tilePosition) const
     {
         {
-            const std::lock_guard lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             if (mWorldspace != worldspace)
                 return nullptr;
         }
         return makeMesh(tilePosition);
-    }
-
-    void TileCachedRecastMeshManager::reportNavMeshChange(
-        const TilePosition& tilePosition, Version recastMeshVersion, Version navMeshVersion)
-    {
-        const std::lock_guard lock(mMutex);
-        for (auto it = mObjectIndex.qbegin(makeIndexQuery(tilePosition)); it != mObjectIndex.qend(); ++it)
-        {
-            ObjectData& object = *it->second;
-            if (recastMeshVersion.mGeneration != object.mGeneration)
-                continue;
-            if (object.mLastNavMeshReport.has_value() && navMeshVersion < object.mLastNavMeshReport->mNavMeshVersion)
-                continue;
-            object.mLastNavMeshReport = { recastMeshVersion.mRevision, navMeshVersion };
-            if (!object.mLastNavMeshReportedChange.has_value()
-                || object.mLastNavMeshReportedChange->mNavMeshVersion < object.mLastNavMeshReport->mNavMeshVersion)
-                object.mLastNavMeshReportedChange = object.mLastNavMeshReport;
-        }
     }
 
     void TileCachedRecastMeshManager::addChangedTile(const TilePosition& tilePosition)
@@ -467,7 +484,7 @@ namespace DetourNavigator
 
     TileCachedRecastMeshManagerStats TileCachedRecastMeshManager::getStats() const
     {
-        const std::lock_guard lock(mMutex);
+        const std::scoped_lock lock(mMutex);
         return TileCachedRecastMeshManagerStats{
             .mTiles = mCache.size(),
             .mObjects = mObjects.size(),
@@ -516,13 +533,13 @@ namespace DetourNavigator
     std::shared_ptr<RecastMesh> TileCachedRecastMeshManager::makeMesh(const TilePosition& tilePosition) const
     {
         RecastMeshBuilder builder(makeRealTileBoundsWithBorder(mSettings, tilePosition));
-        using Object = std::tuple<std::shared_ptr<const Resource::BulletShapeInstance>, ObjectTransform,
-            std::reference_wrapper<const btCollisionShape>, btTransform, AreaType>;
-        std::vector<Object> objects;
+        // A copy of each as it last rested, whose instance holds its shape alive once the lock is let go: the
+        // mesh is built after it, and from no pose the shape has taken since.
+        std::vector<RecastMeshObject> objects;
         Version version;
         bool hasInput = false;
         {
-            const std::lock_guard lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             for (auto it = mWaterIndex.qbegin(makeIndexQuery(tilePosition)); it != mWaterIndex.qend(); ++it)
             {
                 const auto& [cellPosition, data] = *it->second;
@@ -538,9 +555,9 @@ namespace DetourNavigator
             objects.reserve(mObjects.size());
             for (auto it = mObjectIndex.qbegin(makeIndexQuery(tilePosition)); it != mObjectIndex.qend(); ++it)
             {
-                const auto& object = it->second->mObject;
-                objects.emplace_back(object.getInstance(), object.getObjectTransform(), object.getShape(),
-                    object.getTransform(), object.getAreaType());
+                objects.push_back(it->second->mObject);
+                if (it->second->mPlacement == ObjectPlacement::Moved)
+                    builder.holdMoved();
                 hasInput = true;
             }
             if (hasInput)
@@ -557,8 +574,8 @@ namespace DetourNavigator
         }
         if (!hasInput)
             return nullptr;
-        for (const auto& [instance, objectTransform, shape, transform, areaType] : objects)
-            builder.addObject(shape, transform, areaType, instance->getSource(), objectTransform);
+        for (const RecastMeshObject& object : objects)
+            addHeld(builder, object.getRoot(), btTransform::getIdentity());
         return std::move(builder).create(version);
     }
 

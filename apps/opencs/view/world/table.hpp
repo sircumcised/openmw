@@ -1,13 +1,14 @@
-#ifndef CSV_WORLD_TABLE_H
-#define CSV_WORLD_TABLE_H
+#pragma once
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "../../model/world/columnbase.hpp"
-#include "../../model/world/universalid.hpp"
+#include <apps/opencs/model/world/columnbase.hpp>
+#include <apps/opencs/model/world/universalid.hpp>
+
 #include "dragrecordtable.hpp"
 
 class QAction;
@@ -78,7 +79,7 @@ namespace CSVWorld
         TableEditIdAction* mEditIdAction;
         CSMWorld::IdTableProxyModel* mProxyModel;
         CSMWorld::IdTableBase* mModel;
-        int mRecordStatusDisplay;
+        std::int32_t mRecordStatusDisplay;
         CSMWorld::CommandDispatcher* mDispatcher;
         std::map<Qt::KeyboardModifiers, DoubleClickAction> mDoubleClickActions;
         bool mJumpToAddedRecord;
@@ -94,13 +95,17 @@ namespace CSVWorld
         void mouseDoubleClickEvent(QMouseEvent* event) override;
 
     public:
-        Table(const CSMWorld::UniversalId& id, bool createAndDelete, bool sorting, CSMDoc::Document& document);
+        Table(const CSMWorld::UniversalId& id, bool createAndDelete, bool sorting, CSMDoc::Document& document,
+            CSMWorld::IdTableProxyModel* proxyModel = nullptr);
         ///< \param createAndDelete Allow creation and deletion of records.
         /// \param sorting Allow changing order of rows in the view via column headers.
+        /// \param proxyModel Proxy model to use instead of the default one. The table takes ownership.
 
+        // Hides the base's member on purpose: it is called through the derived type.
+        // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
         virtual void setEditLock(bool locked);
 
-        CSMWorld::UniversalId getUniversalId(int row) const;
+        CSMWorld::UniversalId getUniversalId(std::int32_t row) const;
 
         std::vector<std::string> getColumnsWithDisplay(CSMWorld::ColumnBase::Display display) const;
 
@@ -112,9 +117,9 @@ namespace CSVWorld
 
         void editRequest(const CSMWorld::UniversalId& id, const std::string& hint);
 
-        void selectionSizeChanged(int size);
+        void selectionSizeChanged(std::int32_t size);
 
-        void tableSizeChanged(int size, int deleted, int modified);
+        void tableSizeChanged(std::int32_t size, std::int32_t deleted, std::int32_t modified);
         ///< \param size Number of not deleted records
         /// \param deleted Number of deleted records
         /// \param modified Number of added and modified records
@@ -169,16 +174,14 @@ namespace CSVWorld
 
         void requestFocus(const std::string& id);
 
-        void recordFilterChanged(std::shared_ptr<CSMFilter::Node> filter);
+        void recordFilterChanged(const std::shared_ptr<CSMFilter::Node>& filter);
 
         void rowAdded(const std::string& id);
 
         void dataChangedEvent(const QModelIndex& topLeft, const QModelIndex& bottomRight);
 
-        void jumpAfterModChanged(int state);
+        void jumpAfterModChanged(std::int32_t state);
 
-        void queuedScrollTo(int state);
+        void queuedScrollTo(std::int32_t row);
     };
 }
-
-#endif

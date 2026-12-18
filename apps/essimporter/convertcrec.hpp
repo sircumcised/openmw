@@ -1,9 +1,8 @@
-#ifndef OPENMW_ESSIMPORT_CONVERTCREC_H
-#define OPENMW_ESSIMPORT_CONVERTCREC_H
-
-#include "importcrec.hpp"
+#pragma once
 
 #include <components/esm3/creaturestate.hpp>
+
+#include "importcrec.hpp"
 
 namespace ESSImport
 {
@@ -11,5 +10,3 @@ namespace ESSImport
     void convertCREC(const CREC& crec, ESM::CreatureState& state);
 
 }
-
-#endif

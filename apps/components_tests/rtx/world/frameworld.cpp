@@ -1,4 +1,5 @@
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -11,8 +12,7 @@
 #include <osg/Vec3f>
 
 #include <apps/components_tests/rtx/support/allocations.hpp>
-#include <components/rtx/frame/frameoptions.hpp>
-#include <components/rtx/frame/sunglare.hpp>
+#include <components/rtx/scene/sceneorigin.hpp>
 #include <components/rtx/shaders/look.h>
 #include <components/rtx/shaders/scene.h>
 #include <components/rtx/shaders/sky.h>
@@ -24,6 +24,7 @@
 #include <components/rtx/world/nightsky.hpp>
 #include <components/rtx/world/skycontent.hpp>
 #include <components/rtx/world/skylight.hpp>
+#include <components/rtx/world/sunglare.hpp>
 
 namespace Rtx
 {
@@ -33,15 +34,16 @@ namespace Rtx
         SkyContent skyWithSheets()
         {
             SkyContent textures;
-            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_clear.dds", .mTexture = 3, .mMean = 0.435f });
+            textures.mSheets.push_back(
+                CloudSheet{ .mName = "tx_sky_clear.dds", .mTexture = TextureIndex(3), .mMean = 0.435f });
             textures.mShell = Rtx::CloudShell{
                 .mTiles = osg::Vec2f(0.75f, -0.75f), .mCurvature = 0.06f, .mRings = osg::Vec3f(1.0f, 1.5f, 2.0f)
             };
-            textures.mNight.mField = 5;
+            textures.mNight.mField = TextureIndex(5);
             textures.mNight.mTile = 0.25f;
             textures.mNight.mGlow = osg::Vec3f(0.02f, 0.03f, 0.04f);
             textures.mNight.mPatches[0] = Rtx::NightSky::Patch{
-                .mTexture = 13, .mDirection = osg::Vec3f(0.0f, 1.0f, 0.0f), .mAngularRadius = 0.2f
+                .mTexture = TextureIndex(13), .mDirection = osg::Vec3f(0.0f, 1.0f, 0.0f), .mAngularRadius = 0.2f
             };
 
             return textures;
@@ -57,9 +59,7 @@ namespace Rtx
         WorldOptions describe(const WorldReading& reading, FogDrift& drift, Shaders::VisibilityConstants& constants,
             const SkyContent& sheets = sky())
         {
-            WorldOptions options;
-            describeWorld(reading, sheets, drift, constants, options);
-            return options;
+            return describeWorld(reading, sheets, drift, SceneOrigin(), constants);
         }
 
         /// A reading whose numbers are distinct, so a field taken from the wrong one shows.
@@ -131,7 +131,7 @@ namespace Rtx
                 .mAngularRadius = 0.1676f,
                 .mPhaseAngle = 0.25f,
                 .mAlpha = 0.5f,
-                .mFace = 7,
+                .mFace = TextureIndex(7),
                 .mColour = osg::Vec3f(0.0332f, 0.0099f, 0.0123f),
             };
             read.mMoons[1] = MoonPlacement{
@@ -141,7 +141,7 @@ namespace Rtx
                 .mAngularRadius = 0.0719f,
                 .mPhaseAngle = 2.5f,
                 .mAlpha = 0.25f,
-                .mFace = 9,
+                .mFace = TextureIndex(9),
                 .mColour = osg::Vec3f(0.0440f, 0.0373f, 0.0295f),
             };
 
@@ -153,7 +153,6 @@ namespace Rtx
         /// **One place fills them for the game and the harness both**, so the two cannot drift apart:
         /// a sea's clock filled by one and left at zero by the other, or the outdoor fog field run
         /// in the game's interiors.
-        /// One conversion is what fixed that; this is what says the conversion is complete.
         ///
         /// Written against a zeroed frame so that a field `describeWorld` forgets stays zero and
         /// fails here, rather than quietly carrying whatever the camera left behind.
@@ -167,11 +166,13 @@ namespace Rtx
             FogDrift drift;
             WorldOptions options;
             const SkyContent& sheets = sky();
-            const std::size_t before = Testing::getAllocationCount();
-            const WorldReading read = made;
-            describeWorld(read, sheets, drift, constants, options);
-            const std::size_t after = Testing::getAllocationCount();
-            EXPECT_EQ(after, before) << after - before << " allocations to read and describe a frame's world";
+            WorldReading read;
+            EXPECT_EQ(Testing::allocationsIn([&] {
+                read = made;
+                options = describeWorld(read, sheets, drift, SceneOrigin(), constants);
+            }),
+                0u)
+                << "allocations to read and describe a frame's world";
 
             const Skylight& light = read.mDaylight.mLight;
             EXPECT_EQ(constants.mSun.mDirection, light.mSun.mPosition);
@@ -200,7 +201,8 @@ namespace Rtx
             // frame is handed is that distance and the churn, reduced — `fogOffsets` of both.
             const auto expectOffsets
                 = [](const Shaders::VisibilityConstants& frame, const osg::Vec2d& carried, double skySeconds) {
-                      const std::array<osg::Vec3f, Shaders::FOG_SCALES> offsets = fogOffsets(carried, skySeconds);
+                      const std::array<osg::Vec3f, Shaders::FOG_SCALES> offsets
+                          = fogOffsets(carried, skySeconds, SceneOrigin());
                       for (std::size_t scale = 0; scale < offsets.size(); ++scale)
                           EXPECT_EQ(frame.mFogOffsets[scale], offsets[scale]) << "scale " << scale;
                   };
@@ -270,14 +272,14 @@ namespace Rtx
             EXPECT_EQ(constants.mRainOnWater, read.mRainOnWater);
             EXPECT_EQ(constants.mShelterHeight, read.mShelterHeight);
             EXPECT_EQ(constants.mWaterScatter, read.mWaterScatter);
-            // And beside the constants, what the display chain takes: the glare and Night-Eye's lift
-            // as the reading stated them, and the hour's bias.
+            EXPECT_EQ(constants.mNightEye, read.mNightEye);
+            // And beside the constants, what the display chain takes: the glare as the reading stated
+            // it, and the hour's bias.
             EXPECT_EQ(options.mGlare.mFader.mColour, read.mSunGlare.mFader.mColour);
             EXPECT_EQ(options.mGlare.mFader.mMax, read.mSunGlare.mFader.mMax);
             EXPECT_EQ(options.mGlare.mFader.mAngleMax, read.mSunGlare.mFader.mAngleMax);
             EXPECT_EQ(options.mGlare.mFade, read.mSunGlare.mFade);
             EXPECT_EQ(options.mExposureBias, light.mExposureBias);
-            EXPECT_EQ(options.mNightEye, read.mNightEye);
 
             // The deck and the stars come out of the builders both hosts share, and this is the one
             // place that says the frame is handed what those built rather than a second reading.
@@ -289,8 +291,7 @@ namespace Rtx
             EXPECT_EQ(constants.mStars.mGlow, stars.mGlow);
 
             EXPECT_EQ(constants.mClouds.mBlend, read.mClouds.mBlend);
-            EXPECT_EQ(
-                constants.mClouds.mTexture, static_cast<std::uint32_t>(sky().mSheets[read.mClouds.mSheet].mTexture));
+            EXPECT_EQ(constants.mClouds.mTexture, sky().mSheets[read.mClouds.mSheet].mTexture.at());
             EXPECT_EQ(constants.mClouds.mScroll, read.mClouds.mScroll);
             EXPECT_EQ(constants.mClouds.mCurvature, sky().mShell.mCurvature);
             EXPECT_EQ(constants.mClouds.mRings, sky().mShell.mRings);
@@ -312,7 +313,7 @@ namespace Rtx
                 EXPECT_EQ(disc.mSource.mIrradiance, osg::componentMultiply(placed.mIrradiance, placed.mPaint))
                     << "moon " << moon;
                 EXPECT_EQ(disc.mAlpha, placed.mAlpha) << "moon " << moon;
-                EXPECT_EQ(disc.mFace, static_cast<std::uint32_t>(placed.mFace)) << "moon " << moon;
+                EXPECT_EQ(disc.mFace, placed.mFace.at()) << "moon " << moon;
             }
 
             // **Each face is lit from the frame's own sun, which is overhead.** Masser's face lies
@@ -326,7 +327,7 @@ namespace Rtx
             const std::array<float, 2> lunar{ 0.773207f, 0.0f };
             for (std::size_t moon = 0; moon < litFrom.size(); ++moon)
             {
-                for (int axis = 0; axis < 3; ++axis)
+                for (std::int32_t axis = 0; axis < 3; ++axis)
                     EXPECT_NEAR(constants.mMoons[moon].mLitFrom[axis], litFrom[moon][axis], 1e-6f)
                         << "moon " << moon << ", axis " << axis;
                 EXPECT_NEAR(constants.mMoons[moon].mLunar, lunar[moon], 1e-5f) << "moon " << moon;
@@ -434,25 +435,43 @@ namespace Rtx
         /// 14400 / 2.27. The coarse scale takes the same drift unturned.
         TEST(RtxFrameWorldTest, theFogIsReadFromWhereTheChurnAndTheDriftMovedItReducedToItsTile)
         {
-            const std::array<osg::Vec3f, Shaders::FOG_SCALES> churned = fogOffsets(osg::Vec2d(), 1.0);
+            const std::array<osg::Vec3f, Shaders::FOG_SCALES> churned = fogOffsets(osg::Vec2d(), 1.0, SceneOrigin());
             EXPECT_FLOAT_EQ(churned[0].x(), 11.0f / 14400.0f);
             EXPECT_FLOAT_EQ(churned[0].y(), 7.0f / 14400.0f);
             EXPECT_EQ(churned[0].z(), 0.0f);
 
             const float middleTile = Shaders::FOG_TILE / Shaders::FOG_LACUNARITY;
-            const std::array<osg::Vec3f, Shaders::FOG_SCALES> carried = fogOffsets(osg::Vec2d(100.0, 0.0), 0.0);
+            const std::array<osg::Vec3f, Shaders::FOG_SCALES> carried
+                = fogOffsets(osg::Vec2d(100.0, 0.0), 0.0, SceneOrigin());
             EXPECT_FLOAT_EQ(carried[0].x(), 1.0f - 100.0f / 14400.0f);
             EXPECT_EQ(carried[0].y(), 0.0f);
             EXPECT_FLOAT_EQ(carried[1].x(), 1.0f - 80.0f / middleTile);
             EXPECT_FLOAT_EQ(carried[1].y(), 1.0f - 60.0f / middleTile);
             EXPECT_EQ(carried[1].z(), 0.0f);
 
+            // **And from the scene's origin, which the place a shader reads the air at is taken about.** A tile
+            // east of the world's own, the coarse scale reads 8,192 of its 14,400 further along, and the middle
+            // one that turned, (6,553.6, 4,915.2) of its 6,343.6: 0.0331 past a whole tile, and 0.7748 of one.
+            // Air carried a tile east reads there what stood by the world's own origin.
+            const SceneOrigin east = SceneOrigin::nearest(Misc::WorldPosition(8192.0, 0.0, 0.0));
+            ASSERT_EQ(east.getWorld(), Misc::WorldPosition(8192.0, 0.0, 0.0));
+            const std::array<osg::Vec3f, Shaders::FOG_SCALES> about = fogOffsets(osg::Vec2d(), 0.0, east);
+            EXPECT_FLOAT_EQ(about[0].x(), 8192.0f / 14400.0f);
+            EXPECT_EQ(about[0].y(), 0.0f);
+            EXPECT_FLOAT_EQ(about[1].x(),
+                static_cast<float>(double{ Shaders::FOG_TURN_MIDDLE.x() } * 8192.0 / double{ middleTile } - 1.0));
+            EXPECT_FLOAT_EQ(about[1].y(),
+                static_cast<float>(double{ Shaders::FOG_TURN_MIDDLE.y() } * 8192.0 / double{ middleTile }));
+            EXPECT_NEAR(about[1].x(), 0.0331f, 1e-4f);
+            EXPECT_NEAR(about[1].y(), 0.7748f, 1e-4f);
+            EXPECT_EQ(fogOffsets(osg::Vec2d(8192.0, 0.0), 1.0, east), churned);
+
             // **A hundred hours in, against long double.** A float holding the churn's
             // 19 × 360,000 = 6.8 million units steps by half a unit, and the drift after a storm of
             // that length is further still; the fraction is what the device is handed instead.
             constexpr double seconds = 360000.123;
             const osg::Vec2d drift(123456.75, -98765.5);
-            const std::array<osg::Vec3f, Shaders::FOG_SCALES> far = fogOffsets(drift, seconds);
+            const std::array<osg::Vec3f, Shaders::FOG_SCALES> far = fogOffsets(drift, seconds, SceneOrigin());
 
             const std::array<osg::Vec3f, Shaders::FOG_SCALES> churns{ Shaders::FOG_CHURN_COARSE,
                 Shaders::FOG_CHURN_MIDDLE, Shaders::FOG_CHURN_FINE };
@@ -476,10 +495,57 @@ namespace Rtx
                 {
                     const long double turned = moved[axis] / tile;
                     const long double expected = turned - std::floor(turned);
-                    EXPECT_NEAR(far[scale][static_cast<unsigned>(axis)], static_cast<float>(expected), 1e-6f)
+                    EXPECT_NEAR(far[scale][static_cast<std::int32_t>(axis)], static_cast<float>(expected), 1e-6f)
                         << "scale " << scale << ", axis " << axis;
                 }
             }
+        }
+
+        /// **What is laid over the world is handed where the scene's origin lies on it**, reduced in double: the
+        /// lattice the rain's rings fall on and the cloud sheet's tile, beside the fog's field. By hand, the
+        /// corner a tile east and three south, (8,192, -24,576): at 20 units a cell that is 409.6 and -1,228.8
+        /// cells, 409 whole and 0.6, and -1,229 whole and 0.2; and the sheet, 0.75 and -0.75 tiles across the
+        /// deck's 34,995.6 units of height, lies 0.17556 and 0.52669 of a tile along.
+        TEST(RtxFrameWorldTest, whatIsLaidOverTheWorldIsHandedWhereTheOriginLiesOnIt)
+        {
+            const WorldReading read = distinctReading();
+            ASSERT_TRUE(read.mOutdoors);
+
+            FogDrift drift;
+            Rtx::Shaders::VisibilityConstants own{};
+            describe(read, drift, own);
+            EXPECT_EQ(own.mRainRingCells, Shaders::uvec2(0u, 0u));
+            EXPECT_EQ(own.mRainRingPart, osg::Vec2f());
+            EXPECT_EQ(own.mClouds.mAnchor, osg::Vec2f());
+
+            const SceneOrigin corner = SceneOrigin::nearest(Misc::WorldPosition(8192.0, -24576.0, 0.0));
+            ASSERT_EQ(corner.getWorld(), Misc::WorldPosition(8192.0, -24576.0, 0.0));
+            FogDrift driftAbout;
+            Rtx::Shaders::VisibilityConstants about{};
+            describeWorld(read, sky(), driftAbout, corner, about);
+
+            EXPECT_EQ(about.mRainRingCells.x(), 409u);
+            EXPECT_EQ(std::bit_cast<std::int32_t>(about.mRainRingCells.y()), -1229);
+            EXPECT_FLOAT_EQ(about.mRainRingPart.x(), 0.6f);
+            EXPECT_FLOAT_EQ(about.mRainRingPart.y(), 0.2f);
+
+            EXPECT_EQ(about.mClouds.mPerTile, own.mClouds.mPerTile);
+            EXPECT_FLOAT_EQ(about.mClouds.mAnchor.x(), static_cast<float>(8192.0 * double{ own.mClouds.mPerTile.x() }));
+            EXPECT_FLOAT_EQ(
+                about.mClouds.mAnchor.y(), static_cast<float>(-24576.0 * double{ own.mClouds.mPerTile.y() }));
+            EXPECT_NEAR(about.mClouds.mAnchor.x(), 0.17556f, 1e-5f);
+            EXPECT_NEAR(about.mClouds.mAnchor.y(), 0.52669f, 1e-5f);
+
+            for (std::size_t scale = 0; scale < Shaders::FOG_SCALES; ++scale)
+                EXPECT_EQ(about.mFogOffsets[scale], fogOffsets(driftAbout.get(), read.mSkySeconds, corner)[scale])
+                    << "scale " << scale;
+            EXPECT_NE(about.mFogOffsets[0], own.mFogOffsets[0]);
+
+            // Under a roof no sheet stands, and none is anchored.
+            WorldReading room = read;
+            room.mOutdoors = false;
+            describeWorld(room, sky(), driftAbout, corner, about);
+            EXPECT_EQ(about.mClouds.mAnchor, osg::Vec2f());
         }
 
         /// The camera's half is left exactly as it was found.
@@ -500,7 +566,6 @@ namespace Rtx
             constants.mFar = 12000.0f;
             constants.mEyes.mWorld.mSpreadAngle = 0.001f;
             constants.mFrame = 42;
-            constants.mDelight = 0.5f;
             constants.mShow = Shaders::SHOW_ALBEDO;
             constants.mTransparentBackground = 1;
 
@@ -517,7 +582,6 @@ namespace Rtx
             EXPECT_EQ(constants.mFar, 12000.0f);
             EXPECT_EQ(constants.mEyes.mWorld.mSpreadAngle, 0.001f);
             EXPECT_EQ(constants.mFrame, 42u);
-            EXPECT_EQ(constants.mDelight, 0.5f);
             EXPECT_EQ(constants.mShow, Shaders::SHOW_ALBEDO);
             EXPECT_EQ(constants.mTransparentBackground, 1u);
         }
@@ -566,7 +630,7 @@ namespace Rtx
                 .mUp = osg::Vec3f(0.0f, 1.0f, 0.0f),
                 .mAngularRadius = 0.1f,
                 .mAlpha = 1.0f,
-                .mFace = 7,
+                .mFace = TextureIndex(7),
                 .mIrradiance = osg::Vec3f(0.05f, 0.05f, 0.06f) };
 
             Shaders::VisibilityConstants world{};
@@ -577,9 +641,8 @@ namespace Rtx
             EXPECT_EQ(world.mStars.mTexture, Rtx::Shaders::NO_TEXTURE);
             EXPECT_EQ(world.mSkyPatches[0].mTexture, Rtx::Shaders::NO_TEXTURE);
 
-            // **Both halves, because a moon is a disc and a light.** `VisibilityVariant` folds its
-            // kernel away on the pair, so leaving either would keep a room tracing shadow rays at a
-            // body that is not over it.
+            // **Both halves, because a moon is a disc and a light.** The kernels' `moonsUp` reads the
+            // pair, so leaving either would keep a room tracing shadow rays at a body that is not over it.
             EXPECT_EQ(world.mMoons[0].mAlpha, 0.0f) << "no moon drawn in a room";
             EXPECT_EQ(world.mMoons[0].mSource.mIrradiance, osg::Vec3f()) << "and none lighting one";
             EXPECT_EQ(world.mMoons[0].mFace, Rtx::Shaders::NO_TEXTURE) << "and no portrait to draw";

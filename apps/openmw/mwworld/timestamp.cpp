@@ -1,6 +1,6 @@
 #include "timestamp.hpp"
 
-#include <cmath>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 
@@ -10,7 +10,7 @@
 
 namespace MWWorld
 {
-    TimeStamp::TimeStamp(float hour, int day)
+    TimeStamp::TimeStamp(float hour, std::int32_t day)
         : mHour(hour)
         , mDay(day)
     {
@@ -23,7 +23,7 @@ namespace MWWorld
         return mHour;
     }
 
-    int TimeStamp::getDay() const
+    std::int32_t TimeStamp::getDay() const
     {
         return mDay;
     }
@@ -33,7 +33,7 @@ namespace MWWorld
         if (hours < 0)
             throw std::runtime_error("can't move time stamp backwards in time");
 
-        const Duration duration = Duration::fromHours(static_cast<double>(mHour) + hours);
+        const Duration duration = Duration::fromHours(mHour + hours);
 
         mHour = duration.getHours();
         mDay += duration.getDays();
@@ -92,7 +92,7 @@ namespace MWWorld
         if (left < right)
             return -(right - left);
 
-        int days = left.getDay() - right.getDay();
+        std::int32_t days = left.getDay() - right.getDay();
 
         double hours = 0;
 
@@ -111,7 +111,7 @@ namespace MWWorld
 
     ESM::TimeStamp TimeStamp::toEsm() const
     {
-        ESM::TimeStamp ret;
+        ESM::TimeStamp ret{};
         ret.mDay = mDay;
         ret.mHour = mHour;
         return ret;

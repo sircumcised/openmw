@@ -1,12 +1,14 @@
 
 #include "commandmacro.hpp"
 
+#include <utility>
+
 #include <QUndoCommand>
 #include <QUndoStack>
 
-CSMWorld::CommandMacro::CommandMacro(QUndoStack& undoStack, const QString& description)
+CSMWorld::CommandMacro::CommandMacro(QUndoStack& undoStack, QString description)
     : mUndoStack(undoStack)
-    , mDescription(description)
+    , mDescription(std::move(description))
     , mStarted(false)
 {
 }

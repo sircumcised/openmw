@@ -1,9 +1,9 @@
-#ifndef OPENMW_ESM_CELLID_H
-#define OPENMW_ESM_CELLID_H
+#pragma once
 
-#include <components/esm/refid.hpp>
 #include <cstdint>
 #include <string>
+
+#include <components/esm/refid.hpp>
 
 namespace ESM
 {
@@ -14,13 +14,13 @@ namespace ESM
     {
         struct CellIndex
         {
-            int32_t mX;
-            int32_t mY;
+            std::int32_t mX;
+            std::int32_t mY;
         };
 
         std::string mWorldspace;
-        CellIndex mIndex;
-        bool mPaged;
+        CellIndex mIndex{};
+        bool mPaged{};
 
         void load(ESMReader& esm);
         void save(ESMWriter& esm) const;
@@ -33,5 +33,3 @@ namespace ESM
     bool operator!=(const CellId& left, const CellId& right);
     bool operator<(const CellId& left, const CellId& right);
 }
-
-#endif

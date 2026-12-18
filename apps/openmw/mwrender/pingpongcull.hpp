@@ -1,5 +1,4 @@
-#ifndef OPENMW_MWRENDER_PINGPONGCULL_H
-#define OPENMW_MWRENDER_PINGPONGCULL_H
+#pragma once
 
 #include <array>
 
@@ -19,10 +18,12 @@ namespace MWRender
     class PingPongCull : public SceneUtil::NodeCallback<PingPongCull, osg::Node*, osgUtil::CullVisitor*>
     {
     public:
-        PingPongCull(PostProcessor* pp);
-        ~PingPongCull();
+        explicit PingPongCull(PostProcessor* pp);
+        ~PingPongCull() override;
+        PingPongCull(const PingPongCull&) = delete;
+        PingPongCull& operator=(const PingPongCull&) = delete;
 
-        void operator()(osg::Node* node, osgUtil::CullVisitor* nv);
+        void operator()(osg::Node* node, osgUtil::CullVisitor* cv);
 
     private:
         std::array<osg::Matrixf, 2> mLastViewMatrix;
@@ -31,5 +32,3 @@ namespace MWRender
         PostProcessor* mPostProcessor;
     };
 }
-
-#endif

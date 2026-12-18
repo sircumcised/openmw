@@ -1,7 +1,7 @@
-#ifndef OPENMW_COMPONENTS_SCENEUTIL_CLUSTEREDLIGHTING_HPP
-#define OPENMW_COMPONENTS_SCENEUTIL_CLUSTEREDLIGHTING_HPP
+#pragma once
 
 #include <cstdint>
+
 #include <osg/Vec4f>
 
 namespace SceneUtil
@@ -24,11 +24,9 @@ namespace SceneUtil
         osg::Vec4f mDiffuse;
         osg::Vec4f mAmbient;
         osg::Vec4f mSpecular;
-        float mConstant;
-        float mLinear;
-        float mQuadratic;
-        float mRadius;
+        float mConstant{};
+        float mLinear{};
+        float mQuadratic{};
+        float mRadius{};
     };
 }
-
-#endif

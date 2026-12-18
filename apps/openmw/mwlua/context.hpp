@@ -1,5 +1,4 @@
-#ifndef MWLUA_CONTEXT_H
-#define MWLUA_CONTEXT_H
+#pragma once
 
 #include <components/lua/luastate.hpp>
 
@@ -24,7 +23,7 @@ namespace MWLua
             Local,
             Load,
         };
-        Type mType;
+        Type mType{};
         LuaManager* mLuaManager = nullptr;
         LuaUtil::LuaState* mLua = nullptr;
         LuaUtil::UserdataSerializer* mSerializer = nullptr;
@@ -71,6 +70,8 @@ namespace MWLua
                 sol::table table = lua[first];
                 LuaUtil::setDeepField(table, value, str...);
             }
+            // Hands back the value it was given, which its callers hold.
+            // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
             return value;
         }
 
@@ -82,7 +83,7 @@ namespace MWLua
         }
 
         template <class Factory>
-        sol::object cachePackage(std::string_view key, Factory factory) const
+        sol::object cachePackage(std::string_view key, const Factory& factory) const
         {
             sol::object cached = getCachedPackage(key);
             if (cached != sol::nil)
@@ -107,5 +108,3 @@ namespace MWLua
     };
 
 }
-
-#endif // MWLUA_CONTEXT_H

@@ -1,12 +1,12 @@
 #include "pickpocket.hpp"
 
+#include <cstdint>
+
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/misc/rng.hpp>
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/world.hpp"
 
 #include "npcstats.hpp"
 
@@ -24,7 +24,7 @@ namespace MWMechanics
         NpcStats& stats = ptr.getClass().getNpcStats(ptr);
         float agility = stats.getAttribute(ESM::Attribute::Agility).getModified();
         float luck = stats.getAttribute(ESM::Attribute::Luck).getModified();
-        float sneak = static_cast<float>(ptr.getClass().getSkill(ptr, ESM::Skill::Sneak));
+        auto sneak = ptr.getClass().getSkill(ptr, ESM::Skill::Sneak);
         return (add + 0.2f * agility + 0.1f * luck + sneak) * stats.getFatigueTerm();
     }
 
@@ -35,32 +35,32 @@ namespace MWMechanics
 
         float t = 2 * x - y;
 
-        float pcSneak = static_cast<float>(mThief.getClass().getSkill(mThief, ESM::Skill::Sneak));
-        int iPickMinChance = MWBase::Environment::get()
-                                 .getESMStore()
-                                 ->get<ESM::GameSetting>()
-                                 .find("iPickMinChance")
-                                 ->mValue.getInteger();
-        int iPickMaxChance = MWBase::Environment::get()
-                                 .getESMStore()
-                                 ->get<ESM::GameSetting>()
-                                 .find("iPickMaxChance")
-                                 ->mValue.getInteger();
+        auto pcSneak = mThief.getClass().getSkill(mThief, ESM::Skill::Sneak);
+        std::int32_t iPickMinChance = MWBase::Environment::get()
+                                          .getESMStore()
+                                          ->get<ESM::GameSetting>()
+                                          .find("iPickMinChance")
+                                          ->mValue.getInteger();
+        std::int32_t iPickMaxChance = MWBase::Environment::get()
+                                          .getESMStore()
+                                          ->get<ESM::GameSetting>()
+                                          .find("iPickMaxChance")
+                                          ->mValue.getInteger();
 
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-        int roll = Misc::Rng::roll0to99(prng);
-        if (t < pcSneak / iPickMinChance)
+        std::int32_t roll = Misc::Rng::roll0to99(prng);
+        if (t < pcSneak / static_cast<float>(iPickMinChance))
         {
-            return (roll > int(pcSneak / iPickMinChance));
+            return (roll > static_cast<std::int32_t>(pcSneak / static_cast<float>(iPickMinChance)));
         }
         else
         {
-            t = std::min(float(iPickMaxChance), t);
-            return (roll > int(t));
+            t = std::min(static_cast<float>(iPickMaxChance), t);
+            return (roll > static_cast<std::int32_t>(t));
         }
     }
 
-    bool Pickpocket::pick(const MWWorld::Ptr& item, int count)
+    bool Pickpocket::pick(const MWWorld::Ptr& item, std::int32_t count)
     {
         float stackValue = static_cast<float>(item.getClass().getValue(item) * count);
         float fPickPocketMod = MWBase::Environment::get()

@@ -1,7 +1,9 @@
-#ifndef GAME_RENDER_CREATUREANIMATION_H
-#define GAME_RENDER_CREATUREANIMATION_H
+#pragma once
 
-#include "../mwworld/inventorystore.hpp"
+#include <cstdint>
+
+#include <apps/openmw/mwworld/inventorystore.hpp>
+
 #include "actoranimation.hpp"
 #include "weaponanimation.hpp"
 
@@ -17,7 +19,7 @@ namespace MWRender
     public:
         CreatureAnimation(
             const MWWorld::Ptr& ptr, const std::string& model, Resource::ResourceSystem* resourceSystem, bool animated);
-        virtual ~CreatureAnimation() {}
+        ~CreatureAnimation() override {}
     };
 
     // For creatures with weapons and shields
@@ -30,7 +32,7 @@ namespace MWRender
     public:
         CreatureWeaponAnimation(
             const MWWorld::Ptr& ptr, const std::string& model, Resource::ResourceSystem* resourceSystem, bool animated);
-        virtual ~CreatureWeaponAnimation() {}
+        ~CreatureWeaponAnimation() override {}
 
         void equipmentChanged() override { updateParts(); }
 
@@ -42,7 +44,7 @@ namespace MWRender
 
         void updateParts();
 
-        void updatePart(PartHolderPtr& scene, int slot);
+        void updatePart(PartHolderPtr& scene, std::int32_t slot);
 
         void attachArrow() override;
         void detachArrow() override;
@@ -77,5 +79,3 @@ namespace MWRender
         std::shared_ptr<WeaponAnimationTime> mWeaponAnimationTime;
     };
 }
-
-#endif

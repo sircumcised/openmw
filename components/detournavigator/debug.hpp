@@ -1,5 +1,9 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_DEBUG_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_DEBUG_H
+#pragma once
+
+#include <iosfwd>
+#include <string>
+
+#include <DetourStatus.h>
 
 #include "agentbounds.hpp"
 #include "areatype.hpp"
@@ -8,11 +12,6 @@
 #include "recastmesh.hpp"
 #include "status.hpp"
 #include "tilebounds.hpp"
-
-#include <DetourStatus.h>
-
-#include <iosfwd>
-#include <string>
 
 class dtNavMesh;
 
@@ -74,5 +73,3 @@ namespace DetourNavigator
         const RecastSettings& settings);
     void writeToFile(const dtNavMesh& navMesh, const std::string& pathPrefix, const std::string& revision);
 }
-
-#endif

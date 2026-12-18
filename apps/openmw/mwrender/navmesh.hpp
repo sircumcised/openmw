@@ -1,17 +1,16 @@
-#ifndef OPENMW_MWRENDER_NAVMESH_H
-#define OPENMW_MWRENDER_NAVMESH_H
-
-#include <components/detournavigator/tileposition.hpp>
-#include <components/detournavigator/version.hpp>
-#include <components/misc/guarded.hpp>
-#include <components/settings/navmeshrendermode.hpp>
-
-#include <osg/ref_ptr>
+#pragma once
 
 #include <cstddef>
 #include <map>
 #include <memory>
 #include <vector>
+
+#include <osg/ref_ptr>
+
+#include <components/detournavigator/tileposition.hpp>
+#include <components/detournavigator/version.hpp>
+#include <components/misc/guarded.hpp>
+#include <components/settings/navmeshrendermode.hpp>
 
 class dtNavMesh;
 
@@ -41,6 +40,8 @@ namespace MWRender
         explicit NavMesh(const osg::ref_ptr<osg::Group>& root, const std::shared_ptr<SceneUtil::WorkQueue>& workQueue,
             bool enabled, Settings::NavMeshRenderMode mode);
         ~NavMesh();
+        NavMesh(const NavMesh&) = delete;
+        NavMesh& operator=(const NavMesh&) = delete;
 
         bool toggle();
 
@@ -80,5 +81,3 @@ namespace MWRender
         std::vector<std::shared_ptr<CreateNavMeshTileGroups>> mWorkItems;
     };
 }
-
-#endif

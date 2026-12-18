@@ -8,8 +8,8 @@ that owns each. Read this once and the headers read as the field's.
 | walk, mirror | traversal, extraction | `SceneExtractor`, `SceneExtractor::Traversal` |
 | stand, stood, standing | an instance is live, is placed | `PlacementTable`, `CellPlacer` |
 | re-stood | re-instanced under a new slot | `ExtractionStats::mRestood` |
-| place, placement | instance, per-frame instance update | `SceneDesc::addInstance`, `SceneHolder::placeScene` |
-| hand over, hand, handing | upload, submit | `SceneUploader::hand`, `WorldMirror::hand` |
+| place, placement | instance, per-frame instance update | `SceneDesc::addInstance`, `ResidencyDevice::handOver` |
+| hand over, hand, handing | upload, submit | `handScene`, `WorldMirror::hand` |
 | hold, holds, drop | reference count, pin, unpin; a row goes with its last hold | `Hold`, `SceneDesc::holdMesh`, `SlotRows::hold`, `Kept::hold` |
 | lend, lent, give back | borrow from a pool, return to it | `Spares`, `CellSupply` |
 | spare, recycled | free-list entry | `Spares`, `Recycled` |
@@ -18,7 +18,7 @@ that owns each. Read this once and the headers read as the field's.
 | whole | no stale entry, sweep skippable | `Kept::whole` |
 | retire, sweep | dropping the identities a traversal did not mark, and the holds they took | `SceneExtractor::retire`, `Kept::retire` |
 | turn, phase, step | state machine, lifecycle assert | `Stepped`, `RtxRenderer::Phase` |
-| the ring | residency set, streaming window | `CellRing` |
+| the ring | residency set, streaming window | `CellStreamer` |
 | supply, reader | streaming thread and its queue | `CellSupply`, `CellReader` |
 | prepared | decoded off the content files, not yet uploaded | `PreparedCell`, `PreparedModel` |
 | slot | index into a fixed-row table | `SlotRows`, `SlotPool`, `SceneSlot` |
@@ -32,9 +32,8 @@ that owns each. Read this once and the headers read as the field's.
 | a picture | render-to-texture view for the interface | `OffscreenTrace`, `TracedView` |
 | a subject | the doll or the race preview in a scene of its own | `SubjectView` |
 | the puffs, sprites | particle billboards | `SpriteBin`, `spriteshade.comp` |
-| sheet | a texture read as one shading map | `ShadingMap` |
 | fold, folded shape | a mesh's duplicate back faces removed: exact reversed twins, and pocket walls | `ShapeFold` |
-| pocket | an inside-out gap between two faces of one mesh, where its generalized winding number is minus one | `ShapeFold`, `PocketTree` |
+| pocket | an inside-out gap between two sheets of one cloth in one mesh: its generalized winding number is minus one, and each sheet stands within reach of the other everywhere | `ShapeFold`, `PocketTree`, `SlabCover` |
 | knobs | the mirror's settings | `MWRender::MirrorKnobs` |
 | profile | the run's rendering settings | `RenderProfile` |
-| pin, pinned | float arithmetic every compile computes alike, invariance | `Rtx::pinFloatArithmetic` |
+| pin, pinned | float arithmetic every compile computes alike, and subgroups that reconverge where the source does; invariance | `Rtx::pinModule` |

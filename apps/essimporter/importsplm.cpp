@@ -1,5 +1,7 @@
 #include "importsplm.h"
 
+#include <cstdint>
+
 #include <components/esm3/esmreader.hpp>
 
 namespace ESSImport
@@ -17,7 +19,7 @@ namespace ESSImport
 
             while (esm.isNextSub("NPDT"))
             {
-                ActiveEffect effect;
+                ActiveEffect effect{};
                 esm.getHT(effect.mNPDT.mAffectedActorId.mData, effect.mNPDT.mUnknown, effect.mNPDT.mMagnitude,
                     effect.mNPDT.mSecondsActive, effect.mNPDT.mUnknown2);
 
@@ -35,7 +37,7 @@ namespace ESSImport
                 spell.mActiveEffects.push_back(effect);
             }
 
-            unsigned char xnam; // sentinel
+            std::uint8_t xnam = 0; // sentinel
             esm.getHNT(xnam, "XNAM");
 
             mActiveSpells.push_back(std::move(spell));

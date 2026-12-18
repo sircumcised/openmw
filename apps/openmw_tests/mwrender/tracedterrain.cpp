@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -24,11 +26,17 @@
 #include <apps/openmw/mwrender/vismask.hpp>
 #include <components/esm3/loadcell.hpp>
 #include <components/esm3/loadland.hpp>
+#include <components/loadinglistener/reporter.hpp>
 #include <components/resource/bgsmfilemanager.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/niffilemanager.hpp>
 #include <components/resource/scenemanager.hpp>
+#include <components/resource/sptfilemanager.hpp>
 #include <components/rtx/frame/debuglines.hpp>
+#include <components/rtx/mirror/cells/predictedbands.hpp>
+#include <components/rtx/mirror/templates/preparedmodel.hpp>
+#include <components/sceneutil/morphgeometry.hpp>
+#include <components/sceneutil/riggeometry.hpp>
 #include <components/sceneutil/userdata.hpp>
 #include <components/terrain/view.hpp>
 #include <components/vfs/manager.hpp>
@@ -37,7 +45,7 @@ namespace MWRender
 {
     namespace
     {
-        constexpr unsigned int sTerrainMask = 1u << 8;
+        constexpr std::uint32_t sTerrainMask = 1u << 8;
 
         /// Where a ray straight down over (`x`, `y`) meets what stands under `root` with
         /// `sTerrainMask`, or nothing.
@@ -61,19 +69,39 @@ namespace MWRender
         {
             std::vector<osg::Vec2i> mCells;
             osg::Vec2i mPlacedCell;
-            std::vector<Rtx::Placement> mPlacements;
+
+            /// One reference of a model of one part, which `place` stands as one placement.
+            Rtx::PreparedModel mModel;
+            Rtx::HeldCell mHeld;
+
+            /// Holds, at `cell`, one placement of `drawable` standing at `transform`, of the reference `refnum`.
+            void place(const osg::Vec2i& cell, const osg::Drawable& drawable, const Rtx::WorldTransform& transform,
+                const ESM::RefNum refnum)
+            {
+                mPlacedCell = cell;
+                mModel.mParts.assign(1, Rtx::PreparedPart{});
+                mModel.mParts[0].mDrawable = &drawable;
+                mHeld.mReferences.assign(1,
+                    Rtx::HeldReference{ .mState = { .mRefNum = refnum }, .mModel = &mModel, .mFirst = 0, .mCount = 1 });
+                Rtx::Placement placed;
+                placed.mStood.mTransform = transform;
+                placed.mStood.mSlot = Rtx::PlacementIndex(0);
+                mHeld.mPlacements.assign(1, placed);
+            }
 
             bool standsGround(const osg::Vec2i& cell) const override
             {
                 return std::find(mCells.begin(), mCells.end(), cell) != mCells.end();
             }
 
-            std::span<const Rtx::Placement> placementsIn(const osg::Vec2i& cell) const override
+            const Rtx::HeldCell* heldCellAt(const osg::Vec2i& cell) const override
             {
-                if (cell != mPlacedCell)
-                    return {};
-                return mPlacements;
+                return cell == mPlacedCell && !mHeld.mPlacements.empty() ? &mHeld : nullptr;
             }
+
+            Rtx::PredictedBands& getPredictedBands() const override { return mBands; }
+
+            mutable Rtx::PredictedBands mBands;
         };
 
         /// What a cast from `from` to `to` under `mask` meets: where, and the reference number its
@@ -84,7 +112,7 @@ namespace MWRender
             std::optional<ESM::RefNum> mRefNum;
         };
 
-        std::vector<Met> metAlong(osg::Group& root, const osg::Vec3d& from, const osg::Vec3d& to, unsigned int mask)
+        std::vector<Met> metAlong(osg::Group& root, const osg::Vec3d& from, const osg::Vec3d& to, std::uint32_t mask)
         {
             osg::ref_ptr<osgUtil::LineSegmentIntersector> intersector
                 = new osgUtil::LineSegmentIntersector(osgUtil::LineSegmentIntersector::MODEL, from, to);
@@ -126,17 +154,19 @@ namespace MWRender
         struct Making
         {
             VFS::Manager mVfs;
-            Resource::ImageManager mImages{ &mVfs, 0 };
-            Resource::NifFileManager mNifs{ &mVfs, nullptr };
+            Resource::CacheBudget mBudget{ Resource::CacheBudget::sUnbounded };
+            Resource::ImageManager mImages{ &mVfs, mBudget };
+            Resource::NifFileManager mNifs{ &mVfs, mBudget, nullptr };
             Resource::BgsmFileManager mMaterials{ &mVfs, 0 };
-            Resource::SceneManager mScenes{ &mVfs, &mImages, &mNifs, &mMaterials, 0 };
+            Resource::SptFileManager mTrees{ &mVfs, 0 };
+            Resource::SceneManager mScenes{ &mVfs, &mImages, &mNifs, &mMaterials, &mTrees, mBudget };
             Rtx::Testing::FakeLand mLand;
             osg::ref_ptr<osg::Group> mSceneRoot = new osg::Group;
             osg::ref_ptr<osg::Group> mWorldRoot = new osg::Group;
             Stood mStood;
 
             // The borders' shaders are the rasterizer's, and an empty archive holds none of them.
-            Making() { mScenes.setShadersEnabled(false); }
+            Making() { mScenes.setModelPrograms(Resource::ModelPrograms::Omitted); }
 
             TracedTerrain make()
             {
@@ -145,12 +175,10 @@ namespace MWRender
             }
         };
 
-        /// **The ground answers upstream's callers as a world with no chunks**, and draws
-        /// upstream's cell borders. The preloader asks for a view and resets it on a worker thread.
-        /// `tb` stands a line strip over each loaded cell's south and east edges, ten units over the
-        /// storage's height, under `Mask_Debug` in a group of the terrain's mask straight under the
-        /// world root, where `DebugWalk` reads it: forty segments a side, so eighty lines of two
-        /// vertices.
+        /// The ground answers upstream's callers as a world with no chunks, and draws upstream's cell borders.
+        /// The preloader asks for a view and resets it on a worker thread. `tb` stands a line strip over each
+        /// loaded cell's south and east edges, ten units over the storage's height, under `Mask_Debug` in a
+        /// group of the terrain's mask under the world root: forty segments a side, so eighty lines.
         TEST(RtxTracedTerrainTest, aViewIsHandedOutAndTheBordersStandOverEachLoadedCell)
         {
             Making making;
@@ -160,23 +188,37 @@ namespace MWRender
 
             EXPECT_EQ(making.mSceneRoot->getNumChildren(), 2u) << "the terrain root and the statics' answer";
 
-            const std::unique_ptr<Terrain::View> view = ground.createView();
+            // **A view is a predicted band's hold**: preloaded, the ring is told its centre; reset, none; let go of,
+            // its slot is the next view's.
+            std::unique_ptr<Terrain::View> view = ground.createView();
             ASSERT_NE(view, nullptr);
-            view->reset();
+            std::atomic<bool> abort{ false };
+            Loading::Reporter reporter;
+            ground.preload(view.get(), osg::Vec3f(100.0f, 200.0f, 0.0f), osg::Vec4i(), abort, reporter);
+            std::vector<osg::Vec3f> centres;
+            making.mStood.mBands.collect(centres);
+            EXPECT_EQ(centres, std::vector<osg::Vec3f>{ osg::Vec3f(100.0f, 200.0f, 0.0f) });
+            (*view).reset();
+            centres.clear();
+            making.mStood.mBands.collect(centres);
+            EXPECT_TRUE(centres.empty()) << "a view reset predicts nothing";
+            view = nullptr;
+            EXPECT_EQ(making.mStood.mBands.open(), Rtx::PredictedBands::Slot(0))
+                << "the view's slot, the first, given back";
 
             ASSERT_EQ(making.mWorldRoot->getNumChildren(), 1u);
             osg::Group& borders = *making.mWorldRoot->getChild(0)->asGroup();
-            EXPECT_EQ(borders.getNodeMask(), static_cast<unsigned int>(Mask_Terrain));
+            EXPECT_EQ(borders.getNodeMask(), static_cast<std::uint32_t>(Mask_Terrain));
 
             ground.loadCell(0, 0);
             EXPECT_EQ(borders.getNumChildren(), 0u) << "a border before `tb`";
             ground.setBordersVisible(true);
             EXPECT_TRUE(ground.getBordersVisible());
             ASSERT_EQ(borders.getNumChildren(), 1u);
-            EXPECT_EQ(borders.getChild(0)->getNodeMask(), static_cast<unsigned int>(Mask_Debug));
+            EXPECT_EQ(borders.getChild(0)->getNodeMask(), static_cast<std::uint32_t>(Mask_Debug));
 
             DebugWalk walk;
-            const Rtx::DebugLines lines = walk.walk(*making.mWorldRoot, ~0u);
+            const Rtx::DebugLines lines = walk.walk(*making.mWorldRoot, ~0u, Rtx::SceneOrigin());
             ASSERT_EQ(lines.mLines.size(), 160u);
             EXPECT_TRUE(lines.mTriangles.empty());
 
@@ -198,9 +240,10 @@ namespace MWRender
 
             // A ground turned off hides its borders with it, and gives them the terrain's mask back.
             ground.enable(false);
-            EXPECT_TRUE(walk.walk(*making.mWorldRoot, ~0u).mLines.empty()) << "the borders of a ground turned off";
+            EXPECT_TRUE(walk.walk(*making.mWorldRoot, ~0u, Rtx::SceneOrigin()).mLines.empty())
+                << "the borders of a ground turned off";
             ground.enable(true);
-            EXPECT_EQ(borders.getNodeMask(), static_cast<unsigned int>(Mask_Terrain));
+            EXPECT_EQ(borders.getNodeMask(), static_cast<std::uint32_t>(Mask_Terrain));
 
             ground.setBordersVisible(false);
             EXPECT_FALSE(ground.getBordersVisible());
@@ -224,11 +267,11 @@ namespace MWRender
             TracedTerrain ground = making.make();
             osg::Group* const sceneRoot = making.mSceneRoot.get();
 
-            constexpr double cell = static_cast<double>(Rtx::Testing::FakeLand::sCellSize);
+            constexpr auto cell = static_cast<double>(Rtx::Testing::FakeLand::sCellSize);
             constexpr double middle = 0.5 * cell;
             EXPECT_FALSE(groundUnder(*sceneRoot, middle, middle).has_value()) << "ground before any cell was loaded";
 
-            for (int again = 0; again < 2; ++again)
+            for (std::int32_t again = 0; again < 2; ++again)
             {
                 ground.loadCell(0, 0);
                 const std::optional<osg::Vec3d> met = groundUnder(*sceneRoot, middle, middle);
@@ -277,14 +320,14 @@ namespace MWRender
         TEST(RtxTracedTerrainTest, pastTheLoadedCellsARayMeetsTheGroundTheRingStands)
         {
             Making making;
-            for (int x = 0; x <= 4; ++x)
+            for (std::int32_t x = 0; x <= 4; ++x)
                 making.mLand.mWithData.push_back(osg::Vec2i(x, 0));
             TracedTerrain ground = making.make();
             ground.loadCell(0, 0);
 
             // The scene's bound is the one loaded grid's, half a cell's diagonal and the slope
             // over it, and not the land's: the traced map stands its eye at the top of it.
-            constexpr double cell = static_cast<double>(Rtx::Testing::FakeLand::sCellSize);
+            constexpr auto cell = static_cast<double>(Rtx::Testing::FakeLand::sCellSize);
             EXPECT_LT(static_cast<double>(making.mSceneRoot->getBound().radius()), cell);
 
             const osg::Vec3d from(1.0 * cell, 0.5 * cell + 10.0, 700.0);
@@ -322,7 +365,7 @@ namespace MWRender
             // whatever its length: two hundred and forty thousand of them here.
             EXPECT_TRUE(hitsAlong(*making.mSceneRoot, osg::Vec3d(-1.0e9, -1.0e9, 700.0),
                 osg::Vec3d(-1.0e9, 1.0e9, 700.0), osgUtil::Intersector::NO_LIMIT)
-                            .empty());
+                    .empty());
         }
 
         /// **Past the loaded cells, a cast meets the statics the ring stands, with their reference
@@ -333,11 +376,11 @@ namespace MWRender
         TEST(RtxTracedTerrainTest, pastTheLoadedCellsARayMeetsTheStaticsTheRingStands)
         {
             Making making;
-            for (int x = 0; x <= 4; ++x)
+            for (std::int32_t x = 0; x <= 4; ++x)
                 making.mLand.mWithData.push_back(osg::Vec2i(x, 0));
             TracedTerrain ground = making.make();
 
-            constexpr double cell = static_cast<double>(Rtx::Testing::FakeLand::sCellSize);
+            constexpr auto cell = static_cast<double>(Rtx::Testing::FakeLand::sCellSize);
             osg::ref_ptr<osg::Geometry> quad = new osg::Geometry;
             osg::ref_ptr<osg::Vec3Array> corners = new osg::Vec3Array;
             for (const osg::Vec3f& corner : { osg::Vec3f(-100.0f, -100.0f, 0.0f), osg::Vec3f(100.0f, -100.0f, 0.0f),
@@ -346,14 +389,10 @@ namespace MWRender
             quad->setVertexArray(corners);
             quad->addPrimitiveSet(new osg::DrawArrays(GL_QUADS, 0, 4));
 
-            Rtx::Placement placed;
-            placed.mStood.mTransform
-                = osg::Matrixf::translate(static_cast<float>(4.5 * cell), static_cast<float>(0.5 * cell), 300.0f);
-            placed.mStood.mSlot = 0;
-            placed.mDrawable = quad.get();
-            placed.mState.mRefNum = ESM::RefNum{ 42, 0 };
-            making.mStood.mPlacedCell = osg::Vec2i(4, 0);
-            making.mStood.mPlacements = { placed };
+            making.mStood.place(osg::Vec2i(4, 0), *quad,
+                Rtx::WorldTransform(
+                    osg::Matrixf::translate(static_cast<float>(4.5 * cell), static_cast<float>(0.5 * cell), 300.0f)),
+                ESM::RefNum{ 42, 0 });
 
             // Off the diagonal the quad's two triangles share, which a cast down it meets twice.
             const osg::Vec3d from(4.5 * cell + 30.0, 0.5 * cell + 10.0, 10000.0);
@@ -372,14 +411,78 @@ namespace MWRender
             ground.enable(true);
             EXPECT_EQ(metAlong(*making.mSceneRoot, from, to, Mask_Static).size(), 1u);
 
-            making.mStood.mPlacements[0].mStood.mSlot = Rtx::sNoIndex;
+            making.mStood.mHeld.mPlacements[0].mStood.mSlot = Rtx::sNoRow;
             EXPECT_TRUE(metAlong(*making.mSceneRoot, from, to, Mask_Static).empty())
                 << "a static the ring does not stand";
 
-            making.mStood.mPlacements[0].mStood.mSlot = 0;
+            making.mStood.mHeld.mPlacements[0].mStood.mSlot = Rtx::PlacementIndex(0);
             ground.loadCell(4, 0);
             EXPECT_TRUE(metAlong(*making.mSceneRoot, from, to, Mask_Static).empty())
                 << "the ring answered a loaded cell";
+        }
+
+        /// The drawables a cast was handed, as the game's visitor is handed each to pose before it meets it
+        /// (`Renderer::poseForIntersection`).
+        class HandedDrawables final : public osgUtil::IntersectionVisitor
+        {
+        public:
+            using osgUtil::IntersectionVisitor::IntersectionVisitor;
+
+            void apply(osg::Drawable& drawable) override
+            {
+                mHanded.push_back(&drawable);
+                osgUtil::IntersectionVisitor::apply(drawable);
+            }
+
+            std::vector<const osg::Drawable*> mHanded;
+        };
+
+        /// **A deforming part the ring stands is met by its source geometry**, never handed to the visitor as
+        /// itself: the game's visitor would pose it, writing arrays every reference of the model shares and the
+        /// ring's reader threads read. A morphed and a skinned quad of one source, each met at z = 300 through
+        /// the source alone.
+        TEST(RtxTracedTerrainTest, aDeformingPartTheRingStandsIsMetByItsSource)
+        {
+            Making making;
+            for (std::int32_t x = 0; x <= 4; ++x)
+                making.mLand.mWithData.push_back(osg::Vec2i(x, 0));
+            TracedTerrain ground = making.make();
+
+            constexpr auto cell = static_cast<double>(Rtx::Testing::FakeLand::sCellSize);
+            osg::ref_ptr<osg::Geometry> source = new osg::Geometry;
+            osg::ref_ptr<osg::Vec3Array> corners = new osg::Vec3Array;
+            for (const osg::Vec3f& corner : { osg::Vec3f(-100.0f, -100.0f, 0.0f), osg::Vec3f(100.0f, -100.0f, 0.0f),
+                     osg::Vec3f(100.0f, 100.0f, 0.0f), osg::Vec3f(-100.0f, 100.0f, 0.0f) })
+                corners->push_back(corner);
+            source->setVertexArray(corners);
+            source->addPrimitiveSet(new osg::DrawArrays(GL_QUADS, 0, 4));
+
+            osg::ref_ptr<SceneUtil::MorphGeometry> morphed = new SceneUtil::MorphGeometry;
+            morphed->setSourceGeometry(source);
+            osg::ref_ptr<SceneUtil::RigGeometry> skinned = new SceneUtil::RigGeometry;
+            skinned->setSourceGeometry(source);
+
+            const osg::Vec3d from(4.5 * cell + 30.0, 0.5 * cell + 10.0, 10000.0);
+            const osg::Vec3d to(4.5 * cell + 30.0, 0.5 * cell + 10.0, -10000.0);
+            for (const osg::Drawable* deforming :
+                { static_cast<const osg::Drawable*>(morphed.get()), static_cast<const osg::Drawable*>(skinned.get()) })
+            {
+                making.mStood.place(osg::Vec2i(4, 0), *deforming,
+                    Rtx::WorldTransform(osg::Matrixf::translate(
+                        static_cast<float>(4.5 * cell), static_cast<float>(0.5 * cell), 300.0f)),
+                    ESM::RefNum{});
+
+                osg::ref_ptr<osgUtil::LineSegmentIntersector> intersector
+                    = new osgUtil::LineSegmentIntersector(osgUtil::LineSegmentIntersector::MODEL, from, to);
+                HandedDrawables visitor(intersector);
+                visitor.setTraversalMask(Mask_Static);
+                making.mSceneRoot->accept(visitor);
+
+                ASSERT_EQ(intersector->getIntersections().size(), 1u) << deforming->className();
+                EXPECT_NEAR(intersector->getFirstIntersection().getWorldIntersectPoint().z(), 300.0, 1e-3);
+                EXPECT_EQ(visitor.mHanded, std::vector<const osg::Drawable*>{ source.get() })
+                    << deforming->className() << " was handed to the visitor as itself";
+            }
         }
     }
 }

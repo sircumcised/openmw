@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -13,24 +12,29 @@
 #include <osg/Vec4f>
 #include <vulkan/vulkan_core.h>
 
-#include <apps/components_tests/rtx/support/device/harness.hpp>
 #include <apps/components_tests/rtx/support/layers.hpp>
 #include <apps/components_tests/rtx/support/testtexture.hpp>
-#include <components/misc/result.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/scenestander.hpp>
+#include <components/rtx/common/rowspan.hpp>
 #include <components/rtx/common/runs.hpp>
 #include <components/rtx/image/colour.hpp>
 #include <components/rtx/image/texturedata.hpp>
-#include <components/rtx/image/textureformat.hpp>
 #include <components/rtx/scene/material.hpp>
-#include <components/rtx/scene/refusal.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
+#include <components/rtx/scene/sceneidentities.hpp>
 #include <components/rtx/scene/sceneroom.hpp>
+#include <components/rtx/scene/texturetable.hpp>
 #include <components/rtx/shaders/scene.h>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
 #include <components/rtxvulkan/device/handles.hpp>
+#include <components/rtxvulkan/device/memory/batch.hpp>
+#include <components/rtxvulkan/device/memory/contentarena.hpp>
 #include <components/rtxvulkan/device/memory/frameslots.hpp>
 #include <components/rtxvulkan/device/memory/image.hpp>
+#include <components/rtxvulkan/device/memory/uploads.hpp>
+#include <components/rtxvulkan/device/timeline.hpp>
 #include <components/rtxvulkan/scene/scenebuffers.hpp>
 #include <components/rtxvulkan/shaders/shared/ground.h>
 #include <components/rtxvulkan/texture/groundcompositepass.hpp>
@@ -55,17 +59,14 @@ namespace Rtx
 
         struct RtxGroundCompositePassTest : Testing::DeviceTest
         {
-            /// Bakes a chunk of two layers into the images `outputs` names, each stood as the array
-            /// stands one, in one bake.
-            ///
-            /// The chunk: a solid red under the mip ladder, masked by a two-weight grid that ramps
-            /// from all red at the first texel centre to all ladder at the second, with the ladder
-            /// tiled `tiling` times across the chunk. Where `authored`, the ladder is authored, so
-            /// its alpha — its grey — is a roughness; where `classic`, it is classic, so its alpha is
-            /// a reflectance; `standsIn` describes it as the stand-in.
-            Baked bakeOf(
-                float tiling, std::uint32_t outputs, bool authored, bool standsIn = false, bool classic = false)
+            /// Bakes a chunk of two layers into the images `outputs` names, each stood as the array stands one, in one
+            /// bake. The chunk: a solid red under the mip ladder, masked by a two-weight grid that ramps from all red
+            /// at the first texel centre to all ladder at the second, with the ladder tiled `tiling` times across the
+            /// chunk. Where `authored`, the ladder's alpha, its grey, is a roughness; `standsIn` describes it as the
+            /// stand-in.
+            Baked bakeOf(float tiling, std::uint32_t outputs, bool authored, bool standsIn = false)
             {
+                SceneIdentities identities;
                 Device& device = getDevice();
                 const TexturePasses passes(device);
                 TextureArrival rooms(device);
@@ -75,50 +76,53 @@ namespace Rtx
                 constexpr std::array<std::uint8_t, 4> red{ 255, 0, 0, 255 };
                 Testing::TestTexture ladder;
                 Testing::paintMipLadder(ladder);
-                std::array<TextureData, 2> textures{ Testing::describeTexel(red, 0), ladder.mData };
-                textures[1].mSlot = 1;
+                std::array<TextureData, 2> textures{ Testing::describeTexel(red, TextureIndex(0)), ladder.mData };
+                textures[1].mSlot = TextureIndex(1);
                 if (standsIn)
                     textures[1].mSource = TextureSource::StandIn;
 
                 constexpr std::array<float, 2> firstMask{ 1.0f, 0.0f };
                 constexpr std::array<float, 2> secondMask{ 0.0f, 1.0f };
 
-                SceneDesc scene;
+                SceneDesc scene(identities);
                 scene.textures().add(VFS::Path::NormalizedView("red.dds"));
                 scene.textures().add(VFS::Path::NormalizedView("ladder.dds"));
-                std::array layers{
-                    Testing::layerOf(0, scene.materials().addMask(firstMask), 2, 1),
-                    Testing::layerOf(
-                        1, scene.materials().addMask(secondMask), 2, 1, osg::Vec4f(tiling, tiling, 0.0f, 0.0f)),
-                };
+                std::array layers{ Testing::layerOf(TextureIndex(0), scene.materials().addMask(firstMask), 2, 1),
+                    Testing::layerOf(TextureIndex(1), scene.materials().addMask(secondMask), 2, 1,
+                        osg::Vec4f(tiling, tiling, 0.0f, 0.0f)) };
                 if (authored)
                     layers[1].mFlags = Shaders::LAYER_AUTHORED;
-                if (classic)
-                    layers[1].mFlags = Shaders::LAYER_CLASSIC;
                 Material chunk;
                 chunk.mKind = MaterialKind::Terrain;
                 chunk.mFlatten = GroundFlattening::Every;
                 chunk.mLayers = scene.materials().addLayers(layers);
-                const Index material = scene.addMaterial(chunk);
+                const MaterialIndex material = scene.addMaterial(chunk);
 
                 Batch setup(getPool());
                 const auto canvasFor = [&](std::uint32_t output, bool isGloss) -> std::optional<Image> {
                     if ((outputs & output) == 0)
                         return std::nullopt;
-                    Misc::Result<Image, std::string_view> made
-                        = GroundCompositePass::makeCanvas(device, isGloss, "ground composite test");
-                    EXPECT_TRUE(made.isOk());
-                    return std::move(made.value());
+                    return GroundCompositePass::makeCanvas(device, isGloss, "ground composite test");
                 };
                 const std::optional<Image> albedo = canvasFor(Shaders::GROUND_COMPOSITE_ALBEDO, false);
                 const std::optional<Image> gloss = canvasFor(Shaders::GROUND_COMPOSITE_GLOSS, true);
+                Testing::ArenaDevice arena(device);
+                Testing::SceneStander stander(arena);
                 TextureArray array(device, setup, layout, passes, rooms, 2);
-                std::vector<Refusal> refused;
-                array.write(setup, passes, rooms, textures, refused);
-                array.sync(FrameSlot{});
-                std::vector<Index> everyMesh;
+                array.execute(
+                    TextureArray::Executing{
+                        .mBatch = setup, .mPasses = passes, .mArrival = rooms, .mArena = device.getContent() },
+                    stander.operationsFor(arena, SceneSlot::world(), textures));
+                stander.handedOver(DeviceEpoch{ .mValue = device.getTimeline().getNext() });
+                // A layer described as the stand-in draws it, as every slot that stands nothing does.
+                for (const TextureData& texture : textures)
+                    array.reserve(std::size_t{ texture.mSlot.at() } + 1);
+                Uploads uploads(setup);
+                array.sync(FrameSlot{}, uploads);
+                uploads.order();
+                std::vector<MeshIndex> everyMesh;
                 const SceneBuffers buffers(device, setup, scene,
-                    everyIndexBelow(scene.meshes().getRows().size(), everyMesh), {}, 1, SceneRoom{ .mPlacements = 1 });
+                    everyRowInto(scene.meshes().getRows().size(), everyMesh), {}, 1, SceneRoom{ .mPlacements = 1 });
 
                 Shaders::GpuTables tables{};
                 buffers.describeTables(FrameSlot{}, tables);
@@ -128,7 +132,7 @@ namespace Rtx
                         .mMaterials = tables.mMaterials,
                         .mLayers = tables.mLayers,
                         .mMasks = tables.mMasks,
-                        .mMaterial = material + Shaders::MATERIAL_ROW_FIRST,
+                        .mMaterial = materialRecordOf(material).at(),
                         .mOutputs = outputs,
                         .mTexels = array.getTexelsAddress(FrameSlot{}),
                     });
@@ -145,48 +149,41 @@ namespace Rtx
             /// The byte the bake owes texel `x` of a row, in `channel`, with the ladder read at
             /// level `grey`: the mask ramps at `u * 2 - 0.5` held to the unit, so the second layer
             /// weighs that and the first the rest, red under grey.
-            static int expected(std::uint32_t x, std::size_t channel, std::uint8_t grey)
+            static std::int32_t expected(std::uint32_t x, std::size_t channel, std::uint8_t grey)
             {
-                const float u = (float(x) + 0.5f) / float(sExtent);
+                const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(sExtent);
                 const float second = std::clamp(u * 2.0f - 0.5f, 0.0f, 1.0f);
-                const float ladder = second * float(grey) / 255.0f;
+                const float ladder = second * static_cast<float>(grey) / 255.0f;
                 const float linear = channel == 0 ? (1.0f - second) + ladder : ladder;
-                return static_cast<int>(std::lround(toEncoded(linear) * 255.0f));
+                return static_cast<std::int32_t>(std::lround(toEncoded(linear) * 255.0f));
             }
 
             /// The byte the gloss owes texel `x` of a row, in `channel`, with the ladder read at
             /// level `grey`: the share of the weight on the ladder, the only layer that reflects,
             /// and the roughness over both, the red a Lambert layer counted at one.
-            static int expectedGloss(std::uint32_t x, std::size_t channel, std::uint8_t grey)
+            static std::int32_t expectedGloss(std::uint32_t x, std::size_t channel, std::uint8_t grey)
             {
-                const float u = (float(x) + 0.5f) / float(sExtent);
+                const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(sExtent);
                 const float second = std::clamp(u * 2.0f - 0.5f, 0.0f, 1.0f);
-                const float gloss[4]{ second, (1.0f - second) + second * float(grey) / 255.0f, 0.0f, 1.0f };
-                return static_cast<int>(std::lround(gloss[channel] * 255.0f));
+                const float gloss[4]{ second, (1.0f - second) + second * static_cast<float>(grey) / 255.0f, 0.0f,
+                    1.0f };
+                return static_cast<std::int32_t>(std::lround(gloss[channel] * 255.0f));
             }
         };
 
-        /// The device's composite is the sum the host works out, texel for texel: the layers at
-        /// the weights their masks name, the ladder at the level the footprint calls for.
+        /// The device's composite is the sum the host works out, texel for texel: the layers at the weights their
+        /// masks name, the ladder at the level the footprint calls for.
         ///
-        /// **The level is what tiling proves.** The ladder is sixty-four texels across, so tiled
-        /// once it crosses the chunk in sixty-four, under the five hundred and twelve the
-        /// composite spends: a footprint of one texel, level nought, grey 40. Tiled sixteen times
-        /// it crosses in a thousand and twenty-four, a footprint of two: level one, grey 70. The
-        /// two differ by a level, so a bake that read every layer at its finest, or at the wrong
-        /// level, is caught in every texel the ladder shows in.
+        /// **The level is what tiling proves.** The ladder is sixty-four texels across, so tiled once it crosses the
+        /// chunk in sixty-four, under the five hundred and twelve the composite spends: level nought, grey 40. Tiled
+        /// sixteen times it crosses in a thousand and twenty-four: level one, grey 70. A bake that read every layer at
+        /// its finest, or the wrong level, is caught in every texel the ladder shows in.
         ///
-        /// **The gloss is the same sum**, of how much of the ground reflects and how rough, with the
-        /// ladder authored: its share is the ramp, and its roughness the grey of the level the
-        /// footprint calls for, so the gloss is held to the same level as the albedo. An authored
-        /// ladder that stands in is a Lambert layer, as the trace reads it: nothing reflects, at a
-        /// roughness of one, in every texel.
-        ///
-        /// Within a byte, because the device sums in its own float order and rounds once at the
-        /// store where the host rounds once at the end.
-        ///
-        /// **And a chunk with both is one sum**: the pair baked together is, byte for byte, what
-        /// each image's own bake writes.
+        /// **The gloss is the same sum**, with the ladder authored: its share is the ramp, and its roughness the grey
+        /// of the level the footprint calls for. An authored ladder that stands in is a Lambert layer, as the trace
+        /// reads it: nothing reflects, at a roughness of one. Within a byte, because the device sums in its own float
+        /// order. **And a chunk with both is one sum**: the pair baked together is, byte for byte, what each image's
+        /// own bake writes.
         TEST_F(RtxGroundCompositePassTest, theCompositeAndItsGlossAreTheStackSummedAtTheLevelTheFootprintCallsFor)
         {
             constexpr std::uint32_t albedoOnly = Shaders::GROUND_COMPOSITE_ALBEDO;
@@ -214,54 +211,41 @@ namespace Rtx
                     for (std::size_t channel = 0; channel < 4; ++channel)
                     {
                         const std::size_t at = (std::size_t{ y } * sExtent + x) * 4 + channel;
-                        const int wantOnce = channel == 3 ? 255 : expected(x, channel, 40);
-                        const int wantSixteen = channel == 3 ? 255 : expected(x, channel, 70);
-                        EXPECT_NEAR(int{ once[at] }, wantOnce, 1)
+                        const std::int32_t wantOnce = channel == 3 ? 255 : expected(x, channel, 40);
+                        const std::int32_t wantSixteen = channel == 3 ? 255 : expected(x, channel, 70);
+                        EXPECT_NEAR(std::int32_t{ once[at] }, wantOnce, 1)
                             << "tiled once at " << x << ", " << y << " channel " << channel;
-                        EXPECT_NEAR(int{ sixteen[at] }, wantSixteen, 1)
+                        EXPECT_NEAR(std::int32_t{ sixteen[at] }, wantSixteen, 1)
                             << "tiled sixteen times at " << x << ", " << y << " channel " << channel;
-                        EXPECT_NEAR(int{ glossOnce[at] }, expectedGloss(x, channel, 40), 1)
+                        EXPECT_NEAR(std::int32_t{ glossOnce[at] }, expectedGloss(x, channel, 40), 1)
                             << "gloss tiled once at " << x << ", " << y << " channel " << channel;
-                        EXPECT_NEAR(int{ glossSixteen[at] }, expectedGloss(x, channel, 70), 1)
+                        EXPECT_NEAR(std::int32_t{ glossSixteen[at] }, expectedGloss(x, channel, 70), 1)
                             << "gloss tiled sixteen times at " << x << ", " << y << " channel " << channel;
-                        EXPECT_EQ(int{ glossStandingIn[at] }, channel == 0 || channel == 2 ? 0 : 255)
+                        EXPECT_EQ(std::int32_t{ glossStandingIn[at] }, channel == 0 || channel == 2 ? 0 : 255)
                             << "gloss of a ladder that stands in at " << x << ", " << y << " channel " << channel;
                     }
 
-            // And three texels the doc derives by hand, so the sweep is known to be over a ramp:
-            // texel 0 is u = 0.00098, all red, 255 and 0; texel 511 is all ladder, grey 40 encoded
-            // 1.055 * (40/255)^(1/2.4) - 0.055 = 0.43259, or 110 of 255; texel 255 is u = 0.49902,
-            // 0.49805 of the ladder and 0.50195 of the red, red 0.50195 + 0.49805 * 0.15686 =
-            // 0.58008 encoded 0.78581, or 200, and green 0.07812 encoded 0.30967, or 79.
-            EXPECT_EQ(int{ once[0] }, 255);
-            EXPECT_EQ(int{ once[1] }, 0);
-            EXPECT_NEAR(int{ once[511 * 4] }, 110, 1);
-            EXPECT_NEAR(int{ once[511 * 4 + 1] }, 110, 1);
-            EXPECT_NEAR(int{ once[255 * 4] }, 200, 1);
-            EXPECT_NEAR(int{ once[255 * 4 + 1] }, 79, 1);
+            // And three texels the doc derives by hand, so the sweep is known to be over a ramp: texel 0 is u =
+            // 0.00098, all red, 255 and 0; texel 511 is all ladder, grey 40 encoded `1.055 * (40/255)^(1/2.4) - 0.055
+            // = 0.43259`, or 110 of 255; texel 255 is u = 0.49902, 0.49805 of the ladder and 0.50195 of the red, red
+            // 0.50195 + 0.49805 * 0.15686 = 0.58008 encoded 0.78581, or 200, and green 0.07812 encoded 0.30967, or 79.
+            EXPECT_EQ(std::int32_t{ once[0] }, 255);
+            EXPECT_EQ(std::int32_t{ once[1] }, 0);
+            EXPECT_NEAR(std::int32_t{ once[511 * 4] }, 110, 1);
+            EXPECT_NEAR(std::int32_t{ once[511 * 4 + 1] }, 110, 1);
+            EXPECT_NEAR(std::int32_t{ once[255 * 4] }, 200, 1);
+            EXPECT_NEAR(std::int32_t{ once[255 * 4 + 1] }, 79, 1);
 
             // The gloss at the same three: texel 0 reflects nothing at a roughness of one, 0 and
             // 255; texel 511 is all ladder, 255 and 40; texel 255 reflects 0.49805, or 127, at
             // 0.50195 + 0.49805 * 0.15686 = 0.58008, or 148.
-            EXPECT_EQ(int{ glossOnce[0] }, 0);
-            EXPECT_EQ(int{ glossOnce[1] }, 255);
-            EXPECT_EQ(int{ glossOnce[511 * 4] }, 255);
-            EXPECT_NEAR(int{ glossOnce[511 * 4 + 1] }, 40, 1);
-            EXPECT_NEAR(int{ glossOnce[255 * 4] }, 127, 1);
-            EXPECT_NEAR(int{ glossOnce[255 * 4 + 1] }, 148, 1);
-
-            // **A classic ladder reflects its grey**, in the blue, at the exponent the rasterizer's
-            // terrain fixes: texel 511, all ladder, reflects 40 at a roughness of `(2 / 130)^(1/4)
-            // = 0.352199`, or 90; texel 255 reflects `0.49805 * 40 = 19.92`, or 20, at `0.50195 +
-            // 0.49805 * 0.352199 = 0.67736`, or 173. No share is authored.
-            const std::vector<std::uint8_t> classic = bakeOf(1.0f, glossOnly, false, false, true).mGloss;
-            ASSERT_EQ(classic.size(), once.size());
-            EXPECT_EQ(int{ classic[511 * 4] }, 0);
-            EXPECT_NEAR(int{ classic[511 * 4 + 1] }, 90, 1);
-            EXPECT_NEAR(int{ classic[511 * 4 + 2] }, 40, 1);
-            EXPECT_NEAR(int{ classic[255 * 4 + 1] }, 173, 1);
-            EXPECT_NEAR(int{ classic[255 * 4 + 2] }, 20, 1);
-            EXPECT_EQ(int{ classic[0 * 4 + 2] }, 0) << "the red reflects nothing";
+            EXPECT_EQ(std::int32_t{ glossOnce[0] }, 0);
+            EXPECT_EQ(std::int32_t{ glossOnce[1] }, 255);
+            EXPECT_EQ(std::int32_t{ glossOnce[511 * 4] }, 255);
+            EXPECT_NEAR(std::int32_t{ glossOnce[511 * 4 + 1] }, 40, 1);
+            EXPECT_NEAR(std::int32_t{ glossOnce[255 * 4] }, 127, 1);
+            EXPECT_NEAR(std::int32_t{ glossOnce[255 * 4 + 1] }, 148, 1);
+            EXPECT_EQ(std::int32_t{ glossOnce[511 * 4 + 2] }, 0) << "the gloss's blue holds nothing";
         }
     }
 }

@@ -1,14 +1,14 @@
 #include "util.hpp"
 
+#include <cstdint>
+
 #include <osg/Node>
-#include <osg/ValueObject>
 
 #include <components/misc/resourcehelpers.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/texturetype.hpp>
-#include <components/sceneutil/visitor.hpp>
 #include <components/settings/values.hpp>
 
 namespace MWRender
@@ -26,7 +26,7 @@ namespace MWRender
 
             void apply(osg::Node& node) override
             {
-                int index = 0;
+                std::int32_t index = 0;
                 if (node.getUserValue("overrideFx", index))
                 {
                     if (index == 1)
@@ -55,7 +55,7 @@ namespace MWRender
             = Misc::ResourceHelpers::correctTexturePath(texture, *resourceSystem->getVFS());
         // Not sure if wrap settings should be pulled from the overridden texture?
         osg::ref_ptr<osg::Texture2D> tex
-            = new osg::Texture2D(resourceSystem->getImageManager()->getImage(correctedTexture));
+            = new osg::Texture2D(resourceSystem->getImageManager()->getModelImage(correctedTexture));
         tex->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
         tex->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
         resourceSystem->getSceneManager()->applyFilterSettings(tex);

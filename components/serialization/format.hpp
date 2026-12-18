@@ -1,5 +1,4 @@
-#ifndef OPENMW_COMPONENTS_SERIALIZATION_FORMAT_H
-#define OPENMW_COMPONENTS_SERIALIZATION_FORMAT_H
+#pragma once
 
 #include <algorithm>
 #include <array>
@@ -36,7 +35,9 @@ namespace Serialization
     template <class T>
     inline constexpr bool isContiguousContainer = IsContiguousContainer<std::decay_t<T>>::value;
 
+    // Formats are brace-initialized aggregates, whose construction must reach this base's.
     template <Mode mode, class Derived>
+    // NOLINTNEXTLINE(bugprone-crtp-constructor-accessibility)
     struct Format
     {
         template <class Visitor, class T>
@@ -55,7 +56,8 @@ namespace Serialization
         }
 
         template <class Visitor, class T>
-        auto operator()(Visitor&& visitor, T&& value) const -> std::enable_if_t<isContiguousContainer<T>>
+        auto operator()(Visitor&& visitor, T&& value) const -> void
+            requires(isContiguousContainer<T>)
         {
             if constexpr (mode == Mode::Write)
                 visitor(self(), static_cast<std::uint64_t>(value.size()));
@@ -72,5 +74,3 @@ namespace Serialization
         const Derived& self() const { return static_cast<const Derived&>(*this); }
     };
 }
-
-#endif

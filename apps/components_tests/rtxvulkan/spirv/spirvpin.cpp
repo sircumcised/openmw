@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <limits>
 #include <map>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -19,6 +20,7 @@
 #include <spirv/unified1/GLSL.std.450.h>
 #include <spirv/unified1/spirv.hpp>
 
+#include <components/rtx/common/error.hpp>
 #include <components/rtxvulkan/spirv/spirvpin.hpp>
 
 namespace Rtx
@@ -36,7 +38,7 @@ namespace Rtx
         {
             std::vector<std::uint32_t> words(text.size() / 4 + 1, 0);
             for (std::size_t at = 0; at < text.size(); ++at)
-                words[at / 4] |= static_cast<std::uint32_t>(static_cast<unsigned char>(text[at])) << (8 * (at % 4));
+                words[at / 4] |= static_cast<std::uint32_t>(static_cast<std::uint8_t>(text[at])) << (8 * (at % 4));
             return words;
         }
 
@@ -176,14 +178,14 @@ namespace Rtx
         {
             struct Made
             {
-                spv::Op mOp;
+                spv::Op mOp{};
                 std::vector<std::uint32_t> mOperands;
             };
 
             std::uint32_t mBound = 0;
             std::vector<Made> mOrder;
             std::map<std::uint32_t, Made> mDefinitions;
-            std::map<std::uint32_t, int> mNoContraction;
+            std::map<std::uint32_t, std::int32_t> mNoContraction;
             std::map<std::uint32_t, float> mConstants;
         };
 
@@ -434,7 +436,7 @@ namespace Rtx
             {
                 Writer writer;
                 const std::uint32_t result = one.mBuild(writer);
-                const Decoded pinned = decode(pinFloatArithmetic(writer.finish()));
+                const Decoded pinned = decode(pinModule(writer.finish()));
                 EXPECT_EQ(describe(pinned, writer.names(), result), one.mExpected) << one.mName;
             }
         }
@@ -480,7 +482,7 @@ namespace Rtx
             {
                 Writer writer;
                 const std::uint32_t result = one.mBuild(writer);
-                const Decoded pinned = decode(pinFloatArithmetic(writer.finish()));
+                const Decoded pinned = decode(pinModule(writer.finish()));
                 EXPECT_EQ(describe(pinned, writer.names(), result), one.mExpected) << one.mName;
             }
         }
@@ -505,7 +507,7 @@ namespace Rtx
             const std::uint32_t root = writer.glsl(writer.mFloat, GLSLstd450Sqrt, { s });
             writer.decorate(added, spv::DecorationNoContraction);
 
-            const std::vector<std::uint32_t> words = pinFloatArithmetic(writer.finish());
+            const std::vector<std::uint32_t> words = pinModule(writer.finish());
             const Decoded pinned = decode(words);
 
             const auto decorations = [&](std::uint32_t id) {
@@ -530,7 +532,7 @@ namespace Rtx
                 {
                     std::string text;
                     for (const std::uint32_t word : made.mOperands)
-                        for (int byte = 0; byte < 4 && ((word >> (8 * byte)) & 0xFFu) != 0; ++byte)
+                        for (std::int32_t byte = 0; byte < 4 && ((word >> (8 * byte)) & 0xFFu) != 0; ++byte)
                             text.push_back(static_cast<char>((word >> (8 * byte)) & 0xFFu));
                     extensions.push_back(text);
                 }
@@ -551,11 +553,10 @@ namespace Rtx
             EXPECT_GT(pinned.mBound, highest);
         }
 
-        /// **The guard marks what the pinning takes off, and the two together are the pinning.** Every
-        /// rounding operation the source left unmarked is `NoContraction` beside the guard's
-        /// `UserSemantic`; one the source marked `precise` keeps its own mark and takes no second.
-        /// Pinned, the guarded module is word for word the module pinned unguarded. A module older
-        /// than SPIR-V 1.4, which has no `UserSemantic`, is refused.
+        /// **The guard marks what the pinning takes off, and the two together are the pinning.** Every rounding
+        /// operation the source left unmarked is `NoContraction` beside the guard's `UserSemantic`; one the source
+        /// marked `precise` keeps its own mark and takes no second. Pinned, the guarded module is word for word the
+        /// module pinned unguarded. A module older than SPIR-V 1.4, which has no `UserSemantic`, is refused.
         TEST(RtxSpirvPinTest, theGuardIsWhatThePinningTakesOffAndNothingElse)
         {
             Writer writer;
@@ -571,7 +572,7 @@ namespace Rtx
             const std::vector<std::uint32_t> module = writer.finish();
 
             const Decoded guarded = decode(guardFloatArithmetic(module));
-            std::map<std::uint32_t, int> marks;
+            std::map<std::uint32_t, std::int32_t> marks;
             for (const Decoded::Made& made : guarded.mOrder)
                 if (made.mOp == spv::OpDecorateString && made.mOperands[1] == spv::DecorationUserSemantic)
                     ++marks[made.mOperands[0]];
@@ -583,21 +584,19 @@ namespace Rtx
             EXPECT_EQ(guarded.mNoContraction.at(precise), 1);
             EXPECT_EQ(marks[precise], 0) << "the source's precise is the source's, and the guard's mark is not on it";
 
-            EXPECT_EQ(pinFloatArithmetic(guardFloatArithmetic(module)), pinFloatArithmetic(module));
+            EXPECT_EQ(pinModule(guardFloatArithmetic(module)), pinModule(module));
 
             std::vector<std::uint32_t> older = module;
             older[1] = 0x00010300;
             EXPECT_THROW(guardFloatArithmetic(older), std::runtime_error);
         }
 
-        /// **Arithmetic on constants is its value, correctly rounded, and a division by a constant the
-        /// multiply by its reciprocal.** Each figure is the float operation itself, which is the
-        /// correct rounding: `0.1f + 0.2f` is 0x3e99999a, folded again where a product reads it, and
-        /// per component in a vector. `x / 3` is `x 0x3eaaaaab`, `1/3` rounded once, and `x / 4` is
-        /// `x 0.25`, exactly; `x / (3 + 3)` is `x (1/6)`, its divisor folded first; `0.1f / 3` is
-        /// folded whole. What the device may compute otherwise is left
-        /// to it: a subnormal operand, a division by a subnormal, whose reciprocal is no normal float,
-        /// and a NaN.
+        /// **Arithmetic on constants is its value, correctly rounded, and a division by a constant the multiply by its
+        /// reciprocal.** Each figure is the float operation itself: `0.1f + 0.2f` is 0x3e99999a, folded again where a
+        /// product reads it, and per component in a vector. `x / 3` is `x 0x3eaaaaab`, `1/3` rounded once, and `x / 4`
+        /// is `x 0.25`, exactly; `x / (3 + 3)` is `x (1/6)`, its divisor folded first; `0.1f / 3` is folded whole.
+        /// What the device may compute otherwise is left to it: a subnormal operand, a division by a subnormal, whose
+        /// reciprocal is no normal float, and a NaN.
         TEST(RtxSpirvPinTest, constantArithmeticIsFoldedHereAndADivisionByAConstantIsItsReciprocal)
         {
             Writer writer;
@@ -633,7 +632,7 @@ namespace Rtx
             // `x (1 - a) + y a`, its 1 the rewrite's.
             const std::uint32_t mixed = writer.glsl(writer.mFloat, GLSLstd450FMix, { tenth, fifth, three });
 
-            const Decoded pinned = decode(pinFloatArithmetic(writer.finish()));
+            const Decoded pinned = decode(pinModule(writer.finish()));
             const auto copied = [&](std::uint32_t id) -> std::vector<float> {
                 const Decoded::Made& made = pinned.mDefinitions.at(id);
                 if (made.mOp != spv::OpCopyObject)
@@ -680,7 +679,7 @@ namespace Rtx
             const std::uint32_t result = writer.op(
                 spv::OpFMod, writer.mFloat, { writer.input(writer.mFloat, "s"), writer.input(writer.mFloat, "t") });
 
-            const Decoded pinned = decode(pinFloatArithmetic(writer.finish()));
+            const Decoded pinned = decode(pinModule(writer.finish()));
             EXPECT_EQ(describe(pinned, writer.names(), result), "sub(s, mul(t, floor(div(s, t))))");
 
             std::size_t imports = 0;
@@ -700,11 +699,10 @@ namespace Rtx
             EXPECT_LT(lastImport, memoryModel) << "an import after the memory model is out of SPIR-V's layout";
         }
 
-        /// **A module with nothing to pin comes back as it was but for its float environment**:
-        /// integer arithmetic, a square root and an exponential are left to the device. What it
-        /// gains is the preservation of signed zeros, infinities and NaNs, at its one entry point
-        /// for both float widths it declares, and the capability for it — written by hand here and
-        /// compared word for word.
+        /// **A module with nothing to pin comes back as it was but for its float environment**: integer arithmetic, a
+        /// square root and an exponential are left to the device. It gains the preservation of signed zeros,
+        /// infinities and NaNs, at its one entry point for both float widths it declares, and the capability for it,
+        /// written by hand here and compared word for word.
         TEST(RtxSpirvPinTest, aModuleWithNothingToPinComesBackAsItWasButForItsFloatEnvironment)
         {
             Writer writer;
@@ -719,7 +717,7 @@ namespace Rtx
                 { expected.mMain, spv::ExecutionModeSignedZeroInfNanPreserve, 16 });
             expected.raw(expected.mModes, spv::OpExecutionMode,
                 { expected.mMain, spv::ExecutionModeSignedZeroInfNanPreserve, 32 });
-            EXPECT_EQ(pinFloatArithmetic(module), expected.finish());
+            EXPECT_EQ(pinModule(module), expected.finish());
 
             // **A module that asks for it already gets no second one**: the 32-bit width it declared
             // stays as it was, and only the 16-bit one and the capability are added.
@@ -730,7 +728,53 @@ namespace Rtx
             answered.raw(answered.mCapabilities, spv::OpCapability, { spv::CapabilitySignedZeroInfNanPreserve });
             answered.raw(answered.mModes, spv::OpExecutionMode,
                 { answered.mMain, spv::ExecutionModeSignedZeroInfNanPreserve, 16 });
-            EXPECT_EQ(pinFloatArithmetic(asking.finish()), answered.finish());
+            EXPECT_EQ(pinModule(asking.finish()), answered.finish());
+        }
+
+        /// **A module that uses a subgroup operation reconverges maximally at its entry point**, and names the
+        /// extension once, after the module's own extensions; a module that names both already gets neither again,
+        /// and one with no subgroup capability (the test above) gets neither at all. Written by hand and compared
+        /// word for word.
+        TEST(RtxSpirvPinTest, aModuleThatUsesASubgroupOperationReconvergesMaximally)
+        {
+            Writer writer;
+            writer.raw(writer.mCapabilities, spv::OpCapability, { spv::CapabilityGroupNonUniformBallot });
+            const std::vector<std::uint32_t> named = spell("SPV_KHR_storage_buffer_storage_class");
+            writer.mExtensions.push_back(static_cast<std::uint32_t>(named.size() + 1) << spv::WordCountShift
+                | static_cast<std::uint32_t>(spv::OpExtension));
+            writer.mExtensions.insert(writer.mExtensions.end(), named.begin(), named.end());
+            writer.op(spv::OpFNegate, writer.mFloat, { writer.input(writer.mFloat, "s") });
+
+            // What the pinning adds to `from`: the preservation's capability and modes, the extension, and the mode.
+            const auto pinnedOf = [](Writer from) {
+                from.raw(from.mCapabilities, spv::OpCapability, { spv::CapabilitySignedZeroInfNanPreserve });
+                const std::vector<std::uint32_t> reconvergence = spell("SPV_KHR_maximal_reconvergence");
+                from.mExtensions.push_back(static_cast<std::uint32_t>(reconvergence.size() + 1) << spv::WordCountShift
+                    | static_cast<std::uint32_t>(spv::OpExtension));
+                from.mExtensions.insert(from.mExtensions.end(), reconvergence.begin(), reconvergence.end());
+                from.raw(
+                    from.mModes, spv::OpExecutionMode, { from.mMain, spv::ExecutionModeSignedZeroInfNanPreserve, 16 });
+                from.raw(
+                    from.mModes, spv::OpExecutionMode, { from.mMain, spv::ExecutionModeSignedZeroInfNanPreserve, 32 });
+                from.raw(from.mModes, spv::OpExecutionMode, { from.mMain, spv::ExecutionModeMaximallyReconvergesKHR });
+                return from;
+            };
+            const Writer expected = pinnedOf(writer);
+            const std::vector<std::uint32_t> pinned = pinModule(writer.finish());
+            EXPECT_EQ(pinned, expected.finish());
+            EXPECT_EQ(pinModule(pinned), pinned) << "a pinned module pinned again";
+
+            // **And a driver that fails on the two together is handed a ray-query module without the mode**: this
+            // module traces none and is handed as it is; with the capability, the mode alone goes.
+            EXPECT_EQ(withoutRayQueryReconvergence(pinned), pinned) << "a module that traces no ray lost its mode";
+            Writer tracing = writer;
+            tracing.raw(tracing.mCapabilities, spv::OpCapability, { spv::CapabilityRayQueryKHR });
+            const Writer tracingExpected = pinnedOf(tracing);
+            const std::vector<std::uint32_t> tracingPinned = pinModule(tracing.finish());
+            ASSERT_EQ(tracingPinned, tracingExpected.finish());
+            Writer unreconverged = tracingExpected;
+            unreconverged.mModes.resize(unreconverged.mModes.size() - 3);
+            EXPECT_EQ(withoutRayQueryReconvergence(tracingPinned), unreconverged.finish());
         }
 
         /// **What cannot be pinned stops the build, and says what it is.** One module per refusal,
@@ -839,6 +883,9 @@ namespace Rtx
                 { "an opcode newer than the headers",
                     [](Writer& w) { w.op(static_cast<spv::Op>(0xFFFF), w.mFloat, {}); },
                     "newer than the SPIR-V headers" },
+                { "a constant cut short of its result",
+                    [](Writer& w) { w.raw(w.mTypes, spv::OpConstant, { w.mFloat }); },
+                    "OpConstant is missing its operand 1" },
             };
 
             for (const Case& one : cases)
@@ -847,7 +894,7 @@ namespace Rtx
                 one.mBuild(writer);
                 try
                 {
-                    pinFloatArithmetic(writer.finish());
+                    pinModule(writer.finish());
                     ADD_FAILURE() << one.mName << " was pinned";
                 }
                 catch (const std::runtime_error& refused)
@@ -857,14 +904,41 @@ namespace Rtx
                 }
             }
 
+            // **An instruction cut short is refused by the two passes beside the pinning too**, which read a module's
+            // words where they stand: a sum with no result to guard, and a capability that names none.
+            Writer sumless;
+            sumless.raw(sumless.mBody, spv::OpFAdd, { sumless.mFloat });
+            Writer nameless;
+            nameless.raw(nameless.mCapabilities, spv::OpCapability, {});
+            struct Pass
+            {
+                std::string_view mName;
+                std::vector<std::uint32_t> (*mRun)(std::span<const std::uint32_t> module);
+                std::vector<std::uint32_t> mModule;
+            };
+            for (const Pass& pass : { Pass{ "the guard", &guardFloatArithmetic, sumless.finish() },
+                     Pass{ "the reconvergence", &withoutRayQueryReconvergence, nameless.finish() } })
+            {
+                try
+                {
+                    pass.mRun(pass.mModule);
+                    ADD_FAILURE() << pass.mName << " read an instruction cut short";
+                }
+                catch (const Rtx::InputError& refused)
+                {
+                    EXPECT_NE(std::string_view(refused.what()).find("operands and none at"), std::string_view::npos)
+                        << pass.mName << ": " << refused.what();
+                }
+            }
+
             // The last instruction, `OpFunctionEnd`, claiming a word the module does not have.
             std::vector<std::uint32_t> cut = Writer().finish();
             cut.back() = 2u << spv::WordCountShift | static_cast<std::uint32_t>(spv::OpFunctionEnd);
-            EXPECT_THROW(pinFloatArithmetic(cut), std::runtime_error) << "an instruction that runs past the module";
+            EXPECT_THROW(pinModule(cut), std::runtime_error) << "an instruction that runs past the module";
 
             std::vector<std::uint32_t> swapped = Writer().finish();
             swapped[0] = 0x03022307;
-            EXPECT_THROW(pinFloatArithmetic(swapped), std::runtime_error) << "a module in the other byte order";
+            EXPECT_THROW(pinModule(swapped), std::runtime_error) << "a module in the other byte order";
         }
     }
 }

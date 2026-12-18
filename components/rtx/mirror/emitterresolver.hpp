@@ -22,6 +22,7 @@
 
 #include "mirroridentity.hpp"
 #include "mirrorpass.hpp"
+#include "released.hpp"
 
 namespace osg
 {
@@ -47,11 +48,10 @@ namespace Rtx
     class EmitterResolver
     {
     public:
-        /// @param pass the walk in progress: its sweep stamp and its counts, read at every call.
-        ///        Borrowed, so that the mirror and everything resolving into it cannot come to hold
-        ///        two answers.
-        /// @param thread the thread's content, whose image facts are shared with the materials,
-        ///        because a flame's texture is a sheet's too and one file is read once.
+        /// @param pass the walk in progress: its sweep stamp and its counts, read at every call. Borrowed, so that the
+        ///        mirror and everything resolving into it cannot come to hold two answers.
+        /// @param thread the thread's content, whose image facts are shared with the materials, because a flame's
+        ///        texture is a sheet's too and one file is read once.
         EmitterResolver(SceneDesc& scene, const MirrorPass& pass, ThreadContent& thread)
             : mScene(scene)
             , mPass(pass)
@@ -75,16 +75,19 @@ namespace Rtx
         ///
         /// @param glow which effect the system stood under, as an index into what `flush` is
         ///        handed, or nothing for a system outside every effect.
+        /// @param firstPerson whether the system stands on the arms. `EMITTER_FIRST_PERSON`.
         void add(const osgParticle::ParticleSystem& particles, std::span<const Shading> shading,
-            const osg::Matrixf& place, std::optional<std::size_t> glow);
+            const osg::Matrixf& place, std::optional<std::size_t> glow, bool firstPerson);
 
         /// Reads every system noted, now that everything in the graph has been stepped, adding
         /// what each one under an effect radiates to that effect's glow in `glows`.
         void flush(std::span<Glow> glows);
 
         /// Lets go of the textures of every system this epoch did not meet; the system, its image
-        /// and its key go to `released`.
-        void retire(Released& released);
+        /// and its key go to `released`, with what a system described again stopped holding since
+        /// the last sweep (`mLetGo`). How many chain keys went: one a system that went, and one a
+        /// system described under another.
+        std::uint32_t retire(Released& released);
 
         /// Reserves the identity map once, so no frame rehashes it. `SceneExtractor` states the
         /// budget.
@@ -94,28 +97,23 @@ namespace Rtx
         std::uint32_t countPastRoom() const { return mHeld.getPastRoom(); }
 
     private:
-        /// What one particle system draws with, read off its state-set chain once and kept: the
-        /// entry's hold on its sprite texture and on the bake of that texture's alpha its sprites
-        /// are lit by, how
-        /// they composite, and the image itself. Read again only where a link of the chain
-        /// animates, because nothing else can change what a system draws with — and describing
-        /// a chain is a walk of its state sets, which hundreds of emitters a frame paid for
-        /// nothing.
+        /// What one particle system draws with, read off its state-set chain once and kept: the entry's hold on its
+        /// sprite texture and on the bake of that texture's alpha its sprites are lit by, how they composite, and the
+        /// image itself. Read again only where a link of the chain animates, because nothing else can change what a
+        /// system draws with.
         struct HeldSprite
         {
-            TextureHold mSlot;
-            TextureHold mLighting;
+            ReadingHold mSlot;
+            ReadingHold mLighting;
             Reach mReach;
 
             /// How the system's sprites composite: one that adds is light and must not be lit.
             BlendKind mBlend = BlendKind::Over;
 
-            /// What the sprites' colour and alpha are read off, which is the material's vertex
-            /// mode: under `Tint` the particle's own colour and its two alpha ramps, as
-            /// `osgParticle` hands them to the vertex; under anything else the material's diffuse
-            /// and its opacity, with the particle's ignored — which is what the rasterizer's
-            /// `getDiffuseColor` reads under `None`, and what the mist in every ancestral tomb is
-            /// authored as: a material at half opacity over a particle that says one.
+            /// What the sprites' colour and alpha are read off, which is the material's vertex mode: under `Tint` the
+            /// particle's own colour and its two alpha ramps, as `osgParticle` hands them to the vertex; under anything
+            /// else the material's diffuse and its opacity, with the particle's ignored, as the rasterizer's
+            /// `getDiffuseColor` reads under `None`.
             VertexColour mVertexColour = VertexColour::None;
             osg::Vec3f mDiffuseColour{ 1.0f, 1.0f, 1.0f };
             float mOpacity = 1.0f;
@@ -138,13 +136,13 @@ namespace Rtx
             /// How the image is addressed past its edges, which is part of the slot it takes.
             TextureWrap mWrap = TextureWrap::Repeat;
 
-            /// Whether the table refused the image a slot, which is asked again once it frees one.
+            /// Whether the table refused the image a slot, which is asked again once it makes room.
             RefusedTakes mRefused;
 
-            /// That image's facts, or null until an effect's glow asks for its mean: read then and
-            /// kept, because `ImageFactCache` keeps a named file's facts for as long as its thread
-            /// runs, and every image here is a named file. Nulled with `mSprite`.
-            ImageFacts* mFacts = nullptr;
+            /// That image's facts, or null until an effect's glow asks for its mean: found then and
+            /// kept, because a header carries its facts and `ImageFactCache` keeps a named file's for as
+            /// long as its thread runs, and every image here is a named file. Nulled with `mSprite`.
+            const ImageFacts* mFacts = nullptr;
         };
 
         /// An emitter the walk met, waiting for the walk to finish before its particles are read.
@@ -161,6 +159,9 @@ namespace Rtx
 
             /// What its sprites are faded by, as a placement there is — `Fade::mPlacement`.
             float mFade = 1.0f;
+
+            /// Whether it stands on the arms — `EmitterResolver::add`.
+            bool mFirstPerson = false;
         };
 
         /// Reads what `particles` draws with off its chain into `held`, taking the scene's slots for
@@ -170,11 +171,11 @@ namespace Rtx
             const osgParticle::ParticleSystem& particles, HeldSprite& held, std::span<const Shading> shading);
 
         /// Takes the slot `held`'s sprite is drawn out of, and the bake of it, where the table has
-        /// room — or where a refusal stood and the table has freed a slot since.
+        /// room — or where a refusal stood and the table has made room since.
         void takeSprite(const osgParticle::ParticleSystem& particles, HeldSprite& held);
 
         /// Takes the bake of `held`'s sprite, which stands in its slot, on the same terms: a bake the
-        /// table refused is asked again once it frees a slot, and the sprite is lit flat until then.
+        /// table refused is asked again once it makes room, and the sprite is lit flat until then.
         void takeLighting(HeldSprite& held);
 
         /// The two takes a sprite makes, as `RefusedTakes` bits.
@@ -205,5 +206,15 @@ namespace Rtx
         /// everything `NifOsg` builds, but that is the content's promise and not this walk's.
         /// Reading after the walk has settled is what makes the question stop existing.
         std::vector<Pending> mPending;
+
+        /// **What a system described again stopped holding, kept for the sweep** (`retire`): the key of the chain
+        /// it stood under and the image it drew with. Dropped where the walk stands, the last hold on a state set
+        /// its node had let go of ended it on the frame's thread. One of each at the most for each system noted since
+        /// the last sweep.
+        Released mLetGo;
+
+        /// The keys among them, which tell the sweep a key went: the pair the keys' table made for one is held by
+        /// nothing once its emitter is keyed by another.
+        std::uint32_t mKeysLetGo = 0;
     };
 }

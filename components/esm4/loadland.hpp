@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_LAND_H
-#define ESM4_LAND_H
+#pragma once
 
 #include <cstdint>
 #include <vector>
@@ -51,19 +50,19 @@ namespace ESM4
         };
 
         // number of vertices per side
-        static constexpr unsigned sVertsPerSide = 33;
+        static constexpr std::uint32_t sVertsPerSide = 33;
 
         // cell terrain size in world coords
-        static constexpr unsigned sRealSize = 4096;
+        static constexpr std::uint32_t sRealSize = 4096;
 
         // total number of vertices
-        static constexpr unsigned sLandNumVerts = sVertsPerSide * sVertsPerSide;
+        static constexpr std::uint32_t sLandNumVerts = sVertsPerSide * sVertsPerSide;
 
-        static constexpr unsigned sHeightScale = 8;
+        static constexpr std::uint32_t sHeightScale = 8;
 
         // number of textures per side of a land quadrant
         // (for TES4 - based on vanilla observations)
-        static constexpr unsigned sQuadTexturePerSide = 6;
+        static constexpr std::uint32_t sQuadTexturePerSide = 6;
 
 #pragma pack(push, 1)
         struct VHGT
@@ -101,29 +100,29 @@ namespace ESM4
 
         struct TxtLayer
         {
-            ATXT texture;
+            ATXT texture{};
             std::vector<VTXT> data; // alpha data
         };
 
         struct Texture
         {
-            BTXT base;
+            BTXT base{};
             std::vector<TxtLayer> layers;
         };
 
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
         ESM::GameFormat mGameFormat = ESM::GameFormat::Unknown; // assumed per-file from context clues
 
-        std::uint32_t mLandFlags; // from DATA subrecord
+        std::uint32_t mLandFlags{}; // from DATA subrecord
 
         // FIXME: lazy loading not yet implemented
-        int mDataTypes; // which data types are loaded
+        std::int32_t mDataTypes{}; // which data types are loaded
 
-        float mHeights[sVertsPerSide * sVertsPerSide]; // Float value of compressed Heightmap
-        std::int8_t mVertNorm[sVertsPerSide * sVertsPerSide * 3]; // from VNML subrecord
-        std::uint8_t mVertColr[sVertsPerSide * sVertsPerSide * 3]; // from VCLR subrecord
-        VHGT mHeightMap;
+        float mHeights[sVertsPerSide * sVertsPerSide]{}; // Float value of compressed Heightmap
+        std::int8_t mVertNorm[sVertsPerSide * sVertsPerSide * 3]{}; // from VNML subrecord
+        std::uint8_t mVertColr[sVertsPerSide * sVertsPerSide * 3]{}; // from VCLR subrecord
+        VHGT mHeightMap{};
         Texture mTextures[4]; // 0 = bottom left, 1 = bottom right, 2 = top left, 3 = top right
         std::vector<ESM::FormId> mIds; // land texture (LTEX) formids
         ESM::FormId mCell;
@@ -139,5 +138,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::REC_LAND4;
     };
 }
-
-#endif // ESM4_LAND_H

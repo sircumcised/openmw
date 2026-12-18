@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 
@@ -11,29 +12,29 @@ namespace MWSound
     void Sound_Loudness::analyzeLoudness(const std::vector<char>& data)
     {
         mQueue.insert(mQueue.end(), data.begin(), data.end());
-        if (!mQueue.size())
+        if (mQueue.empty())
             return;
 
-        int samplesPerSegment = static_cast<int>(mSampleRate / mSamplesPerSec);
+        auto samplesPerSegment = static_cast<std::int32_t>(static_cast<float>(mSampleRate) / mSamplesPerSec);
         std::size_t numSamples = bytesToFrames(mQueue.size(), mChannelConfig, mSampleType);
         std::size_t advance = framesToBytes(1, mChannelConfig, mSampleType);
 
         std::size_t segment = 0;
         std::size_t sample = 0;
-        while (segment < numSamples / samplesPerSegment)
+        while (segment < numSamples / static_cast<std::size_t>(samplesPerSegment))
         {
             float sum = 0;
-            int samplesAdded = 0;
-            while (sample < numSamples && sample < (segment + 1) * samplesPerSegment)
+            std::int32_t samplesAdded = 0;
+            while (sample < numSamples && sample < (segment + 1) * static_cast<std::size_t>(samplesPerSegment))
             {
                 // get sample on a scale from -1 to 1
                 float value = 0;
                 if (mSampleType == SampleType_UInt8)
-                    value = ((char)(mQueue[sample * advance] ^ 0x80)) / 128.f;
+                    value = static_cast<float>((static_cast<char>(mQueue[sample * advance] ^ 0x80))) / 128.f;
                 else if (mSampleType == SampleType_Int16)
                 {
-                    value = *reinterpret_cast<const int16_t*>(&mQueue[sample * advance]);
-                    value /= float(std::numeric_limits<int16_t>::max());
+                    value = *reinterpret_cast<const std::int16_t*>(&mQueue[sample * advance]);
+                    value /= static_cast<float>(std::numeric_limits<std::int16_t>::max());
                 }
                 else if (mSampleType == SampleType_Float32)
                 {
@@ -48,12 +49,12 @@ namespace MWSound
 
             float rms = 0; // root mean square
             if (samplesAdded > 0)
-                rms = std::sqrt(sum / samplesAdded);
+                rms = std::sqrt(sum / static_cast<float>(samplesAdded));
             mSamples.push_back(rms);
             ++segment;
         }
 
-        mQueue.erase(mQueue.begin(), mQueue.begin() + sample * advance);
+        mQueue.erase(mQueue.begin(), mQueue.begin() + static_cast<std::ptrdiff_t>(sample * advance));
     }
 
     float Sound_Loudness::getLoudnessAtTime(float sec) const
@@ -61,7 +62,7 @@ namespace MWSound
         if (mSamplesPerSec <= 0.0f || mSamples.empty() || sec < 0.0f)
             return 0.0f;
 
-        size_t index = std::min(static_cast<size_t>(sec * mSamplesPerSec), mSamples.size() - 1);
+        std::size_t index = std::min(static_cast<std::size_t>(sec * mSamplesPerSec), mSamples.size() - 1);
         return mSamples[index];
     }
 

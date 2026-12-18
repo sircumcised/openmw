@@ -1,6 +1,8 @@
-#include <components/sdlutil/sdlvideowrapper.hpp>
+#include <cstdint>
 
 #include <gtest/gtest.h>
+
+#include <components/sdlutil/sdlvideowrapper.hpp>
 
 namespace SDLUtil
 {
@@ -25,7 +27,8 @@ namespace SDLUtil
             // 1.4959096 in a float, and 2567 times it is 3839.9998, which truncated came to 3839 and
             // listed a mode a pixel narrower than the display's.
             const float fractional = 3840.0f / 2567.0f;
-            EXPECT_LT(static_cast<int>(2567.0f * fractional), 3840) << "the float falls short, or this proves nothing";
+            EXPECT_LT(static_cast<std::int32_t>(2567.0f * fractional), 3840)
+                << "the float falls short, or this proves nothing";
             EXPECT_EQ(displayPixels(2567, fractional), 3840);
             EXPECT_EQ(displayPixels(2560, 1.5f), 3840);
             EXPECT_EQ(displayPixels(1093, 1.25f), 1366);
@@ -49,6 +52,18 @@ namespace SDLUtil
             EXPECT_TRUE(isWindowShown(SDL_WINDOW_OCCLUDED));
             EXPECT_TRUE(isWindowShown(SDL_WINDOW_OCCLUDED | SDL_WINDOW_INPUT_FOCUS));
             EXPECT_FALSE(isWindowShown(SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED));
+        }
+
+        /// A size is the player's to keep only from a window standing at it: not maximized, minimized or
+        /// fullscreen, whatever else is set.
+        TEST(SDLUtilVideoWrapperTest, aMaximizedMinimizedOrFullscreenWindowIsNotAtItsRestoredSize)
+        {
+            EXPECT_TRUE(isRestoredSize(0));
+            EXPECT_TRUE(isRestoredSize(SDL_WINDOW_INPUT_FOCUS | SDL_WINDOW_RESIZABLE | SDL_WINDOW_OCCLUDED));
+            EXPECT_FALSE(isRestoredSize(SDL_WINDOW_MAXIMIZED));
+            EXPECT_FALSE(isRestoredSize(SDL_WINDOW_MINIMIZED));
+            EXPECT_FALSE(isRestoredSize(SDL_WINDOW_FULLSCREEN));
+            EXPECT_FALSE(isRestoredSize(SDL_WINDOW_MAXIMIZED | SDL_WINDOW_RESIZABLE | SDL_WINDOW_INPUT_FOCUS));
         }
     }
 }

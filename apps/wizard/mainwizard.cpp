@@ -1,6 +1,7 @@
 #include "mainwizard.hpp"
 
 #include <algorithm>
+#include <cstdint>
 
 #include <QDateTime>
 #include <QDebug>
@@ -8,7 +9,7 @@
 #include <QMessageBox>
 #include <QProcess>
 
-#include <components/debug/debugging.hpp>
+#include <components/debug/debuglog.hpp>
 #include <components/files/qtconfigpath.hpp>
 #include <components/files/qtconversion.hpp>
 #include <components/misc/utf8qtextstream.hpp>
@@ -19,13 +20,10 @@
 #include "existinginstallationpage.hpp"
 #include "importpage.hpp"
 #include "installationtargetpage.hpp"
+#include "installsfromdisc.hpp"
 #include "intropage.hpp"
 #include "languageselectionpage.hpp"
 #include "methodselectionpage.hpp"
-
-#ifdef OPENMW_USE_UNSHIELD
-#include "installationpage.hpp"
-#endif
 
 Wizard::MainWizard::MainWizard(Files::ConfigurationManager&& cfgMgr, QWidget* parent)
     : QWizard(parent)
@@ -33,20 +31,16 @@ Wizard::MainWizard::MainWizard(Files::ConfigurationManager&& cfgMgr, QWidget* pa
     , mImporterInvoker(new Process::ProcessInvoker())
     , mGameSettings(mCfgMgr)
 {
-#ifndef Q_OS_MAC
     setWizardStyle(QWizard::ModernStyle);
-#else
-    setWizardStyle(QWizard::ClassicStyle);
-#endif
 
-    setWindowTitle(tr("OpenMW Wizard"));
+    setWindowTitle(tr("OpenMW RTX Wizard"));
     setWindowIcon(QIcon(QStringLiteral(":/images/openmw-wizard.png")));
     setMinimumWidth(550);
 
     // Set the property for comboboxes to the text instead of index
     setDefaultProperty("QComboBox", "currentText", "currentIndexChanged");
 
-    connect(mImporterInvoker->getProcess(), qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+    connect(mImporterInvoker->getProcess(), qOverload<std::int32_t, QProcess::ExitStatus>(&QProcess::finished), this,
         &MainWizard::importerFinished);
 
     Log(Debug::Info) << "Started OpenMW Wizard on " << QDateTime::currentDateTime().toString().toUtf8().constData();
@@ -188,21 +182,7 @@ void Wizard::MainWizard::runSettingsImporter()
         arguments.append(QStringLiteral("--game-files"));
 
     arguments.append(QStringLiteral("--encoding"));
-
-    // Set encoding
-    const QString language(field(QStringLiteral("installation.language")).toString());
-    if (language == QStringLiteral("Polish"))
-    {
-        arguments.append(QStringLiteral("win1250"));
-    }
-    else if (language == QStringLiteral("Russian"))
-    {
-        arguments.append(QStringLiteral("win1251"));
-    }
-    else
-    {
-        arguments.append(QStringLiteral("win1252"));
-    }
+    arguments.append(Config::encodingOfLanguage(field(QStringLiteral("installation.language")).toString()));
 
     // Import fonts
     if (field(QStringLiteral("installation.import-fonts")).toBool())
@@ -260,15 +240,14 @@ void Wizard::MainWizard::setupPages()
     setPage(Page_ExistingInstallation, new ExistingInstallationPage(this));
     setPage(Page_InstallationTarget, new InstallationTargetPage(this, mCfgMgr));
     setPage(Page_ComponentSelection, new ComponentSelectionPage(this));
-#ifdef OPENMW_USE_UNSHIELD
-    setPage(Page_Installation, new InstallationPage(this, mGameSettings));
-#endif
+    if constexpr (sInstallsFromDisc)
+        setPage(Page_Installation, makeInstallationPage(this, mGameSettings));
     setPage(Page_Import, new ImportPage(this));
     setPage(Page_Conclusion, new ConclusionPage(this));
     setStartId(Page_Intro);
 }
 
-void Wizard::MainWizard::importerFinished(int exitCode, QProcess::ExitStatus exitStatus)
+void Wizard::MainWizard::importerFinished(std::int32_t exitCode, QProcess::ExitStatus exitStatus)
 {
     if (exitCode != 0 || exitStatus == QProcess::CrashExit)
         return;
@@ -296,19 +275,7 @@ void Wizard::MainWizard::writeSettings()
     // Write the encoding and language settings
     const QString language(field(QStringLiteral("installation.language")).toString());
     mLauncherSettings.setLanguage(language);
-
-    if (language == QStringLiteral("Polish"))
-    {
-        mGameSettings.setValue(QStringLiteral("encoding"), { "win1250" });
-    }
-    else if (language == QStringLiteral("Russian"))
-    {
-        mGameSettings.setValue(QStringLiteral("encoding"), { "win1251" });
-    }
-    else
-    {
-        mGameSettings.setValue(QStringLiteral("encoding"), { "win1252" });
-    }
+    mGameSettings.setValue(QStringLiteral("encoding"), { Config::encodingOfLanguage(language) });
 
     // Write the installation path so that openmw can find them
     const QString path(field(QStringLiteral("installation.path")).toString());

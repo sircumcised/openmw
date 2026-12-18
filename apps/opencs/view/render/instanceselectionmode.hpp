@@ -1,5 +1,4 @@
-#ifndef CSV_RENDER_INSTANCE_SELECTION_MODE_H
-#define CSV_RENDER_INSTANCE_SELECTION_MODE_H
+#pragma once
 
 #include <osg/Vec3d>
 #include <osg/ref_ptr>
@@ -35,7 +34,7 @@ namespace CSVRender
         InstanceSelectionMode(
             CSVWidget::SceneToolbar* parent, WorldspaceWidget& worldspaceWidget, osg::Group* cellNode);
 
-        ~InstanceSelectionMode();
+        ~InstanceSelectionMode() override;
 
         /// Store the worldspace-coordinate when drag begins
         void setDragStart(const osg::Vec3d& dragStart);
@@ -79,5 +78,3 @@ namespace CSVRender
         void selectSame();
     };
 }
-
-#endif

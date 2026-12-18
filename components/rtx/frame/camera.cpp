@@ -9,6 +9,7 @@
 #include <osg/Matrixd>
 
 #include <components/crashcatcher/crash.hpp>
+#include <components/misc/worldposition.hpp>
 #include <components/rtx/common/radicalinverse.hpp>
 #include <components/rtx/shaders/camera.h>
 #include <components/rtx/shaders/look.h>
@@ -53,6 +54,7 @@ namespace Rtx
 
             // One bounce ray, until a reconstruction says how many (`sampleFrame`).
             constants.mBounceRays = 1;
+            constants.mBounceShare = 1.0f;
 
             // Not zero, which would be sea level: a world with no water has to answer "how deep
             // is this point" with never, and only an infinity does that without a second
@@ -104,7 +106,7 @@ namespace Rtx
             if (!basis.has_value())
                 return std::nullopt;
 
-            Viewpoint camera{ .mOrigin = basis->mOrigin, .mNear = near, .mFar = far };
+            Viewpoint camera{ .mEye = basis->mEye, .mNear = near, .mFar = far };
             camera.mEyes.mWorld = Shaders::Camera{
                 .mBasis = Shaders::Basis{
                     .mForward = basis->mForward,
@@ -123,10 +125,11 @@ namespace Rtx
         }
     }
 
-    Shaders::VisibilityConstants constantsFor(const Viewpoint& view)
+    Shaders::VisibilityConstants constantsFor(const Viewpoint& view, const SceneOrigin& origin)
     {
         Shaders::VisibilityConstants constants = beforeWorld();
-        constants.mOrigin = view.mOrigin;
+        constants.mOrigin = origin.about(view.mEye);
+        constants.mOriginTile = origin.getTile();
         constants.mNear = view.mNear;
         constants.mFar = view.mFar;
         constants.mReach = view.mReach;
@@ -139,17 +142,20 @@ namespace Rtx
         // The rows of the inverse are the eye's axes written in world coordinates, and its
         // translation is where the eye stands.
         ViewBasis basis{
-            .mOrigin = osg::Vec3f(world.getTrans()),
-            .mForward = -osg::Vec3f(world(2, 0), world(2, 1), world(2, 2)),
-            .mRight = osg::Vec3f(world(0, 0), world(0, 1), world(0, 2)),
-            .mUp = osg::Vec3f(world(1, 0), world(1, 1), world(1, 2)),
+            .mEye = Misc::WorldPosition(world.getTrans()),
+            .mForward = -osg::Vec3f(
+                static_cast<float>(world(2, 0)), static_cast<float>(world(2, 1)), static_cast<float>(world(2, 2))),
+            .mRight = osg::Vec3f(
+                static_cast<float>(world(0, 0)), static_cast<float>(world(0, 1)), static_cast<float>(world(0, 2))),
+            .mUp = osg::Vec3f(
+                static_cast<float>(world(1, 0)), static_cast<float>(world(1, 1)), static_cast<float>(world(1, 2))),
         };
 
         // **Not `<= 0`, which NaN passes.** `osg::Matrixd::invert` inverts a singular view — an eye
         // looking at itself, or straight down along the up it was given — into NaN and says it
         // succeeded, and every axis of it then normalises to a length of NaN.
         if (!(basis.mForward.normalize() > 0.f) || !(basis.mRight.normalize() > 0.f) || !(basis.mUp.normalize() > 0.f)
-            || basis.mOrigin.isNaN())
+            || basis.mEye.fromOrigin().isNaN())
             return std::nullopt;
 
         return basis;

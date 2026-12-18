@@ -1,12 +1,10 @@
 #include "sdlgraphicswindow.hpp"
 
+#include <cstdint>
+
 #include <SDL3/SDL_video.h>
 
 #include "sdlvideowrapper.hpp"
-
-#ifdef OPENMW_GL4ES_MANUAL_INIT
-#include "gl4esinit.h"
-#endif
 
 namespace SDLUtil
 {
@@ -53,7 +51,8 @@ namespace SDLUtil
         return true;
     }
 
-    bool GraphicsWindowSDL::setWindowRectangleImplementation(int x, int y, int width, int height)
+    bool GraphicsWindowSDL::setWindowRectangleImplementation(
+        std::int32_t x, std::int32_t y, std::int32_t width, std::int32_t height)
     {
         if (!mWindow)
             return false;
@@ -86,7 +85,7 @@ namespace SDLUtil
         if (!_traits.valid())
             return;
 
-        WindowData* inheritedWindowData = dynamic_cast<WindowData*>(_traits->inheritedWindowData.get());
+        auto* inheritedWindowData = dynamic_cast<WindowData*>(_traits->inheritedWindowData.get());
         mWindow = inheritedWindowData ? inheritedWindowData->mWindow : nullptr;
 
         mOwnsWindow = (mWindow == nullptr);
@@ -101,41 +100,6 @@ namespace SDLUtil
         SDL_Window* oldWin = SDL_GL_GetCurrentWindow();
         SDL_GLContext oldCtx = SDL_GL_GetCurrentContext();
 
-#if defined(ANDROID) || defined(OPENMW_GL4ES_MANUAL_INIT)
-        int major = 2;
-        int minor = 0;
-
-        if (const char* const version_env = getenv("OPENMW_GLES_VERSION"))
-        {
-            const std::string_view version(version_env);
-
-            if (version == "2" || version == "20")
-            {
-                major = 2;
-                minor = 0;
-            }
-            else if (version == "30")
-            {
-                major = 3;
-                minor = 0;
-            }
-            else if (version == "31")
-            {
-                major = 3;
-                minor = 1;
-            }
-            else if (version == "3" || version == "32")
-            {
-                major = 3;
-                minor = 2;
-            }
-        }
-
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, major);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, minor);
-#endif
-
         mContext = SDL_GL_CreateContext(mWindow);
         if (!mContext)
         {
@@ -143,34 +107,30 @@ namespace SDLUtil
             return;
         }
 
-#ifdef OPENMW_GL4ES_MANUAL_INIT
-        openmw_gl4es_init(mWindow);
-#endif
-
         setSwapInterval(mVSyncMode);
 
         // Update traits with what we've actually been given
         // Use intermediate to avoid signed/unsigned mismatch
-        int intermediateLocation;
+        std::int32_t intermediateLocation = 0;
         SDL_GL_GetAttribute(SDL_GL_RED_SIZE, &intermediateLocation);
-        _traits->red = intermediateLocation;
+        _traits->red = static_cast<std::uint32_t>(intermediateLocation);
         SDL_GL_GetAttribute(SDL_GL_GREEN_SIZE, &intermediateLocation);
-        _traits->green = intermediateLocation;
+        _traits->green = static_cast<std::uint32_t>(intermediateLocation);
         SDL_GL_GetAttribute(SDL_GL_BLUE_SIZE, &intermediateLocation);
-        _traits->blue = intermediateLocation;
+        _traits->blue = static_cast<std::uint32_t>(intermediateLocation);
         SDL_GL_GetAttribute(SDL_GL_ALPHA_SIZE, &intermediateLocation);
-        _traits->alpha = intermediateLocation;
+        _traits->alpha = static_cast<std::uint32_t>(intermediateLocation);
         SDL_GL_GetAttribute(SDL_GL_DEPTH_SIZE, &intermediateLocation);
-        _traits->depth = intermediateLocation;
+        _traits->depth = static_cast<std::uint32_t>(intermediateLocation);
         SDL_GL_GetAttribute(SDL_GL_STENCIL_SIZE, &intermediateLocation);
-        _traits->stencil = intermediateLocation;
+        _traits->stencil = static_cast<std::uint32_t>(intermediateLocation);
 
         SDL_GL_GetAttribute(SDL_GL_DOUBLEBUFFER, &intermediateLocation);
         _traits->doubleBuffer = intermediateLocation;
         SDL_GL_GetAttribute(SDL_GL_MULTISAMPLEBUFFERS, &intermediateLocation);
-        _traits->sampleBuffers = intermediateLocation;
+        _traits->sampleBuffers = static_cast<std::uint32_t>(intermediateLocation);
         SDL_GL_GetAttribute(SDL_GL_MULTISAMPLESAMPLES, &intermediateLocation);
-        _traits->samples = intermediateLocation;
+        _traits->samples = static_cast<std::uint32_t>(intermediateLocation);
 
         SDL_GL_MakeCurrent(oldWin, oldCtx);
 

@@ -2,90 +2,30 @@
 
 #include <algorithm>
 #include <cassert>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <limits>
 #include <numeric>
+#include <sstream>
 #include <string>
 #include <string_view>
-#include <system_error>
-#include <thread>
-#include <utility>
 
-#include <components/crashcatcher/crashinstall.hpp>
-#include <components/files/conversion.hpp>
-#include <components/platform/fifo.hpp>
+#include <components/rtx/renderer/framereport.hpp>
 #include <components/rtx/renderer/framezone.hpp>
+
+#include "reportfile.hpp"
 
 namespace RtxTool
 {
-    PerfControl::PerfControl(std::filesystem::path fifo, const std::chrono::milliseconds readerWait)
-        : mFifo(std::move(fifo))
-        , mReaderWait(readerWait)
-    {
-    }
-
-    void PerfControl::open()
-    {
-        if (mFifo.empty() || mHandle != Platform::File::Handle::Invalid)
-            return;
-
-        // A wait the run asked for, inside a frame, which the hang watch is told is not a hang:
-        // perf's thirty seconds are past the twenty the shipped watch allows a frame.
-        const Crash::HangPause waiting;
-
-        const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + mReaderWait;
-        while (true)
-        {
-            try
-            {
-                mHandle = Platform::Fifo::openForWriting(mFifo);
-                return;
-            }
-            catch (const std::system_error& error)
-            {
-                // `ENXIO` is "nobody reads it yet"; every other failure is final.
-                if (error.code() != std::errc::no_such_device_or_address
-                    || std::chrono::steady_clock::now() >= deadline)
-                    throw;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-    }
-
-    void PerfControl::enable()
-    {
-        open();
-        if (mHandle == Platform::File::Handle::Invalid)
-            return;
-
-        send("enable\n");
-    }
-
-    void PerfControl::disable()
-    {
-        if (mHandle == Platform::File::Handle::Invalid)
-            return;
-
-        send("disable\n");
-    }
-
-    void PerfControl::send(std::string_view command)
-    {
-        Platform::Fifo::write(mHandle, command.data(), command.size());
-    }
-
     namespace
     {
         /// The `quantile`th value of an already sorted `times`, by nearest rank.
         double rank(const std::vector<double>& times, double quantile)
         {
-            const std::size_t place = static_cast<std::size_t>(std::ceil(quantile * static_cast<double>(times.size())));
+            const auto place = static_cast<std::size_t>(std::ceil(quantile * static_cast<double>(times.size())));
 
             // `ceil` of a positive quantile is at least one, and the clamp above catches the other
             // end: a p99 of a run of ten is the tenth of ten rather than the eleventh.
@@ -103,11 +43,9 @@ namespace RtxTool
         return mP99 > 0.0 ? 1000.0 / mP99 : 0.0;
     }
 
-    Misc::Result<void, std::string> writeFrameTimes(const std::filesystem::path& path, const FrameSamples& samples)
+    Result<void, std::string> writeFrameTimes(const std::filesystem::path& path, const FrameSamples& samples)
     {
-        std::ofstream file(path);
-        if (!file)
-            return Misc::Err{ "cannot open " + Files::pathToUnicodeString(path) };
+        std::ostringstream file;
 
         for (const Rtx::Timing timing : Rtx::sTimings.values())
             file << (Rtx::indexOf(timing) == 0 ? "" : " ") << Rtx::sTimings.name(timing);
@@ -120,10 +58,7 @@ namespace RtxTool
             file << '\n';
         }
 
-        file.close();
-        if (!file)
-            return Misc::Err{ "cannot write " + Files::pathToUnicodeString(path) };
-        return {};
+        return writeReport(path, file.view());
     }
 
     FrameTimes summarise(std::vector<double>& times)
@@ -162,6 +97,7 @@ namespace RtxTool
         mReserved = frames;
         for (ZoneRow& row : mRows)
             row.mTimes.reserve(frames);
+        mZones.reserve(mRows.size());
         reserveReadings();
     }
 
@@ -197,6 +133,7 @@ namespace RtxTool
         // reads the same counters for as long as it stands.
         if (mCounterNames.empty() && !counterNames.empty())
         {
+            assert(counterNames.size() <= Rtx::sMaxZoneCounters && "more counters than a zone holds readings of");
             mCounterNames.assign(counterNames.begin(), counterNames.end());
             reserveReadings();
         }
@@ -207,21 +144,8 @@ namespace RtxTool
         for (std::size_t spanAt = 0; spanAt < spans.size(); ++spanAt)
         {
             const Rtx::GpuSpan& span = spans[spanAt];
-            // The index and not the iterator: adding a row invalidates whatever `find_if` returned,
-            // and the row about to be pushed to is the one that name is at.
-            const auto at = static_cast<std::size_t>(std::find_if(mRows.begin(), mRows.end(), [&](const ZoneRow& row) {
-                return row.mZone == span.mZone;
-            }) - mRows.begin());
-
-            if (at == mRows.size())
-            {
-                mRows.push_back(ZoneRow{ .mZone = span.mZone });
-
-                // **Room for the run taken on the frame the zone first appears.** A row that grows
-                // does it inside a frame it is timing, and what a growth costs is a copy of every
-                // sample taken so far — landing on one frame of the run and reported as its worst.
-                mRows.back().mTimes.reserve(mReserved);
-            }
+            const auto at = static_cast<std::size_t>(span.mZone);
+            assert(at < mRows.size());
 
             if (!counterNames.empty())
             {
@@ -233,11 +157,9 @@ namespace RtxTool
 
             ZoneRow& row = mRows[at];
 
-            // **One sample a frame, whatever a frame opened the zone.** A pass recorded in
-            // batches — the structure builds are — opens its zone several times over one frame, and
-            // a row longer than the run then reported a zone as running on more frames than there
-            // were: `tlas 0.24 on 620 of 601`. What a frame's budget is spent on is what the frame
-            // spent there, so the spans of one frame are that frame's sample.
+            // One sample a frame whatever a frame opened the zone: a pass recorded in batches opens its zone
+            // several times over one frame, and a row longer than the run reported a zone on more frames than
+            // there were (`tlas 0.24 on 620 of 601`).
             if (row.mSeen == mFrames)
                 row.mTimes.back() += span.mMs;
             else
@@ -251,7 +173,6 @@ namespace RtxTool
     std::span<const GpuZone> GpuBreakdown::summariseZones()
     {
         mZones.clear();
-        mZones.reserve(mRows.size());
 
         for (std::size_t at = 0; at < mRows.size(); ++at)
         {
@@ -264,7 +185,7 @@ namespace RtxTool
             const double spent = std::accumulate(row.mTimes.begin(), row.mTimes.end(), 0.0);
 
             GpuZone& zone = mZones.emplace_back(GpuZone{
-                .mZone = row.mZone,
+                .mZone = static_cast<Rtx::FrameZone>(at),
                 .mTimes = summarise(row.mTimes),
                 .mFrames = static_cast<std::uint32_t>(row.mTimes.size()),
                 .mOfFrames = mFrames,
@@ -294,27 +215,35 @@ namespace RtxTool
         return mZones;
     }
 
-    std::string describeHeadings()
+    std::string describeTimings(const std::array<FrameTimes, Rtx::sTimingCount>& rows)
     {
-        return std::format(
-            "  {:<9}{:>9}{:>10}{:>10}{:>10}{:>10}{:>10}\n", "", "median", "mean", "p95", "p99", "best", "worst");
-    }
+        constexpr std::string_view sUnit = " ms";
+        std::size_t width = 0;
+        for (const Rtx::Timing timing : Rtx::sTimings.values())
+            width = std::max(width, Rtx::sTimings.name(timing).size() + sUnit.size());
 
-    std::string describeTimes(std::string_view heading, const FrameTimes& times)
-    {
-        return std::format("  {:<9}{:9.2f}{:10.2f}{:10.2f}{:10.2f}{:10.2f}{:10.2f}\n", heading, times.mMedian,
-            times.mMean, times.mP95, times.mP99, times.mBest, times.mWorst);
+        std::string table = std::format("  {:<{}}{:>9}{:>10}{:>10}{:>10}{:>10}{:>10}\n", "", width + 1, "median",
+            "mean", "p95", "p99", "best", "worst");
+        for (const Rtx::Timing timing : Rtx::sTimings.values())
+        {
+            const FrameTimes& times = rows[Rtx::indexOf(timing)];
+            table += std::format("  {:<{}}{:9.2f}{:10.2f}{:10.2f}{:10.2f}{:10.2f}{:10.2f}\n",
+                std::format("{}{}", Rtx::sTimings.name(timing), sUnit), width + 1, times.mMedian, times.mMean,
+                times.mP95, times.mP99, times.mBest, times.mWorst);
+        }
+        return table;
     }
 
     std::string describeZone(const GpuZone& zone)
     {
+        // **To the microsecond**: a pass of four of them read "0.00" at two places, the same as one that never ran.
         if (zone.isEveryFrame())
-            return std::format("{} {:.2f}", Rtx::sFrameZoneNames.name(zone.mZone), zone.mShareMs);
+            return std::format("{} {:.3f}", Rtx::sFrameZoneNames.name(zone.mZone), zone.mShareMs);
 
         // What it cost when it ran, and how rarely — the two figures the share is the product of,
         // and without them a pass that stalls a frame every sixty of them reads as a rounding
         // error.
-        return std::format("{} {:.2f} ({:.2f} on {} of {})", Rtx::sFrameZoneNames.name(zone.mZone), zone.mShareMs,
+        return std::format("{} {:.3f} ({:.3f} on {} of {})", Rtx::sFrameZoneNames.name(zone.mZone), zone.mShareMs,
             zone.mTimes.mMedian, zone.mFrames, zone.mOfFrames);
     }
 

@@ -1,7 +1,4 @@
-#ifndef OPENMW_COMPONENTS_SERIALIZATION_BINARYWRITER_H
-#define OPENMW_COMPONENTS_SERIALIZATION_BINARYWRITER_H
-
-#include <components/misc/endianness.hpp>
+#pragma once
 
 #include <algorithm>
 #include <cassert>
@@ -9,6 +6,8 @@
 #include <cstring>
 #include <stdexcept>
 #include <type_traits>
+
+#include <components/misc/endianness.hpp>
 
 namespace Serialization
 {
@@ -31,6 +30,8 @@ namespace Serialization
         }
 
         BinaryWriter(const BinaryWriter&) = delete;
+        ~BinaryWriter() = default;
+        BinaryWriter& operator=(const BinaryWriter&) = delete;
 
         template <class Format, class T>
         void operator()(Format&& format, const T& value)
@@ -61,8 +62,8 @@ namespace Serialization
                     throw NotEnoughSpace();
                 if constexpr (Misc::IS_LITTLE_ENDIAN)
                 {
-                    std::memcpy(mDest, data, size);
-                    mDest += size;
+                    // Not `memcpy`, undefined on a null pointer even for no bytes: an array of nothing has none.
+                    mDest = std::copy_n(reinterpret_cast<const std::byte*>(data), size, mDest);
                 }
                 else
                     std::for_each(data, data + count, [&](const T& v) { writeValue(v); });
@@ -86,5 +87,3 @@ namespace Serialization
         }
     };
 }
-
-#endif

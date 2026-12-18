@@ -1,6 +1,6 @@
-#ifndef GAME_MWWORLD_DATETIMEMANAGER_H
-#define GAME_MWWORLD_DATETIMEMANAGER_H
+#pragma once
 
+#include <cstdint>
 #include <optional>
 #include <set>
 #include <string>
@@ -24,7 +24,7 @@ namespace MWWorld
     public:
         // Game time.
         // Note that game time generally goes faster than the simulation time.
-        std::string_view getMonthName(int month = -1) const; // -1: current month
+        std::string_view getMonthName(std::int32_t month = -1) const; // -1: current month
         // The time of the day as the Calendar localization shows it.
         std::string formatTimeOfDay(float hour) const;
         TimeStamp getTimeStamp() const;
@@ -65,18 +65,18 @@ namespace MWWorld
     private:
         friend class World;
         void setup(Globals& globalVariables);
-        void updateGlobalInt(GlobalVariableName name, int value);
+        void updateGlobalInt(GlobalVariableName name, std::int32_t value);
         void updateGlobalFloat(GlobalVariableName name, float value);
         void advanceTime(double hours, Globals& globalVariables);
 
         void setHour(double hour);
-        void setDay(int day);
-        void setMonth(int month);
+        void setDay(std::int32_t day);
+        void setMonth(std::int32_t month);
 
-        int mDaysPassed = 0;
-        int mDay = 0;
-        int mMonth = 0;
-        int mYear = 0;
+        std::int32_t mDaysPassed = 0;
+        std::int32_t mDay = 0;
+        std::int32_t mMonth = 0;
+        std::int32_t mYear = 0;
         float mGameHour = 0.f;
         float mGameTimeScale = 0.f;
         float mSimulationTimeScale = 1.0;
@@ -94,9 +94,15 @@ namespace MWWorld
     class HourWatch
     {
     public:
+        /// How far past the frame's own step a write may move the clock and be no jump: a quarter of an
+        /// hour, in which the sun crosses under four degrees and a dawn's light changes by under half a
+        /// stop, which the histories follow as they follow a fast clock. A script that passes a minute as a
+        /// container closes cut on each of its writes (GitHub #87).
+        static constexpr double sStepPastHours = 0.25;
+
         /// Whether the clock jumped from the hour the last call saw to `hour`, the frame having
-        /// advanced it by `step`; false on the first call after a `reset`, which has nothing to hold
-        /// `hour` against.
+        /// advanced it by `step`: past the step by more than `sStepPastHours`. False on the first call
+        /// after a `reset`, which has nothing to hold `hour` against.
         bool jumped(float hour, double step);
 
         /// Forgets the hour: a new game or a load, which is a cut of its own.
@@ -106,5 +112,3 @@ namespace MWWorld
         std::optional<float> mSeen;
     };
 }
-
-#endif

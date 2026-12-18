@@ -1,6 +1,9 @@
-#include <signal.h>
+#include "sdlinit.hpp"
 
-#include <SDL3/SDL.h>
+#include <csignal>
+
+#include <SDL3/SDL_hints.h>
+#include <SDL3/SDL_init.h>
 
 bool initSDL()
 {
@@ -10,7 +13,7 @@ bool initSDL()
     {
         return false;
     }
-    signal(SIGINT, SIG_DFL); // We don't want to use the SDL event loop in the launcher,
+    static_cast<void>(signal(SIGINT, SIG_DFL)); // We don't want to use the SDL event loop in the launcher,
     // so reset SIGINT which SDL wants to redirect to an SDL_Quit event.
 
     return true;

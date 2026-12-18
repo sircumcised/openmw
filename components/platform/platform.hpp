@@ -1,11 +1,9 @@
-#ifndef OPENMW_COMPONENTS_PLATFORM_PLATFORM_HPP
-#define OPENMW_COMPONENTS_PLATFORM_PLATFORM_HPP
+#pragma once
 
 namespace Platform
 {
 
+    /// What the system needs set before anything else runs: Windows' limit on files open at once.
     void init();
 
 }
-
-#endif // OPENMW_COMPONENTS_PLATFORM_PLATFORM_HPP

@@ -1,13 +1,15 @@
 #include "rtxsettings.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <format>
+#include <utility>
 
 #include <components/rtx/common/error.hpp>
-#include <components/rtx/frame/upscale.hpp>
-#include <components/rtx/mirror/cells/cellgrid.hpp>
-#include <components/rtx/scene/specularlayout.hpp>
+#include <components/rtx/frame/reconstruction.hpp>
+#include <components/rtx/frame/renderprofile.hpp>
+#include <components/rtx/mirror/cells/read/cellgrid.hpp>
 #include <components/rtx/shaders/gbuffer.h>
 #include <components/settings/values.hpp>
 
@@ -20,6 +22,7 @@ namespace MWRender
     {
         return RtxSettingValues{
             .mUpscale = Settings::rtx().mUpscale.get(),
+            .mUpscaler = Settings::rtx().mUpscaler.get(),
             .mIndirectLighting = Settings::rtx().mIndirectLighting,
             .mBounceRays = Settings::rtx().mBounceRays,
             .mDistantLandCells = Settings::rtx().mDistantLandCells,
@@ -30,7 +33,6 @@ namespace MWRender
             .mGroundcoverDistance = Settings::groundcover().mRenderingDistance,
             .mGroundcoverDensity = Settings::groundcover().mDensity,
             .mGroundcoverPointLighting = Settings::groundcover().mPointLighting,
-            .mSpecularMapLayout = Settings::rtx().mSpecularMapLayout.get(),
             .mAnisotropy = Settings::general().mAnisotropy,
             .mGamma = Settings::video().mGamma,
             .mLitEnvironmentMaps = Settings::shaders().mApplyLightingToEnvironmentMaps,
@@ -45,12 +47,14 @@ namespace MWRender
             throw Rtx::InputError(
                 std::format("a gamma of {} is not a finite number greater than nought", values.mGamma));
 
-        if (values.mBounceRays < 1 || values.mBounceRays > static_cast<int>(Rtx::Shaders::MAX_BOUNCE_RAYS))
+        if (values.mBounceRays < 1 || std::cmp_greater(values.mBounceRays, Rtx::Shaders::MAX_BOUNCE_RAYS))
             throw Rtx::InputError(
                 std::format("{} bounce rays is outside one to {}", values.mBounceRays, Rtx::Shaders::MAX_BOUNCE_RAYS));
+        assert(values.mUpscale != Rtx::Upscale::Off && "no upscaler named as a mode");
 
         return RtxSettings{
             .mUpscale = values.mUpscale,
+            .mUpscaler = values.mUpscaler,
             .mIndirectLighting = values.mIndirectLighting,
             .mBounceRays = static_cast<std::uint32_t>(values.mBounceRays),
             .mMirror = {
@@ -60,11 +64,21 @@ namespace MWRender
                 .mGroundcoverReach = values.mGroundcover ? values.mGroundcoverDistance : 0.0f,
                 .mGroundcoverDensity = values.mGroundcoverDensity,
                 .mGroundcoverLampLit = values.mGroundcoverPointLighting,
-                .mSpecularLayout = values.mSpecularMapLayout,
             },
             .mAnisotropy = static_cast<std::uint32_t>(std::max(values.mAnisotropy, 1)),
             .mGamma = values.mGamma,
             .mLitEnvironmentMaps = values.mLitEnvironmentMaps,
         };
+    }
+
+    void RtxSettings::applyTo(Rtx::RenderProfile& profile) const
+    {
+        profile.mUpscale = mUpscaler == Rtx::UpscalerChoice::Off ? Rtx::Upscale::Off : mUpscale;
+        profile.mUpscaler = mUpscaler;
+        profile.mReconstruction.mSampling.mIndirect = mIndirectLighting;
+        profile.mReconstruction.mSampling.mBounceRays = mBounceRays;
+        profile.mAnisotropy = mAnisotropy;
+        profile.mGamma = mGamma;
+        profile.mLitEnvironmentMaps = mLitEnvironmentMaps;
     }
 }

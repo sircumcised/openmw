@@ -1,9 +1,13 @@
 #include "recastmesh.hpp"
+
+#include <cstdint>
+#include <string>
+
 #include "exceptions.hpp"
 
 namespace DetourNavigator
 {
-    Mesh::Mesh(std::vector<int>&& indices, std::vector<float>&& vertices, std::vector<AreaType>&& areaTypes)
+    Mesh::Mesh(std::vector<std::int32_t>&& indices, std::vector<float>&& vertices, std::vector<AreaType>&& areaTypes)
     {
         if (indices.size() / 3 != areaTypes.size())
             throw InvalidArgument("Number of flags doesn't match number of triangles: triangles="
@@ -17,14 +21,13 @@ namespace DetourNavigator
     }
 
     RecastMesh::RecastMesh(const Version& version, Mesh mesh, std::vector<CellWater> water,
-        std::vector<Heightfield> heightfields, std::vector<FlatHeightfield> flatHeightfields,
-        std::vector<MeshSource> meshSources)
+        std::vector<Heightfield> heightfields, std::vector<FlatHeightfield> flatHeightfields, const bool holdsMoved)
         : mVersion(version)
         , mMesh(std::move(mesh))
         , mWater(std::move(water))
         , mHeightfields(std::move(heightfields))
         , mFlatHeightfields(std::move(flatHeightfields))
-        , mMeshSources(std::move(meshSources))
+        , mHoldsMoved(holdsMoved)
     {
         mWater.shrink_to_fit();
         mHeightfields.shrink_to_fit();

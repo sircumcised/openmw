@@ -19,6 +19,10 @@
 
 #include "mwshadowtechnique.hpp"
 
+#include <cstddef>
+#include <cstdint>
+#include <algorithm>
+#include <cmath>
 #include <osgShadow/ShadowedScene>
 #include <osg/CullFace>
 #include <osg/Geometry>
@@ -26,7 +30,6 @@
 #include <osg/Depth>
 #include <osg/ClipControl>
 
-#include <cmath>
 #include <sstream>
 #include <vector>
 
@@ -37,29 +40,15 @@
 // NOLINTBEGIN(readability-identifier-naming)
 
 namespace {
-
 using namespace osgShadow;
 using namespace SceneUtil;
 
-#define dbl_max std::numeric_limits<double>::max()
+constexpr double sDoubleMost = std::numeric_limits<double>::max();
 
 //////////////////////////////////////////////////////////////////
 // fragment shader
 //
-#if 0
-static const char fragmentShaderSource_withBaseTexture[] =
-        "uniform sampler2D baseTexture;                                          \n"
-        "uniform sampler2DShadow shadowTexture;                                  \n"
-        "                                                                        \n"
-        "void main(void)                                                         \n"
-        "{                                                                       \n"
-        "  vec4 colorAmbientEmissive = gl_FrontLightModelProduct.sceneColor;     \n"
-        "  vec4 color = texture2D( baseTexture, gl_TexCoord[0].xy );                                            \n"
-        "  color *= mix( colorAmbientEmissive, gl_Color, shadow2DProj( shadowTexture, gl_TexCoord[1] ).r );     \n"
-        "  gl_FragColor = color;                                                                                \n"
-        "} \n";
-#else
-static const char fragmentShaderSource_withBaseTexture[] =
+const char fragmentShaderSource_withBaseTexture[] =
         "uniform sampler2D baseTexture;                                          \n"
         "uniform int baseTextureUnit;                                            \n"
         "uniform sampler2DShadow shadowTexture0;                                 \n"
@@ -73,7 +62,7 @@ static const char fragmentShaderSource_withBaseTexture[] =
         "  gl_FragColor = color;                                                                                                \n"
         "} \n";
 
-static const char fragmentShaderSource_withBaseTexture_twoShadowMaps[] =
+const char fragmentShaderSource_withBaseTexture_twoShadowMaps[] =
         "uniform sampler2D baseTexture;                                          \n"
         "uniform int baseTextureUnit;                                            \n"
         "uniform sampler2DShadow shadowTexture0;                                 \n"
@@ -90,7 +79,6 @@ static const char fragmentShaderSource_withBaseTexture_twoShadowMaps[] =
         "  color *= mix( colorAmbientEmissive, gl_Color, shadow0*shadow1 );                     \n"
         "  gl_FragColor = color;                                                                \n"
         "} \n";
-#endif
 
 std::string debugVertexShaderSource = "void main(void){gl_Position = gl_Vertex; gl_TexCoord[0]=gl_MultiTexCoord0;}";
 std::string debugFragmentShaderSource =
@@ -98,7 +86,6 @@ std::string debugFragmentShaderSource =
         "                                                                        \n"
         "void main(void)                                                         \n"
         "{                                                                       \n"
-#if 1
         "    float f = texture2D(texture, gl_TexCoord[0].xy).r;                  \n"
         "                                                                        \n"
         "    f = 256.0 * f;                                                      \n"
@@ -125,9 +112,6 @@ std::string debugFragmentShaderSource =
         "    vec3 color = fMax * rgb;                                            \n"
         "                                                                        \n"
         "    gl_FragColor =  vec4( fS + fH * color, 1 );                         \n"
-#else
-        "    gl_FragColor = texture2D(texture, gl_TexCoord[0].xy);               \n"
-#endif
         "}                                                                       \n";
 
 std::string debugFrustumVertexShaderSource = "varying float depth; uniform mat4 transform; void main(void){gl_Position = transform * gl_Vertex; depth = gl_Position.z / gl_Position.w;}";
@@ -136,7 +120,6 @@ std::string debugFrustumFragmentShaderSource =
         "                                                                        \n"
         "void main(void)                                                         \n"
         "{                                                                       \n"
-#if 1
         "    float f = depth;                                                    \n"
         "                                                                        \n"
         "    f = 256.0 * f;                                                      \n"
@@ -163,9 +146,6 @@ std::string debugFrustumFragmentShaderSource =
         "    vec3 color = fMax * rgb;                                            \n"
         "                                                                        \n"
         "    gl_FragColor =  vec4( fS + fH * color, 1 );                         \n"
-#else
-        "    gl_FragColor = vec4(0.0, 0.0, 1.0, 0.0);                            \n"
-#endif
         "}                                                                       \n";
 
 
@@ -186,27 +166,21 @@ public:
     void traverse(const osgUtil::RenderBin* renderBin)
     {
         const osgUtil::RenderBin::RenderBinList& rbl = renderBin->getRenderBinList();
-        for(osgUtil::RenderBin::RenderBinList::const_iterator itr = rbl.begin();
-            itr != rbl.end();
-            ++itr)
+        for(const auto & itr : rbl)
         {
-            traverse(itr->second.get());
+            traverse(itr.second.get());
         }
 
         const osgUtil::RenderBin::RenderLeafList& rll = renderBin->getRenderLeafList();
-        for(osgUtil::RenderBin::RenderLeafList::const_iterator itr = rll.begin();
-            itr != rll.end();
-            ++itr)
+        for(auto itr : rll)
         {
-            handle(*itr);
+            handle(itr);
         }
 
         const osgUtil::RenderBin::StateGraphList& rgl = renderBin->getStateGraphList();
-        for(osgUtil::RenderBin::StateGraphList::const_iterator itr = rgl.begin();
-            itr != rgl.end();
-            ++itr)
+        for(auto itr : rgl)
         {
-            traverse(*itr);
+            traverse(itr);
         }
 
     }
@@ -214,19 +188,15 @@ public:
     void traverse(const osgUtil::StateGraph* stateGraph)
     {
         const osgUtil::StateGraph::ChildList& cl = stateGraph->_children;
-        for(osgUtil::StateGraph::ChildList::const_iterator itr = cl.begin();
-            itr != cl.end();
-            ++itr)
+        for(const auto & itr : cl)
         {
-            traverse(itr->second.get());
+            traverse(itr.second.get());
         }
 
         const osgUtil::StateGraph::LeafList& ll = stateGraph->_leaves;
-        for(osgUtil::StateGraph::LeafList::const_iterator itr = ll.begin();
-            itr != ll.end();
-            ++itr)
+        for(const auto & itr : ll)
         {
-            handle(itr->get());
+            handle(itr.get());
         }
     }
 
@@ -267,11 +237,10 @@ VDSMCameraCullCallback::VDSMCameraCullCallback(MWShadowTechnique* vdsm, osg::Pol
 
 void VDSMCameraCullCallback::operator()(osg::Node* node, osg::NodeVisitor* nv)
 {
-    osgUtil::CullVisitor* cv = static_cast<osgUtil::CullVisitor*>(nv);
+    auto* cv = static_cast<osgUtil::CullVisitor*>(nv);
     osg::Camera* camera = node->asCamera();
     OSG_INFO<<"VDSMCameraCullCallback::operator()(osg::Node* "<<camera<<", osg::NodeVisitor* "<<cv<<")"<<std::endl;
 
-#if 1
     if (!_polytope.empty())
     {
         OSG_INFO<<"Pushing custom Polytope"<<std::endl;
@@ -282,7 +251,6 @@ void VDSMCameraCullCallback::operator()(osg::Node* node, osg::NodeVisitor* nv)
 
         cv->pushCullingSet();
     }
-#endif
     // bin has to go inside camera cull or the rendertexture stage will override it
     cv->pushStateSet(_vdsm->getOrCreateShadowsBinStateSet());
     if (_vdsm->getShadowedScene())
@@ -290,13 +258,11 @@ void VDSMCameraCullCallback::operator()(osg::Node* node, osg::NodeVisitor* nv)
         _vdsm->getShadowedScene()->osg::Group::traverse(*nv);
     }
     cv->popStateSet();
-#if 1
     if (!_polytope.empty())
     {
         OSG_INFO<<"Popping custom Polytope"<<std::endl;
         cv->popCullingSet();
     }
-#endif
 
     _renderStage = cv->getCurrentRenderBin()->getStage();
 
@@ -311,7 +277,7 @@ void VDSMCameraCullCallback::operator()(osg::Node* node, osg::NodeVisitor* nv)
 
         OSG_INFO<<"RTT Projection matrix "<<projection<<std::endl;
 
-        osg::Matrix::value_type left, right, bottom, top, zNear, zFar;
+        osg::Matrix::value_type left = NAN, right = NAN, bottom = NAN, top = NAN, zNear = NAN, zFar = NAN;
         // The projection's own type, which is double whatever precision the build's OSG keeps an osg::Matrix in.
         osg::Matrixd::value_type epsilon = 1e-6;
         if (std::abs(projection(0,3))<epsilon  && std::abs(projection(1,3))<epsilon  && std::abs(projection(2,3))<epsilon )
@@ -349,7 +315,6 @@ void VDSMCameraCullCallback::operator()(osg::Node* node, osg::NodeVisitor* nv)
 
     _projectionMatrix = cv->getProjectionMatrix();
 }
-
 } // namespace
 
 MWShadowTechnique::ComputeLightSpaceBounds::ComputeLightSpaceBounds() :
@@ -470,11 +435,11 @@ void MWShadowTechnique::ComputeLightSpaceBounds::update(const osg::Vec3& v)
         return;
     }
     float x = v.x();
-    if (x<-1.0f) x = -1.0f;
-    if (x>1.0f) x = 1.0f;
+    x = std::max(x, -1.0f);
+    x = std::min(x, 1.0f);
     float y = v.y();
-    if (y<-1.0f) y = -1.0f;
-    if (y>1.0f) y = 1.0f;
+    y = std::max(y, -1.0f);
+    y = std::min(y, 1.0f);
     _bb.expandBy(osg::Vec3(x, y, v.z()));
 }
 
@@ -510,25 +475,6 @@ void MWShadowTechnique::LightData::setLightData(osg::RefMatrix* lm, std::shared_
             OSG_INFO<<"   new LightDir ="<<lightDir<<std::endl;
         }
     }
-#if 0
-    else
-    {
-        OSG_INFO<<"   Positional light, lightPos="<<lightPos<<std::endl;
-        lightDir = light->getDirection();
-        lightDir.normalize();
-        if (lightMatrix.valid())
-        {
-            OSG_INFO<<"   Light matrix "<<*lightMatrix<<std::endl;
-            osg::Matrix lightToLocalMatrix(*lightMatrix * osg::Matrix::inverse(modelViewMatrix) );
-            lightPos = lightPos * lightToLocalMatrix;
-            lightDir = osg::Matrix::transform3x3( lightDir, lightToLocalMatrix );
-            lightDir.normalize();
-            OSG_INFO<<"   new LightPos ="<<lightPos<<std::endl;
-            OSG_INFO<<"   new LightDir ="<<lightDir<<std::endl;
-        }
-        lightPos3.set(lightPos.x()/lightPos.w(), lightPos.y()/lightPos.w(), lightPos.z()/lightPos.w());
-    }
-#endif
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////
@@ -573,9 +519,7 @@ MWShadowTechnique::ShadowData::ShadowData(MWShadowTechnique::ViewDependentData* 
     _camera = new osg::Camera;
     _camera->setName("ShadowCamera");
     _camera->setReferenceFrame(osg::Camera::ABSOLUTE_RF_INHERIT_VIEWPOINT);
-#ifndef __APPLE__ // workaround shadow issue on macOS, https://gitlab.com/OpenMW/openmw/-/issues/6057
     _camera->setImplicitBufferAttachmentMask(0, 0);
-#endif
     //_camera->setClearColor(osg::Vec4(1.0f,1.0f,1.0f,1.0f));
     _camera->setClearColor(osg::Vec4(0.0f,0.0f,0.0f,0.0f));
 
@@ -664,8 +608,8 @@ MWShadowTechnique::Frustum::Frustum(osgUtil::CullVisitor* cv, double minZNear, d
 
     if (cv->getComputeNearFarMode()!=osg::CullSettings::DO_NOT_COMPUTE_NEAR_FAR)
     {
-        osg::Matrix::value_type zNear = osg::maximum<osg::Matrix::value_type>(cv->getCalculatedNearPlane(),minZNear);
-        osg::Matrix::value_type zFar = osg::minimum<osg::Matrix::value_type>(cv->getCalculatedFarPlane(),maxZFar);
+        auto zNear = osg::maximum<osg::Matrix::value_type>(cv->getCalculatedNearPlane(),minZNear);
+        auto zFar = osg::minimum<osg::Matrix::value_type>(cv->getCalculatedFarPlane(),maxZFar);
         if (zFar < 0)
             zFar = minZNear;
         zNear = std::min(zNear, zFar);
@@ -692,9 +636,9 @@ void SceneUtil::MWShadowTechnique::Frustum::init()
     {
         corners.clear();
         // Add corners in the same order OSG expects them
-        for (int i : {0, 1, 5, 4, 2, 3, 7, 6})
+        for (std::int32_t i : {0, 1, 5, 4, 2, 3, 7, 6})
         {
-            corners.push_back(customClipSpace.corner(i));
+            corners.push_back(customClipSpace.corner(static_cast<std::uint32_t>(i)));
         }
     }
     else
@@ -710,13 +654,11 @@ void SceneUtil::MWShadowTechnique::Frustum::init()
     }
 
     // transform frustum corners from clipspace to world coords, and compute center
-    for(Vertices::iterator itr = corners.begin();
-        itr != corners.end();
-        ++itr)
+    for(auto & corner : corners)
     {
-        *itr = (*itr) * clipToWorld;
+        corner = corner * clipToWorld;
 
-        OSG_INFO<<"   corner "<<*itr<<std::endl;
+        OSG_INFO<<"   corner "<<corner<<std::endl;
     }
 
     // compute eye point
@@ -815,11 +757,9 @@ MWShadowTechnique::ViewDependentData::ViewDependentData(MWShadowTechnique* vdsm)
 
 void MWShadowTechnique::ViewDependentData::releaseGLObjects(osg::State* state) const
 {
-    for(ShadowDataList::const_iterator itr = _shadowDataList.begin();
-        itr != _shadowDataList.end();
-        ++itr)
+    for(const auto & itr : _shadowDataList)
     {
-        (*itr)->releaseGLObjects(state);
+        itr->releaseGLObjects(state);
     }
 }
 
@@ -882,7 +822,7 @@ void MWShadowTechnique::disableShadows(bool setDummyState)
 
 void SceneUtil::MWShadowTechnique::enableDebugHUD()
 {
-    _debugHud = new DebugHUD(getShadowedScene()->getShadowSettings()->getNumShadowMapsPerLight());
+    _debugHud = new DebugHUD(static_cast<std::int32_t>(getShadowedScene()->getShadowSettings()->getNumShadowMapsPerLight()));
 }
 
 void SceneUtil::MWShadowTechnique::disableDebugHUD()
@@ -971,9 +911,9 @@ void SceneUtil::MWShadowTechnique::setupCastingShader(Shader::ShaderManager & sh
 
     osg::ref_ptr<osg::Shader> castingVertexShader = shaderManager.getShader("shadowcasting.vert");
     std::string useGPUShader4 = SceneUtil::getGLExtensions().isGpuShader4Supported ? "1" : "0";
-    for (int alphaFunc = GL_NEVER; alphaFunc <= GL_ALWAYS; ++alphaFunc)
+    for (std::int32_t alphaFunc = GL_NEVER; alphaFunc <= GL_ALWAYS; ++alphaFunc)
     {
-        auto& program = _castingPrograms[alphaFunc - GL_NEVER];
+        auto& program = _castingPrograms[static_cast<std::size_t>(alphaFunc - GL_NEVER)];
         program = shaderManager.getProgram(castingVertexShader,
             shaderManager.getShader("shadowcasting.frag",
                 { { "alphaFunc", std::to_string(alphaFunc) }, { "alphaToCoverage", "0" }, { "adjustCoverage", "1" },
@@ -988,8 +928,8 @@ MWShadowTechnique::ViewDependentData* MWShadowTechnique::createViewDependentData
 
 MWShadowTechnique::ViewDependentData* MWShadowTechnique::getViewDependentData(osgUtil::CullVisitor* cv)
 {
-    std::lock_guard<std::mutex> lock(_viewDependentDataMapMutex);
-    ViewDependentDataMap::iterator itr = _viewDependentDataMap.find(cv);
+    std::scoped_lock lock(_viewDependentDataMapMutex);
+    auto itr = _viewDependentDataMap.find(cv);
     if (itr!=_viewDependentDataMap.end()) return itr->second.get();
 
     osg::ref_ptr<ViewDependentData> vdd = createViewDependentData(cv);
@@ -1076,11 +1016,11 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
             osg::ref_ptr<osg::StateSet> dummyState = new osg::StateSet();
 
             ShadowSettings* settings = getShadowedScene()->getShadowSettings();
-            int baseUnit = settings->getBaseShadowTextureUnit();
-            int endUnit = baseUnit + settings->getNumShadowMapsPerLight();
-            for (int i = baseUnit; i < endUnit; ++i)
+            auto baseUnit = static_cast<std::int32_t>(settings->getBaseShadowTextureUnit());
+            auto endUnit = static_cast<std::int32_t>(static_cast<std::uint32_t>(baseUnit) + settings->getNumShadowMapsPerLight());
+            for (std::int32_t i = baseUnit; i < endUnit; ++i)
             {
-                dummyState->setTextureAttribute(i, _fallbackShadowMapTexture, osg::StateAttribute::ON);
+                dummyState->setTextureAttribute(static_cast<std::uint32_t>(i), _fallbackShadowMapTexture, osg::StateAttribute::ON);
                 dummyState->addUniform(new osg::Uniform(("shadowTexture" + std::to_string(i - baseUnit)).c_str(), i));
             }
 
@@ -1129,11 +1069,11 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                                    viewProjectionMatrix(2,3)==0;
 
     double minZNear = 0.0;
-    double maxZFar = dbl_max;
+    double maxZFar = sDoubleMost;
 
     if (cachedNearFarMode==osg::CullSettings::DO_NOT_COMPUTE_NEAR_FAR)
     {
-        double left, right, top, bottom;
+        double left = NAN, right = NAN, top = NAN, bottom = NAN;
         if (orthographicViewFrustum)
         {
             viewProjectionMatrix.getOrtho(left, right, bottom, top, minZNear, maxZFar);
@@ -1188,7 +1128,7 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
         if (sharedFrustumHint)
         {
             // user hinted another view shares its frustum
-            std::lock_guard<std::mutex> lock(_viewDependentDataMapMutex);
+            std::scoped_lock lock(_viewDependentDataMapMutex);
             auto itr = _viewDependentDataMap.find(sharedFrustumHint);
             if (itr != _viewDependentDataMap.end())
             {
@@ -1212,11 +1152,11 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     {
         osg::ref_ptr<osg::Vec3Array> vertexArray = new osg::Vec3Array();
         for (osg::Vec3d &vertex : frustum.corners)
-            vertexArray->push_back((osg::Vec3)vertex);
+            vertexArray->push_back(osg::Vec3(vertex));
         _debugHud->setFrustumVertices(vertexArray, cv.getTraversalNumber());
     }
 
-    double reducedNear, reducedFar;
+    double reducedNear = NAN, reducedFar = NAN;
     if (cv.getComputeNearFarMode() != osg::CullSettings::DO_NOT_COMPUTE_NEAR_FAR)
     {
         reducedNear = osg::maximum<double>(cv.getCalculatedNearPlane(), minZNear);
@@ -1239,25 +1179,23 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     selectActiveLights(&cv, vdd);
 
 
-    unsigned int pos_x = 0;
-    unsigned int textureUnit = settings->getBaseShadowTextureUnit();
-    unsigned int numValidShadows = 0;
+    std::uint32_t pos_x = 0;
+    std::uint32_t textureUnit = settings->getBaseShadowTextureUnit();
+    std::uint32_t numValidShadows = 0;
 
     ShadowDataList& sdl = vdd->getShadowDataList();
     ShadowDataList previous_sdl;
     previous_sdl.swap(sdl);
 
-    unsigned int numShadowMapsPerLight = settings->getNumShadowMapsPerLight();
+    std::uint32_t numShadowMapsPerLight = settings->getNumShadowMapsPerLight();
 
     LightDataList& pll = vdd->getLightDataList();
-    for(LightDataList::iterator itr = pll.begin();
-        itr != pll.end();
-        ++itr)
+    for(auto & itr : pll)
     {
         // 3. create per light/per shadow map division of lightspace/frustum
         //    create a list of light/shadow map data structures
 
-        LightData& pl = **itr;
+        LightData& pl = *itr;
 
         // 3.1 compute light space polytope
         //
@@ -1319,21 +1257,16 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
             {
                 // OSG_NOTICE<<"Need to clamp projection matrix"<<std::endl;
 
-#if 1
                 double xMid = (clsb._bb.xMin()+clsb._bb.xMax())*0.5f;
                 double xRange = clsb._bb.xMax()-clsb._bb.xMin();
-#else
-                double xMid = 0.0;
-                double xRange = 2.0;
-#endif
                 double yMid = (clsb._bb.yMin()+clsb._bb.yMax())*0.5f;
                 double yRange = (clsb._bb.yMax()-clsb._bb.yMin());
 
                 osg::Matrixd cornerConverter = osg::Matrixd::inverse(projectionMatrix) * osg::Matrixd::inverse(viewMatrix) * *cv.getModelViewMatrix();
-                double minZ = dbl_max;
-                double maxZ = -dbl_max;
+                double minZ = sDoubleMost;
+                double maxZ = -sDoubleMost;
                 clsb._bb._max[2] = 1.0;
-                for (unsigned int i = 0; i < 8; i++)
+                for (std::uint32_t i = 0; i < 8; i++)
                 {
                     osg::Vec3 corner = clsb._bb.corner(i);
                     corner = corner * cornerConverter;
@@ -1355,47 +1288,11 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
 
         }
 
-#if 0
-        double splitPoint = 0.0;
-
-        if (numShadowMapsPerLight>1)
-        {
-            osg::Vec3d eye_v = frustum.eye * viewMatrix;
-            osg::Vec3d center_v = frustum.center * viewMatrix;
-            osg::Vec3d viewdir_v = center_v-eye_v; viewdir_v.normalize();
-            osg::Vec3d lightdir(0.0,0.0,-1.0);
-
-            double dotProduct_v = lightdir * viewdir_v;
-            double angle = acosf(dotProduct_v);
-
-            osg::Vec3d eye_ls = eye_v * projectionMatrix;
-
-            OSG_INFO<<"Angle between view vector and eye "<<osg::RadiansToDegrees(angle)<<std::endl;
-            OSG_INFO<<"eye_ls="<<eye_ls<<std::endl;
-
-            if (eye_ls.y()>=-1.0 && eye_ls.y()<=1.0)
-            {
-                OSG_INFO<<"Eye point inside light space clip region   "<<std::endl;
-                splitPoint = 0.0;
-            }
-            else
-            {
-                double n = -1.0-eye_ls.y();
-                double f = 1.0-eye_ls.y();
-                double sqrt_nf = sqrt(n*f);
-                double mid = eye_ls.y()+sqrt_nf;
-                double ratioOfMidToUseForSplit = 0.8;
-                splitPoint = mid * ratioOfMidToUseForSplit;
-
-                OSG_INFO<<"  n="<<n<<", f="<<f<<", sqrt_nf="<<sqrt_nf<<" mid="<<mid<<std::endl;
-            }
-        }
-#endif
 
         const bool debug = settings->getDebugDraw();
 
         // 4. For each light/shadow map
-        for (unsigned int sm_i=0; sm_i<numShadowMapsPerLight; ++sm_i)
+        for (std::uint32_t sm_i=0; sm_i<numShadowMapsPerLight; ++sm_i)
         {
             osg::ref_ptr<ShadowData> sd;
 
@@ -1422,7 +1319,7 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
             if (debug)
             {
                 camera->getViewport()->x() = pos_x;
-                pos_x += static_cast<unsigned int>(camera->getViewport()->width()) + 40;
+                pos_x += static_cast<std::uint32_t>(camera->getViewport()->width()) + 40;
             }
 
             if (_useFrontFaceCulling)
@@ -1442,22 +1339,13 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
             if (numShadowMapsPerLight>1)
             {
                 // compute the start and end range in non-dimensional coords
-#if 0
-                double r_start = (sm_i==0) ? -1.0 : (double(sm_i)/double(numShadowMapsPerLight)*2.0-1.0);
-                double r_end = (sm_i+1==numShadowMapsPerLight) ? 1.0 : (double(sm_i+1)/double(numShadowMapsPerLight)*2.0-1.0);
-#elif 0
-
-                // hardwired for 2 splits
-                double r_start = (sm_i==0) ? -1.0 : splitPoint;
-                double r_end = (sm_i+1==numShadowMapsPerLight) ? 1.0 : splitPoint;
-#else
-                double r_start, r_end;
+                double r_start = NAN, r_end = NAN;
 
                 // split system based on the original Parallel Split Shadow Maps paper.
                 double n = reducedNear;
                 double f = reducedFar;
-                double i = double(sm_i);
-                double m = double(numShadowMapsPerLight);
+                auto i = static_cast<double>(sm_i);
+                auto m = static_cast<double>(numShadowMapsPerLight);
                 if (sm_i == 0)
                     r_start = -1.0;
                 else
@@ -1489,7 +1377,6 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                     osg::Vec3d lightSpacePos = worldSpacePos * viewMatrix * projectionMatrix;
                     r_end = lightSpacePos.y();
                 }
-#endif
                 // for all by the last shadowmap shift the r_end so that it overlaps slightly with the next shadowmap
                 // to prevent a seam showing through between the shadowmaps
                 if (sm_i+1<numShadowMapsPerLight) r_end+=0.01;
@@ -1659,7 +1546,7 @@ bool MWShadowTechnique::selectActiveLights(osgUtil::CullVisitor* cv, ViewDepende
     _shadowedScene->accept(lightManagerFinder);
 
     if (lightManagerFinder.mLightManager && lightManagerFinder.mLightManager->getSunlight()) {
-        LightData* ld = new LightData(vdd);
+        auto* ld = new LightData(vdd);
         ld->setLightData(lightManagerFinder.mLocalToWorld, lightManagerFinder.mLightManager->getSunlight(), modelViewMatrix);
         pll.push_back(ld);
     }
@@ -1671,7 +1558,7 @@ void MWShadowTechnique::createShaders()
 {
     OSG_INFO<<"MWShadowTechnique::createShaders()"<<std::endl;
 
-    unsigned int _baseTextureUnit = 0;
+    std::uint32_t _baseTextureUnit = 0;
 
     _shadowCastingStateSet = new osg::StateSet;
 
@@ -1705,11 +1592,11 @@ void MWShadowTechnique::createShaders()
     _shadowCastingStateSet->setMode(GL_POLYGON_OFFSET_FILL, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
 
 
-    osg::ref_ptr<osg::Uniform> baseTextureSampler = new osg::Uniform("baseTexture",(int)_baseTextureUnit);
-    osg::ref_ptr<osg::Uniform> baseTextureUnit = new osg::Uniform("baseTextureUnit",(int)_baseTextureUnit);
+    osg::ref_ptr<osg::Uniform> baseTextureSampler = new osg::Uniform("baseTexture",static_cast<std::int32_t>(_baseTextureUnit));
+    osg::ref_ptr<osg::Uniform> baseTextureUnit = new osg::Uniform("baseTextureUnit",static_cast<std::int32_t>(_baseTextureUnit));
 
-    osg::ref_ptr<osg::Uniform> maxDistance = new osg::Uniform("maximumShadowMapDistance", (float)settings->getMaximumShadowMapDistance());
-    osg::ref_ptr<osg::Uniform> fadeStart = new osg::Uniform("shadowFadeStart", (float)_shadowFadeStart);
+    osg::ref_ptr<osg::Uniform> maxDistance = new osg::Uniform("maximumShadowMapDistance", static_cast<float>(settings->getMaximumShadowMapDistance()));
+    osg::ref_ptr<osg::Uniform> fadeStart = new osg::Uniform("shadowFadeStart", _shadowFadeStart);
 
     for (auto& perFrameUniformList : _uniforms)
     {
@@ -1720,12 +1607,12 @@ void MWShadowTechnique::createShaders()
         perFrameUniformList.push_back(fadeStart);
     }
 
-    for(unsigned int sm_i=0; sm_i<settings->getNumShadowMapsPerLight(); ++sm_i)
+    for(std::uint32_t sm_i=0; sm_i<settings->getNumShadowMapsPerLight(); ++sm_i)
     {
         {
             std::stringstream sstr;
             sstr<<"shadowTexture"<<sm_i;
-            osg::ref_ptr<osg::Uniform> shadowTextureSampler = new osg::Uniform(sstr.str().c_str(),(int)(settings->getBaseShadowTextureUnit()+sm_i));
+            osg::ref_ptr<osg::Uniform> shadowTextureSampler = new osg::Uniform(sstr.str().c_str(),static_cast<std::int32_t>(settings->getBaseShadowTextureUnit()+sm_i));
             for (auto& perFrameUniformList : _uniforms)
                 perFrameUniformList.emplace_back(shadowTextureSampler.get());
         }
@@ -1760,7 +1647,7 @@ void MWShadowTechnique::createShaders()
     {
         osg::ref_ptr<osg::Image> image = new osg::Image;
         image->allocateImage( 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE );
-        *(osg::Vec4ub*)image->data() = osg::Vec4ub( 0xFF, 0xFF, 0xFF, 0xFF );
+        *reinterpret_cast<osg::Vec4ub*>(image->data()) = osg::Vec4ub( 0xFF, 0xFF, 0xFF, 0xFF );
 
         _fallbackBaseTexture = new osg::Texture2D(image.get());
         _fallbackBaseTexture->setWrap(osg::Texture2D::WRAP_S,osg::Texture2D::REPEAT);
@@ -1821,7 +1708,7 @@ osg::Polytope MWShadowTechnique::computeLightViewFrustumPolytope(Frustum& frustu
         osg::Polytope::PlaneList& planes = polytope.getPlaneList();
         osg::Polytope::ClippingMask selector_mask = 0x1;
         osg::Polytope::ClippingMask result_mask = 0x0;
-        for(unsigned int i=0; i<planes.size(); ++i, selector_mask <<= 1)
+        for(std::uint32_t i=0; i<planes.size(); ++i, selector_mask <<= 1)
         {
             OSG_INFO<<"      plane "<<planes[i]<<"  planes["<<i<<"].dotProductNormal(lightDir)="<<planes[i].dotProductNormal(positionedLight.lightDir);
             if (planes[i].dotProductNormal(positionedLight.lightDir)>=0.0)
@@ -1846,7 +1733,7 @@ osg::Polytope MWShadowTechnique::computeLightViewFrustumPolytope(Frustum& frustu
         const osg::Polytope::PlaneList& planes = polytope.getPlaneList();
         osg::Polytope::ClippingMask selector_mask = 0x1;
         osg::Polytope::ClippingMask result_mask = 0x0;
-        for(unsigned int i=0; i<planes.size(); ++i, selector_mask <<= 1)
+        for(std::uint32_t i=0; i<planes.size(); ++i, selector_mask <<= 1)
         {
 
             double d = planes[i].distance(positionedLight.lightPos3);
@@ -1869,17 +1756,17 @@ osg::Polytope MWShadowTechnique::computeLightViewFrustumPolytope(Frustum& frustu
     }
 
     OSG_INFO<<"Which frustum edges are active?"<<std::endl;
-    for(unsigned int i=0; i<12; ++i)
+    for(std::uint32_t i=0; i<12; ++i)
     {
         Frustum::Indices& indices = frustum.edges[i];
 
-        unsigned int corner_a = indices[0];
-        unsigned int corner_b = indices[1];
-        unsigned int face_a = indices[2];
-        unsigned int face_b = indices[3];
+        std::uint32_t corner_a = indices[0];
+        std::uint32_t corner_b = indices[1];
+        std::uint32_t face_a = indices[2];
+        std::uint32_t face_b = indices[3];
         bool face_a_active = (polytope.getResultMask()&(0x1<<face_a))!=0;
         bool face_b_active = (polytope.getResultMask()&(0x1<<face_b))!=0;
-        unsigned int numActive = 0;
+        std::uint32_t numActive = 0;
         if (face_a_active) ++numActive;
         if (face_b_active) ++numActive;
         if (numActive==1)
@@ -1915,7 +1802,7 @@ osg::Polytope MWShadowTechnique::computeLightViewFrustumPolytope(Frustum& frustu
 
 
     const osg::Polytope::PlaneList& planes = lightVolumePolytope.getPlaneList();
-    for(unsigned int i=0; i<planes.size(); ++i)
+    for(std::uint32_t i=0; i<planes.size(); ++i)
     {
         OSG_INFO<<"      plane "<<planes[i]<<"  "<<((lightVolumePolytope.getResultMask() & (0x1<<i))?"on":"off")<<std::endl;
     }
@@ -1937,6 +1824,8 @@ bool MWShadowTechnique::computeShadowCameraSettings(Frustum& frustum, LightData&
     {
         OSG_INFO<<"View direction and Light direction below tolerance"<<std::endl;
         osg::Vec3d viewSide = osg::Matrixd::transform3x3(frustum.modelViewMatrix, osg::Vec3d(1.0,0.0,0.0));
+        // OSG's `^` is the cross product, not a redundant exclusive or.
+        // NOLINTNEXTLINE(misc-redundant-expression)
         lightSide = positionedLight.lightDir ^ (viewSide ^ positionedLight.lightDir);
         lightSide.normalize();
     }
@@ -1948,11 +1837,6 @@ bool MWShadowTechnique::computeShadowCameraSettings(Frustum& frustum, LightData&
 
     osg::Vec3d lightUp = lightSide ^ positionedLight.lightDir;
 
-#if 0
-    OSG_NOTICE<<"positionedLight.lightDir="<<positionedLight.lightDir<<std::endl;
-    OSG_NOTICE<<"lightSide="<<lightSide<<std::endl;
-    OSG_NOTICE<<"lightUp="<<lightUp<<std::endl;
-#endif
 
 
     if (positionedLight.directionalLight)
@@ -1961,7 +1845,7 @@ bool MWShadowTechnique::computeShadowCameraSettings(Frustum& frustum, LightData&
         double yMin=0.0, yMax=0.0;
         double zMin=0.0, zMax=0.0;
 
-        for(Frustum::Vertices::iterator itr = frustum.corners.begin();
+        for(auto itr = frustum.corners.begin();
             itr != frustum.corners.end();
             ++itr)
         {
@@ -2013,15 +1897,13 @@ bool MWShadowTechnique::computeShadowCameraSettings(Frustum& frustum, LightData&
     }
     else
     {
-        double zMax=-dbl_max;
+        double zMax=-sDoubleMost;
 
         OSG_INFO<<"lightDir = "<<positionedLight.lightDir<<std::endl;
         OSG_INFO<<"lightPos3 = "<<positionedLight.lightPos3<<std::endl;
-        for(Frustum::Vertices::iterator itr = frustum.corners.begin();
-            itr != frustum.corners.end();
-            ++itr)
+        for(auto & corner : frustum.corners)
         {
-            osg::Vec3d cornerDelta(*itr - positionedLight.lightPos3);
+            osg::Vec3d cornerDelta(corner - positionedLight.lightPos3);
             osg::Vec3d cornerInLightCoords(cornerDelta*lightSide,
                                            cornerDelta*lightUp,
                                            cornerDelta*positionedLight.lightDir);
@@ -2042,11 +1924,7 @@ bool MWShadowTechnique::computeShadowCameraSettings(Frustum& frustum, LightData&
         double minRatio = 0.0001;
         double zMin=zMax*minRatio;
 
-#if 0
-        double fov = positionedLight.light->getSpotCutoff() * 2.0;
-#else
         double fov = 180.0;
-#endif
         if(fov < 180.0)   // spotlight
         {
             projectionMatrix.makePerspective(fov, 1.0, zMin, zMax);
@@ -2059,11 +1937,9 @@ bool MWShadowTechnique::computeShadowCameraSettings(Frustum& frustum, LightData&
             fov = 0.0;
 
             // calculate the max FOV from the corners of the frustum relative to the light position
-            for(Frustum::Vertices::iterator itr = frustum.corners.begin();
-                itr != frustum.corners.end();
-                ++itr)
+            for(auto & corner : frustum.corners)
             {
-                osg::Vec3d cornerDelta(*itr - positionedLight.lightPos3);
+                osg::Vec3d cornerDelta(corner - positionedLight.lightPos3);
                 double length = cornerDelta.length();
 
                 if (length==0.0) fov = osg::minimum(fov, 180.0);
@@ -2092,6 +1968,8 @@ bool MWShadowTechnique::computeShadowCameraSettings(Frustum& frustum, LightData&
     return true;
 }
 
+namespace
+{
 struct ConvexHull
 {
     typedef std::vector<osg::Vec3d> Vertices;
@@ -2134,7 +2012,7 @@ struct ConvexHull
         // Calculates the 2D convex hull and returns it as a vector containing the points in CCW order with the first and last point being the same.
         static Vertices convexHull(const VertexSet &P)
         {
-            size_t n = P.size(), k = 0;
+            std::size_t n = P.size(), k = 0;
             if (n <= 3)
                 return Vertices(P.cbegin(), P.cend());
 
@@ -2151,7 +2029,7 @@ struct ConvexHull
             }
 
             // Build upper hull
-            size_t t = k + 1;
+            std::size_t t = k + 1;
             for (auto pItr = std::next(P.crbegin()); pItr != P.crend(); ++pItr)
             {
                 while (k >= t && cross(H[k - 2], H[k - 1], *pItr) <= 0)
@@ -2216,7 +2094,7 @@ struct ConvexHull
         std::sort(vertices.begin(), vertices.end());
         vertices.erase(std::unique(vertices.begin(), vertices.end()), vertices.end());
 
-        if (vertices.size() == 0)
+        if (vertices.empty())
             return;
 
         // Get the vertices contributing to the 2D convex hull
@@ -2389,16 +2267,16 @@ struct ConvexHull
         {
             center += vertex;
 
-            center.x() = osg::maximum(center.x(), -dbl_max);
-            center.y() = osg::maximum(center.y(), -dbl_max);
-            center.z() = osg::maximum(center.z(), -dbl_max);
+            center.x() = osg::maximum(center.x(), -sDoubleMost);
+            center.y() = osg::maximum(center.y(), -sDoubleMost);
+            center.z() = osg::maximum(center.z(), -sDoubleMost);
 
-            center.x() = osg::minimum(center.x(), dbl_max);
-            center.y() = osg::minimum(center.y(), dbl_max);
-            center.z() = osg::minimum(center.z(), dbl_max);
+            center.x() = osg::minimum(center.x(), sDoubleMost);
+            center.y() = osg::minimum(center.y(), sDoubleMost);
+            center.z() = osg::minimum(center.z(), sDoubleMost);
         }
 
-        center /= double(intersections.size());
+        center /= static_cast<double>(intersections.size());
 
         typedef std::map<double, std::list<std::pair<osg::Vec3d, double>>> VertexMap;
         VertexMap vertexMap;
@@ -2411,7 +2289,7 @@ struct ConvexHull
             // OSG_NOTICE<<"angle = "<<osg::RadiansToDegrees(angle)<<", h="<<h<<" v= "<<v<<std::endl;
 
             // We need to make sure all intersections are added to the list in the right order, even if they're so far away that their angles work out the same.
-            double sortValue;
+            double sortValue = NAN;
             if (angle < osg::DegreesToRadians(-135.0) || angle > osg::DegreesToRadians(135.0))
                 sortValue = -h;
             else if (angle < osg::DegreesToRadians(-45.0))
@@ -2420,7 +2298,7 @@ struct ConvexHull
                 sortValue = h;
             else
                 sortValue = -v;
-            if (vertexMap.count(angle))
+            if (vertexMap.contains(angle))
             {
                 auto listItr = vertexMap[angle].begin();
                 while (listItr != vertexMap[angle].end() && listItr->second < sortValue)
@@ -2432,9 +2310,9 @@ struct ConvexHull
         }
 
         osg::Vec3d previous_v = vertexMap.rbegin()->second.back().first;
-        for (auto itr = vertexMap.begin(); itr != vertexMap.end(); ++itr)
+        for (auto & itr : vertexMap)
         {
-            for (const auto& vertex : itr->second)
+            for (const auto& vertex : itr.second)
             {
                 _edges.emplace_back(previous_v, vertex.first);
                 previous_v = vertex.first;
@@ -2453,60 +2331,60 @@ struct ConvexHull
         }
     }
 
-    double min(unsigned int index) const
+    double min(std::uint32_t index) const
     {
-        double m = dbl_max;
+        double m = sDoubleMost;
         for(const auto& edge : _edges)
         {
-            if (edge.first[index] < m) m = edge.first[index];
-            if (edge.second[index] < m) m = edge.second[index];
+            m = std::min(edge.first[static_cast<std::int32_t>(index)], m);
+            m = std::min(edge.second[static_cast<std::int32_t>(index)], m);
         }
         return m;
     }
 
-    double max(unsigned int index) const
+    double max(std::uint32_t index) const
     {
-        double m = -dbl_max;
+        double m = -sDoubleMost;
         for (const auto& edge : _edges)
         {
-            if (edge.first[index] > m) m = edge.first[index];
-            if (edge.second[index] > m) m = edge.second[index];
+            m = std::max(edge.first[static_cast<std::int32_t>(index)], m);
+            m = std::max(edge.second[static_cast<std::int32_t>(index)], m);
         }
         return m;
     }
 
-    double minRatio(const osg::Vec3d& eye, unsigned int index) const
+    double minRatio(const osg::Vec3d& eye, std::uint32_t index) const
     {
-        double m = dbl_max;
+        double m = sDoubleMost;
         osg::Vec3d delta;
-        double ratio;
+        double ratio = NAN;
         for (const auto& edge : _edges)
         {
             delta = edge.first - eye;
-            ratio = delta[index] / delta[1];
-            if (ratio < m) m = ratio;
+            ratio = delta[static_cast<std::int32_t>(index)] / delta[1];
+            m = std::min(ratio, m);
 
             delta = edge.second - eye;
-            ratio = delta[index] / delta[1];
-            if (ratio < m) m = ratio;
+            ratio = delta[static_cast<std::int32_t>(index)] / delta[1];
+            m = std::min(ratio, m);
         }
         return m;
     }
 
-    double maxRatio(const osg::Vec3d& eye, unsigned int index) const
+    double maxRatio(const osg::Vec3d& eye, std::uint32_t index) const
     {
-        double m = -dbl_max;
+        double m = -sDoubleMost;
         osg::Vec3d delta;
-        double ratio;
+        double ratio = NAN;
         for (const auto& edge : _edges)
         {
             delta = edge.first - eye;
-            ratio = delta[index] / delta[1];
-            if (ratio > m) m = ratio;
+            ratio = delta[static_cast<std::int32_t>(index)] / delta[1];
+            m = std::max(ratio, m);
 
             delta = edge.second - eye;
-            ratio = delta[index] / delta[1];
-            if (ratio > m) m = ratio;
+            ratio = delta[static_cast<std::int32_t>(index)] / delta[1];
+            m = std::max(ratio, m);
         }
         return m;
     }
@@ -2532,10 +2410,10 @@ struct RenderLeafBounds
         clip_min_x(-1.0), clip_max_x(1.0),
         clip_min_y(-1.0), clip_max_y(1.0),
         clip_min_z(-1.0), clip_max_z(1.0),
-        clip_min_x_ratio(-dbl_max), clip_max_x_ratio(dbl_max),
-        clip_min_z_ratio(-dbl_max), clip_max_z_ratio(dbl_max),
-        min_x_ratio(dbl_max), max_x_ratio(-dbl_max),
-        min_z_ratio(dbl_max), max_z_ratio(-dbl_max),
+        clip_min_x_ratio(-sDoubleMost), clip_max_x_ratio(sDoubleMost),
+        clip_min_z_ratio(-sDoubleMost), clip_max_z_ratio(sDoubleMost),
+        min_x_ratio(sDoubleMost), max_x_ratio(-sDoubleMost),
+        min_z_ratio(sDoubleMost), max_z_ratio(-sDoubleMost),
         min_x(1.0), max_x(-1.0),
         min_y(1.0), max_y(-1.0),
         min_z(1.0), max_z(-1.0)
@@ -2547,12 +2425,12 @@ struct RenderLeafBounds
     {
         computeRatios = false;
         light_p = p;
-        clip_min_x = -dbl_max; clip_max_x = dbl_max;
-        clip_min_y = -dbl_max; clip_max_y = dbl_max;
-        clip_min_z = -dbl_max; clip_max_z = dbl_max;
-        min_x = dbl_max; max_x = -dbl_max;
-        min_y = dbl_max; max_y = -dbl_max;
-        min_z = dbl_max; max_z = -dbl_max;
+        clip_min_x = -sDoubleMost; clip_max_x = sDoubleMost;
+        clip_min_y = -sDoubleMost; clip_max_y = sDoubleMost;
+        clip_min_z = -sDoubleMost; clip_max_z = sDoubleMost;
+        min_x = sDoubleMost; max_x = -sDoubleMost;
+        min_y = sDoubleMost; max_y = -sDoubleMost;
+        min_z = sDoubleMost; max_z = -sDoubleMost;
     }
 
     void set(const osg::Matrixd& p, osg::Vec3d& e_ls, double nr)
@@ -2616,7 +2494,7 @@ struct RenderLeafBounds
         {
             osg::Vec3d delta = ls-eye_ls;
 
-            double x_ratio, z_ratio;
+            double x_ratio = NAN, z_ratio = NAN;
             if (delta.y()>n)
             {
                 x_ratio = delta.x()/delta.y();
@@ -2628,27 +2506,27 @@ struct RenderLeafBounds
                 z_ratio = delta.z()/n;
             }
 
-            if (x_ratio<min_x_ratio) min_x_ratio = x_ratio;
-            if (x_ratio>max_x_ratio) max_x_ratio = x_ratio;
-            if (z_ratio<min_z_ratio) min_z_ratio = z_ratio;
-            if (z_ratio>max_z_ratio) max_z_ratio = z_ratio;
+            min_x_ratio = std::min(x_ratio, min_x_ratio);
+            max_x_ratio = std::max(x_ratio, max_x_ratio);
+            min_z_ratio = std::min(z_ratio, min_z_ratio);
+            max_z_ratio = std::max(z_ratio, max_z_ratio);
         }
 
         // clip to the light space
-        if (ls.x()<clip_min_x) ls.x()=clip_min_x;
-        if (ls.x()>clip_max_x) ls.x()=clip_max_x;
-        if (ls.y()<clip_min_y) ls.y()=clip_min_y;
-        if (ls.y()>clip_max_y) ls.y()=clip_max_y;
-        if (ls.z()<clip_min_z) ls.z()=clip_min_z;
-        if (ls.z()>clip_max_z) ls.z()=clip_max_z;
+        ls.x() = std::max(ls.x(), clip_min_x);
+        ls.x() = std::min(ls.x(), clip_max_x);
+        ls.y() = std::max(ls.y(), clip_min_y);
+        ls.y() = std::min(ls.y(), clip_max_y);
+        ls.z() = std::max(ls.z(), clip_min_z);
+        ls.z() = std::min(ls.z(), clip_max_z);
 
         // compute the xyz range.
-        if (ls.x()<min_x) min_x=ls.x();
-        if (ls.x()>max_x) max_x=ls.x();
-        if (ls.y()<min_y) min_y=ls.y();
-        if (ls.y()>max_y) max_y=ls.y();
-        if (ls.z()<min_z) { min_z=ls.z(); /* OSG_NOTICE<<" - ";*/ }
-        if (ls.z()>max_z) { max_z=ls.z(); /* OSG_NOTICE<<" + ";*/ }
+        min_x = std::min(ls.x(), min_x);
+        max_x = std::max(ls.x(), max_x);
+        min_y = std::min(ls.y(), min_y);
+        max_y = std::max(ls.y(), max_y);
+        min_z = std::min(ls.z(), min_z); /* OSG_NOTICE<<" - ";*/ 
+        max_z = std::max(ls.z(), max_z); /* OSG_NOTICE<<" + ";*/ 
 
         // OSG_NOTICE<<"   bb.z() in ls = "<<ls.z()<<std::endl;
 
@@ -2656,7 +2534,7 @@ struct RenderLeafBounds
 
     bool                computeRatios;
 
-    unsigned int        numRenderLeaf;
+    std::uint32_t        numRenderLeaf;
 
     osg::Matrixd        light_p;
     osg::Vec3d          eye_ls;
@@ -2678,6 +2556,8 @@ struct RenderLeafBounds
     double min_y, max_y;
     double min_z, max_z;
 };
+}
+
 
 bool MWShadowTechnique::cropShadowCameraToMainFrustum(Frustum& frustum, osg::Camera* camera, double viewNear, double viewFar, std::vector<osg::Plane>& planeList)
 {
@@ -2788,13 +2668,6 @@ bool MWShadowTechnique::adjustPerspectiveShadowMapCameraSettings(osgUtil::Render
     convexHull.clip(osg::Plane(frustum.frustumCenterLine, nearDist));
     convexHull.clip(osg::Plane(-frustum.frustumCenterLine, farDist));
 
-#if 0
-    OSG_NOTICE<<"ws ConvexHull xMin="<<convexHull.min(0)<<", xMax="<<convexHull.max(0)<<std::endl;
-    OSG_NOTICE<<"ws ConvexHull yMin="<<convexHull.min(1)<<", yMax="<<convexHull.max(1)<<std::endl;
-    OSG_NOTICE<<"ws ConvexHull zMin="<<convexHull.min(2)<<", zMax="<<convexHull.max(2)<<std::endl;
-
-    convexHull.output(osg::notify(osg::NOTICE));
-#endif
 
     convexHull.transform(light_vp);
 
@@ -2814,96 +2687,9 @@ bool MWShadowTechnique::adjustPerspectiveShadowMapCameraSettings(osgUtil::Render
         convexHullUnextended.clip(osg::Plane(0.0,1.0,0.0,1.0));
     }
 
-#if 0
-    convexHull.output(osg::notify(osg::NOTICE));
 
-    OSG_NOTICE<<"ls ConvexHull xMin="<<convexHull.min(0)<<", xMax="<<convexHull.max(0)<<std::endl;
-    OSG_NOTICE<<"ls ConvexHull yMin="<<convexHull.min(1)<<", yMax="<<convexHull.max(1)<<std::endl;
-    OSG_NOTICE<<"ls ConvexHull zMin="<<convexHull.min(2)<<", zMax="<<convexHull.max(2)<<std::endl;
-#endif
 
-#if 0
-    // only applicable when the light space contains the whole model contained in the view frustum.
-    {
-        convexHull.clip(osg::Plane(0.0,0.0,1,1.0)); // clip by near plane of light space.
-        convexHull.clip(osg::Plane(0.0,0.0,-1,1.0));  // clip by far plane of light space.
-    }
-#endif
 
-#if 0
-    if (renderStage)
-    {
-#if 1
-        osg::ElapsedTime timer;
-#endif
-
-        RenderLeafTraverser<RenderLeafBounds> rli;
-        rli.set(light_p);
-        rli.traverse(renderStage);
-
-        if (rli.numRenderLeaf==0)
-        {
-            return false;
-        }
-#if 0
-        OSG_NOTICE<<"New Time for RenderLeafTraverser "<<timer.elapsedTime_m()<<"ms, number of render leaves "<<rli.numRenderLeaf<<std::endl;
-        OSG_NOTICE<<"   scene bounds min_x="<<rli.min_x<<", max_x="<<rli.max_x<<std::endl;
-        OSG_NOTICE<<"   scene bounds min_y="<<rli.min_y<<", max_y="<<rli.max_y<<std::endl;
-        OSG_NOTICE<<"   scene bounds min_z="<<rli.min_z<<", max_z="<<rli.max_z<<std::endl;
-#endif
-
-#if 0
-        double widest_x = osg::maximum(fabs(rli.min_x), fabs(rli.max_x));
-        double widest_y = osg::maximum(fabs(rli.min_y), fabs(rli.max_y));
-        double widest_z = osg::maximum(fabs(rli.min_z), fabs(rli.max_z));
-#endif
-
-#if 1
-#if 1
-        convexHull.clip(osg::Plane(1.0,0.0,0.0,-rli.min_x));
-        convexHull.clip(osg::Plane(-1.0,0.0,0.0,rli.max_x));
-
-        convexHullUnextended.clip(osg::Plane(1.0, 0.0, 0.0, -rli.min_x));
-        convexHullUnextended.clip(osg::Plane(-1.0, 0.0, 0.0, rli.max_x));
-#else
-        convexHull.clip(osg::Plane(1.0,0.0,0.0,widest_x));
-        convexHull.clip(osg::Plane(-1.0,0.0,0.0,widest_x));
-#endif
-#if 1
-        convexHull.clip(osg::Plane(0.0,1.0,0.0,-rli.min_y));
-        convexHull.clip(osg::Plane(0.0,-1.0,0.0,rli.max_y));
-
-        convexHullUnextended.clip(osg::Plane(0.0, 1.0, 0.0, -rli.min_y));
-        convexHullUnextended.clip(osg::Plane(0.0, -1.0, 0.0, rli.max_y));
-#endif
-#endif
-
-#if 1
-        convexHull.clip(osg::Plane(0.0,0.0,1.0,-rli.min_z));
-        convexHull.clip(osg::Plane(0.0,0.0,-1.0,rli.max_z));
-
-        convexHullUnextended.clip(osg::Plane(0.0, 0.0, 1.0, -rli.min_z));
-        convexHullUnextended.clip(osg::Plane(0.0, 0.0, -1.0, rli.max_z));
-#elif 0
-        convexHull.clip(osg::Plane(0.0,0.0,1.0,1.0));
-        convexHull.clip(osg::Plane(0.0,0.0,-1.0,1.0));
-#endif
-
-#if 0
-        OSG_NOTICE<<"widest_x = "<<widest_x<<std::endl;
-        OSG_NOTICE<<"widest_y = "<<widest_y<<std::endl;
-        OSG_NOTICE<<"widest_z = "<<widest_z<<std::endl;
-#endif
-    }
-#endif
-
-#if 0
-    convexHull.output(osg::notify(osg::NOTICE));
-
-    OSG_NOTICE<<"after clipped ls ConvexHull xMin="<<convexHull.min(0)<<", xMax="<<convexHull.max(0)<<std::endl;
-    OSG_NOTICE<<"after clipped ls ConvexHull yMin="<<convexHull.min(1)<<", yMax="<<convexHull.max(1)<<std::endl;
-    OSG_NOTICE<<"after clipped ls ConvexHull zMin="<<convexHull.min(2)<<", zMax="<<convexHull.max(2)<<std::endl;
-#endif
 
     double xMin=-1.0, xMax=1.0;
     double yMin=-1.0, yMax=1.0;
@@ -2924,13 +2710,7 @@ bool MWShadowTechnique::adjustPerspectiveShadowMapCameraSettings(osgUtil::Render
         convexHull.transform(light_vp);
     }
 
-#if 0
-    OSG_NOTICE<<"xMin = "<<xMin<<", \txMax = "<<xMax<<std::endl;
-    OSG_NOTICE<<"yMin = "<<yMin<<", \tyMax = "<<yMax<<std::endl;
-    OSG_NOTICE<<"zMin = "<<zMin<<", \tzMax = "<<zMax<<std::endl;
-#endif
 
-#if 1
     // we always want the lightspace to include the computed near plane.
     zMin = -1.0;
     if (xMin!=-1.0 || yMin!=-1.0 || zMin!=-1.0 ||
@@ -2950,14 +2730,9 @@ bool MWShadowTechnique::adjustPerspectiveShadowMapCameraSettings(osgUtil::Render
         light_p.postMult(m);
         light_vp = light_v * light_p;
 
-#if 0
-        OSG_NOTICE<<"Adjusting projection matrix "<<m<<std::endl;
-        convexHull.output(osg::notify(osg::NOTICE));
-#endif
         camera->setProjectionMatrix(light_p);
     }
 
-#endif
 
     osg::Vec3d eye_v = frustum.eye * light_v;
     //osg::Vec3d centerNearPlane_v = frustum.centerNearPlane * light_v;
@@ -2977,13 +2752,6 @@ bool MWShadowTechnique::adjustPerspectiveShadowMapCameraSettings(osgUtil::Render
     //OSG_NOTICE<<"viewdir_v="<<viewdir_v<<std::endl;
 
     osg::Vec3d eye_ls = frustum.eye * light_vp;
-#if 0
-    if (eye_ls.y()>-1.0)
-    {
-        OSG_NOTICE<<"Eye point within light space - use standard shadow map."<<std::endl;
-        return true;
-    }
-#endif
 
     //osg::Vec3d centerNearPlane_ls = frustum.centerNearPlane * light_vp;
     //osg::Vec3d centerFarPlane_ls = frustum.centerFarPlane * light_vp;
@@ -3001,11 +2769,8 @@ bool MWShadowTechnique::adjustPerspectiveShadowMapCameraSettings(osgUtil::Render
 
     //OSG_NOTICE<<"n = "<<n<<", eye_ls.y()="<<eye_ls.y()<<", eye_v="<<eye_v<<", eye="<<frustum.eye<<std::endl;
     double min_n = osg::maximum(-1.0-eye_ls.y(), settings->getMinimumShadowMapNearFarRatio());
-    if (n<min_n)
-    {
-        //OSG_NOTICE<<"Clamping n to eye point"<<std::endl;
-        n=min_n;
-    }
+    n = std::max(n, min_n); //OSG_NOTICE<<"Clamping n to eye point"<<std::endl;
+        
 
     //n = min_n;
 
@@ -3023,19 +2788,14 @@ bool MWShadowTechnique::adjustPerspectiveShadowMapCameraSettings(osgUtil::Render
     osg::Matrixd lightView;
     lightView.makeLookAt(virtual_eye, virtual_eye+lightdir, up);
 
-#if 0
-    OSG_NOTICE<<"n = "<<n<<", f="<<f<<std::endl;
-    OSG_NOTICE<<"eye_ls = "<<eye_ls<<", virtual_eye="<<virtual_eye<<std::endl;
-    OSG_NOTICE<<"frustum.eyes="<<frustum.eye<<std::endl;
-#endif
 
     double min_x_ratio = 0.0;
     double max_x_ratio = 0.0;
-    double min_z_ratio = dbl_max;
-    double max_z_ratio = -dbl_max;
+    double min_z_ratio = sDoubleMost;
+    double max_z_ratio = -sDoubleMost;
 
-    min_x_ratio = convexHull.valid() ? convexHull.minRatio(virtual_eye,0) : -dbl_max;
-    max_x_ratio = convexHull.valid() ? convexHull.maxRatio(virtual_eye,0) : dbl_max;
+    min_x_ratio = convexHull.valid() ? convexHull.minRatio(virtual_eye,0) : -sDoubleMost;
+    max_x_ratio = convexHull.valid() ? convexHull.maxRatio(virtual_eye,0) : sDoubleMost;
     //min_z_ratio = convexHull.minRatio(virtual_eye,2);
     //max_z_ratio = convexHull.maxRatio(virtual_eye,2);
 
@@ -3045,58 +2805,11 @@ bool MWShadowTechnique::adjustPerspectiveShadowMapCameraSettings(osgUtil::Render
         max_z_ratio = convexHullUnextended.maxRatio(virtual_eye, 2);
     }
 
-#if 0
-    OSG_NOTICE<<"convexHull min_x_ratio = "<<min_x_ratio<<std::endl;
-    OSG_NOTICE<<"convexHull max_x_ratio = "<<max_x_ratio<<std::endl;
-    OSG_NOTICE<<"convexHull min_z_ratio = "<<min_z_ratio<<std::endl;
-    OSG_NOTICE<<"convexHull max_z_ratio = "<<max_z_ratio<<std::endl;
-#endif
 
-    #if 0
-    if (renderStage)
-    {
-#if 1
-        osg::ElapsedTime timer;
-#endif
-
-        RenderLeafTraverser<RenderLeafBounds> rli;
-        rli.set(light_p, virtual_eye, n);
-        rli.traverse(renderStage);
-
-        if (rli.numRenderLeaf==0)
-        {
-            return false;
-        }
-
-#if 0
-        OSG_NOTICE<<"Time for RenderLeafTraverser "<<timer.elapsedTime_m()<<"ms, number of render leaves "<<rli.numRenderLeaf<<std::endl;
-        OSG_NOTICE<<"scene bounds min_x="<<rli.min_x<<", max_x="<<rli.max_x<<std::endl;
-        OSG_NOTICE<<"scene bounds min_y="<<rli.min_y<<", max_y="<<rli.max_y<<std::endl;
-        OSG_NOTICE<<"scene bounds min_z="<<rli.min_z<<", max_z="<<rli.max_z<<std::endl;
-        OSG_NOTICE<<"min_x_ratio="<<rli.min_x_ratio<<", max_x_ratio="<<rli.max_x_ratio<<std::endl;
-        OSG_NOTICE<<"min_z_ratio="<<rli.min_z_ratio<<", max_z_ratio="<<rli.max_z_ratio<<std::endl;
-#endif
-        if (rli.min_x_ratio>min_x_ratio) min_x_ratio = rli.min_x_ratio;
-        if (rli.max_x_ratio<max_x_ratio) max_x_ratio = rli.max_x_ratio;
-
-        if (min_z_ratio == dbl_max || rli.min_z_ratio > min_z_ratio)
-            min_z_ratio = rli.min_z_ratio;
-        if (max_z_ratio == -dbl_max || rli.max_z_ratio < max_z_ratio)
-            max_z_ratio = rli.max_z_ratio;
-    }
-#endif
     double best_x_ratio = osg::maximum(fabs(min_x_ratio),fabs(max_x_ratio));
     double best_z_ratio = osg::maximum(fabs(min_z_ratio),fabs(max_z_ratio));
 
     //best_z_ratio = osg::maximum(1.0, best_z_ratio);
-#if 0
-    OSG_NOTICE<<"min_x_ratio = "<<min_x_ratio<<std::endl;
-    OSG_NOTICE<<"max_x_ratio = "<<max_x_ratio<<std::endl;
-    OSG_NOTICE<<"best_x_ratio = "<<best_x_ratio<<std::endl;
-    OSG_NOTICE<<"min_z_ratio = "<<min_z_ratio<<std::endl;
-    OSG_NOTICE<<"max_z_ratio = "<<max_z_ratio<<std::endl;
-    OSG_NOTICE<<"best_z_ratio = "<<best_z_ratio<<std::endl;
-#endif
 
     //best_z_ratio *= 10.0;
 
@@ -3131,18 +2844,12 @@ bool MWShadowTechnique::adjustPerspectiveShadowMapCameraSettings(osgUtil::Render
         }
     }
 
-#if 0
-    OSG_NOTICE<<"light_p = "<<light_p<<std::endl;
-    OSG_NOTICE<<"lightView = "<<lightView<<std::endl;
-    OSG_NOTICE<<"lightPerspective = "<<lightPerspective<<std::endl;
-    OSG_NOTICE<<"light_persp result = "<<light_persp<<std::endl;
-#endif
     camera->setProjectionMatrix(light_persp);
 
     return true;
 }
 
-void MWShadowTechnique::assignShadowStateSettings(osgUtil::CullVisitor& cv, osg::Camera* camera, unsigned int sm_i, Uniforms& uniforms)
+void MWShadowTechnique::assignShadowStateSettings(osgUtil::CullVisitor& cv, osg::Camera* camera, std::uint32_t sm_i, Uniforms& uniforms)
 {
     osg::Matrix inverseViewMatrix = osg::Matrix::inverse(*cv.getModelViewMatrix());
     osg::Matrix shadowSpaceMatrix = inverseViewMatrix *
@@ -3172,7 +2879,7 @@ void MWShadowTechnique::assignShadowStateSettings(osgUtil::CullVisitor& cv, osg:
     shadowSpaceUniform->set(shadowSpaceMatrix);
 }
 
-void SceneUtil::MWShadowTechnique::assignValidRegionSettings(osgUtil::CullVisitor & cv, osg::Camera* camera, unsigned int sm_i, Uniforms & uniforms)
+void SceneUtil::MWShadowTechnique::assignValidRegionSettings(osgUtil::CullVisitor & cv, osg::Camera* camera, std::uint32_t sm_i, Uniforms & uniforms)
 {
     osg::Matrix validRegionMatrix = osg::Matrix::inverse(*cv.getModelViewMatrix()) *  camera->getViewMatrix() * camera->getProjectionMatrix();
 
@@ -3202,7 +2909,7 @@ void MWShadowTechnique::cullShadowReceivingScene(osgUtil::CullVisitor* cv) const
     OSG_INFO<<"cullShadowReceivingScene()"<<std::endl;
 
     // record the traversal mask on entry so we can reapply it later.
-    unsigned int traversalMask = cv->getTraversalMask();
+    std::uint32_t traversalMask = cv->getTraversalMask();
 
     cv->setTraversalMask( traversalMask & _shadowedScene->getShadowSettings()->getReceivesShadowTraversalMask() );
 
@@ -3218,7 +2925,7 @@ void MWShadowTechnique::cullShadowCastingScene(osgUtil::CullVisitor* cv, osg::Ca
     OSG_INFO<<"cullShadowCastingScene()"<<std::endl;
 
     // record the traversal mask on entry so we can reapply it later.
-    unsigned int traversalMask = cv->getTraversalMask();
+    std::uint32_t traversalMask = cv->getTraversalMask();
 
     // NerevarMoon: _shadowOnlyMask casts even when the viewing camera culls it
     cv->setTraversalMask( (traversalMask | _shadowOnlyMask) & _shadowedScene->getShadowSettings()->getCastsShadowTraversalMask() );
@@ -3230,7 +2937,7 @@ void MWShadowTechnique::cullShadowCastingScene(osgUtil::CullVisitor* cv, osg::Ca
     return;
 }
 
-osg::StateSet* MWShadowTechnique::prepareStateSetForRenderingShadow(ViewDependentData& vdd, unsigned int traversalNumber) const
+osg::StateSet* MWShadowTechnique::prepareStateSetForRenderingShadow(ViewDependentData& vdd, std::uint32_t traversalNumber) const
 {
     OSG_INFO<<"   prepareStateSetForRenderingShadow() "<<vdd.getStateSet(traversalNumber)<<std::endl;
 
@@ -3258,42 +2965,36 @@ osg::StateSet* MWShadowTechnique::prepareStateSetForRenderingShadow(ViewDependen
     }
 
     LightDataList& pll = vdd.getLightDataList();
-    for(LightDataList::iterator itr = pll.begin();
-        itr != pll.end();
-        ++itr)
+    for(auto & itr : pll)
     {
         // 3. create per light/per shadow map division of lightspace/frustum
         //    create a list of light/shadow map data structures
 
-        LightData& pl = (**itr);
+        LightData& pl = (*itr);
 
         // if no texture units have been activated for this light then no shadow state required.
         if (pl.textureUnits.empty()) continue;
 
-        for(LightData::ActiveTextureUnits::iterator atu_itr = pl.textureUnits.begin();
-            atu_itr != pl.textureUnits.end();
-            ++atu_itr)
+        for(std::uint32_t & textureUnit : pl.textureUnits)
         {
-            OSG_INFO<<"   Need to assign state for "<<*atu_itr<<std::endl;
+            OSG_INFO<<"   Need to assign state for "<<textureUnit<<std::endl;
         }
 
     }
 
     const ShadowSettings* settings = getShadowedScene()->getShadowSettings();
-    unsigned int shadowMapModeValue = settings->getUseOverrideForShadowMapTexture() ?
+    std::uint32_t shadowMapModeValue = settings->getUseOverrideForShadowMapTexture() ?
                                             osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE :
                                             osg::StateAttribute::ON;
 
 
     ShadowDataList& sdl = vdd.getShadowDataList();
-    for(ShadowDataList::iterator itr = sdl.begin();
-        itr != sdl.end();
-        ++itr)
+    for(auto & itr : sdl)
     {
         // 3. create per light/per shadow map division of lightspace/frustum
         //    create a list of light/shadow map data structures
 
-        ShadowData& sd = (**itr);
+        ShadowData& sd = (*itr);
 
         OSG_INFO<<"   ShadowData for "<<sd._textureUnit<<std::endl;
 
@@ -3303,19 +3004,17 @@ osg::StateSet* MWShadowTechnique::prepareStateSetForRenderingShadow(ViewDependen
     return stateset;
 }
 
-void MWShadowTechnique::resizeGLObjectBuffers(unsigned int /*maxSize*/)
+void MWShadowTechnique::resizeGLObjectBuffers(std::uint32_t /*maxSize*/)
 {
     // the way that ViewDependentData is mapped shouldn't
 }
 
 void MWShadowTechnique::releaseGLObjects(osg::State* state) const
 {
-    std::lock_guard<std::mutex> lock(_viewDependentDataMapMutex);
-    for(ViewDependentDataMap::const_iterator itr = _viewDependentDataMap.begin();
-        itr != _viewDependentDataMap.end();
-        ++itr)
+    std::scoped_lock lock(_viewDependentDataMapMutex);
+    for(const auto & itr : _viewDependentDataMap)
     {
-        ViewDependentData* vdd = itr->second.get();
+        ViewDependentData* vdd = itr.second.get();
         if (vdd)
         {
             vdd->releaseGLObjects(state);
@@ -3325,16 +3024,18 @@ void MWShadowTechnique::releaseGLObjects(osg::State* state) const
         _debugHud->releaseGLObjects(state);
 }
 
+namespace
+{
 class DoubleBufferCallback : public osg::Callback
 {
 public:
-    DoubleBufferCallback(osg::NodeList &children) : mChildren(children) {}
+    explicit DoubleBufferCallback(osg::NodeList &children) : mChildren(children) {}
 
     bool run(osg::Object* node, osg::Object* visitor) override
     {
         // We can't use a static cast as NodeVisitor virtually inherits from Object
         osg::ref_ptr<osg::NodeVisitor> nodeVisitor = visitor->asNodeVisitor();
-        unsigned int traversalNumber = nodeVisitor->getTraversalNumber();
+        std::uint32_t traversalNumber = nodeVisitor->getTraversalNumber();
         mChildren[traversalNumber % 2]->accept(*nodeVisitor);
 
         return true;
@@ -3343,8 +3044,10 @@ public:
 protected:
     osg::NodeList mChildren;
 };
+}
 
-SceneUtil::MWShadowTechnique::DebugHUD::DebugHUD(int numberOfShadowMapsPerLight) : mDebugProgram(new osg::Program)
+
+SceneUtil::MWShadowTechnique::DebugHUD::DebugHUD(std::int32_t numberOfShadowMapsPerLight) : mDebugProgram(new osg::Program)
 {
     osg::ref_ptr<osg::Shader> vertexShader = new osg::Shader(osg::Shader::VERTEX, debugVertexShaderSource);
     mDebugProgram->addShader(vertexShader);
@@ -3389,11 +3092,11 @@ SceneUtil::MWShadowTechnique::DebugHUD::DebugHUD(int numberOfShadowMapsPerLight)
     frustumDrawElements->push_back(3);
     frustumDrawElements->push_back(7);
 
-    for (int i = 0; i < numberOfShadowMapsPerLight; ++i)
+    for (std::int32_t i = 0; i < numberOfShadowMapsPerLight; ++i)
         addAnotherShadowMap();
 }
 
-void SceneUtil::MWShadowTechnique::DebugHUD::draw(osg::ref_ptr<osg::Texture2D> texture, unsigned int shadowMapNumber, const osg::Matrixd &matrix, osgUtil::CullVisitor& cv)
+void SceneUtil::MWShadowTechnique::DebugHUD::draw(const osg::ref_ptr<osg::Texture2D>& texture, std::uint32_t shadowMapNumber, const osg::Matrixd &matrix, osgUtil::CullVisitor& cv)
 {
     // It might be possible to change shadow settings at runtime
     if (shadowMapNumber > mDebugCameras.size())
@@ -3407,7 +3110,7 @@ void SceneUtil::MWShadowTechnique::DebugHUD::draw(osg::ref_ptr<osg::Texture2D> t
     stateSet->addUniform(frustumUniform);
 
     // Some of these calls may be superfluous.
-    unsigned int traversalMask = cv.getTraversalMask();
+    std::uint32_t traversalMask = cv.getTraversalMask();
     cv.setTraversalMask(mDebugGeometry[shadowMapNumber]->getNodeMask());
     cv.pushStateSet(stateSet);
     mDebugCameras[shadowMapNumber]->accept(cv);
@@ -3428,17 +3131,17 @@ void SceneUtil::MWShadowTechnique::DebugHUD::releaseGLObjects(osg::State* state)
         node->releaseGLObjects(state);
 }
 
-void SceneUtil::MWShadowTechnique::DebugHUD::setFrustumVertices(osg::ref_ptr<osg::Vec3Array> vertices, unsigned int traversalNumber)
+void SceneUtil::MWShadowTechnique::DebugHUD::setFrustumVertices(const osg::ref_ptr<osg::Vec3Array>& vertices, std::uint32_t traversalNumber)
 {
     mFrustumGeometries[traversalNumber % 2]->setVertexArray(vertices);
 }
 
 void SceneUtil::MWShadowTechnique::DebugHUD::addAnotherShadowMap()
 {
-    size_t shadowMapNumber = mDebugCameras.size();
+    std::size_t shadowMapNumber = mDebugCameras.size();
 
     mDebugCameras.push_back(new osg::Camera);
-    mDebugCameras[shadowMapNumber]->setViewport(static_cast<int>(200 * shadowMapNumber), 0, 200, 200);
+    mDebugCameras[shadowMapNumber]->setViewport(static_cast<std::int32_t>(200 * shadowMapNumber), 0, 200, 200);
     mDebugCameras[shadowMapNumber]->setRenderOrder(osg::Camera::POST_RENDER);
     mDebugCameras[shadowMapNumber]->setClearColor(osg::Vec4(1.0, 1.0, 0.0, 1.0));
     mDebugCameras[shadowMapNumber]->getOrCreateStateSet()->setMode(GL_DEPTH_TEST, osg::StateAttribute::OFF);

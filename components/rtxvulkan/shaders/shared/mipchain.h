@@ -4,47 +4,57 @@
 #include <components/rtx/shaders/hosttypes.h>
 #include <components/rtx/shaders/portable.h>
 
-// The chain a file did not carry, made on the device: what `mipchain.comp` is told about the level
-// it writes. `Rtx::TextureData::wantsCompletedChain` says what the chain is and why.
+// A chain of halvings under an image whose first level a dispatch wrote, in one dispatch by AMD's single-pass
+// downsampler (`extern/fidelityfx/gpu/spd`): `mipchain.comp`, which `MipChainPass` records.
 
 #ifdef RTX_HOST
 namespace Rtx::Shaders
 {
 #endif
 
-    /// Where `mipchain.comp` binds what it reads and writes in set 0, and how many there are. The
-    /// shader's layout and the pass's own layout and writes are numbered by these and by nothing
-    /// else, so the two cannot drift apart.
+    /// The most levels a chain is built down by: the downsampler's twelve, under a first level of 4096 texels a side.
+    const uint MIPCHAIN_LEVELS_MOST = 12u;
+
+    /// Where `mipchain.comp` binds what it reads and writes in set 0, and how many there are: the first level, the
+    /// counter the workgroups of the chain meet at, and a binding a level written, the first of them the image's
+    /// second level.
     const uint MIPCHAIN_BIND_SOURCE = 0;
-    const uint MIPCHAIN_BIND_ABOVE = 1;
-    const uint MIPCHAIN_BIND_INTO = 2;
-    const uint MIPCHAIN_BINDINGS = 3;
+    const uint MIPCHAIN_BIND_COUNTER = 1;
+    const uint MIPCHAIN_BIND_LEVEL_0 = 2;
+    const uint MIPCHAIN_BINDINGS = MIPCHAIN_BIND_LEVEL_0 + MIPCHAIN_LEVELS_MOST;
 
-    /// The chain's workgroup, square.
-    const uint MIP_CHAIN_WORKGROUP = 16u;
+    /// The downsampler's workgroup: 256 lanes, a tile of 64 by 64 texels of the first level.
+    const uint MIPCHAIN_WORKGROUP = 256u;
+    const uint MIPCHAIN_TILE = 64u;
 
-    /// One level of the chain, which is one dispatch.
+    /// How many chains one record builds side by side, a counter each: the sea's two cascades of two tiles.
+    const uint MIPCHAIN_CHAINS_MOST = 4u;
+
+    /// How far apart the counters stand, in bytes, each bound alone: the largest `minStorageBufferOffsetAlignment`
+    /// Vulkan allows. Bound whole, the chains of one record wrote one buffer, and synchronization validation reads
+    /// that as a hazard between them, which it cannot tell apart from one.
+    const uint MIPCHAIN_COUNTER_STRIDE = 256u;
+
+    /// What one chain is told.
     struct MipChainConstants
     {
-        /// Which level is written: the finest is the file's own, fetched from the upload, and
-        /// every other is the box over the one above it.
-        uint mLevel;
+        /// The first level's side, square and a power of two: each level is exactly half the one above it.
+        uint mSide;
 
-        uint mWidth;
-        uint mHeight;
+        /// How many levels are written below the first.
+        uint mLevels;
 
-        /// Whether the bytes are display-encoded, so the box averages in light and writes back
-        /// encoded; nought for a format with no curve under it.
+        /// How many workgroups the dispatch launched, which the last of them to finish counts to.
+        uint mWorkGroups;
+
+        /// One where the image is display-encoded and its storage view is not (`ImageDescription::mStorageFormat`):
+        /// each texel is decoded before the mean and the mean encoded before it is stored, so the chain averages light
+        /// as a blit through the encoded format does.
         uint mEncoded;
-
-        /// Whether the alpha is coverage, as a colour's is (`Rtx::TextureEncoding::Colour`), and
-        /// the colours are weighed by it; nought for data and a normal map, whose alpha is a
-        /// channel like any other — a height, a gloss — and whose box is even.
-        uint mCoverage;
     };
 
 #ifdef RTX_HOST
-    static_assert(sizeof(MipChainConstants) == 20, "MipChainConstants must be scalar-packed on every side");
+    static_assert(sizeof(MipChainConstants) == 16, "MipChainConstants must be scalar-packed on every side");
 }
 #endif
 

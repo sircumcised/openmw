@@ -52,17 +52,13 @@ namespace Files
         {
         public:
             common_config_file_iterator() { found_eof(); }
-            common_config_file_iterator(const std::set<std::string>& allowed_options, bool allow_unregistered = false);
+            explicit common_config_file_iterator(
+                const std::set<std::string>& allowed_options, bool allow_unregistered = false);
 
-            virtual ~common_config_file_iterator() {}
+            virtual ~common_config_file_iterator() = default;
 
         public: // Method required by eof_iterator
             void get();
-
-#if BOOST_WORKAROUND(_MSC_VER, <= 1900)
-            void decrement() {}
-            void advance(difference_type) {}
-#endif
 
         protected: // Stubs for derived classes
             // Obtains next line from the config file
@@ -70,10 +66,7 @@ namespace Files
             // The most clean thing would be to pass 'line_iterator' to
             // constructor of this class, but to avoid templating this class
             // we'd need polymorphic iterator, which does not exist yet.
-            virtual bool getline(std::string&)
-            {
-                return false;
-            }
+            virtual bool getline(std::string&) { return false; }
 
         protected:
             /** Adds another allowed option. If the 'name' ends with
@@ -99,9 +92,9 @@ namespace Files
             : allowed_options(allowed_options)
             , m_allow_unregistered(allow_unregistered)
         {
-            for (std::set<std::string>::const_iterator i = allowed_options.begin(); i != allowed_options.end(); ++i)
+            for (const auto& allowed_option : allowed_options)
             {
-                add_option(i->c_str());
+                add_option(allowed_option.c_str());
             }
         }
 
@@ -117,16 +110,16 @@ namespace Files
                 // lower_bound will return that element.
                 // If some element is prefix of 's', then lower_bound will
                 // return the next element.
-                std::set<std::string>::iterator i = allowed_prefixes.lower_bound(s);
+                auto i = allowed_prefixes.lower_bound(s);
                 if (i != allowed_prefixes.end())
                 {
-                    if (i->find(s) == 0)
+                    if (i->starts_with(s))
                         bad_prefixes = true;
                 }
                 if (i != allowed_prefixes.begin())
                 {
                     --i;
-                    if (s.find(*i) == 0)
+                    if (s.starts_with(*i))
                         bad_prefixes = true;
                 }
                 if (bad_prefixes)
@@ -140,7 +133,7 @@ namespace Files
 
         std::string trim_ws(const std::string& s)
         {
-            std::string::size_type n, n2;
+            std::string::size_type n = 0, n2 = 0;
             n = s.find_first_not_of(" \t\r\n");
             if (n == std::string::npos)
                 return std::string();
@@ -154,7 +147,7 @@ namespace Files
         void common_config_file_iterator::get()
         {
             std::string s;
-            std::string::size_type n;
+            std::string::size_type n = 0;
             bool found = false;
 
             while (this->getline(s))
@@ -174,7 +167,7 @@ namespace Files
                         if (*m_prefix.rbegin() != '.')
                             m_prefix += '.';
                     }
-                    else if ((n = s.find('=')) != std::string::npos)
+                    else if (n = s.find('='); n != std::string::npos)
                     {
 
                         std::string name = m_prefix + trim_ws(s.substr(0, n));
@@ -207,14 +200,16 @@ namespace Files
 
         bool common_config_file_iterator::allowed_option(const std::string& s) const
         {
-            std::set<std::string>::const_iterator i = allowed_options.find(s);
+            auto i = allowed_options.find(s);
             if (i != allowed_options.end())
                 return true;
             // If s is "pa" where "p" is allowed prefix then
             // lower_bound should find the element after "p".
             // This depends on 'allowed_prefixes' invariant.
             i = allowed_prefixes.lower_bound(s);
-            if (i != allowed_prefixes.begin() && s.find(*--i) == 0)
+            // The step inside the test is the loop it means.
+            // NOLINTNEXTLINE(bugprone-inc-dec-in-conditions)
+            if (i != allowed_prefixes.begin() && s.starts_with(*--i))
                 return true;
             return false;
         }
@@ -269,9 +264,9 @@ namespace Files
         std::set<std::string> allowed_options;
 
         const std::vector<boost::shared_ptr<bpo::option_description>>& options = desc.options();
-        for (unsigned i = 0; i < options.size(); ++i)
+        for (const auto& option : options)
         {
-            const bpo::option_description& d = *options[i];
+            const bpo::option_description& d = *option;
 
             if (d.long_name().empty())
                 boost::throw_exception(

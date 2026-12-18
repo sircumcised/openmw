@@ -1,12 +1,11 @@
-#ifndef OPENMW_COMPONENTS_ESMLOADER_RECORD_H
-#define OPENMW_COMPONENTS_ESMLOADER_RECORD_H
-
-#include <components/esm3/loadcell.hpp>
-#include <components/misc/algorithm.hpp>
+#pragma once
 
 #include <algorithm>
 #include <utility>
 #include <vector>
+
+#include <components/esm3/loadcell.hpp>
+#include <components/misc/algorithm.hpp>
 
 namespace EsmLoader
 {
@@ -41,5 +40,3 @@ namespace EsmLoader
         return result;
     }
 }
-
-#endif

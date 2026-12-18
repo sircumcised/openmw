@@ -14,12 +14,12 @@
 #include <osg/Vec3f>
 #include <volk.h>
 
-#include <apps/components_tests/rtx/support/device/harness.hpp>
-#include <apps/components_tests/rtx/support/device/readback.hpp>
-#include <components/rtx/environment/wavecascade.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/readback.hpp>
 #include <components/rtx/shaders/scene.h>
 #include <components/rtx/shaders/wave.h>
 #include <components/rtx/world/frameworld.hpp>
+#include <components/rtx/world/wavecascade.hpp>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
 #include <components/rtxvulkan/device/memory/buffer.hpp>
@@ -73,8 +73,8 @@ namespace Rtx
         struct Sampled
         {
             osg::Vec2f mSlope;
-            float mSlopeSquared;
-            float mHeightSquared;
+            float mSlopeSquared{};
+            float mHeightSquared{};
 
             osg::Vec3f mCurve;
         };
@@ -82,12 +82,17 @@ namespace Rtx
         /// The two the chain runs through, built once for a whole test.
         struct Passes
         {
+            PipelineLayout mRowsLayout;
+            PipelineLayout mColumnsLayout;
             ComputePipeline<Shaders::WaveRowsConstants> mRows;
             ComputePipeline<Shaders::WaveColumnsConstants> mColumns;
 
             explicit Passes(const Device& device)
-                : mRows(device, sRowsBindings, {}, "waverows.comp.spv", "test-waverows")
-                , mColumns(device, sColumnsBindings, {}, "wavecolumns.comp.spv", "test-wavecolumns")
+                : mRowsLayout(computeLayout<Shaders::WaveRowsConstants>(device, sRowsBindings))
+                , mColumnsLayout(computeLayout<Shaders::WaveColumnsConstants>(device, sColumnsBindings))
+                , mRows(device, { .mLayout = mRowsLayout, .mModule = "waverows.comp.spv", .mName = "test-waverows" })
+                , mColumns(device,
+                      { .mLayout = mColumnsLayout, .mModule = "wavecolumns.comp.spv", .mName = "test-wavecolumns" })
             {
             }
         };
@@ -194,9 +199,10 @@ namespace Rtx
             const Passes passes(device);
 
             constexpr float amplitude = 0.5f;
-            constexpr int middle = static_cast<int>(sCount) / 2;
+            constexpr std::int32_t middle = static_cast<std::int32_t>(sCount) / 2;
 
-            for (const std::pair<int, int>& place : { std::pair{ 3, 0 }, std::pair{ 0, -2 }, std::pair{ 2, -5 } })
+            for (const std::pair<std::int32_t, std::int32_t>& place :
+                { std::pair{ 3, 0 }, std::pair{ 0, -2 }, std::pair{ 2, -5 } })
             {
                 const auto [alongX, alongY] = place;
 
@@ -271,8 +277,8 @@ namespace Rtx
 
             constexpr float amplitude = 0.5f;
             constexpr float rate = 2.9f;
-            constexpr int middle = static_cast<int>(sCount) / 2;
-            constexpr int alongX = 3;
+            constexpr std::int32_t middle = static_cast<std::int32_t>(sCount) / 2;
+            constexpr std::int32_t alongX = 3;
 
             std::vector<osg::Vec2f> table(sCells);
             std::vector<float> turning(sCells, 0.0f);
@@ -295,7 +301,7 @@ namespace Rtx
 
                 const long double turns = static_cast<long double>(rate)
                     * (static_cast<long double>(clock.x()) + static_cast<long double>(clock.y()));
-                const float phase
+                const auto phase
                     = static_cast<float>((turns - std::floor(turns)) * 2.0L * std::numbers::pi_v<long double>);
 
                 const float wavenumber = Shaders::TAU / sExtent * static_cast<float>(alongX);

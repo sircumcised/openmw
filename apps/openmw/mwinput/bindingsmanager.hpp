@@ -1,8 +1,10 @@
-#ifndef MWINPUT_MWBINDINGSMANAGER_H
-#define MWINPUT_MWBINDINGSMANAGER_H
+#pragma once
 
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -20,13 +22,13 @@ namespace MWInput
 
         virtual ~BindingsManager();
 
-        std::string_view getActionDescription(int action);
-        std::string getActionKeyBindingName(int action);
-        std::string getActionControllerBindingName(int action);
-        const std::initializer_list<int>& getActionKeySorting();
-        const std::initializer_list<int>& getActionControllerSorting();
+        std::string_view getActionDescription(std::int32_t action);
+        std::string getActionKeyBindingName(std::int32_t action);
+        std::string getActionControllerBindingName(std::int32_t action);
+        const std::initializer_list<std::int32_t>& getActionKeySorting();
+        const std::initializer_list<std::int32_t>& getActionControllerSorting();
 
-        void enableDetectingBindingMode(int action, bool keyboard);
+        void enableDetectingBindingMode(std::int32_t action, bool keyboard);
         bool isDetectingBindingState() const;
 
         void loadKeyDefaults(bool force = false);
@@ -40,14 +42,14 @@ namespace MWInput
 
         void setJoystickDeadZone(float deadZone);
 
-        bool isLeftOrRightButton(int action, bool joystick) const;
+        bool isLeftOrRightButton(std::int32_t action, bool joystick) const;
 
-        bool actionIsActive(int id) const;
-        float getActionValue(int id) const; // returns value in range [0, 1]
+        bool actionIsActive(std::int32_t id) const;
+        float getActionValue(std::int32_t id) const; // returns value in range [0, 1]
 
         SDL_Gamepad* getControllerOrNull() const;
 
-        void mousePressed(const SDL_MouseButtonEvent& evt, Uint8 deviceID);
+        void mousePressed(const SDL_MouseButtonEvent& arg, Uint8 deviceID);
         void mouseReleased(const SDL_MouseButtonEvent& arg, Uint8 deviceID);
         void mouseMoved(const SDLUtil::MouseMotionEvent& arg);
         void mouseWheelMoved(const SDL_MouseWheelEvent& arg);
@@ -55,15 +57,21 @@ namespace MWInput
         void keyPressed(const SDL_KeyboardEvent& arg);
         void keyReleased(const SDL_KeyboardEvent& arg);
 
-        void controllerAdded(int deviceID, const SDL_GamepadDeviceEvent& arg);
+        void controllerAdded(std::int32_t deviceID, const SDL_GamepadDeviceEvent& arg);
         void controllerRemoved(const SDL_GamepadDeviceEvent& arg);
-        void controllerButtonPressed(int deviceID, const SDL_GamepadButtonEvent& arg);
-        void controllerButtonReleased(int deviceID, const SDL_GamepadButtonEvent& arg);
-        void controllerAxisMoved(int deviceID, const SDL_GamepadAxisEvent& arg);
+        void controllerButtonPressed(std::int32_t deviceID, const SDL_GamepadButtonEvent& arg);
+        void controllerButtonReleased(std::int32_t deviceID, const SDL_GamepadButtonEvent& arg);
+        void controllerAxisMoved(std::int32_t deviceID, const SDL_GamepadAxisEvent& arg);
 
-        SDL_Scancode getKeyBinding(int actionId);
+        /// **Tells the controls where the controller's axes stand, `standing` by axis, each that stands elsewhere than
+        /// they last heard**: a menu keeps the axis events it acts on, and a stick let go there left its action held
+        /// once the menu closed (upstream #8863). An axis that stands where they heard it is told nothing, so a key
+        /// held on the same action stays held.
+        void catchUpControllerAxes(std::span<const Sint16, SDL_GAMEPAD_AXIS_COUNT> standing);
 
-        void actionValueChanged(int action, float currentValue, float previousValue);
+        SDL_Scancode getKeyBinding(std::int32_t actionId);
+
+        void actionValueChanged(std::int32_t action, float currentValue, float previousValue);
 
         void saveBindings();
 
@@ -76,6 +84,8 @@ namespace MWInput
         std::filesystem::path mUserFile;
 
         bool mDragDrop;
+
+        /// Each axis's value as the controls last heard it, at rest until they hear one.
+        std::array<Sint16, SDL_GAMEPAD_AXIS_COUNT> mHeardAxes{};
     };
 }
-#endif

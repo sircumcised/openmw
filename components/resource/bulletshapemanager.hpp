@@ -1,6 +1,6 @@
-#ifndef OPENMW_COMPONENTS_BULLETSHAPEMANAGER_H
-#define OPENMW_COMPONENTS_BULLETSHAPEMANAGER_H
+#pragma once
 
+#include <cstdint>
 #include <memory>
 
 #include <osg/ref_ptr>
@@ -22,12 +22,12 @@ namespace Resource
     /// Handles loading, caching and "instancing" of bullet shapes.
     /// A shape 'instance' is a clone of another shape, with the goal of setting a different scale on this instance.
     /// @note May be used from any thread.
-    class BulletShapeManager : public ResourceManager<std::shared_ptr<const BulletShape>>
+    class BulletShapeManager : public BudgetedResourceManager<std::shared_ptr<const BulletShape>>
     {
     public:
         BulletShapeManager(
-            const VFS::Manager* vfs, SceneManager* sceneMgr, NifFileManager* nifFileManager, double expiryDelay);
-        ~BulletShapeManager();
+            const VFS::Manager* vfs, SceneManager* sceneMgr, NifFileManager* nifFileManager, CacheBudget& budget);
+        ~BulletShapeManager() override;
 
         /// @note May return a null pointer if the object has no shape.
         std::shared_ptr<const BulletShape> getShape(VFS::Path::NormalizedView name);
@@ -46,9 +46,12 @@ namespace Resource
 
         void clearCache() override;
 
-        void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
+        void reportStats(std::uint32_t frameNumber, osg::Stats* stats) const override;
 
     private:
+        /// The shape at `name` built from its file, or null where it has none: `getShape`'s one load.
+        Loaded<std::shared_ptr<const BulletShape>> load(VFS::Path::NormalizedView name);
+
         std::shared_ptr<BulletShapeInstance> createInstance(VFS::Path::NormalizedView name);
 
         std::unique_ptr<MultiObjectCache<std::shared_ptr<BulletShapeInstance>>> mInstanceCache;
@@ -57,5 +60,3 @@ namespace Resource
     };
 
 }
-
-#endif

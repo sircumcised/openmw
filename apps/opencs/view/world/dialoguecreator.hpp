@@ -1,10 +1,11 @@
-#ifndef CSV_WORLD_DIALOGUECREATOR_H
-#define CSV_WORLD_DIALOGUECREATOR_H
+#pragma once
 
-#include "genericcreator.hpp"
+#include <cstdint>
 
 #include <apps/opencs/model/world/universalid.hpp>
-#include <apps/opencs/view/world/creator.hpp>
+
+#include "creator.hpp"
+#include "genericcreator.hpp"
 
 class QUndoStack;
 
@@ -23,14 +24,14 @@ namespace CSVWorld
 {
     class DialogueCreator : public GenericCreator
     {
-        int mType;
+        std::int32_t mType;
 
     protected:
         void configureCreateCommand(CSMWorld::CreateCommand& command) const override;
 
     public:
         explicit DialogueCreator(
-            CSMWorld::Data& worldData, QUndoStack& undoStack, const CSMWorld::UniversalId& id, int type);
+            CSMWorld::Data& worldData, QUndoStack& undoStack, const CSMWorld::UniversalId& id, std::int32_t type);
     };
 
     class TopicCreatorFactory : public CreatorFactoryBase
@@ -47,5 +48,3 @@ namespace CSVWorld
         ///< The ownership of the returned Creator is transferred to the caller.
     };
 }
-
-#endif

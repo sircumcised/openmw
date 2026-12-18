@@ -1,7 +1,9 @@
-#ifndef GAME_SOUND_SOUND_H
-#define GAME_SOUND_SOUND_H
+#pragma once
 
 #include <algorithm>
+#include <cstdint>
+
+#include <glm/vec3.hpp>
 
 #include "soundoutput.hpp"
 
@@ -19,26 +21,26 @@ namespace MWSound
     };
 
     // For testing individual PlayMode flags
-    inline int operator&(int a, PlayMode b)
+    inline std::int32_t operator&(std::int32_t a, PlayMode b)
     {
-        return a & static_cast<int>(b);
+        return a & static_cast<std::int32_t>(b);
     }
-    inline int operator&(PlayMode a, PlayMode b)
+    inline std::int32_t operator&(PlayMode a, PlayMode b)
     {
-        return static_cast<int>(a) & static_cast<int>(b);
+        return static_cast<std::int32_t>(a) & static_cast<std::int32_t>(b);
     }
 
     struct SoundParams
     {
-        osg::Vec3f mPos;
-        osg::Vec3f mLastPos;
-        osg::Vec3f mVel;
+        glm::vec3 mPos{ 0.0f };
+        glm::vec3 mLastPos{ 0.0f };
+        glm::vec3 mVel{ 0.0f };
         float mVolume = 1.0f;
         float mBaseVolume = 1.0f;
         float mPitch = 1.0f;
         float mMinDistance = 1.0f;
         float mMaxDistance = 1000.0f;
-        int mFlags = 0;
+        std::int32_t mFlags = 0;
         float mFadeVolume = 1.0f;
         float mFadeTarget = 0.0f;
         float mFadeStep = 0.0f;
@@ -46,10 +48,6 @@ namespace MWSound
 
     class SoundBase
     {
-        SoundBase& operator=(const SoundBase&) = delete;
-        SoundBase(const SoundBase&) = delete;
-        SoundBase(SoundBase&&) = delete;
-
         SoundParams mParams;
 
     protected:
@@ -58,9 +56,17 @@ namespace MWSound
         friend class OpenALOutput;
 
     public:
-        void setPosition(const osg::Vec3f& pos) { mParams.mPos = pos; }
-        void setLastPosition(const osg::Vec3f& lastpos) { mParams.mLastPos = lastpos; }
-        void setVelocity(const osg::Vec3f& vel) { mParams.mVel = vel; }
+        void setPosition(const glm::vec3& pos) { mParams.mPos = pos; }
+        void setLastPosition(const glm::vec3& lastpos) { mParams.mLastPos = lastpos; }
+        void setVelocity(const glm::vec3& vel) { mParams.mVel = vel; }
+
+        /// Moves a tracked sound to pos and derives its velocity from the distance covered in dt seconds.
+        void moveTo(const glm::vec3& pos, float dt)
+        {
+            mParams.mLastPos = mParams.mPos;
+            mParams.mPos = pos;
+            mParams.mVel = (mParams.mPos - mParams.mLastPos) / dt;
+        }
         void setVolume(float volume) { mParams.mVolume = volume; }
         void setBaseVolume(float volume) { mParams.mBaseVolume = volume; }
         void setFadeout(float duration) { setFade(duration, 0.0, Play_StopAtFadeEnd); }
@@ -96,7 +102,7 @@ namespace MWSound
         /// once the fade duration has passed or the target volume has been
         /// reached. If Play_FadeExponential is set, enables the exponential
         /// fade mode (see above).
-        void setFade(float duration, float targetVolume, int flags = 0)
+        void setFade(float duration, float targetVolume, std::int32_t flags = 0)
         {
             // Approximation of log(1%) (i.e., -40 dB).
             constexpr float minus40Decibel = -4.6f;
@@ -153,9 +159,9 @@ namespace MWSound
             return getInFade() || !(mParams.mFlags & Play_StopAtFadeEnd);
         }
 
-        const osg::Vec3f& getPosition() const { return mParams.mPos; }
-        const osg::Vec3f& getLastPosition() const { return mParams.mLastPos; }
-        const osg::Vec3f& getVelocity() const { return mParams.mVel; }
+        const glm::vec3& getPosition() const { return mParams.mPos; }
+        const glm::vec3& getLastPosition() const { return mParams.mLastPos; }
+        const glm::vec3& getVelocity() const { return mParams.mVel; }
         float getRealVolume() const { return mParams.mVolume * mParams.mBaseVolume * mParams.mFadeVolume; }
         float getPitch() const { return mParams.mPitch; }
         float getMinDistance() const { return mParams.mMinDistance; }
@@ -175,27 +181,26 @@ namespace MWSound
         }
 
         SoundBase() = default;
+        ~SoundBase() = default;
+        SoundBase(const SoundBase&) = delete;
+        SoundBase& operator=(const SoundBase&) = delete;
     };
 
     class Sound : public SoundBase
     {
-        Sound& operator=(const Sound&) = delete;
-        Sound(const Sound&) = delete;
-        Sound(Sound&&) = delete;
-
     public:
         Sound() = default;
+        ~Sound() = default;
+        Sound(const Sound&) = delete;
+        Sound& operator=(const Sound&) = delete;
     };
 
     class Stream : public SoundBase
     {
-        Stream& operator=(const Stream&) = delete;
-        Stream(const Stream&) = delete;
-        Stream(Stream&&) = delete;
-
     public:
         Stream() = default;
+        ~Stream() = default;
+        Stream(const Stream&) = delete;
+        Stream& operator=(const Stream&) = delete;
     };
 }
-
-#endif

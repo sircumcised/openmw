@@ -1,6 +1,7 @@
-#ifndef OPENMW_MWWORLD_ESMSTORE_H
-#define OPENMW_MWWORLD_ESMSTORE_H
+#pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -77,6 +78,7 @@ namespace ESM
 namespace ESM4
 {
     class Reader;
+    struct AcousticSpace;
     struct Activator;
     struct ActorCharacter;
     struct ActorCreature;
@@ -89,6 +91,7 @@ namespace ESM4
     struct Container;
     struct Creature;
     struct Door;
+    struct Eyes;
     struct Flora;
     struct Furniture;
     struct Hair;
@@ -109,6 +112,7 @@ namespace ESM4
     struct Race;
     struct Reference;
     struct Sound;
+    struct SoundOutputModel;
     struct SoundReference;
     struct Static;
     struct StaticCollection;
@@ -145,15 +149,17 @@ namespace MWWorld
             // Special entry which is hardcoded and not loaded from an ESM
             Store<ESM::Attribute>,
 
-            Store<ESM4::Activator>, Store<ESM4::ActorCharacter>, Store<ESM4::ActorCreature>, Store<ESM4::Ammunition>,
-            Store<ESM4::Armor>, Store<ESM4::ArmorAddon>, Store<ESM4::Book>, Store<ESM4::Cell>, Store<ESM4::Clothing>,
-            Store<ESM4::Container>, Store<ESM4::Creature>, Store<ESM4::Door>, Store<ESM4::Furniture>,
-            Store<ESM4::Flora>, Store<ESM4::Hair>, Store<ESM4::HeadPart>, Store<ESM4::Ingredient>, Store<ESM4::ItemMod>,
-            Store<ESM4::Land>, Store<ESM4::LandTexture>, Store<ESM4::LevelledCreature>, Store<ESM4::LevelledItem>,
-            Store<ESM4::LevelledNpc>, Store<ESM4::Light>, Store<ESM4::MiscItem>, Store<ESM4::MovableStatic>,
-            Store<ESM4::Npc>, Store<ESM4::Outfit>, Store<ESM4::Potion>, Store<ESM4::Race>, Store<ESM4::Reference>,
-            Store<ESM4::Sound>, Store<ESM4::SoundReference>, Store<ESM4::Static>, Store<ESM4::StaticCollection>,
-            Store<ESM4::Terminal>, Store<ESM4::TextureSet>, Store<ESM4::Tree>, Store<ESM4::Weapon>, Store<ESM4::World>>;
+            Store<ESM4::AcousticSpace>, Store<ESM4::Activator>, Store<ESM4::ActorCharacter>, Store<ESM4::ActorCreature>,
+            Store<ESM4::Ammunition>, Store<ESM4::Armor>, Store<ESM4::ArmorAddon>, Store<ESM4::Book>, Store<ESM4::Cell>,
+            Store<ESM4::Clothing>, Store<ESM4::Container>, Store<ESM4::Creature>, Store<ESM4::Door>, Store<ESM4::Eyes>,
+            Store<ESM4::Furniture>, Store<ESM4::Flora>, Store<ESM4::Hair>, Store<ESM4::HeadPart>,
+            Store<ESM4::Ingredient>, Store<ESM4::ItemMod>, Store<ESM4::Land>, Store<ESM4::LandTexture>,
+            Store<ESM4::LevelledCreature>, Store<ESM4::LevelledItem>, Store<ESM4::LevelledNpc>, Store<ESM4::Light>,
+            Store<ESM4::MiscItem>, Store<ESM4::MovableStatic>, Store<ESM4::Npc>, Store<ESM4::Outfit>,
+            Store<ESM4::Potion>, Store<ESM4::Race>, Store<ESM4::Reference>, Store<ESM4::Sound>,
+            Store<ESM4::SoundOutputModel>, Store<ESM4::SoundReference>, Store<ESM4::Static>,
+            Store<ESM4::StaticCollection>, Store<ESM4::Terminal>, Store<ESM4::TextureSet>, Store<ESM4::Tree>,
+            Store<ESM4::Weapon>, Store<ESM4::World>>;
 
     private:
         template <typename T>
@@ -167,7 +173,7 @@ namespace MWWorld
 
         struct RefInfo
         {
-            int mCount = 0;
+            std::int32_t mCount = 0;
             std::vector<const ESM::Cell*> mCells;
         };
 
@@ -176,14 +182,14 @@ namespace MWWorld
         std::vector<StoreBase*> mStores;
         std::vector<DynamicStore*> mDynamicStores;
 
-        uint64_t mDynamicCount;
+        std::uint64_t mDynamicCount;
 
         mutable std::unordered_map<ESM::RefId, std::weak_ptr<MWMechanics::SpellList>> mSpellListCache;
 
         /// Validate entries in store after setup
         void validate();
 
-        void countAllCellRefsAndMarkKeys(ESM::ReadersCache& readers);
+        void countAllCellRefsAndMarkKeys(ESM::ReadersCache& readers, Loading::Listener* listener);
 
         template <class T>
         void removeMissingObjects(Store<T>& store);
@@ -208,9 +214,9 @@ namespace MWWorld
         iterator end() const { return mDynamicStores.end(); }
 
         /// Look up the given ID in 'all'. Returns 0 if not found.
-        int find(const ESM::RefId& id) const;
+        std::int32_t find(const ESM::RefId& id) const;
 
-        int findStatic(const ESM::RefId& id) const;
+        std::int32_t findStatic(const ESM::RefId& id) const;
 
         ESMStore();
         ~ESMStore();
@@ -225,7 +231,7 @@ namespace MWWorld
         void validateDynamic();
 
         void load(ESM::ESMReader& esm, Loading::Listener* listener, ESM::Dialogue*& dialogue);
-        void loadESM4(ESM4::Reader& esm, Loading::Listener* listener);
+        void loadESM4(ESM4::Reader& reader, Loading::Listener* listener);
 
         template <class T>
         const Store<T>& get() const
@@ -293,20 +299,20 @@ namespace MWWorld
         // This method must be called once, after loading all master/plugin files. This can only be done
         //  from the outside, so it must be public.
         void setUp();
-        void validateRecords(ESM::ReadersCache& readers);
+        void validateRecords(ESM::ReadersCache& readers, Loading::Listener* listener);
 
-        size_t countSavedGameRecords() const;
+        std::size_t countSavedGameRecords() const;
 
         void write(ESM::ESMWriter& writer, Loading::Listener& progress) const;
 
-        bool readRecord(ESM::ESMReader& reader, uint32_t typeId);
+        bool readRecord(ESM::ESMReader& reader, std::uint32_t typeId);
         ///< \return Known type?
 
         // To be called when we are done with dynamic record loading
         void checkPlayer();
 
         /// @return The number of instances defined in the base files. Excludes changes from the save file.
-        int getRefCount(const ESM::RefId& id) const;
+        std::int32_t getRefCount(const ESM::RefId& id) const;
 
         /// @return Cells defining the ref, exteriors first.
         std::span<const ESM::Cell* const> getRefCells(const ESM::RefId& id) const;
@@ -316,16 +322,11 @@ namespace MWWorld
         std::pair<std::shared_ptr<MWMechanics::SpellList>, bool> getSpellList(ESM::RefId id, bool autoCalc) const;
     };
     template <>
-    const ESM::Cell* ESMStore::insert<ESM::Cell>(const ESM::Cell& cell);
+    const ESM::Cell* ESMStore::insert<ESM::Cell>(const ESM::Cell& x);
 
     template <>
-    const ESM::NPC* ESMStore::insert<ESM::NPC>(const ESM::NPC& npc);
+    const ESM::NPC* ESMStore::insert<ESM::NPC>(const ESM::NPC& x);
 
     template <class T>
-    concept HasRecordId = requires
-    {
-        T::sRecordId;
-    };
+    concept HasRecordId = requires { T::sRecordId; };
 }
-
-#endif

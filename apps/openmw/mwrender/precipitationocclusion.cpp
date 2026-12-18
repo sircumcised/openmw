@@ -1,20 +1,17 @@
 #include "precipitationocclusion.hpp"
 
 #include <cassert>
+#include <cstdint>
 
 #include <osgUtil/CullVisitor>
 
-#include <components/crashcatcher/crash.hpp>
+#include <apps/openmw/mwbase/environment.hpp>
 #include <components/misc/constants.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/depth.hpp>
-#include <components/sceneutil/positionattitudetransform.hpp>
-#include <components/sceneutil/util.hpp>
 #include <components/settings/values.hpp>
 #include <components/shader/shadermanager.hpp>
-
-#include "../mwbase/environment.hpp"
 
 #include "vismask.hpp"
 
@@ -23,7 +20,7 @@ namespace
     class PrecipitationOcclusionUpdater : public SceneUtil::StateSetUpdater
     {
     public:
-        PrecipitationOcclusionUpdater(osg::ref_ptr<osg::Texture2D> depthTexture)
+        explicit PrecipitationOcclusionUpdater(osg::ref_ptr<osg::Texture2D> depthTexture)
             : mDepthTexture(std::move(depthTexture))
         {
         }
@@ -37,7 +34,7 @@ namespace
         }
         void apply(osg::StateSet* stateset, osg::NodeVisitor* nv) override
         {
-            osg::Camera* camera = Crash::notNull(nv->asCullVisitor(), "a cull by no cull visitor")->getCurrentCamera();
+            osg::Camera* camera = nv->asCullVisitor()->getCurrentCamera();
             stateset->getUniform("depthSpaceMatrix")->set(camera->getViewMatrix() * camera->getProjectionMatrix());
         }
 
@@ -72,7 +69,7 @@ namespace
         }
         void apply(osg::StateSet* stateset, osg::NodeVisitor* nv) override
         {
-            osg::Camera* camera = Crash::notNull(nv->asCullVisitor(), "a cull by no cull visitor")->getCurrentCamera();
+            osg::Camera* camera = nv->asCullVisitor()->getCurrentCamera();
             stateset->getUniform("projectionMatrix")->set(camera->getProjectionMatrix());
         }
 
@@ -91,7 +88,7 @@ namespace MWRender
         , mRootNode(rootNode)
         , mSceneCamera(camera)
     {
-        constexpr int rttSize = 256;
+        constexpr std::int32_t rttSize = 256;
 
         mDepthTexture = new osg::Texture2D;
         mDepthTexture->setTextureSize(rttSize, rttSize);

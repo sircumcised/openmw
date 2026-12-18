@@ -1,11 +1,14 @@
-#ifndef CSM_WOLRD_COLUMNBASE_H
-#define CSM_WOLRD_COLUMNBASE_H
+#pragma once
 
+#include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <QVariant>
+
+#include "universalid.hpp"
 
 namespace CSMWorld
 {
@@ -25,7 +28,8 @@ namespace CSMWorld
         {
             Role_Flags = Qt::UserRole,
             Role_Display = Qt::UserRole + 1,
-            Role_ColumnId = Qt::UserRole + 2
+            Role_ColumnId = Qt::UserRole + 2,
+            Role_RecordTypes = Qt::UserRole + 3
         };
 
         enum Flags
@@ -150,11 +154,11 @@ namespace CSMWorld
             Display_NestedHeader
         };
 
-        int mColumnId;
-        int mFlags;
+        std::int32_t mColumnId;
+        std::int32_t mFlags;
         Display mDisplayType;
 
-        ColumnBase(int columnId, Display displayType, int flag);
+        ColumnBase(std::int32_t columnId, Display displayType, std::int32_t flag);
 
         virtual ~ColumnBase() = default;
 
@@ -165,7 +169,10 @@ namespace CSMWorld
 
         virtual std::string getTitle() const;
 
-        virtual int getId() const;
+        virtual std::int32_t getId() const;
+
+        virtual std::vector<UniversalId::Type> getRecordTypes() const;
+        ///< Record types which use this column, empty if all records use it.
 
         static bool isId(Display display);
 
@@ -179,13 +186,21 @@ namespace CSMWorld
         std::vector<NestableColumn*> mNestedColumns;
 
     public:
-        NestableColumn(int columnId, Display displayType, int flag);
+        NestableColumn(std::int32_t columnId, Display displayType, std::int32_t flag);
 
-        ~NestableColumn();
+        ~NestableColumn() override;
+        NestableColumn(const NestableColumn&) = delete;
+        NestableColumn& operator=(const NestableColumn&) = delete;
 
         void addColumn(CSMWorld::NestableColumn* column);
 
-        const ColumnBase& nestedColumn(int subColumn) const;
+        template <typename ColumnT, typename... Args>
+        void addColumn(Args&&... args)
+        {
+            addColumn(new ColumnT(std::forward<Args>(args)...));
+        }
+
+        const ColumnBase& nestedColumn(std::int32_t subColumn) const;
 
         bool hasChildren() const;
     };
@@ -193,7 +208,7 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct Column : public NestableColumn
     {
-        Column(int columnId, Display displayType, int flags = Flag_Table | Flag_Dialogue)
+        Column(std::int32_t columnId, Display displayType, std::int32_t flags = Flag_Table | Flag_Dialogue)
             : NestableColumn(columnId, displayType, flags)
         {
         }
@@ -209,7 +224,8 @@ namespace CSMWorld
     template <typename ESXRecordT>
     struct NestedParentColumn : public Column<ESXRecordT>
     {
-        NestedParentColumn(int id, int flags = ColumnBase::Flag_Dialogue, bool fixedRows = false)
+        explicit NestedParentColumn(
+            std::int32_t id, std::int32_t flags = ColumnBase::Flag_Dialogue, bool fixedRows = false)
             : Column<ESXRecordT>(id, ColumnBase::Display_NestedHeader, flags)
             , mFixedRows(fixedRows)
         {
@@ -238,7 +254,8 @@ namespace CSMWorld
 
     struct NestedChildColumn : public NestableColumn
     {
-        NestedChildColumn(int id, Display display, int flags = ColumnBase::Flag_Dialogue, bool isEditable = true);
+        NestedChildColumn(
+            std::int32_t id, Display display, std::int32_t flags = ColumnBase::Flag_Dialogue, bool isEditable = true);
 
         bool isEditable() const override;
 
@@ -248,5 +265,3 @@ namespace CSMWorld
 }
 
 Q_DECLARE_METATYPE(CSMWorld::ColumnBase::TableEditModes)
-
-#endif

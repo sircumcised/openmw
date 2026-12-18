@@ -14,6 +14,7 @@
 #include <components/rtx/renderer/renderer.hpp>
 #include <components/rtx/world/weather.hpp>
 
+#include "checks.hpp"
 #include "picturemean.hpp"
 
 namespace osg
@@ -31,48 +32,12 @@ namespace RtxTool
     class PictureShelf;
     class RunRecord;
 
-    /// What a stop asked for and what it came to, beside the frame it drew.
+    /// Writes what `Actions` asks of the place a stop stood at: what a stop produces, apart from what drove it
+    /// there. A picture, its frame times, a scene report, a map tile, a doll, a listing and a set of claims each
+    /// need the renderer and a path, and none needs the schedule, the route, the camera or the sky.
     ///
-    /// **Named for the reason `FrameContext` is.** Each of these is read by one claim and by nothing
-    /// else, so one value carries them past `write` and `runChecks`, which read neither.
-    ///
-    /// Borrowed and valid for one stop.
-    struct StopFacts
-    {
-        /// Every measured frame's figures, which only the frame series reads.
-        const FrameSamples& mSamples;
-
-        /// What the stop's route came to, which only `CrossingsAppend` reads.
-        const Crossings& mCrossings;
-
-        /// What the stop asked its camera to be, which only `CameraStands` reads.
-        const Stand& mStand;
-
-        /// The weather the stop named, which only `SkyNamed` reads.
-        std::optional<Rtx::Weather> mWeather;
-
-        /// How many frames the ring held at each submit, which only `FramesOverlap` reads.
-        const Overlap& mOverlap;
-
-        /// What the frames' zones came to, what the hold's own clock read, and how long a hold
-        /// the run asked for, which only `QueueHeld` reads.
-        std::span<const GpuZone> mZones;
-        const HoldTimes& mHold;
-        double mHoldAskedMs = 0.0;
-
-        /// What the measured frames wrote that was not finite, summed, which only `Finite` reads.
-        const Rtx::NotFinite& mNotFinite;
-    };
-
-    /// Writes what `Actions` asks of the place a stop stood at.
-    ///
-    /// **What a stop produces, apart from what drove it there.** A picture, its frame times, a
-    /// scene report, a contact sheet, a map tile, a doll, a listing and a set of claims each need
-    /// the renderer and a path. None of them needs the schedule, the route, the camera or the sky,
-    /// so none of them is a member of the thing that owns those.
-    ///
-    /// **Held for the whole run for its read-back buffer alone.** Three of the writers land a frame
-    /// in host memory, and a stop that allocates one is a stop measuring its own allocator.
+    /// Held for the whole run for its read-back buffer alone: three of the writers land a frame in host memory,
+    /// and a stop that allocates one is a stop measuring its own allocator.
     class StopWriter
     {
     public:
@@ -89,12 +54,10 @@ namespace RtxTool
             const StopFacts& facts, RunRecord& record, PictureShelf* shelf);
 
     private:
-        /// The frame a writer reads, what put it together, and where it says its answer.
-        ///
-        /// **None of the three is a member.** The renderer and the reconstruction both arrive per
-        /// frame — `Session` is built before the engine, so there is no renderer to hold — and
-        /// the record belongs to the run rather than to the writing. Bundling them keeps the three
-        /// off every writer's signature.
+        /// The frame a writer reads, what put it together, and where it says its answer. None of the three is a
+        /// member: the renderer and the reconstruction arrive per frame (`Session` is built before the engine, so
+        /// there is no renderer to hold), and the record belongs to the run. Bundled to keep them off every
+        /// writer's signature.
         struct Writing
         {
             const MWRender::FrameContext& mContext;
@@ -110,21 +73,14 @@ namespace RtxTool
         static bool writePicture(const Writing& into, const std::filesystem::path& file, std::uint32_t width,
             std::uint32_t height, std::span<const std::uint16_t> samples);
 
-        /// The last measured frame, as a PNG: as its bytes, or where `deep` its sum at sixteen bits a
-        /// channel (`Actions::mDeepCapture`).
-        void writeCapture(const Writing& into, const std::filesystem::path& file, bool deep);
+        /// The last measured frame, as a PNG at the capture's depth.
+        void writeCapture(const Writing& into, const Actions::Capture& capture);
 
         /// The last measured frame, added to `mean`, which is written once it holds its count.
         void addToMean(const Writing& into, const Actions::Mean& mean);
 
         /// Every measured frame's figures, a frame a line.
         void writeFrameTimes(const Writing& into, const std::filesystem::path& file, const FrameSamples& samples);
-
-        /// What the renderer was handed, as `scene` reports it.
-        void reportScene(const Writing& into);
-
-        /// Every texture the scene holds, vanilla beside de-lit, as one sheet.
-        void writeSheet(const Writing& into, const std::filesystem::path& sheet);
 
         /// One local-map tile of wherever the stop stands.
         void writeMapTile(const Writing& into, const std::filesystem::path& file);
@@ -144,14 +100,6 @@ namespace RtxTool
 
         /// Writes a picture that is already in main memory, bottom row first, as a PNG.
         void writeImage(const Writing& into, const osg::Image& drawn, const std::filesystem::path& file);
-
-        /// Asks every check the stop named, and reports each one's answer.
-        void runChecks(const Writing& into, std::span<const Check> checks, const StopFacts& facts);
-
-        /// Whether one check holds of what the run was handed and what it drew, with what it found
-        /// in `found` either way.
-        static bool checkHolds(const MWRender::FrameContext& context, const MWRender::FrameReport& report, Check check,
-            const StopFacts& facts, std::string& found);
 
         /// What a read back lands in, refilled per stop and never freed.
         std::vector<std::uint8_t> mPixels;

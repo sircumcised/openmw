@@ -3,17 +3,16 @@
 #include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <limits>
-#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
 
 #include <components/crashcatcher/crashnote.hpp>
 #include <components/debug/debuglog.hpp>
-
 #include <components/rtxvulkan/device/memory/barriers.hpp>
 #include <components/rtxvulkan/device/memory/image.hpp>
 #include <components/rtxvulkan/device/memory/imageuse.hpp>
@@ -28,10 +27,10 @@ namespace Rtx
 {
     namespace
     {
-        /// Waits for what `poll` answers for — `VK_SUCCESS` once it is done, `VK_NOT_READY` while it
-        /// runs, an error where the asking failed — and says in the log how long `what` ran to its
-        /// end or its failure, and how long it had run at every doubling past a quarter of a second
-        /// while it runs, with what `where` says of the queue.
+        /// Waits for what `poll` answers for — `VK_SUCCESS` once done, `VK_NOT_READY` while it runs, an
+        /// error where the asking failed, which ends as a device that failed — and logs how long `what` ran to its
+        /// end, and at every doubling past a quarter of a second while it runs, with what `where` says of the queue.
+        /// **No longer than any wait on the device**, `sPatience`, past which it ends as one that never answered.
         template <class Poll, class Where>
         void watchToItsEnd(const std::string& what, Poll poll, Where where)
         {
@@ -47,11 +46,13 @@ namespace Rtx
                     Log(Debug::Info) << what << " ran in " << ran.count() << " ms";
                     return;
                 }
+                // **A watch that failed is a device that failed**, as every other wait on it is: a batch counted as run
+                // here would be given back while the queue may still read it.
                 if (status != VK_NOT_READY)
-                {
-                    Log(Debug::Error) << what << ": " << resultName(status) << " after " << ran.count() << " ms";
-                    return;
-                }
+                    deviceFailed(what + ": " + std::string(resultName(status)) + " after " + std::to_string(ran.count())
+                        + " ms" + where());
+                if (ran >= std::chrono::nanoseconds(sPatience))
+                    deviceFailed(timedOut(what.c_str(), sPatience) + where());
                 if (ran >= reportAt)
                 {
                     Log(Debug::Warning) << what << " still running after " << ran.count() << " ms" << where();
@@ -62,7 +63,7 @@ namespace Rtx
         }
     }
 
-    CommandPool::CommandPool(const Device& device)
+    CommandPool::CommandPool(Key, const Device& device)
         : mDevice(device)
     {
         const VkCommandPoolCreateInfo create{
@@ -77,8 +78,10 @@ namespace Rtx
 
     void CommandPool::defer(VkCommandBuffer commands)
     {
+        mThread.check();
         close(commands);
-        checkVk(vkEndCommandBuffer(commands), "vkEndCommandBuffer");
+        checkVk(mDevice, vkEndCommandBuffer(commands), "vkEndCommandBuffer");
+        assert(mDeferred.size() < sDeferredMost && "recordings deferred past their bound: no submit carried them");
         mDeferred.push_back(commands);
         if (mDevice.watchesSubmits())
             mDeferredNotes.emplace_back(Crash::ownNote());
@@ -183,6 +186,14 @@ namespace Rtx
         [[maybe_unused]] const std::uint64_t taken = timeline.next();
         assert(taken == value && "a timeline value taken off the device's thread between the signal and the submit");
 
+        // **Retired here, the moment they are on the queue, and under the value this submit signals**: they run
+        // ahead of `commands` and are finished when it is. Moved after the caller's wait instead, a wait that threw
+        // left submitted buffers deferred, for the pool's last submit to hand the queue a second time.
+        for (const VkCommandBuffer deferred : mDeferred)
+            mRetiring.hold(value, deferred);
+        mDeferred.clear();
+        mDeferredNotes.clear();
+
         if (watched)
             watch(value);
         return value;
@@ -212,19 +223,11 @@ namespace Rtx
     std::uint64_t CommandPool::submit(VkCommandBuffer commands, const std::span<const VkSemaphoreSubmitInfo> waits,
         const std::span<const VkSemaphoreSubmitInfo> signals)
     {
+        mThread.check();
         close(commands);
-        checkVk(vkEndCommandBuffer(commands), "vkEndCommandBuffer");
+        checkVk(mDevice, vkEndCommandBuffer(commands), "vkEndCommandBuffer");
 
-        const std::uint64_t value = submitWithDeferred(commands, waits, signals);
-
-        // Under the value this submit signals: the deferred batches run ahead of `commands` and
-        // are finished when it is.
-        for (VkCommandBuffer deferred : mDeferred)
-            mRetiring.hold(value, std::move(deferred));
-        mDeferred.clear();
-        mDeferredNotes.clear();
-
-        return value;
+        return submitWithDeferred(commands, waits, signals);
     }
 
     void CommandPool::collect()
@@ -244,7 +247,7 @@ namespace Rtx
     void CommandPool::releaseRetired(const std::uint64_t finished)
     {
         mRetiring.releaseThrough(finished, [&](const VkCommandBuffer commands) { mSpare.push_back(commands); });
-        mRetiringStaging.releaseThrough(finished, [&](const std::size_t block) { mSpareStaging.push_back(block); });
+        mStaging.releaseThrough(finished, mDevice.getTimeline().getKnownFinished());
     }
 
     void CommandPool::discard(VkCommandBuffer commands)
@@ -263,6 +266,7 @@ namespace Rtx
 
     VkCommandBuffer CommandPool::take()
     {
+        mThread.check();
         if (!mSpare.empty())
         {
             const VkCommandBuffer spare = mSpare.back();
@@ -279,7 +283,8 @@ namespace Rtx
         };
 
         VkCommandBuffer commands = VK_NULL_HANDLE;
-        checkVk(vkAllocateCommandBuffers(mDevice.getHandle(), &allocate, &commands), "vkAllocateCommandBuffers");
+        checkVk(
+            mDevice, vkAllocateCommandBuffers(mDevice.getHandle(), &allocate, &commands), "vkAllocateCommandBuffers");
         return commands;
     }
 
@@ -297,7 +302,7 @@ namespace Rtx
     {
         const std::uint64_t until = mDevice.getTimeline().getNext();
         for (VkCommandBuffer buffer : commands)
-            mRetiring.hold(until, std::move(buffer));
+            mRetiring.hold(until, buffer);
     }
 
     LentCommands::LentCommands(LentCommands&& other) noexcept
@@ -339,77 +344,6 @@ namespace Rtx
         mBuffers.clear();
     }
 
-    std::size_t CommandPool::takeStaging(const VkDeviceSize bytes)
-    {
-        const std::optional<std::size_t> fits = bestFit(
-            mSpareStaging, [&](const std::size_t block) { return mStaging[block].getSize(); }, bytes);
-        if (fits.has_value())
-        {
-            const std::size_t block = mSpareStaging[*fits];
-            mSpareStaging[*fits] = mSpareStaging.back();
-            mSpareStaging.pop_back();
-            return block;
-        }
-
-        Buffer made = Buffer::staging(
-            mDevice, std::max(bytes, sStagingBlock), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, "staging block");
-        mStagingBytes += made.getSize();
-        if (!mLetGoStaging.empty())
-        {
-            const std::size_t block = mLetGoStaging.back();
-            mLetGoStaging.pop_back();
-            mStaging[block] = std::move(made);
-            return block;
-        }
-
-        mStaging.push_back(std::move(made));
-        return mStaging.size() - 1;
-    }
-
-    void CommandPool::trimStaging(const VkDeviceSize keep)
-    {
-        std::ranges::sort(mSpareStaging, [&](const std::size_t one, const std::size_t other) {
-            return mStaging[one].getSize() < mStaging[other].getSize();
-        });
-
-        VkDeviceSize kept = 0;
-        std::size_t keeping = 0;
-        while (keeping < mSpareStaging.size() && kept + mStaging[mSpareStaging[keeping]].getSize() <= keep)
-            kept += mStaging[mSpareStaging[keeping++]].getSize();
-
-        for (std::size_t at = keeping; at < mSpareStaging.size(); ++at)
-        {
-            mStagingBytes -= mStaging[mSpareStaging[at]].getSize();
-            mStaging[mSpareStaging[at]] = Buffer{};
-            mLetGoStaging.push_back(mSpareStaging[at]);
-        }
-        mSpareStaging.resize(keeping);
-    }
-
-    void CommandPool::shedStaging(const VkDeviceSize keep)
-    {
-        if (mStagingBytes <= keep || mSpareStaging.empty())
-            return;
-
-        const auto largest = std::ranges::max_element(
-            mSpareStaging, {}, [&](const std::size_t block) { return mStaging[block].getSize(); });
-        const std::size_t block = *largest;
-        *largest = mSpareStaging.back();
-        mSpareStaging.pop_back();
-
-        mStagingBytes -= mStaging[block].getSize();
-        mStaging[block] = Buffer{};
-        mLetGoStaging.push_back(block);
-    }
-
-    VkDeviceSize CommandPool::getStagingSize(const VkBuffer block) const
-    {
-        const auto found
-            = std::ranges::find_if(mStaging, [&](const Buffer& staging) { return staging.getHandle() == block; });
-        assert(found != mStaging.end() && "a staging block the pool never made");
-        return found->getSize();
-    }
-
     std::size_t CommandPool::takeHold()
     {
         if (!mFreeHolds.empty())
@@ -431,13 +365,9 @@ namespace Rtx
         mFreeHolds.push_back(hold);
     }
 
-    void CommandPool::giveStaging(const std::size_t block, const std::uint64_t readUntil)
-    {
-        mRetiringStaging.hold(readUntil, std::size_t{ block });
-    }
-
     Recording CommandPool::begin(VkCommandBuffer commands)
     {
+        mThread.check();
         assert(std::ranges::find(mOpen, commands) == mOpen.end() && "a recording begun twice");
         mOpen.push_back(commands);
         try
@@ -455,7 +385,7 @@ namespace Rtx
     void CommandPool::unwind(VkCommandBuffer commands)
     {
         close(commands);
-        checkVk(vkResetCommandBuffer(commands, 0), "vkResetCommandBuffer");
+        checkVk(mDevice, vkResetCommandBuffer(commands, 0), "vkResetCommandBuffer");
     }
 
     Recording::Recording(CommandPool& pool, VkCommandBuffer commands)
@@ -503,24 +433,22 @@ namespace Rtx
             .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
             .pInheritanceInfo = nullptr,
         };
-        checkVk(vkBeginCommandBuffer(commands, &begin), "vkBeginCommandBuffer");
+        checkVk(mDevice, vkBeginCommandBuffer(commands, &begin), "vkBeginCommandBuffer");
 
-        // **Everything earlier on the queue, before anything in this buffer.** A buffer is recorded
-        // over a frame still running, and the barriers inside it are between its own passes; what
-        // they do not say is that its first pass comes after that frame's last — a refit reading a
-        // pose row an arrival's skin pass writes over, a copy into a table a trace reads through.
-        // One full barrier at the head says it for every pass at once, whatever the pass, which is
-        // what a dependency derived from each resource's state would say pass by pass and at far
-        // greater length. A full barrier between passes already costs this renderer nothing it
-        // could measure; a handful a frame at the seams cost the same — and every discard and
-        // every first read of a copy in the buffer leans on it, sourcing itself at nothing.
+        // **Everything earlier on the queue, before anything in this buffer.** A buffer is recorded over a
+        // frame still running and its barriers are between its own passes; they do not say its first
+        // pass comes after that frame's last (a refit reading a pose row an arrival's skin pass writes
+        // over, a copy into a table a trace reads through). One full barrier at the head says it for
+        // every pass at once, where a dependency derived per resource would be far longer. A full barrier
+        // costs this renderer nothing measurable, and every discard and first read of a copy in the
+        // buffer leans on it, sourcing itself at nothing.
         handOver(commands, Use::sBufferAnyReadWrite, Use::sBufferAnyReadWrite);
     }
 
     void CommandPool::end(VkCommandBuffer commands)
     {
         close(commands);
-        checkVk(vkEndCommandBuffer(commands), "vkEndCommandBuffer");
+        checkVk(mDevice, vkEndCommandBuffer(commands), "vkEndCommandBuffer");
     }
 
     VkCommandBuffer CommandPool::beginBatch()
@@ -537,172 +465,12 @@ namespace Rtx
 
     void CommandPool::endAndWait(VkCommandBuffer commands)
     {
-        checkVk(vkEndCommandBuffer(commands), "vkEndCommandBuffer");
+        checkVk(mDevice, vkEndCommandBuffer(commands), "vkEndCommandBuffer");
 
-        mDevice.waitFor(submitWithDeferred(commands, {}, {}), "a one-off submit");
-
-        // The copies have run, so every buffer that carried a deferred batch can go back; what
-        // the batches read was buried when they were handed over, and the wait above collected
-        // it.
-        recycle(mDeferred);
-        recycle(std::span<const VkCommandBuffer>(&commands, 1));
-        mDeferred.clear();
-        mDeferredNotes.clear();
-    }
-
-    Batch::~Batch()
-    {
-        assert((mCommands == VK_NULL_HANDLE || std::uncaught_exceptions() > 0)
-            && "a batch that recorded something was neither flushed nor deferred");
-
-        // Through `tearDown`, because this runs while an exception unwinds, and a reset the driver
-        // refuses would end the process there. A hold whose release failed is kept from the pool.
-        tearDown("a batch would not give back what it held", [&] {
-            if (mCommands != VK_NULL_HANDLE)
-                mPool.discard(std::exchange(mCommands, VK_NULL_HANDLE));
-            release();
-            mPool.giveHold(mHold);
-        });
-    }
-
-    VkCommandBuffer Batch::getCommands()
-    {
-        if (mCommands == VK_NULL_HANDLE)
-            mCommands = mPool.beginBatch();
-
-        return mCommands;
-    }
-
-    void Batch::keep(Buffer&& buffer)
-    {
-        mPool.holdAt(mHold).mBuffers.push_back(std::move(buffer));
-    }
-
-    void Batch::keep(Image&& image)
-    {
-        mPool.holdAt(mHold).mImages.push_back(std::move(image));
-    }
-
-    StagingRun Batch::stage(std::span<const std::byte> bytes)
-    {
-        const StagingLend lent = reserve(bytes.size());
-        std::copy(bytes.begin(), bytes.end(), lent.mBytes.begin());
-        return lent.mRun;
-    }
-
-    StagingLend Batch::reserve(const VkDeviceSize bytes)
-    {
-        VkDeviceSize at = alignUp(mFilled, sStagingAlignment);
-
-        std::vector<std::size_t>& blocks = mPool.holdAt(mHold).mBlocks;
-        if (blocks.empty() || at + bytes > mPool.stagingAt(blocks.back()).getSize())
-        {
-            blocks.push_back(mPool.takeStaging(bytes));
-            at = 0;
-        }
-
-        const Buffer& block = mPool.stagingAt(blocks.back());
-        mFilled = at + bytes;
-
-        return StagingLend{
-            .mRun = StagingRun{ .mBuffer = block.getHandle(), .mOffset = at },
-            .mBytes = block.writable<std::byte>(at, bytes),
-        };
-    }
-
-    void Batch::release()
-    {
-        // What the batch kept buries itself as the lists empty, under the submit the batch rides.
-        CommandPool::BatchHold& hold = mPool.holdAt(mHold);
-        hold.mBuffers.clear();
-        hold.mImages.clear();
-
-        // Under the same value a burial is, for the same reason.
-        const std::uint64_t readUntil = getDevice().getTimeline().getNext();
-        for (const std::size_t block : hold.mBlocks)
-            mPool.giveStaging(block, readUntil);
-        hold.mBlocks.clear();
-        mFilled = 0;
-    }
-
-    void Batch::flush()
-    {
-        // Buried ahead of the submit, so the stamp is the value the wait below waits for, and the
-        // wait's own collect is what frees them. Nothing recorded is a caller that kept something
-        // and decided against the copy; what it kept may still have an earlier reader, and the
-        // burial covers that too.
-        release();
-
-        if (mCommands != VK_NULL_HANDLE)
-            mPool.endAndWait(std::exchange(mCommands, VK_NULL_HANDLE));
-    }
-
-    void Batch::defer()
-    {
-        // Buried under the next submit, which is the one the pool puts this batch ahead of.
-        release();
-
-        if (mCommands != VK_NULL_HANDLE)
-            mPool.defer(std::exchange(mCommands, VK_NULL_HANDLE));
-    }
-
-    void Batch::abandon()
-    {
-        release();
-
-        if (mCommands != VK_NULL_HANDLE)
-            mPool.discard(std::exchange(mCommands, VK_NULL_HANDLE));
-    }
-
-    void stageInto(Batch& batch, const Buffer& into, VkDeviceSize offset, std::span<const std::byte> bytes)
-    {
-        const StagingRun staged = batch.stage(bytes);
-        const VkBufferCopy region{
-            .srcOffset = staged.mOffset,
-            .dstOffset = offset,
-            .size = bytes.size(),
-        };
-        vkCmdCopyBuffer(batch.getCommands(), staged.mBuffer, into.getHandle(), 1, &region);
-
-        // A copy takes a handle and names nothing on its own, and a host write over the destination
-        // while the copy is still on the queue is a race between two writers: named, so `isIdle`
-        // says so. The source needs no stamp: a staging block is the ring's, and the batch gives it
-        // back stamped with the submit that carries it.
-        into.nameForNext();
-    }
-
-    Buffer uploadBuffer(Batch& batch, std::span<const std::byte> bytes, VkBufferUsageFlags usage, std::string_view name)
-    {
-        Buffer result
-            = Buffer::deviceLocal(batch.getDevice(), bytes.size(), usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, name);
-        stageInto(batch, result, 0, bytes);
-
-        // What makes an upload self-contained. Batched, the next thing recorded may be an
-        // acceleration structure built out of exactly these bytes, and without this it would read
-        // them before the copy had run.
-        result.transition(batch.getCommands(), Use::sBufferCopyWrite, Use::sBufferAnyRead);
-
-        return result;
-    }
-
-    void uploadImage(Batch& batch, Image& image, std::span<const std::byte> bytes, std::span<VkBufferImageCopy> regions)
-    {
-        const StagingRun staged = batch.stage(bytes);
-        for (VkBufferImageCopy& region : regions)
-            region.bufferOffset += staged.mOffset;
-
-        const VkCommandBuffer commands = batch.getCommands();
-
-        image.transition(commands, Use::sUndefined, Use::sCopyWrite);
-
-        vkCmdCopyBufferToImage(commands, staged.mBuffer, image.getHandle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            static_cast<std::uint32_t>(regions.size()), regions.data());
-
-        image.transition(commands, Use::sCopyWrite, Use::sTextureSample);
-    }
-
-    void orderStagedWrites(Batch& batch)
-    {
-        handOver(batch.getCommands(), Use::sBufferCopyWrite, Use::sBufferAnyReadWrite);
+        // Retired under its own submit as the deferred batches are, so the wait's collect gives every one of them
+        // back, and a wait that throws leaves them the queue's until a later collect.
+        const std::uint64_t value = submitWithDeferred(commands, {}, {});
+        mRetiring.hold(value, commands);
+        mDevice.waitFor(value, "a one-off submit");
     }
 }

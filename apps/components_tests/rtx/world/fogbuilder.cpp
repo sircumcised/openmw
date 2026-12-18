@@ -15,55 +15,59 @@
 #include <components/rtx/common/radicalinverse.hpp>
 #include <components/rtx/shaders/look.h>
 #include <components/rtx/shaders/scene.h>
+#include <components/rtx/tables/fognoisemaker.hpp>
 #include <components/rtx/world/fogbuilder.hpp>
+#include <components/rtx/world/fognoise.hpp>
 #include <components/rtx/world/skylight.hpp>
-#include <components/settings/values.hpp>
 
 namespace Rtx
 {
     namespace
     {
-        constexpr int sSize = static_cast<int>(Shaders::FOG_FIELD_SIZE);
-        constexpr int sLevels = static_cast<int>(Shaders::FOG_FIELD_LEVELS);
+        constexpr std::int32_t sSize = static_cast<std::int32_t>(Shaders::FOG_FIELD_SIZE);
+        constexpr std::int32_t sLevels = static_cast<std::int32_t>(Shaders::FOG_FIELD_LEVELS);
 
-        int sizeAt(int level)
+        std::int32_t sizeAt(std::int32_t level)
         {
-            return std::max(sSize >> level, 1);
+            return static_cast<std::int32_t>(fogFieldSideAt(static_cast<std::uint32_t>(level)));
         }
 
         /// One texel of one level, as the two numbers the sampler hands back.
-        osg::Vec2f texelAt(const FogNoise& noise, int level, int x, int y, int z)
+        osg::Vec2f texelAt(const FogField noise, std::int32_t level, std::int32_t x, std::int32_t y, std::int32_t z)
         {
-            const int size = sizeAt(level);
-            const auto wrap = [size](int v) { return ((v % size) + size) % size; };
+            const std::int32_t size = sizeAt(level);
+            const auto wrap = [size](std::int32_t v) { return ((v % size) + size) % size; };
 
-            const std::size_t at = noise.mOffsets[static_cast<std::size_t>(level)]
-                + 2 * ((static_cast<std::size_t>(wrap(z)) * size + wrap(y)) * size + wrap(x));
+            const std::size_t at = fogFieldOffsetAt(static_cast<std::uint32_t>(level))
+                + 2
+                    * ((static_cast<std::size_t>(wrap(z)) * static_cast<std::size_t>(size)
+                           + static_cast<std::size_t>(wrap(y)))
+                            * static_cast<std::size_t>(size)
+                        + static_cast<std::size_t>(wrap(x)));
 
-            return osg::Vec2f(
-                static_cast<float>(noise.mBytes[at]) / 255.0f, static_cast<float>(noise.mBytes[at + 1]) / 255.0f);
+            return osg::Vec2f(static_cast<float>(noise[at]) / 255.0f, static_cast<float>(noise[at + 1]) / 255.0f);
         }
 
         /// What `textureLod` gives at a wrapping coordinate: trilinear between the eight texels the
         /// point falls among, with the texel's own value sitting at its centre.
-        osg::Vec2f sampleAt(const FogNoise& noise, int level, const osg::Vec3f& uvw)
+        osg::Vec2f sampleAt(const FogField noise, std::int32_t level, const osg::Vec3f& uvw)
         {
             const auto size = static_cast<float>(sizeAt(level));
             const osg::Vec3f grid(uvw.x() * size - 0.5f, uvw.y() * size - 0.5f, uvw.z() * size - 0.5f);
 
-            const int x0 = static_cast<int>(std::floor(grid.x()));
-            const int y0 = static_cast<int>(std::floor(grid.y()));
-            const int z0 = static_cast<int>(std::floor(grid.z()));
+            const auto x0 = static_cast<std::int32_t>(std::floor(grid.x()));
+            const auto y0 = static_cast<std::int32_t>(std::floor(grid.y()));
+            const auto z0 = static_cast<std::int32_t>(std::floor(grid.z()));
 
             const osg::Vec3f f(grid.x() - static_cast<float>(x0), grid.y() - static_cast<float>(y0),
                 grid.z() - static_cast<float>(z0));
 
             osg::Vec2f total(0.0f, 0.0f);
-            for (int corner = 0; corner < 8; ++corner)
+            for (std::int32_t corner = 0; corner < 8; ++corner)
             {
-                const int dx = corner & 1;
-                const int dy = (corner >> 1) & 1;
-                const int dz = (corner >> 2) & 1;
+                const std::int32_t dx = corner & 1;
+                const std::int32_t dy = (corner >> 1) & 1;
+                const std::int32_t dz = (corner >> 2) & 1;
 
                 const float weight = (dx != 0 ? f.x() : 1.0f - f.x()) * (dy != 0 ? f.y() : 1.0f - f.y())
                     * (dz != 0 ? f.z() : 1.0f - f.z());
@@ -81,7 +85,7 @@ namespace Rtx
         /// @param level which level of the chain to read every scale at. The shader picks it from the
         ///        march's own stride; a test says it outright, so it can ask about a level the shader
         ///        would never choose.
-        float shapeAt(const FogNoise& noise, const osg::Vec3f& position, int level = 0)
+        float shapeAt(const FogField noise, const osg::Vec3f& position, std::int32_t level = 0)
         {
             const auto read = [&](const osg::Vec3f& at, float tile) {
                 return sampleAt(noise, level, osg::Vec3f(at.x() / tile, at.y() / tile, at.z() / tile));
@@ -141,14 +145,6 @@ namespace Rtx
             return t * t * (3.0f - 2.0f * t);
         }
 
-        /// One draw for the whole file. The bake is deterministic and takes long enough that nine
-        /// tests each making their own would be the slowest thing in the suite.
-        const FogNoise& baked()
-        {
-            const FogNoise& noise = FogNoise::shared();
-            return noise;
-        }
-
         /// How many points the two tests below measure over.
         ///
         /// The band's own variance is about an eighth, so a random draw of this many would carry a
@@ -157,16 +153,15 @@ namespace Rtx
 
         /// What the field comes to at each of those points, taken once for the whole file.
         ///
-        /// **The same million, for the same reason `baked` is one bake.** Two tests below read this
-        /// sequence — one about the band cut over the field, one about the field's own spread — and
-        /// both the bake and the sequence are deterministic, so a second walk is a fifth of a second
-        /// spent on an answer already known.
+        /// **The same million for two tests**: one about the band cut over the field, one about the
+        /// field's own spread. The field and the sequence are both fixed, so a second walk is a fifth
+        /// of a second spent on an answer already known.
         const std::vector<float>& shapes()
         {
             static const std::vector<float> taken = [] {
                 std::vector<float> values(sHaltonCount);
                 for (std::uint32_t index = 1; index <= sHaltonCount; ++index)
-                    values[index - 1] = shapeAt(baked(), haltonAt(index));
+                    values[index - 1] = shapeAt(sFogNoise, haltonAt(index));
 
                 return values;
             }();
@@ -190,21 +185,18 @@ namespace Rtx
         /// at points no tap of the bake's own estimate landed on.
         TEST(RtxFogNoiseTest, everyLevelAMarchMayReadCarriesOneMeanAndOneSpread)
         {
-            const FogNoise& noise = baked();
-
-            ASSERT_EQ(noise.mOffsets.size(), static_cast<std::size_t>(sLevels));
+            const FogField noise = sFogNoise;
 
             constexpr std::uint32_t count = 200000;
-            const int cap = static_cast<int>(Shaders::FOG_FIELD_COARSEST);
+            const auto cap = static_cast<std::int32_t>(Shaders::FOG_FIELD_COARSEST);
 
-            for (int level = 0; level <= cap; ++level)
+            for (std::int32_t level = 0; level <= cap; ++level)
             {
                 double total = 0.0;
                 double squares = 0.0;
                 for (std::uint32_t index = 1; index <= count; ++index)
                 {
-                    const osg::Vec3f uvw(static_cast<float>(radicalInverse(index, 2)),
-                        static_cast<float>(radicalInverse(index, 3)), static_cast<float>(radicalInverse(index, 5)));
+                    const osg::Vec3f uvw(radicalInverse(index, 2), radicalInverse(index, 3), radicalInverse(index, 5));
                     const osg::Vec2f pair = sampleAt(noise, level, uvw);
                     for (const float value : { pair.x(), pair.y() })
                     {
@@ -223,6 +215,17 @@ namespace Rtx
             }
         }
 
+        /// **The field the build compiled in is the one the maker makes**, byte for byte: a table
+        /// the build kept from an older maker would trace another fog than the tests here hold to.
+        TEST(RtxFogNoiseTest, theCompiledFieldIsTheOneTheMakerMakes)
+        {
+            const std::vector<std::uint8_t> made = makeFogNoise();
+            ASSERT_EQ(made.size(), sFogFieldBytes);
+
+            const auto differs = std::ranges::mismatch(sFogNoise, made).in1;
+            EXPECT_EQ(differs, sFogNoise.end()) << "the first byte apart is " << (differs - sFogNoise.begin());
+        }
+
         /// The tail the eight bits cannot hold is small enough to cost nothing.
         ///
         /// **A field normalised to a standard deviation runs past the range that stores it.** Half a
@@ -230,12 +233,12 @@ namespace Rtx
         /// and the spread the test above asserts. This is what says by how much.
         TEST(RtxFogNoiseTest, theTailTheStorageCannotHoldIsNegligible)
         {
-            const FogNoise& noise = baked();
+            const FogField noise = sFogNoise;
 
             std::size_t clipped = 0;
             const auto count = std::size_t{ 2 } * sSize * sSize * sSize;
             for (std::size_t at = 0; at < count; ++at)
-                if (noise.mBytes[at] == 0 || noise.mBytes[at] == 255)
+                if (noise[at] == 0 || noise[at] == 255)
                     ++clipped;
 
             EXPECT_LT(static_cast<double>(clipped) / static_cast<double>(count), 0.001)
@@ -258,15 +261,15 @@ namespace Rtx
         /// with every pair, a correct wrap reads as too smooth rather than as a seam.
         TEST(RtxFogNoiseTest, theTileWrapsWithNoSeamAcrossAnyFace)
         {
-            const FogNoise& noise = baked();
+            const FogField noise = sFogNoise;
 
-            const int texelsPerCell = sSize / static_cast<int>(Shaders::FOG_FIELD_CELLS);
+            const std::int32_t texelsPerCell = sSize / static_cast<std::int32_t>(Shaders::FOG_FIELD_CELLS);
 
             double inside = 0.0;
             std::size_t insideCount = 0;
-            for (int z = 0; z < sSize; ++z)
-                for (int y = 0; y < sSize; ++y)
-                    for (int x = texelsPerCell - 1; x + 1 < sSize; x += texelsPerCell)
+            for (std::int32_t z = 0; z < sSize; ++z)
+                for (std::int32_t y = 0; y < sSize; ++y)
+                    for (std::int32_t x = texelsPerCell - 1; x + 1 < sSize; x += texelsPerCell)
                     {
                         inside
                             += double{ std::abs(texelAt(noise, 0, x, y, z).x() - texelAt(noise, 0, x + 1, y, z).x()) };
@@ -276,13 +279,13 @@ namespace Rtx
             const double typical = inside / static_cast<double>(insideCount);
 
             // The three faces, each against the slice that meets it on the other side.
-            for (int axis = 0; axis < 3; ++axis)
+            for (std::int32_t axis = 0; axis < 3; ++axis)
             {
                 double across = 0.0;
-                for (int a = 0; a < sSize; ++a)
-                    for (int b = 0; b < sSize; ++b)
+                for (std::int32_t a = 0; a < sSize; ++a)
+                    for (std::int32_t b = 0; b < sSize; ++b)
                     {
-                        const auto pick = [&](int along) {
+                        const auto pick = [&](std::int32_t along) {
                             if (axis == 0)
                                 return texelAt(noise, 0, along, a, b);
                             if (axis == 1)
@@ -343,12 +346,12 @@ namespace Rtx
         /// under a twentieth of the tolerance. At 50 000 a level is 0.00166 out, nearly a tenth.
         TEST(RtxFogNoiseTest, everyLevelAMarchMayReadClearsTheShareTheDensityIsDividedBy)
         {
-            const FogNoise& noise = baked();
+            const FogField noise = sFogNoise;
 
             constexpr std::uint32_t count = 100000;
-            const int cap = static_cast<int>(Shaders::FOG_FIELD_COARSEST);
+            const auto cap = static_cast<std::int32_t>(Shaders::FOG_FIELD_COARSEST);
 
-            const auto coverageAt = [&](int level) {
+            const auto coverageAt = [&](std::int32_t level) {
                 double total = 0.0;
                 for (std::uint32_t index = 1; index <= count; ++index)
                     total += double{ smoothstep(
@@ -357,7 +360,7 @@ namespace Rtx
                 return total / count;
             };
 
-            for (int level = 0; level <= cap; ++level)
+            for (std::int32_t level = 0; level <= cap; ++level)
                 EXPECT_NEAR(coverageAt(level), double{ Shaders::FOG_COVERAGE }, 0.05 * double{ Shaders::FOG_COVERAGE })
                     << "level " << level;
 
@@ -403,9 +406,6 @@ namespace Rtx
         ///   ln(2) / (7168 * 0.655) = 1.4763e-4 per unit.
         TEST(RtxFogTest, aRecordedDepthBecomesTheExtinctionThatHalvesWhereTheOriginalRampDoes)
         {
-            // Stated rather than read, because the figures below are only the game's if this is.
-            ASSERT_EQ(Settings::camera().mViewingDistance, 7168.0f) << "the view range these are against";
-
             // **Passed rather than assumed**, because outdoors this renderer does not measure the
             // air against it: the world is built to `distant land cells` and fog tuned to a shorter
             // reach swallows all of it. What is checked here is the conversion, against the range the
@@ -451,9 +451,8 @@ namespace Rtx
             EXPECT_EQ(fogExtinction(std::numeric_limits<float>::infinity(), view), std::log(2.0f));
             EXPECT_EQ(fogExtinction(std::numeric_limits<float>::quiet_NaN(), view), 0.0f) << "no depth is no fog";
 
-            // **And the reach is what scales it**, which is the whole of §3.4: the same weather over
-            // four cells is thinner in exactly that proportion, so ground built that far out is
-            // still there to be seen.
+            // **And the reach is what scales it**: the same weather over four cells is thinner in
+            // exactly that proportion, so ground built that far out is still there to be seen.
             EXPECT_NEAR(fogExtinction(0.69f, 4.0f * 8192.0f) / fogExtinction(0.69f, view), view / 32768.0f, 1e-5f)
                 << "the air did not stretch with the world";
         }
@@ -512,18 +511,8 @@ namespace Rtx
         TEST(RtxFogTest, aRoomsAirIsWhatTheContentSaidAndNotWhatTheViewDistanceIs)
         {
             const ESM::Cell::AMBIstruct room{ .mFog = 0x00808080, .mFogDensity = 0.75f };
-            const auto air = [&room] { return makeRoomLight(room).mFog.mExtinction; };
-
-            const float thick = air();
-            EXPECT_NEAR(thick, 6.1888e-6f, 1e-10f) << "the customs office, from its own record alone";
-
-            Settings::camera().mViewingDistance.set(4.0f * 8192.0f);
-            EXPECT_FLOAT_EQ(air(), thick) << "a cellar cleared because the sky got bigger";
-
-            Settings::camera().mViewingDistance.set(2048.0f);
-            EXPECT_FLOAT_EQ(air(), thick) << "and thickened because it got smaller";
-
-            Settings::camera().mViewingDistance.set(7168.0f);
+            EXPECT_NEAR(makeRoomLight(room).mFog.mExtinction, 6.1888e-6f, 1e-10f)
+                << "the customs office, from its own record alone";
         }
 
         /// The air is as bright as the sky and in the weather's colour, and no channel of it is
@@ -534,8 +523,8 @@ namespace Rtx
         /// `0.2126 * 2 + 0.7152 * 3 + 0.0722 * 4 = 2.8586`, which is the air's brightest channel.
         ///
         /// **Normalised by the brightest channel and not by the luminance.** Blight's `Fog Day Color`
-        /// is (128, 19, 19): its luminance is a twentieth of its red, so dividing by that made the
-        /// red four times the light that lit it. Against the maximum the red is exactly the sky's
+        /// is (128, 19, 19): its luminance is a twentieth of its red, so dividing by that would make
+        /// the red four times the light that lit it. Against the maximum the red is exactly the sky's
         /// luminance and the other two are a seventh of it, which is a deep red darker than a clear
         /// day.
         TEST(RtxFogTest, theAirIsAsBrightAsTheSkyInTheWeathersColour)
@@ -616,8 +605,8 @@ namespace Rtx
         /// **Two elements out of one number, which is why one function builds both.** How thick the
         /// air is and where it becomes opaque are the same question about how much world there is,
         /// and the game and the harness reach a weather by different routes. Each assembling these
-        /// fields itself is how the game's air came to carry no edge: the ring where its ground
-        /// stops stayed visible while a screenshot of the same hour hid it.
+        /// fields itself would let the game's air carry no edge, so the ring where its ground stops
+        /// stays visible while a screenshot of the same hour hides it.
         ///
         /// **Asked twice rather than once**, because two numbers that happen to agree at four cells
         /// look exactly like one number until the reach moves. Doubling it halves the extinction and
@@ -627,7 +616,8 @@ namespace Rtx
             const osg::Vec3f haze(0.4f, 0.5f, 0.6f);
             constexpr float cell = 8192.0f;
 
-            const Fog near = exteriorFog(haze, 0.69f, 0.0f, 4.0f * cell);
+            const WeatherAir clear{ .mColour = haze, .mDepth = 0.69f };
+            const Fog near = exteriorFog(clear, 4.0f * cell);
             EXPECT_EQ(near.mColour, haze);
             EXPECT_EQ(near.mEdge, 4.0f * cell);
             EXPECT_FLOAT_EQ(near.mExtinction, fogExtinction(0.69f, 4.0f * cell));
@@ -636,7 +626,7 @@ namespace Rtx
             // one bank of fog.
             EXPECT_EQ(near.mUniform, Shaders::FOG_EXTERIOR_EVEN);
 
-            const Fog far = exteriorFog(haze, 0.69f, 0.0f, 8.0f * cell);
+            const Fog far = exteriorFog(clear, 8.0f * cell);
             EXPECT_EQ(far.mEdge, 8.0f * cell);
             EXPECT_NEAR(far.mExtinction, 0.5f * near.mExtinction, 1e-10f) << "twice the world, half the air";
 
@@ -646,7 +636,8 @@ namespace Rtx
             EXPECT_EQ(near.mWind, 0.0f);
 
             // The wind it was read with rides along, for the frame to point along the deck's bearing.
-            const Fog open = exteriorFog(haze, 0.69f, 0.3f, 4.0f * cell);
+            const WeatherAir windy{ .mColour = haze, .mDepth = 0.69f, .mWind = 0.3f };
+            const Fog open = exteriorFog(windy, 4.0f * cell);
             EXPECT_EQ(open.mWind, 0.3f);
 
             // A room is none of that: a fixed reach, still air, and no ring of cut ground to close
@@ -662,7 +653,7 @@ namespace Rtx
             // Mournhold's every wall is built, so there is no ring of cut ground to close over.
             // Everything a weather decides it keeps; read as `roomFog` it would be an even unbanked
             // medium, which closes over a sky.
-            const Fog quasi = quasiExteriorFog(haze, 0.69f, 0.3f, 4.0f * cell);
+            const Fog quasi = quasiExteriorFog(windy, 4.0f * cell);
             EXPECT_EQ(quasi.mEdge, 0.0f);
             EXPECT_NE(quasi.mEdge, open.mEdge) << "the one field that parts them, and it did not";
             EXPECT_EQ(quasi.mColour, open.mColour);
@@ -670,6 +661,80 @@ namespace Rtx
             EXPECT_EQ(quasi.mUniform, open.mUniform) << "banked as any other weather is";
             EXPECT_EQ(quasi.mLift, open.mLift) << "and standing as high";
             EXPECT_EQ(quasi.mWind, open.mWind);
+        }
+
+        /// **A weather's ramp ends at its record's factor of the reach and starts its offset of that nearer**, as
+        /// MGE XE's `adjustFog` scales a distant fog: `end = max(0.875 cells, factor * end)` and
+        /// `start = factor * start - offset * end`, the start being where the record's own depth puts it.
+        ///
+        /// Over ten cells, 81920 units, an ash storm's depth of 1.1 with 0.2 and a half:
+        ///
+        ///   end   = 0.2 * 81920                          = 16384
+        ///   start = 0.2 * 81920 * (1 - 1.1) - 0.5 * 16384 = -1638.4 - 8192 = -9830.4
+        ///   depth = 1 + 9830.4 / 16384                    = 1.6
+        ///
+        /// which is the record's depth and the offset summed wherever the end is the factor's own.
+        TEST(RtxFogTest, aWeathersRampEndsAtItsFactorOfTheReachAndStartsItsOffsetNearer)
+        {
+            const osg::Vec3f haze(0.4f, 0.5f, 0.6f);
+            constexpr float reach = 10.0f * 8192.0f;
+
+            // Clear weather's one and nought leave the reach's own ramp, at every reach.
+            const WeatherAir clear{ .mColour = haze, .mDepth = 0.69f };
+            EXPECT_EQ(distantFogRamp(clear, reach), (FogRamp{ .mDepth = 0.69f, .mOver = reach }));
+            EXPECT_EQ(distantFogRamp(clear, 2500.0f), (FogRamp{ .mDepth = 0.69f, .mOver = 2500.0f }))
+                << "a reach short of the original's view is its own end";
+
+            const WeatherAir ash{ .mColour = haze, .mDepth = 1.1f, .mDistantFactor = 0.2f, .mDistantOffset = 0.5f };
+            const FogRamp storm = distantFogRamp(ash, reach);
+            EXPECT_FLOAT_EQ(storm.mOver, 16384.0f);
+            EXPECT_FLOAT_EQ(storm.mDepth, 1.6f);
+
+            // Each of the two matters: the factor alone ends the ramp nearer at the record's depth, and the
+            // offset alone deepens it over the whole reach.
+            const FogRamp nearer
+                = distantFogRamp(WeatherAir{ .mColour = haze, .mDepth = 1.1f, .mDistantFactor = 0.2f }, reach);
+            EXPECT_FLOAT_EQ(nearer.mOver, 16384.0f);
+            EXPECT_FLOAT_EQ(nearer.mDepth, 1.1f);
+            const FogRamp deeper
+                = distantFogRamp(WeatherAir{ .mColour = haze, .mDepth = 1.1f, .mDistantOffset = 0.5f }, reach);
+            EXPECT_FLOAT_EQ(deeper.mOver, reach);
+            EXPECT_FLOAT_EQ(deeper.mDepth, 1.6f);
+
+            // **Never nearer than the original drew.** Over four cells the factor's end is 6553.6 units, short of
+            // 7168, where the ramp ends; its start is still the factor's:
+            //   start = 0.2 * 32768 * (1 - 1.1) - 0.5 * 7168 = -655.36 - 3584 = -4239.36
+            //   depth = 1 + 4239.36 / 7168                   = 1.591429
+            const FogRamp held = distantFogRamp(ash, 4.0f * 8192.0f);
+            EXPECT_FLOAT_EQ(held.mOver, sOriginalViewDistance);
+            EXPECT_FLOAT_EQ(held.mDepth, 1.591429f);
+
+            // The air it comes to over ten cells: a depth past `deepestHalfPointDepth`, so the mean over the
+            // view, `1 / (2 * 1.6)`, which `(1 - e^-x) / x` reaches at 3.0481745 — 1.86046e-4 a unit, a half-life
+            // of 3726 units, where the record's depth over the reach whole halved at 36864.
+            const Fog air = exteriorFog(ash, reach);
+            const double x = double{ air.mExtinction } * 16384.0;
+            EXPECT_NEAR((1.0 - std::exp(-x)) / x, 0.5 / 1.6, 1e-6);
+            EXPECT_NEAR(air.mExtinction, 1.86046e-4f, 1e-9f);
+            EXPECT_EQ(air.mEdge, reach) << "the ground stops where it did";
+            EXPECT_FLOAT_EQ(air.mLift, fogLift(1.1f, 0.0f)) << "the layer stands by the record's depth, not the ramp's";
+
+            // What a script may write past is held to MGE XE's bounds: a factor of nought is 0.001 of the
+            // reach, which the original's view ends, and an offset of ten is two.
+            const FogRamp least = distantFogRamp(
+                WeatherAir{ .mColour = haze, .mDepth = 1.0f, .mDistantFactor = 0.0f, .mDistantOffset = 10.0f }, reach);
+            EXPECT_FLOAT_EQ(least.mOver, sOriginalViewDistance);
+            EXPECT_FLOAT_EQ(least.mDepth, 3.0f);
+
+            // And no fog is no fog, whatever the record says of a far view.
+            const WeatherAir none{ .mColour = haze, .mDepth = 0.0f, .mDistantFactor = 0.2f, .mDistantOffset = 0.5f };
+            EXPECT_EQ(distantFogRamp(none, reach), (FogRamp{ .mDepth = 0.0f, .mOver = reach }));
+            EXPECT_EQ(exteriorFog(none, reach).mExtinction, 0.0f);
+
+            // A reach of nought, which a script's view distance may be, has no share to take: the record's
+            // depth over nothing, the densest air there is.
+            EXPECT_EQ(distantFogRamp(ash, 0.0f), (FogRamp{ .mDepth = 1.1f, .mOver = 0.0f }));
+            EXPECT_EQ(exteriorFog(ash, 0.0f).mExtinction, std::log(2.0f));
         }
     }
 }

@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_BOOK_H
-#define ESM4_BOOK_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -85,22 +84,22 @@ namespace ESM4
         };
 
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
         ESM::GameFormat mGameFormat = ESM::GameFormat::Unknown; // assumed per-file from context clues
 
         std::string mEditorId;
         std::string mFullName;
         ESM::Path mModel;
 
-        float mBoundRadius;
+        float mBoundRadius{};
 
         std::string mText;
         ESM::FormId mScriptId;
         std::string mIcon;
-        std::uint16_t mEnchantmentPoints;
+        std::uint16_t mEnchantmentPoints{};
         ESM::FormId mEnchantment;
 
-        Data mData;
+        Data mData{};
 
         ESM::FormId mPickUpSound;
         ESM::FormId mDropSound;
@@ -112,5 +111,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_BOOK4;
     };
 }
-
-#endif // ESM4_BOOK_H

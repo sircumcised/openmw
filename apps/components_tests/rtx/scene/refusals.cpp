@@ -1,4 +1,4 @@
-#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -38,7 +38,7 @@ namespace Rtx
 
             for (const Refused untouched :
                 { Refused::Texture, Refused::SkyLayer, Refused::Moon, Refused::Emitter, Refused::Sprites })
-                EXPECT_EQ(refusals.count(untouched), 0u) << static_cast<int>(untouched);
+                EXPECT_EQ(refusals.count(untouched), 0u) << static_cast<std::int32_t>(untouched);
 
             // What a reader thread held is reported as if it had been reported here.
             const std::vector<Refusal> held{
@@ -47,6 +47,17 @@ namespace Rtx
             };
             refusals.refuse(held);
             EXPECT_EQ(refusals.count(Refused::Model), 2u) << "one new, and one already reported";
+
+            // **Each in the order it was met**, once, which is how a tour reads the new ones off the end.
+            std::vector<std::string> met;
+            for (const Refusal& refusal : refusals.getMet())
+                met.push_back(refusal.mName + ": " + refusal.mWhy);
+            EXPECT_EQ(met,
+                (std::vector<std::string>{ "Tri Shape 0: its triangles name vertex 4 of 4",
+                    "Tri Shape 0: it has 3 normals for 4 vertices", "Tri Shape 1: its triangles name vertex 4 of 4",
+                    "Tri Shape 0: its triangles name vertex 4 of 4", ": a number it is made of is not finite",
+                    "meshes/x.nif: its skin names vertex 9 of 8" }));
+            EXPECT_EQ(refusals.getMet()[3].mKind, Refused::Model) << "a model's, met after the meshes";
         }
 
         /// A refusal met again reaches the heap not at all, which is what lets a value refused on
@@ -58,11 +69,12 @@ namespace Rtx
             const std::string name(64, 'x');
             refusals.refuse(Refused::Sprites, name, "a particle's size, colour, place or axis is not a finite number");
 
-            const std::size_t before = Testing::getAllocationCount();
-            refusals.refuse(Refused::Sprites, name, "a particle's size, colour, place or axis is not a finite number");
-            const std::size_t after = Testing::getAllocationCount();
-
-            EXPECT_EQ(after, before) << after - before << " allocations to meet a refusal again";
+            EXPECT_EQ(Testing::allocationsIn([&] {
+                refusals.refuse(
+                    Refused::Sprites, name, "a particle's size, colour, place or axis is not a finite number");
+            }),
+                0u)
+                << "allocations to meet a refusal again";
             EXPECT_EQ(refusals.count(Refused::Sprites), 1u);
         }
 
@@ -71,21 +83,21 @@ namespace Rtx
         /// types that convert into each other is never ambiguous.
         TEST(RtxResultTypeTest, aResultHoldsAValueOrAnErrorAndSaysWhich)
         {
-            const Misc::Result<std::optional<int>, std::string_view> seven = 7;
+            const Result<std::optional<std::int32_t>, std::string_view> seven = 7;
             ASSERT_TRUE(seven.isOk());
-            EXPECT_EQ(seven.value(), std::optional<int>(7));
+            EXPECT_EQ(seven.value(), std::optional<std::int32_t>(7));
 
-            const Misc::Result<std::optional<int>, std::string_view> nothing = std::nullopt;
+            const Result<std::optional<std::int32_t>, std::string_view> nothing = std::nullopt;
             ASSERT_TRUE(nothing.isOk()) << "nothing is a value, and not an error";
             EXPECT_FALSE(nothing.value().has_value());
 
-            const Misc::Result<std::optional<int>, std::string_view> refused = Misc::Err{ "no such number" };
+            const Result<std::optional<std::int32_t>, std::string_view> refused = Err{ "no such number" };
             ASSERT_FALSE(refused.isOk());
             EXPECT_EQ(refused.error(), "no such number");
 
-            const Misc::Result<std::string_view, std::string_view> same = Misc::Err{ std::string_view("an error") };
+            const Result<std::string_view, std::string_view> same = Err{ std::string_view("an error") };
             EXPECT_FALSE(same.isOk()) << "two types alike, told apart by `Err`";
-            const Misc::Result<std::string_view, std::string_view> value = std::string_view("a value");
+            const Result<std::string_view, std::string_view> value = std::string_view("a value");
             EXPECT_TRUE(value.isOk());
         }
     }

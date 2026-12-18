@@ -84,18 +84,6 @@
         <translation>Отменить</translation>
     </message>
     <message>
-        <source>Remove Unused Tiles</source>
-        <translation>Удалить неиспользуемые тайлы</translation>
-    </message>
-    <message>
-        <source>Max Size</source>
-        <translation>Максимальный размер</translation>
-    </message>
-    <message>
-        <source> MiB</source>
-        <translation> МБ</translation>
-    </message>
-    <message>
         <source>Content List</source>
         <translation>Список плагинов</translation>
     </message>
@@ -183,6 +171,18 @@
         <translation>Оконный</translation>
     </message>
     <message>
+        <source>How many pixels the ray tracer traces. Native traces every pixel and uses the upscaler as anti-aliasing; the other modes trace fewer pixels and upscale the frame. Waits while the upscaler is off.</source>
+        <translation>Сколько пикселей трассируется. «Нативное» трассирует каждый пиксель и использует масштабирование как сглаживание; остальные режимы трассируют меньше пикселей и масштабируют кадр. Не действует, пока масштабирование выключено.</translation>
+    </message>
+    <message>
+        <source>Off traces every pixel with no upscaler and no anti-aliasing. NVIDIA DLSS needs an NVIDIA card with DLSS installed; if it is selected and cannot run, OpenMW does not start. Takes effect after a restart.</source>
+        <translation>«Выкл» трассирует каждый пиксель без масштабирования и без сглаживания. NVIDIA DLSS требует видеокарту NVIDIA с установленным DLSS; если выбран DLSS и он не может работать, OpenMW не запустится. Вступает в силу после перезапуска.</translation>
+    </message>
+    <message>
+        <source>Downloads the DLSS library from NVIDIA&apos;s GitHub. NVIDIA&apos;s licence applies.</source>
+        <translation>Скачивает библиотеку DLSS с GitHub NVIDIA. Действует лицензия NVIDIA.</translation>
+    </message>
+    <message>
         <source>Disabled</source>
         <translation>Отключена</translation>
     </message>
@@ -193,6 +193,10 @@
     <message>
         <source>Adaptive</source>
         <translation>Адаптивная</translation>
+    </message>
+    <message>
+        <source>The resolution the game renders at, scaled to fit the window. Native uses the window&apos;s size. In windowed mode, the window keeps the size you last gave it.</source>
+        <translation>Разрешение, в котором отрисовывается игра, с масштабированием под окно. «Нативное» использует размер окна. В оконном режиме окно сохраняет последний размер.</translation>
     </message>
     <message>
         <source> FPS</source>
@@ -219,10 +223,6 @@
         <translation>Рамка окна</translation>
     </message>
     <message>
-        <source>The resolution the game renders at, the world and the interface together, shown scaled to fit the window. Native renders at the window&apos;s own size. In Windowed mode the window keeps the size you last dragged it to.</source>
-        <translation>Разрешение, в котором игра выполняет рендеринг мира и интерфейса вместе, с масштабированием под окно. «Нативное» выполняет рендеринг в собственном размере окна. В оконном режиме окно сохраняет размер, до которого вы его в последний раз растянули.</translation>
-    </message>
-    <message>
         <source>Resolution</source>
         <translation>Разрешение экрана</translation>
     </message>
@@ -231,20 +231,20 @@
         <translation>Вертикальная синхронизация</translation>
     </message>
     <message>
-        <source>Upscaling</source>
-        <translation>Масштабирование</translation>
+        <source>Upscaling Quality</source>
+        <translation>Качество масштабирования</translation>
     </message>
     <message>
-        <source>How far below the frame&apos;s size the ray tracer traces. Off traces every pixel with no upscaler; every other mode runs the upscaler, which reconstructs the frame across frames, and every mode but Off and Native traces fewer pixels than it shows.</source>
-        <translation>Насколько ниже разрешения кадра выполняется трассировка лучей. «Отключено» трассирует каждый пиксель без масштабировщика; любой другой режим запускает масштабировщик, который восстанавливает кадр по нескольким кадрам, и каждый режим, кроме «Отключено» и «Нативное», трассирует меньше пикселей, чем показывает.</translation>
+        <source>Upscaler</source>
+        <translation>Метод масштабирования</translation>
     </message>
     <message>
-        <source>How far out from the eye the world is built, in cells. The ray tracer builds what rays can reach, which is a different question from how far the camera sees.</source>
-        <translation type="unfinished"></translation>
+        <source>Download DLSS</source>
+        <translation>Скачать DLSS</translation>
     </message>
     <message>
         <source>Off</source>
-        <translation>Отключено</translation>
+        <translation>Выкл</translation>
     </message>
     <message>
         <source>Ultra Performance</source>
@@ -255,12 +255,20 @@
         <translation>Нативное</translation>
     </message>
     <message>
+        <source>AMD FSR 3.1</source>
+        <translation>AMD FSR 3.1</translation>
+    </message>
+    <message>
+        <source>NVIDIA DLSS</source>
+        <translation>NVIDIA DLSS</translation>
+    </message>
+    <message>
         <source>Performance</source>
         <translation>Производительность</translation>
     </message>
     <message>
         <source>Balanced</source>
-        <translation>Сбалансированное</translation>
+        <translation>Баланс</translation>
     </message>
     <message>
         <source>Quality</source>
@@ -268,27 +276,15 @@
     </message>
     <message>
         <source>Ray Tracing Distant Land</source>
-        <translation>Удалённый ландшафт при трассировке лучей</translation>
+        <translation>Дальний ландшафт (трассировка лучей)</translation>
+    </message>
+    <message>
+        <source>How many cells around the player the ray tracer builds. This is separate from the view distance.</source>
+        <translation>Сколько ячеек вокруг игрока строится для трассировки лучей. Не зависит от дальности обзора.</translation>
     </message>
     <message>
         <source> cells</source>
         <translation> ячеек</translation>
-    </message>
-    <message>
-        <source>Specular Maps</source>
-        <translation>Карты бликов</translation>
-    </message>
-    <message>
-        <source>What the content&apos;s _spec maps hold, which the files cannot say. Classic is OpenMW&apos;s own layout, a highlight colour and a glossiness. PBR is the PBR packs&apos; layout, a metalness and a roughness. Content with no _spec maps, vanilla&apos;s, looks the same under either. A change takes effect the next time OpenMW starts.</source>
-        <translation>Что содержат карты _spec в контенте — сами файлы этого не сообщают. «Классические» — собственный формат OpenMW: цвет блика и глянцевость. PBR — формат PBR-паков: металличность и шероховатость. Контент без карт _spec, как оригинальная игра, выглядит одинаково с обоими. Изменение вступит в силу при следующем запуске OpenMW.</translation>
-    </message>
-    <message>
-        <source>Classic (Highlight Colour and Glossiness)</source>
-        <translation>Классические (цвет блика и глянцевость)</translation>
-    </message>
-    <message>
-        <source>PBR (Metalness and Roughness)</source>
-        <translation>PBR (металличность и шероховатость)</translation>
     </message>
 </context>
 <context>
@@ -444,6 +440,38 @@ to default Morrowind fonts. Check this box if you still prefer original fonts ov
 <context>
     <name>Launcher::GraphicsPage</name>
     <message>
+        <source>DLSS is installed.</source>
+        <translation>DLSS установлен.</translation>
+    </message>
+    <message>
+        <source>Download DLSS</source>
+        <translation>Скачать DLSS</translation>
+    </message>
+    <message>
+        <source>Could not find a folder for DLSS.</source>
+        <translation>Не найдена папка для DLSS.</translation>
+    </message>
+    <message>
+        <source>Could not create the DLSS folder: %1</source>
+        <translation>Не удалось создать папку DLSS: %1</translation>
+    </message>
+    <message>
+        <source>Could not save DLSS: %1</source>
+        <translation>Не удалось сохранить DLSS: %1</translation>
+    </message>
+    <message>
+        <source>Downloading DLSS...</source>
+        <translation>Загрузка DLSS...</translation>
+    </message>
+    <message>
+        <source>The downloaded file is larger than expected.</source>
+        <translation>Загруженный файл больше ожидаемого.</translation>
+    </message>
+    <message>
+        <source>The downloaded file has the wrong checksum.</source>
+        <translation>У загруженного файла неверная контрольная сумма.</translation>
+    </message>
+    <message>
         <source>Error receiving number of screens</source>
         <translation>Не удалось получить количество экранов</translation>
     </message>
@@ -456,8 +484,20 @@ to default Morrowind fonts. Check this box if you still prefer original fonts ov
         <translation>Экран </translation>
     </message>
     <message>
+        <source>DLSS is not installed. &lt;a href=&quot;%1&quot;&gt;NVIDIA&apos;s licence&lt;/a&gt; applies.</source>
+        <translation>DLSS не установлен. Действует &lt;a href=&quot;%1&quot;&gt;лицензия NVIDIA&lt;/a&gt;.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>The download failed: %1</source>
+        <translation>Не удалось скачать: %1</translation>
+    </message>
+    <message>
         <source>&lt;br&gt;&lt;b&gt;SDL_GetDisplays failed:&lt;/b&gt;&lt;br&gt;&lt;br&gt;</source>
-        <translation>&lt;br&gt;&lt;b&gt;Вызов SDL_GetDisplays завершился с ошибкой:&lt;/b&gt;&lt;br&gt;&lt;br&gt;</translation>
+        <translation>&lt;br&gt;&lt;b&gt;Ошибка SDL_GetDisplays:&lt;/b&gt;&lt;br&gt;&lt;br&gt;</translation>
     </message>
     <message>
         <source>Window border is available only in Windowed mode.</source>
@@ -516,14 +556,6 @@ to default Morrowind fonts. Check this box if you still prefer original fonts ov
     <message>
         <source>Skip</source>
         <translation>Пропустить</translation>
-    </message>
-    <message>
-        <source>OpenMW %1 release</source>
-        <translation>OpenMW версии %1</translation>
-    </message>
-    <message>
-        <source>OpenMW development (%1)</source>
-        <translation>OpenMW ревизии %1</translation>
     </message>
     <message>
         <source>Compiled on %1 %2</source>
@@ -660,8 +692,8 @@ Logs and settings changed through the launcher and in-game will be saved here.</
 <context>
     <name>MainWindow</name>
     <message>
-        <source>OpenMW Launcher</source>
-        <translation>Лаунчер OpenMW</translation>
+        <source>OpenMW RTX Launcher</source>
+        <translation>Лаунчер OpenMW RTX</translation>
     </message>
     <message>
         <source>OpenMW version</source>
@@ -993,6 +1025,10 @@ Logs and settings changed through the launcher and in-game will be saved here.</
         <translation>Автоматически</translation>
     </message>
     <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Shows objects in distant cells, not only terrain. Takes effect after a restart.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Показывает объекты в дальних ячейках, а не только ландшафт. Вступает в силу после перезапуска.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</translation>
+    </message>
+    <message>
         <source>On</source>
         <translation>Включено</translation>
     </message>
@@ -1097,12 +1133,8 @@ Logs and settings changed through the launcher and in-game will be saved here.</
         <translation>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Учителя выбирают навыки, которым учат, по базовым значениям навыка, благодаря чему моды могут использовать эффекты на усиление навыка торговли, не делая его предлагаемым навыком.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</translation>
     </message>
     <message>
-        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;If true, the objects of the cells past the loaded ones stand in the world the ray tracer builds. If false, only the ground stands there. A change takes effect the next time OpenMW starts.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Distant Objects</source>
-        <translation type="unfinished"></translation>
+        <translation>Дальние объекты</translation>
     </message>
     <message>
         <source>Miscellaneous</source>

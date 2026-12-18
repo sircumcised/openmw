@@ -1,21 +1,19 @@
-#ifndef GAME_SCRIPT_SCRIPTMANAGER_H
-#define GAME_SCRIPT_SCRIPTMANAGER_H
+#pragma once
 
+#include <cstdint>
 #include <map>
 #include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include <apps/openmw/mwbase/scriptmanager.hpp>
 #include <components/compiler/fileparser.hpp>
 #include <components/compiler/streamerrorhandler.hpp>
-
+#include <components/esm/refid.hpp>
 #include <components/interpreter/interpreter.hpp>
 #include <components/interpreter/types.hpp>
-
-#include <components/esm/refid.hpp>
-
-#include "../mwbase/scriptmanager.hpp"
 
 #include "globalscripts.hpp"
 #include "visibilitygates.hpp"
@@ -52,9 +50,9 @@ namespace MWScript
             Compiler::Locals mLocals;
             std::set<ESM::RefId> mInactive;
 
-            explicit CompiledScript(Interpreter::Program&& program, const Compiler::Locals& locals)
+            explicit CompiledScript(Interpreter::Program&& program, Compiler::Locals locals)
                 : mProgram(std::move(program))
-                , mLocals(locals)
+                , mLocals(std::move(locals))
             {
             }
         };
@@ -69,7 +67,7 @@ namespace MWScript
         std::vector<GateChange> mGateChanges;
 
     public:
-        ScriptManager(const MWWorld::ESMStore& store, Compiler::Context& compilerContext, int warningsMode);
+        ScriptManager(const MWWorld::ESMStore& store, Compiler::Context& compilerContext, std::int32_t warningsMode);
 
         void clear() override;
 
@@ -80,7 +78,7 @@ namespace MWScript
         ///< Compile script with the given namen
         /// \return Success?
 
-        std::pair<int, int> compileAll() override;
+        std::pair<std::int32_t, std::int32_t> compileAll() override;
         ///< Compile all scripts
         /// \return count, success
 
@@ -101,5 +99,3 @@ namespace MWScript
         const Compiler::Extensions& getExtensions() const override;
     };
 }
-
-#endif

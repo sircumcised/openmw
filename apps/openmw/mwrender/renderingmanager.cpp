@@ -1,75 +1,56 @@
 #include "renderingmanager.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <optional>
 #include <sstream>
+#include <utility>
 
 #include <osg/Camera>
-#include <osg/ClipControl>
 #include <osg/ComputeBoundsVisitor>
 #include <osg/FrameStamp>
 #include <osg/Group>
 #include <osg/Image>
 #include <osg/Matrix>
 #include <osg/Stats>
-
 #include <osgDB/Registry>
-
 #include <osgUtil/LineSegmentIntersector>
 
-#include <components/nifosg/nifloader.hpp>
-
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/groundcoverstore.hpp>
+#include <apps/openmw/mwworld/scene.hpp>
+#include <apps/openmw/mwworld/weather.hpp>
+#include <components/debug/debugdraw.hpp>
 #include <components/debug/debuglog.hpp>
-
-#include <components/stereo/multiview.hpp>
-#include <components/stereo/stereomanager.hpp>
-
+#include <components/detournavigator/navigator.hpp>
+#include <components/esm3/loadcell.hpp>
+#include <components/nifosg/nifloader.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/keyframemanager.hpp>
 #include <components/resource/resourcesystem.hpp>
-
-#include <components/settings/values.hpp>
-#include <components/sky/sundisc.hpp>
-
 #include <components/sceneutil/cullsafeboundsvisitor.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/material.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
-#include <components/sceneutil/rtt.hpp>
 #include <components/sceneutil/shadow.hpp>
 #include <components/sceneutil/stableidentity.hpp>
 #include <components/sceneutil/stateupdater.hpp>
 #include <components/sceneutil/texmat.hpp>
 #include <components/sceneutil/userdata.hpp>
-#include <components/sceneutil/visitor.hpp>
 #include <components/sceneutil/workqueue.hpp>
 #include <components/sceneutil/writescene.hpp>
-
-#include <components/misc/constants.hpp>
-
+#include <components/settings/values.hpp>
+#include <components/sky/sundisc.hpp>
+#include <components/sptosg/sptloader.hpp>
 #include <components/terrain/quadtreeworld.hpp>
 #include <components/terrain/terraingrid.hpp>
-
-#include <components/esm3/loadcell.hpp>
-#include <components/esm4/loadcell.hpp>
-
-#include <components/debug/debugdraw.hpp>
-#include <components/detournavigator/navigator.hpp>
-#include <components/detournavigator/navmeshcacheitem.hpp>
-
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/class.hpp"
-#include "../mwworld/groundcoverstore.hpp"
-#include "../mwworld/scene.hpp"
-#include "../mwworld/weather.hpp"
-
-#include "../mwgui/postprocessorhud.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/world.hpp"
 
 #include "actorspaths.hpp"
 #include "camera.hpp"
@@ -85,8 +66,10 @@
 #include "postprocessor.hpp"
 #include "recastmesh.hpp"
 #include "renderer.hpp"
+#include "ripplerules.hpp"
 #include "sky.hpp"
 #include "skystate.hpp"
+#include "terrainsettings.hpp"
 #include "terrainstorage.hpp"
 #include "util.hpp"
 #include "vismask.hpp"
@@ -94,45 +77,48 @@
 
 namespace MWRender
 {
-    class PreloadCommonAssetsWorkItem : public SceneUtil::WorkItem
+    namespace
     {
-    public:
-        PreloadCommonAssetsWorkItem(Resource::ResourceSystem* resourceSystem)
-            : mResourceSystem(resourceSystem)
+        class PreloadCommonAssetsWorkItem : public SceneUtil::WorkItem
         {
-        }
-
-        void doWork() override
-        {
-            try
+        public:
+            explicit PreloadCommonAssetsWorkItem(Resource::ResourceSystem* resourceSystem)
+                : mResourceSystem(resourceSystem)
             {
-                for (const VFS::Path::Normalized& v : mModels)
-                    mResourceSystem->getSceneManager()->getTemplate(v);
-                for (const VFS::Path::Normalized& v : mTextures)
-                    mResourceSystem->getImageManager()->getImage(v);
-                for (const VFS::Path::Normalized& v : mKeyframes)
-                    mResourceSystem->getKeyframeManager()->get(v);
             }
-            catch (const std::exception& e)
+
+            void doWork() override
             {
-                Log(Debug::Warning) << "Failed to preload common assets: " << e.what();
+                try
+                {
+                    for (const VFS::Path::Normalized& v : mModels)
+                        mResourceSystem->getSceneManager()->getTemplate(v);
+                    for (const VFS::Path::Normalized& v : mTextures)
+                        mResourceSystem->getImageManager()->getImage(v);
+                    for (const VFS::Path::Normalized& v : mKeyframes)
+                        mResourceSystem->getKeyframeManager()->get(v);
+                }
+                catch (const std::exception& e)
+                {
+                    Log(Debug::Warning) << "Failed to preload common assets: " << e.what();
+                }
             }
-        }
 
-        std::vector<VFS::Path::Normalized> mModels;
-        std::vector<VFS::Path::Normalized> mTextures;
-        std::vector<VFS::Path::Normalized> mKeyframes;
+            std::vector<VFS::Path::Normalized> mModels;
+            std::vector<VFS::Path::Normalized> mTextures;
+            std::vector<VFS::Path::Normalized> mKeyframes;
 
-    private:
-        Resource::ResourceSystem* mResourceSystem;
-    };
+        private:
+            Resource::ResourceSystem* mResourceSystem;
+        };
+    }
 
     RenderingManager::RenderingManager(Renderer& renderer, osg::ref_ptr<osg::Group> rootNode,
         Resource::ResourceSystem* resourceSystem, const std::shared_ptr<SceneUtil::WorkQueue>& workQueue,
         DetourNavigator::Navigator& navigator, const MWWorld::GroundcoverStore& groundcoverStore,
         SceneUtil::UnrefQueue& unrefQueue)
         : mRenderer(renderer)
-        , mRootNode(rootNode)
+        , mRootNode(std::move(std::move(rootNode)))
         , mResourceSystem(resourceSystem)
         , mWorkQueue(workQueue)
         , mNavigator(navigator)
@@ -166,14 +152,7 @@ namespace MWRender
 
         mEffectManager = std::make_unique<EffectManager>(sceneRoot, mResourceSystem);
 
-        const std::string& normalMapPattern = Settings::shaders().mNormalMapPattern;
-        const std::string& heightMapPattern = Settings::shaders().mNormalHeightMapPattern;
-        const std::string& specularMapPattern = Settings::shaders().mTerrainSpecularMapPattern;
-        const bool useTerrainNormalMaps = Settings::shaders().mAutoUseTerrainNormalMaps;
-        const bool useTerrainSpecularMaps = Settings::shaders().mAutoUseTerrainSpecularMaps;
-
-        mTerrainStorage = std::make_unique<TerrainStorage>(mResourceSystem, normalMapPattern, heightMapPattern,
-            useTerrainNormalMaps, specularMapPattern, useTerrainSpecularMaps);
+        mTerrainStorage = makeTerrainStorage(*mResourceSystem);
 
         mGround = &getGround(ESM::Cell::sDefaultWorldspaceId);
         mTerrain = &mGround->getTerrain();
@@ -203,6 +182,7 @@ namespace MWRender
         NifOsg::Loader::setHiddenNodeMask(Mask_UpdateVisitor);
         NifOsg::Loader::setIntersectionDisabledNodeMask(Mask_Effect);
         NifOsg::Loader::setSoftEffectEnabled(Settings::shaders().mSoftParticles);
+        SptOsg::Loader::setBillboardNodeMask(Mask_Billboard);
 
         updateProjectionMatrix();
     }
@@ -406,6 +386,7 @@ namespace MWRender
         }
 
         mRenderer.removeCell(store);
+        mFrame.getWakes().removeCell(*store, MWBase::Environment::get().getWorld()->getPlayerPtr());
     }
 
     void RenderingManager::enableTerrain(bool enable, ESM::RefId worldspace)
@@ -440,6 +421,8 @@ namespace MWRender
     {
         if (mode == Render_CollisionDebug || mode == Render_Pathgrid)
             return mPathgrid->toggleRenderMode(mode);
+        // Each branch states its own case, kept apart to be read and changed as its own.
+        // NOLINTBEGIN(bugprone-branch-clone)
         else if (mode == Render_Wireframe)
             return mRenderer.toggleRenderMode(mode);
         else if (mode == Render_Water)
@@ -449,6 +432,7 @@ namespace MWRender
             // Asked of the renderer, because a cull mask is only the rasterizer's way of saying it
             return mRenderer.toggleRenderMode(mode);
         }
+        // NOLINTEND(bugprone-branch-clone)
         else if (mode == Render_NavMesh)
         {
             return mNavMesh->toggle();
@@ -516,20 +500,41 @@ namespace MWRender
         };
     }
 
-    void RenderingManager::describeFrame()
+    FrameSources RenderingManager::frameSources()
     {
-        mRenderer.describeFrame(mFrame.describe(FrameSources{
+        return FrameSources{
             .mScene = *mSceneRoot,
             .mWhen = mRenderer.getFrameStamp(),
             .mSun = *mSunLight,
             .mAmbientBeforeNightEye = mAmbientColor,
             .mFog = *mFog,
-            .mEyePosition = mCamera->getPosition(),
+            .mEyePosition = Misc::WorldPosition(mCamera->getPosition()),
             .mPrecipitation = *mPrecipitation,
             .mTerrain = *mTerrain,
             .mObjectStorage = mObjectStorage,
             .mEye = describeEye(),
-        }));
+            .mSimulation = readSimulation(),
+        };
+    }
+
+    void RenderingManager::describeFrame()
+    {
+        // A strike on a world nothing shows rings no water once it is shown again.
+        if (!mRenderer.isWorldShown())
+            mFrame.getWakes().dropStrikes();
+        const MWBase::World& world = *MWBase::Environment::get().getWorld();
+        mRenderer.describeFrame(
+            mFrame.describe(frameSources(), [&](const MWWorld::ConstPtr& actor) { return isWading(world, actor); }));
+    }
+
+    void RenderingManager::standWhole(
+        const WorldChange change, const MWWorld::CellStore& destination, const Misc::WorldPosition& position)
+    {
+        assert(MWBase::Environment::get().getWorld()->isCellExterior() == destination.isExterior()
+            && "the scene stands in the cell its change arrived in");
+        mRenderer.standWhole(mFrame.describeStill(frameSources(), placeOf(*destination.getCell())),
+            WorldChanged{ .mChange = change, .mPosition = position },
+            *MWBase::Environment::get().getWindowManager()->getLoadingScreen());
     }
 
     void RenderingManager::renderFrame()
@@ -563,7 +568,7 @@ namespace MWRender
 
     void RenderingManager::removePlayer(const MWWorld::Ptr& player)
     {
-        mRenderer.removeWaterRippleEmitter(player);
+        mFrame.getWakes().remove(player);
     }
 
     void RenderingManager::rotateObject(const MWWorld::Ptr& ptr, const osg::Quat& rot)
@@ -576,9 +581,9 @@ namespace MWRender
         ptr.getRefData().getBaseNode()->setAttitude(rot);
     }
 
-    void RenderingManager::moveObject(const MWWorld::Ptr& ptr, const osg::Vec3f& pos)
+    void RenderingManager::moveObject(const MWWorld::Ptr& ptr, const Misc::WorldPosition& pos)
     {
-        ptr.getRefData().getBaseNode()->setPosition(pos);
+        ptr.getRefData().getBaseNode()->setPosition(pos.fromOrigin());
     }
 
     void RenderingManager::scaleObject(const MWWorld::Ptr& ptr, const osg::Vec3f& scale)
@@ -593,7 +598,7 @@ namespace MWRender
     {
         mActorsPaths->remove(ptr);
         mObjects->removeObject(ptr);
-        mRenderer.removeWaterRippleEmitter(ptr);
+        mFrame.getWakes().remove(ptr);
     }
 
     void RenderingManager::setWaterEnabled(bool enabled)
@@ -608,7 +613,7 @@ namespace MWRender
         mPrecipitation->setWaterHeight(height);
     }
 
-    std::vector<char> RenderingManager::screenshot(int w, int h)
+    std::vector<char> RenderingManager::screenshot(std::int32_t w, std::int32_t h)
     {
         osg::ref_ptr<osg::Image> image(new osg::Image);
         mRenderer.capture(*image, w, h);
@@ -637,7 +642,7 @@ namespace MWRender
         return std::vector<char>(data.begin(), data.end());
     }
 
-    osg::BoundingBox RenderingManager::getObjectBounds(const MWWorld::Ptr& ptr, unsigned int ignoreMask) const
+    osg::BoundingBox RenderingManager::getObjectBounds(const MWWorld::Ptr& ptr, std::uint32_t ignoreMask) const
     {
         SceneUtil::PositionAttitudeTransform* baseNode = ptr.getRefData().getBaseNode();
         if (baseNode == nullptr)
@@ -668,88 +673,91 @@ namespace MWRender
         return osg::Vec2f(0.5f, 0.f);
     }
 
-    RenderingManager::RayResult getIntersectionResult(osgUtil::LineSegmentIntersector* intersector,
-        const osg::ref_ptr<osgUtil::IntersectionVisitor>& visitor, std::span<const MWWorld::Ptr> ignoreList = {})
+    namespace
     {
-        constexpr auto nonObjectWorldMask = Mask_Terrain | Mask_Water;
-        RenderingManager::RayResult result;
-        result.mHit = false;
-        result.mRatio = 0;
+        RenderingManager::RayResult getIntersectionResult(osgUtil::LineSegmentIntersector* intersector,
+            const osg::ref_ptr<osgUtil::IntersectionVisitor>& visitor, std::span<const MWWorld::Ptr> ignoreList = {})
+        {
+            constexpr auto nonObjectWorldMask = Mask_Terrain | Mask_Water;
+            RenderingManager::RayResult result;
+            result.mHit = false;
+            result.mRatio = 0;
 
-        if (!intersector->containsIntersections())
-            return result;
+            if (!intersector->containsIntersections())
+                return result;
 
-        auto test = [&](const osgUtil::LineSegmentIntersector::Intersection& intersection) {
-            const MWWorld::Ptr* hitPtr = nullptr;
-            std::vector<const RefnumMarker*> refnumMarkers;
-            bool hitNonObjectWorld = false;
-            for (osg::Node* node : intersection.nodePath)
-            {
-                const auto& nodeMask = node->getNodeMask();
-                if (!hitNonObjectWorld)
-                    hitNonObjectWorld = nodeMask & nonObjectWorldMask;
-
-                SceneUtil::forEachUserData<MWWorld::Ptr>(*node, [&](const MWWorld::Ptr& ptr) {
-                    if (std::find(ignoreList.begin(), ignoreList.end(), ptr) == ignoreList.end())
-                        hitPtr = &ptr;
-                });
-                SceneUtil::forEachUserData<RefnumMarker>(
-                    *node, [&](const RefnumMarker& marker) { refnumMarkers.push_back(&marker); });
-            }
-
-            if (hitPtr)
-                result.mHitObject = *hitPtr;
-
-            unsigned int vertexCounter = 0;
-            for (unsigned int i = 0; i < refnumMarkers.size(); ++i)
-            {
-                unsigned int intersectionIndex = intersection.indexList.empty() ? 0 : intersection.indexList[0];
-                if (!refnumMarkers[i]->mNumVertices
-                    || (intersectionIndex >= vertexCounter
-                        && intersectionIndex < vertexCounter + refnumMarkers[i]->mNumVertices))
+            auto test = [&](const osgUtil::LineSegmentIntersector::Intersection& intersection) {
+                const MWWorld::Ptr* hitPtr = nullptr;
+                std::vector<const RefnumMarker*> refnumMarkers;
+                bool hitNonObjectWorld = false;
+                for (osg::Node* node : intersection.nodePath)
                 {
-                    auto it = std::find_if(
-                        ignoreList.begin(), ignoreList.end(), [target = refnumMarkers[i]->mRefnum](const auto& ptr) {
-                            return target == ptr.getCellRef().getRefNum();
-                        });
+                    const auto& nodeMask = node->getNodeMask();
+                    if (!hitNonObjectWorld)
+                        hitNonObjectWorld = nodeMask & nonObjectWorldMask;
 
-                    if (it == ignoreList.end())
+                    SceneUtil::forEachUserData<MWWorld::Ptr>(*node, [&](const MWWorld::Ptr& ptr) {
+                        if (std::find(ignoreList.begin(), ignoreList.end(), ptr) == ignoreList.end())
+                            hitPtr = &ptr;
+                    });
+                    SceneUtil::forEachUserData<RefnumMarker>(
+                        *node, [&](const RefnumMarker& marker) { refnumMarkers.push_back(&marker); });
+                }
+
+                if (hitPtr)
+                    result.mHitObject = *hitPtr;
+
+                std::uint32_t vertexCounter = 0;
+                for (auto& refnumMarker : refnumMarkers)
+                {
+                    std::uint32_t intersectionIndex = intersection.indexList.empty() ? 0 : intersection.indexList[0];
+                    if (!refnumMarker->mNumVertices
+                        || (intersectionIndex >= vertexCounter
+                            && intersectionIndex < vertexCounter + refnumMarker->mNumVertices))
                     {
-                        result.mHitRefnum = refnumMarkers[i]->mRefnum;
+                        auto it = std::find_if(
+                            ignoreList.begin(), ignoreList.end(), [target = refnumMarker->mRefnum](const auto& ptr) {
+                                return target == ptr.getCellRef().getRefNum();
+                            });
+
+                        if (it == ignoreList.end())
+                        {
+                            result.mHitRefnum = refnumMarker->mRefnum;
+                        }
+
+                        break;
                     }
-
-                    break;
+                    vertexCounter += refnumMarker->mNumVertices;
                 }
-                vertexCounter += refnumMarkers[i]->mNumVertices;
-            }
 
-            if (!result.mHitObject.isEmpty() || result.mHitRefnum.isSet() || hitNonObjectWorld)
-            {
-                result.mHit = true;
-                result.mHitPointWorld = intersection.getWorldIntersectPoint();
-                result.mHitNormalWorld = intersection.getWorldIntersectNormal();
-                result.mRatio = static_cast<float>(intersection.ratio);
-            }
-        };
-
-        if (ignoreList.empty() || intersector->getIntersectionLimit() != osgUtil::LineSegmentIntersector::NO_LIMIT)
-        {
-            test(intersector->getFirstIntersection());
-        }
-        else
-        {
-            for (const auto& intersection : intersector->getIntersections())
-            {
-                test(intersection);
-
-                if (result.mHit)
+                if (!result.mHitObject.isEmpty() || result.mHitRefnum.isSet() || hitNonObjectWorld)
                 {
-                    break;
+                    result.mHit = true;
+                    result.mHitPointWorld = intersection.getWorldIntersectPoint();
+                    result.mHitNormalWorld = intersection.getWorldIntersectNormal();
+                    result.mRatio = static_cast<float>(intersection.ratio);
+                }
+            };
+
+            if (ignoreList.empty() || intersector->getIntersectionLimit() != osgUtil::LineSegmentIntersector::NO_LIMIT)
+            {
+                test(intersector->getFirstIntersection());
+            }
+            else
+            {
+                for (const auto& intersection : intersector->getIntersections())
+                {
+                    test(intersection);
+
+                    if (result.mHit)
+                    {
+                        break;
+                    }
                 }
             }
-        }
 
-        return result;
+            return result;
+        }
     }
 
     class IntersectionVisitorWithIgnoreList : public osgUtil::IntersectionVisitor
@@ -827,7 +835,7 @@ namespace MWRender
 
         // `Mask_GUI` is drawn over the world, not in it: the present pass's quad stands across the
         // whole view and would be the nearest hit of every ray through it.
-        unsigned int mask = ~0u;
+        std::uint32_t mask = ~0u;
         mask &= ~(Mask_GUI | Mask_RenderToTexture | Mask_Sky | Mask_Debug | Mask_Effect | Mask_Water | Mask_SimpleWater
             | Mask_Groundcover);
         if (ignorePlayer)
@@ -881,6 +889,7 @@ namespace MWRender
     {
         mObjects->updatePtr(old, updated);
         mActorsPaths->updatePtr(old, updated);
+        mFrame.getWakes().updatePtr(old, updated);
     }
 
     void RenderingManager::spawnEffect(VFS::Path::NormalizedView model, std::string_view texture,
@@ -898,7 +907,14 @@ namespace MWRender
     void RenderingManager::notifyWorldSpaceChanged()
     {
         mEffectManager->clear();
+        mFrame.getWakes().dropStrikes();
         mRenderer.notifyWorldspaceChanged();
+    }
+
+    void RenderingManager::notifyTimeJumped()
+    {
+        mEffectManager->clear();
+        mRenderer.notifyCut();
     }
 
     void RenderingManager::notifyCut()
@@ -952,15 +968,15 @@ namespace MWRender
         // The container is kept and the Ptr written in place, because the node's user data slot is
         // the SceneUtil::StableIdentity a mirror knows the body by, and a container made afresh took
         // the stamp with it.
-        if (MWWorld::Ptr* held = SceneUtil::findUserData<MWWorld::Ptr>(*mPlayerNode))
+        if (auto* held = SceneUtil::findUserData<MWWorld::Ptr>(*mPlayerNode))
             *held = player;
         else
             SceneUtil::addUserData(*mPlayerNode, player);
 
         player.getRefData().setBaseNode(mPlayerNode);
 
-        mRenderer.removeWaterRippleEmitter(player);
-        mRenderer.addWaterRippleEmitter(player);
+        mFrame.getWakes().remove(player);
+        mFrame.getWakes().add(player);
     }
 
     void RenderingManager::renderPlayer(const MWWorld::Ptr& player)
@@ -992,17 +1008,17 @@ namespace MWRender
 
     void RenderingManager::addWaterRippleEmitter(const MWWorld::Ptr& ptr)
     {
-        mRenderer.addWaterRippleEmitter(ptr);
+        mFrame.getWakes().add(ptr);
     }
 
     void RenderingManager::removeWaterRippleEmitter(const MWWorld::Ptr& ptr)
     {
-        mRenderer.removeWaterRippleEmitter(ptr);
+        mFrame.getWakes().remove(ptr);
     }
 
-    void RenderingManager::emitWaterRipple(const osg::Vec3f& pos)
+    void RenderingManager::emitWaterRipple(const Misc::WorldPosition& pos)
     {
-        mRenderer.emitWaterRipple(pos);
+        mFrame.getWakes().strike(pos);
     }
 
     void RenderingManager::updateProjectionMatrix()
@@ -1042,7 +1058,7 @@ namespace MWRender
         // Since our fog is not radial yet, we should take FOV in account, otherwise terrain near viewing distance may
         // disappear. Limit FOV here just for sure, otherwise viewing distance can be too high.
         float distanceMult = std::cos(osg::DegreesToRadians(std::min(fov, 140.f)) / 2.f);
-        mTerrain->setViewDistance(mViewDistance * (distanceMult ? 1.f / distanceMult : 1.f));
+        mTerrain->setViewDistance(mViewDistance * (static_cast<bool>(distanceMult) ? 1.f / distanceMult : 1.f));
     }
 
     void RenderingManager::updateTextureFiltering()
@@ -1082,7 +1098,8 @@ namespace MWRender
         });
 
         float distanceMult = std::cos(osg::DegreesToRadians(std::min(mFieldOfView, 140.f)) / 2.f);
-        newGround->getTerrain().setViewDistance(mViewDistance * (distanceMult ? 1.f / distanceMult : 1.f));
+        newGround->getTerrain().setViewDistance(
+            mViewDistance * (static_cast<bool>(distanceMult) ? 1.f / distanceMult : 1.f));
 
         return *mGrounds.emplace(worldspace, std::move(newGround)).first->second;
     }
@@ -1090,7 +1107,7 @@ namespace MWRender
     void RenderingManager::reportStats() const
     {
         osg::Stats* stats = &mRenderer.getStats();
-        unsigned int frameNumber = mRenderer.getFrameStamp().getFrameNumber();
+        std::uint32_t frameNumber = mRenderer.getFrameStamp().getFrameNumber();
         if (stats->collectStats("resource"))
         {
             mTerrain->reportStats(frameNumber, stats);
@@ -1102,40 +1119,44 @@ namespace MWRender
         // Only perform a projection matrix update once if a relevant setting is changed.
         bool updateProjection = false;
 
-        for (Settings::CategorySettingVector::const_iterator it = changed.begin(); it != changed.end(); ++it)
+        for (const auto& entry : changed)
         {
-            if (it->first == "Camera" && it->second == "field of view")
+            if (entry.first == "Camera" && entry.second == "field of view")
             {
                 mFieldOfView = Settings::camera().mFieldOfView;
                 updateProjection = true;
             }
-            else if (it->first == "Video" && (it->second == "resolution x" || it->second == "resolution y"))
+            else if (entry.first == "Video" && (entry.second == "resolution x" || entry.second == "resolution y"))
             {
                 updateProjection = true;
             }
-            else if (it->first == "Camera" && it->second == "viewing distance")
+            else if (entry.first == "Camera" && entry.second == "viewing distance")
             {
                 setViewDistance(Settings::camera().mViewingDistance);
             }
-            else if (it->first == "General"
-                && (it->second == "texture filter" || it->second == "texture mipmap" || it->second == "anisotropy"))
+            else if (entry.first == "General"
+                && (entry.second == "texture filter" || entry.second == "texture mipmap"
+                    || entry.second == "anisotropy"))
             {
                 updateTextureFiltering();
             }
-            else if (it->first == "Shaders" && it->second == "minimum interior brightness")
+            // Each branch states its own case, kept apart to be read and changed as its own.
+            // NOLINTBEGIN(bugprone-branch-clone)
+            else if (entry.first == "Shaders" && entry.second == "minimum interior brightness")
             {
                 if (MWMechanics::getPlayer().isInCell())
                     configureAmbient(*MWMechanics::getPlayer().getCell()->getCell());
             }
-            else if (it->first == "Shaders"
-                && (it->second == "classic falloff" || it->second == "light radius multiplier"
-                    || it->second == "maximum light distance" || it->second == "light fade start"
-                    || it->second == "max lights" || it->second == "clustered lighting"
-                    || it->second == "particle point lighting"))
+            else if (entry.first == "Shaders"
+                && (entry.second == "classic falloff" || entry.second == "light radius multiplier"
+                    || entry.second == "maximum light distance" || entry.second == "light fade start"
+                    || entry.second == "max lights" || entry.second == "clustered lighting"
+                    || entry.second == "particle point lighting"))
             {
                 if (MWMechanics::getPlayer().isInCell())
                     configureAmbient(*MWMechanics::getPlayer().getCell()->getCell());
             }
+            // NOLINTEND(bugprone-branch-clone)
         }
 
         mRenderer.processChangedSettings(changed);
@@ -1331,17 +1352,18 @@ namespace MWRender
     {
         mTerrain->setActiveGrid(grid);
     }
-    bool RenderingManager::pagingEnableObject(int type, const MWWorld::ConstPtr& ptr, bool enabled)
+    bool RenderingManager::pagingEnableObject(std::int32_t type, const MWWorld::ConstPtr& ptr, bool enabled)
     {
         if (!ptr.isInCell() || !ptr.getCell()->isExterior())
             return false;
         return mGround->enableReference(type, ptr, enabled);
     }
-    void RenderingManager::pagingBlacklistObject(int type, const MWWorld::ConstPtr& ptr)
+    void RenderingManager::pagingBlacklistObject(std::int32_t type, const MWWorld::ConstPtr& ptr)
     {
         pagingMovedObject(type, ptr, ptr);
     }
-    void RenderingManager::pagingMovedObject(int type, const MWWorld::ConstPtr& from, const MWWorld::ConstPtr& to)
+    void RenderingManager::pagingMovedObject(
+        std::int32_t type, const MWWorld::ConstPtr& from, const MWWorld::ConstPtr& to)
     {
         if (!from.isInCell() || !from.getCell()->isExterior())
             return;

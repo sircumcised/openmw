@@ -1,9 +1,10 @@
-#ifndef MWGUI_SCROLLWINDOW_H
-#define MWGUI_SCROLLWINDOW_H
+#pragma once
+
+#include <cstdint>
+
+#include <apps/openmw/mwworld/ptr.hpp>
 
 #include "windowbase.hpp"
-
-#include "../mwworld/ptr.hpp"
 
 namespace Gui
 {
@@ -21,7 +22,7 @@ namespace MWGui
         void setInventoryAllowed(bool allowed);
 
         void onClose() override;
-        void onResChange(int, int) override { center(); }
+        void onResChange(std::int32_t, std::int32_t) override { center(); }
 
         std::string_view getWindowIdForLua() const override { return "Scroll"; }
 
@@ -35,9 +36,9 @@ namespace MWGui
         bool onControllerButtonEvent(const SDL_GamepadButtonEvent& arg) override;
 
     private:
-        Gui::ImageButton* mCloseButton;
-        Gui::ImageButton* mTakeButton;
-        MyGUI::ScrollView* mTextView;
+        Gui::ImageButton* mCloseButton{};
+        Gui::ImageButton* mTakeButton{};
+        MyGUI::ScrollView* mTextView{};
 
         MWWorld::Ptr mScroll;
 
@@ -46,5 +47,3 @@ namespace MWGui
     };
 
 }
-
-#endif

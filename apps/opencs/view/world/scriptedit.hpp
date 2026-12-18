@@ -1,5 +1,7 @@
-#ifndef SCRIPTEDIT_H
-#define SCRIPTEDIT_H
+#pragma once
+
+#include <cstdint>
+#include <string>
 
 #include <QFont>
 #include <QPlainTextEdit>
@@ -8,9 +10,7 @@
 #include <QVector>
 #include <QWidget>
 
-#include <string>
-
-#include "../../model/world/universalid.hpp"
+#include <apps/opencs/model/world/universalid.hpp>
 
 #include "scripthighlighter.hpp"
 
@@ -49,25 +49,24 @@ namespace CSVWorld
         {
             ScriptEdit& mEdit;
 
-            ChangeLock(const ChangeLock&);
-            ChangeLock& operator=(const ChangeLock&);
-
         public:
-            ChangeLock(ScriptEdit& edit);
+            ChangeLock(const ChangeLock&) = delete;
+            ChangeLock& operator=(const ChangeLock&) = delete;
+            explicit ChangeLock(ScriptEdit& edit);
             ~ChangeLock();
         };
 
         friend class ChangeLock;
 
     private:
-        int mChangeLocked;
+        std::int32_t mChangeLocked;
         ScriptHighlighter* mHighlighter;
         QTimer mUpdateTimer;
         bool mShowLineNum;
         LineNumberArea* mLineNumberArea;
         QFont mDefaultFont;
         QFont mMonoFont;
-        int mTabCharCount;
+        std::int32_t mTabCharCount;
         bool mMarkOccurrences;
         QAction* mCommentAction;
         QAction* mUncommentAction;
@@ -85,7 +84,7 @@ namespace CSVWorld
         bool isChangeLocked() const;
 
         void lineNumberAreaPaintEvent(QPaintEvent* event);
-        int lineNumberAreaWidth();
+        std::int32_t lineNumberAreaWidth();
         void showLineNum(bool show);
 
     protected:
@@ -123,9 +122,9 @@ namespace CSVWorld
 
         void updateHighlighting();
 
-        void updateLineNumberAreaWidth(int newBlockCount);
+        void updateLineNumberAreaWidth(std::int32_t newBlockCount);
 
-        void updateLineNumberArea(const QRect&, int);
+        void updateLineNumberArea(const QRect&, std::int32_t);
 
         void markOccurrences();
 
@@ -139,11 +138,10 @@ namespace CSVWorld
         ScriptEdit* mScriptEdit;
 
     public:
-        LineNumberArea(ScriptEdit* editor);
+        explicit LineNumberArea(ScriptEdit* editor);
         QSize sizeHint() const override;
 
     protected:
         void paintEvent(QPaintEvent* event) override;
     };
 }
-#endif // SCRIPTEDIT_H

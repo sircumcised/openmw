@@ -1,10 +1,11 @@
-#ifndef OPENMW_COMPONENTS_MISC_GUARDED_H
-#define OPENMW_COMPONENTS_MISC_GUARDED_H
+#pragma once
 
 #include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <type_traits>
+
+#include <components/detournavigator/navmeshcacheitem.hpp>
 
 namespace Misc
 {
@@ -39,20 +40,20 @@ namespace Misc
         {
         }
 
-        ScopeGuarded(const T& value)
+        explicit ScopeGuarded(const T& value)
             : mMutex()
             , mValue(value)
         {
         }
 
-        ScopeGuarded(T&& value)
+        explicit ScopeGuarded(T&& value)
             : mMutex()
             , mValue(std::move(value))
         {
         }
 
         template <class... Args>
-        ScopeGuarded(Args&&... args)
+        explicit ScopeGuarded(Args&&... args)
             : mMutex()
             , mValue(std::forward<Args>(args)...)
         {
@@ -64,11 +65,14 @@ namespace Misc
         {
         }
 
-        ScopeGuarded(ScopeGuarded&& other)
+        ScopeGuarded(ScopeGuarded&& other) noexcept
             : mMutex()
             , mValue(std::move(other.lock().get()))
         {
         }
+        ~ScopeGuarded() = default;
+        ScopeGuarded& operator=(const ScopeGuarded&) = delete;
+        ScopeGuarded& operator=(ScopeGuarded&&) = delete;
 
         Locked<T> lock() { return Locked<T>(mMutex, mValue); }
 
@@ -86,5 +90,3 @@ namespace Misc
         T mValue;
     };
 }
-
-#endif

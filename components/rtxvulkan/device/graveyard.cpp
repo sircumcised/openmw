@@ -21,6 +21,8 @@ namespace Rtx
     {
     }
 
+    // An exception here ends the process, which is what this function means.
+    // NOLINTNEXTLINE(bugprone-exception-escape)
     Graveyard::~Graveyard()
     {
         // What the device's own idle left: burials stamped for a submit nobody will make now, and
@@ -32,16 +34,16 @@ namespace Rtx
     {
         // The stamp is read under the lock, so the queue holds its burials in stamp order whatever
         // thread made them.
-        const std::lock_guard<std::mutex> lock(mLock);
-        mHeld.hold(mDevice.getTimeline().getNext(),
-            Burial{ .mEnd = handle != 0 ? end : nullptr, .mHandle = handle, .mMemory = {} });
+        if (handle == 0)
+            return;
+        const std::scoped_lock lock(mLock);
+        mHeld.hold(mDevice.getTimeline().getNext(), Burial(BuriedHandle{ .mEnd = end, .mHandle = handle }));
     }
 
     void Graveyard::bury(DeviceMemory&& memory)
     {
-        const std::lock_guard<std::mutex> lock(mLock);
-        mHeld.hold(
-            mDevice.getTimeline().getNext(), Burial{ .mEnd = nullptr, .mHandle = 0, .mMemory = std::move(memory) });
+        const std::scoped_lock lock(mLock);
+        mHeld.hold(mDevice.getTimeline().getNext(), Burial(std::move(memory)));
     }
 
     void Graveyard::collect()
@@ -58,18 +60,19 @@ namespace Rtx
 
     std::size_t Graveyard::getHeldCount() const
     {
-        const std::lock_guard<std::mutex> lock(mLock);
+        const std::scoped_lock lock(mLock);
         return mHeld.size();
     }
 
     void Graveyard::freeThrough(const std::uint64_t finished)
     {
-        const std::lock_guard<std::mutex> lock(mLock);
+        const std::scoped_lock lock(mLock);
 
         mHeld.releaseThrough(finished, [&](Burial& burial) {
-            if (burial.mEnd != nullptr)
-                burial.mEnd(mDevice, burial.mHandle);
-            burial.mMemory.releaseNow();
+            if (auto* const buried = std::get_if<BuriedHandle>(&burial))
+                buried->mEnd(mDevice, buried->mHandle);
+            else
+                std::get<DeviceMemory>(burial).releaseNow();
         });
     }
 }

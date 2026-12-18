@@ -1,6 +1,8 @@
 #include "review.hpp"
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 
 #include <MyGUI_Button.h>
 #include <MyGUI_Gui.h>
@@ -8,16 +10,15 @@
 #include <MyGUI_ScrollView.h>
 #include <MyGUI_UString.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/autocalcspell.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/esm3/loadbsgn.hpp>
 #include <components/esm3/loadrace.hpp>
 #include <components/esm3/loadspel.hpp>
 #include <components/settings/values.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-#include "../mwmechanics/autocalcspell.hpp"
-#include "../mwworld/esmstore.hpp"
 
 #include "tooltips.hpp"
 
@@ -42,7 +43,7 @@ namespace MWGui
         center();
 
         // Setup static stats
-        MyGUI::Button* button;
+        MyGUI::Button* button = nullptr;
         getWidget(mNameWidget, "NameText");
         getWidget(button, "NameButton");
         adjustButtonSize(button);
@@ -110,12 +111,12 @@ namespace MWGui
             mSkillWidgetMap.emplace(skill.mId, static_cast<MyGUI::TextBox*>(nullptr));
         }
 
-        MyGUI::Button* backButton;
+        MyGUI::Button* backButton = nullptr;
         getWidget(backButton, "BackButton");
         backButton->eventMouseButtonClick += MyGUI::newDelegate(this, &ReviewDialog::onBackClicked);
         mButtons.push_back(backButton);
 
-        MyGUI::Button* okButton;
+        MyGUI::Button* okButton = nullptr;
         getWidget(okButton, "OKButton");
         okButton->eventMouseButtonClick += MyGUI::newDelegate(this, &ReviewDialog::onOkClicked);
         mButtons.push_back(okButton);
@@ -189,8 +190,8 @@ namespace MWGui
 
     void ReviewDialog::setHealth(const MWMechanics::DynamicStat<float>& value)
     {
-        int current = std::max(0, static_cast<int>(value.getCurrent()));
-        int modified = static_cast<int>(value.getModified());
+        std::int32_t current = std::max(0, static_cast<std::int32_t>(value.getCurrent()));
+        auto modified = static_cast<std::int32_t>(value.getModified());
 
         mHealth->setValue(current, modified);
         std::string valStr = MyGUI::utility::toString(current) + " / " + MyGUI::utility::toString(modified);
@@ -199,8 +200,8 @@ namespace MWGui
 
     void ReviewDialog::setMagicka(const MWMechanics::DynamicStat<float>& value)
     {
-        int current = std::max(0, static_cast<int>(value.getCurrent()));
-        int modified = static_cast<int>(value.getModified());
+        std::int32_t current = std::max(0, static_cast<std::int32_t>(value.getCurrent()));
+        auto modified = static_cast<std::int32_t>(value.getModified());
 
         mMagicka->setValue(current, modified);
         std::string valStr = MyGUI::utility::toString(current) + " / " + MyGUI::utility::toString(modified);
@@ -209,8 +210,8 @@ namespace MWGui
 
     void ReviewDialog::setFatigue(const MWMechanics::DynamicStat<float>& value)
     {
-        int current = static_cast<int>(value.getCurrent());
-        int modified = static_cast<int>(value.getModified());
+        auto current = static_cast<std::int32_t>(value.getCurrent());
+        auto modified = static_cast<std::int32_t>(value.getModified());
 
         mFatigue->setValue(current, modified);
         std::string valStr = MyGUI::utility::toString(current) + " / " + MyGUI::utility::toString(modified);
@@ -274,7 +275,7 @@ namespace MWGui
 
     void ReviewDialog::addSeparator(MyGUI::IntCoord& coord1, MyGUI::IntCoord& coord2)
     {
-        MyGUI::ImageBox* separator = mSkillView->createWidget<MyGUI::ImageBox>(
+        auto* separator = mSkillView->createWidget<MyGUI::ImageBox>(
             "MW_HLine", MyGUI::IntCoord(10, coord1.top, coord1.width + coord2.width - 4, 18), MyGUI::Align::Default);
         separator->eventMouseWheel += MyGUI::newDelegate(this, &ReviewDialog::onMouseWheel);
 
@@ -286,13 +287,13 @@ namespace MWGui
 
     void ReviewDialog::addGroup(std::string_view label, MyGUI::IntCoord& coord1, MyGUI::IntCoord& coord2)
     {
-        MyGUI::TextBox* groupWidget = mSkillView->createWidget<MyGUI::TextBox>("SandBrightText",
+        auto* groupWidget = mSkillView->createWidget<MyGUI::TextBox>("SandBrightText",
             MyGUI::IntCoord(0, coord1.top, coord1.width + coord2.width, coord1.height), MyGUI::Align::Default);
         groupWidget->eventMouseWheel += MyGUI::newDelegate(this, &ReviewDialog::onMouseWheel);
         groupWidget->setCaption(MyGUI::UString(label));
         mSkillWidgets.push_back(groupWidget);
 
-        const int lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
+        const std::int32_t lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
         coord1.top += lineHeight;
         coord2.top += lineHeight;
     }
@@ -300,8 +301,8 @@ namespace MWGui
     MyGUI::TextBox* ReviewDialog::addValueItem(std::string_view text, const std::string& value,
         const std::string& state, MyGUI::IntCoord& coord1, MyGUI::IntCoord& coord2)
     {
-        MyGUI::TextBox* skillNameWidget;
-        MyGUI::TextBox* skillValueWidget;
+        MyGUI::TextBox* skillNameWidget = nullptr;
+        MyGUI::TextBox* skillValueWidget = nullptr;
 
         skillNameWidget = mSkillView->createWidget<MyGUI::TextBox>("SandText", coord1, MyGUI::Align::Default);
         skillNameWidget->setCaption(MyGUI::UString(text));
@@ -315,7 +316,7 @@ namespace MWGui
         mSkillWidgets.push_back(skillNameWidget);
         mSkillWidgets.push_back(skillValueWidget);
 
-        const int lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
+        const std::int32_t lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
         coord1.top += lineHeight;
         coord2.top += lineHeight;
 
@@ -324,7 +325,7 @@ namespace MWGui
 
     void ReviewDialog::addItem(const std::string& text, MyGUI::IntCoord& coord1, MyGUI::IntCoord& coord2)
     {
-        MyGUI::TextBox* skillNameWidget;
+        MyGUI::TextBox* skillNameWidget = nullptr;
 
         skillNameWidget = mSkillView->createWidget<MyGUI::TextBox>(
             "SandText", coord1 + MyGUI::IntSize(coord2.width, 0), MyGUI::Align::Default);
@@ -333,14 +334,14 @@ namespace MWGui
 
         mSkillWidgets.push_back(skillNameWidget);
 
-        const int lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
+        const std::int32_t lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
         coord1.top += lineHeight;
         coord2.top += lineHeight;
     }
 
     void ReviewDialog::addItem(const ESM::Spell* spell, MyGUI::IntCoord& coord1, MyGUI::IntCoord& coord2)
     {
-        Widgets::MWSpellPtr widget = mSkillView->createWidget<Widgets::MWSpell>(
+        auto widget = mSkillView->createWidget<Widgets::MWSpell>(
             "MW_StatName", coord1 + MyGUI::IntSize(coord2.width, 0), MyGUI::Align::Default);
         widget->setSpellId(spell->mId);
         widget->setUserString("ToolTipType", "Spell");
@@ -349,7 +350,7 @@ namespace MWGui
 
         mSkillWidgets.push_back(widget);
 
-        const int lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
+        const std::int32_t lineHeight = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
         coord1.top += lineHeight;
         coord2.top += lineHeight;
     }
@@ -390,11 +391,12 @@ namespace MWGui
             else if (modified < base)
                 state = "decreased";
             MyGUI::TextBox* widget = addValueItem(
-                skill->mName, MyGUI::utility::toString(static_cast<int>(modified)), state, coord1, coord2);
+                skill->mName, MyGUI::utility::toString(static_cast<std::int32_t>(modified)), state, coord1, coord2);
 
-            for (int i = 0; i < 2; ++i)
+            for (std::int32_t i = 0; i < 2; ++i)
             {
-                ToolTips::createSkillToolTip(mSkillWidgets[mSkillWidgets.size() - 1 - i], skill->mId);
+                ToolTips::createSkillToolTip(
+                    mSkillWidgets[mSkillWidgets.size() - 1 - static_cast<std::size_t>(i)], skill->mId);
             }
 
             mSkillWidgetMap[skill->mId] = widget;
@@ -409,7 +411,7 @@ namespace MWGui
         }
         mSkillWidgets.clear();
 
-        const int valueSize = 40;
+        const std::int32_t valueSize = 40;
         MyGUI::IntCoord coord1(10, 0, mSkillView->getWidth() - (10 + valueSize) - 24, 18);
         MyGUI::IntCoord coord2(coord1.left + coord1.width, coord1.top, valueSize, coord1.height);
 
@@ -531,13 +533,13 @@ namespace MWGui
         eventActivateDialog(BIRTHSIGN_DIALOG);
     }
 
-    void ReviewDialog::onMouseWheel(MyGUI::Widget* /*sender*/, int rel)
+    void ReviewDialog::onMouseWheel(MyGUI::Widget* /*sender*/, std::int32_t rel)
     {
         if (mSkillView->getViewOffset().top + rel * 0.3 > 0)
             mSkillView->setViewOffset(MyGUI::IntPoint(0, 0));
         else
             mSkillView->setViewOffset(
-                MyGUI::IntPoint(0, static_cast<int>(mSkillView->getViewOffset().top + rel * 0.3)));
+                MyGUI::IntPoint(0, static_cast<std::int32_t>(mSkillView->getViewOffset().top + rel * 0.3)));
     }
 
     bool ReviewDialog::onControllerButtonEvent(const SDL_GamepadButtonEvent& arg)
@@ -563,6 +565,8 @@ namespace MWGui
                     break;
                 case 5:
                     onOkClicked(mButtons[5]);
+                    break;
+                default:
                     break;
             }
             return true;

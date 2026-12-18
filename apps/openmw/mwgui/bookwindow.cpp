@@ -1,18 +1,18 @@
 #include "bookwindow.hpp"
 
+#include <cstddef>
+#include <cstdint>
+
 #include <MyGUI_InputManager.h>
 #include <MyGUI_TextBox.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwworld/actiontake.hpp>
+#include <apps/openmw/mwworld/class.hpp>
 #include <components/esm3/loadbook.hpp>
 #include <components/esm4/loadbook.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/windowmanager.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-
-#include "../mwworld/actiontake.hpp"
-#include "../mwworld/class.hpp"
 
 #include "formatting.hpp"
 
@@ -62,8 +62,8 @@ namespace MWGui
         {
             // english button has a 7 pixel wide strip of garbage on its right edge
             mNextPageButton->setSize(64 - 7, mNextPageButton->getSize().height);
-            mNextPageButton->setImageCoord(MyGUI::IntCoord(
-                0, 0, static_cast<int>((64 - 7) * scale), static_cast<int>(mNextPageButton->getSize().height * scale)));
+            mNextPageButton->setImageCoord(MyGUI::IntCoord(0, 0, static_cast<std::int32_t>((64 - 7) * scale),
+                static_cast<std::int32_t>(static_cast<float>(mNextPageButton->getSize().height) * scale)));
         }
 
         mControllerButtons.mL1 = "#{Interface:Prev}";
@@ -73,7 +73,7 @@ namespace MWGui
         center();
     }
 
-    void BookWindow::onMouseWheel(MyGUI::Widget* /*sender*/, int rel)
+    void BookWindow::onMouseWheel(MyGUI::Widget* /*sender*/, std::int32_t rel)
     {
         if (rel < 0)
             nextPage();
@@ -98,7 +98,7 @@ namespace MWGui
         clearPages();
         mCurrentPage = 0;
 
-        const std::string* text;
+        const std::string* text = nullptr;
         if (book.getType() == ESM::REC_BOOK)
             text = &book.get<ESM::Book>()->mBase->mText;
         else
@@ -167,7 +167,7 @@ namespace MWGui
         mRightPageNumber->setCaption(MyGUI::utility::toString(mCurrentPage * 2 + 2));
 
         MyGUI::Widget* focus = MyGUI::InputManager::getInstance().getKeyFocusWidget();
-        bool nextPageVisible = (mCurrentPage + 1) * 2 < mPages.size();
+        bool nextPageVisible = (static_cast<std::size_t>(mCurrentPage + 1)) * 2 < mPages.size();
         mNextPageButton->setVisible(nextPageVisible);
         bool prevPageVisible = mCurrentPage != 0;
         mPrevPageButton->setVisible(prevPageVisible);
@@ -180,14 +180,14 @@ namespace MWGui
         if (mPages.empty())
             return;
 
-        MyGUI::Widget* paper;
+        MyGUI::Widget* paper = nullptr;
 
         paper = mLeftPage->getChildAt(0);
-        paper->setCoord(paper->getPosition().left, -mPages[mCurrentPage * 2].first, paper->getWidth(),
-            mPages[mCurrentPage * 2].second);
+        paper->setCoord(paper->getPosition().left, -mPages[static_cast<std::size_t>(mCurrentPage) * 2].first,
+            paper->getWidth(), mPages[static_cast<std::size_t>(mCurrentPage) * 2].second);
 
         paper = mRightPage->getChildAt(0);
-        if ((mCurrentPage + 1) * 2 <= mPages.size())
+        if ((static_cast<std::size_t>(mCurrentPage + 1)) * 2 <= mPages.size())
         {
             paper->setCoord(paper->getPosition().left, -mPages[mCurrentPage * 2 + 1].first, paper->getWidth(),
                 mPages[mCurrentPage * 2 + 1].second);
@@ -201,7 +201,7 @@ namespace MWGui
 
     void BookWindow::nextPage()
     {
-        if ((mCurrentPage + 1) * 2 < mPages.size())
+        if ((static_cast<std::size_t>(mCurrentPage + 1)) * 2 < mPages.size())
         {
             MWBase::Environment::get().getWindowManager()->playSound(ESM::RefId::stringRefId("book page2"));
 

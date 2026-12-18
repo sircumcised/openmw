@@ -1,27 +1,26 @@
 #include "actor.hpp"
 
+#include <cstdint>
+
 #include <BulletCollision/CollisionShapes/btCylinderShape.h>
 
+#include <apps/openmw/mwmechanics/creaturestats.hpp>
+#include <apps/openmw/mwworld/class.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/misc/convert.hpp>
 #include <components/resource/bulletshape.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 
-#include "../mwmechanics/creaturestats.hpp"
-#include "../mwworld/class.hpp"
-
 #include "collisiontype.hpp"
 #include "mtphysics.hpp"
 #include "trace.h"
-
-#include <cmath>
 
 namespace MWPhysics
 {
 
     Actor::Actor(const MWWorld::Ptr& ptr, const Resource::BulletShape& shape, PhysicsTaskScheduler* scheduler,
         bool canWaterWalk, DetourNavigator::CollisionShapeType collisionShapeType)
-        : PtrHolder(ptr, ptr.getRefData().getPosition().asVec3())
+        : PtrHolder(ptr, ptr.getRefData().getWorldPosition())
         , mStandingOnPtr(nullptr)
         , mCanWaterWalk(canWaterWalk)
         , mWalkingOnWater(false)
@@ -50,9 +49,9 @@ namespace MWPhysics
                 btVector3 max;
 
                 shape.mCollisionShape->getAabb(transform, min, max);
-                mOriginalHalfExtents.x() = static_cast<float>((max[0] - min[0]) / 2.0);
-                mOriginalHalfExtents.y() = static_cast<float>((max[1] - min[1]) / 2.0);
-                mOriginalHalfExtents.z() = static_cast<float>((max[2] - min[2]) / 2.0);
+                mOriginalHalfExtents.x() = static_cast<float>((max[0] - min[0]) / 2.f);
+                mOriginalHalfExtents.y() = static_cast<float>((max[1] - min[1]) / 2.f);
+                mOriginalHalfExtents.z() = static_cast<float>((max[2] - min[2]) / 2.f);
 
                 mMeshTranslation = osg::Vec3f(0.f, 0.f, mOriginalHalfExtents.z());
             }
@@ -67,7 +66,7 @@ namespace MWPhysics
         if (mOriginalHalfExtents.y() != 0.f)
             extRatio = mOriginalHalfExtents.x() / mOriginalHalfExtents.y();
 
-        if (mMeshTranslation.x() == 0.0f && mMeshTranslation.y() == 0.0f && extRatio >= 1.f / 1.1f && extRatio <= 1.1f)
+        if (mMeshTranslation.x() == 0.0 && mMeshTranslation.y() == 0.0 && extRatio >= 1.f / 1.1f && extRatio <= 1.1f)
         {
             switch (collisionShapeType)
             {
@@ -143,7 +142,7 @@ namespace MWPhysics
         }
     }
 
-    void Actor::addCollisionMask(int collisionMask)
+    void Actor::addCollisionMask(std::int32_t collisionMask)
     {
         mTaskScheduler->addCollisionObject(mCollisionObject.get(), CollisionType_Actor, collisionMask);
     }
@@ -153,9 +152,9 @@ namespace MWPhysics
         mTaskScheduler->setCollisionFilterMask(mCollisionObject.get(), getCollisionMask());
     }
 
-    int Actor::getCollisionMask() const
+    std::int32_t Actor::getCollisionMask() const
     {
-        int collisionMask = CollisionType_World | CollisionType_HeightMap;
+        std::int32_t collisionMask = CollisionType_World | CollisionType_HeightMap;
         if (mExternalCollisionMode)
             collisionMask |= CollisionType_Actor | CollisionType_Projectile | CollisionType_Door;
         else if (mProjectileCollision)
@@ -168,16 +167,16 @@ namespace MWPhysics
     void Actor::updatePosition()
     {
         std::scoped_lock lock(mPositionMutex);
-        const auto worldPosition = mPtr.getRefData().getPosition().asVec3();
-        mPreviousPosition = worldPosition;
-        mPosition = worldPosition;
+        const Misc::WorldPosition& worldPosition = mPtr.getRefData().getWorldPosition();
+        mPreviousPosition = worldPosition.fromOrigin();
+        mPosition = worldPosition.fromOrigin();
         mSimulationPosition = worldPosition;
-        mPositionOffset = osg::Vec3f();
+        mPositionOffset = osg::Vec3d();
         mStandingOnPtr = nullptr;
         mSkipSimulation = true;
     }
 
-    void Actor::setSimulationPosition(const osg::Vec3f& position)
+    void Actor::setSimulationPosition(const Misc::WorldPosition& position)
     {
         if (!std::exchange(mSkipSimulation, false))
             mSimulationPosition = position;
@@ -197,7 +196,7 @@ namespace MWPhysics
     void Actor::updateCollisionObjectPositionUnsafe()
     {
         mShape->setLocalScaling(Misc::Convert::toBullet(mScale));
-        osg::Vec3f newPosition = getScaledMeshTranslation() + mPosition;
+        const osg::Vec3d newPosition = mPosition + getScaledMeshTranslation();
 
         auto& trans = mCollisionObject->getWorldTransform();
         trans.setOrigin(Misc::Convert::toBullet(newPosition));
@@ -205,13 +204,13 @@ namespace MWPhysics
         mCollisionObject->setWorldTransform(trans);
     }
 
-    osg::Vec3f Actor::getCollisionObjectPosition() const
+    osg::Vec3d Actor::getCollisionObjectPosition() const
     {
         std::scoped_lock lock(mPositionMutex);
-        return getScaledMeshTranslation() + mPosition;
+        return mPosition + getScaledMeshTranslation();
     }
 
-    bool Actor::setPosition(const osg::Vec3f& position)
+    bool Actor::setPosition(const osg::Vec3d& position)
     {
         std::scoped_lock lock(mPositionMutex);
         const bool worldPositionChanged = mPositionOffset.length2() != 0;
@@ -223,25 +222,25 @@ namespace MWPhysics
         return mPreviousPosition != mPosition;
     }
 
-    void Actor::adjustPosition(const osg::Vec3f& offset)
+    void Actor::adjustPosition(const osg::Vec3d& offset)
     {
         std::scoped_lock lock(mPositionMutex);
         mPositionOffset += offset;
     }
 
-    osg::Vec3f Actor::applyOffsetChange()
+    osg::Vec3d Actor::applyOffsetChange()
     {
         if (mPositionOffset.length2() != 0)
         {
             mPosition += mPositionOffset;
             mPreviousPosition += mPositionOffset;
             mSimulationPosition += mPositionOffset;
-            mPositionOffset = osg::Vec3f();
+            mPositionOffset = osg::Vec3d();
         }
         return mPosition;
     }
 
-    void Actor::setRotation(osg::Quat quat)
+    void Actor::setRotation(const osg::Quat& quat)
     {
         std::scoped_lock lock(mPositionMutex);
         mRotation = quat;

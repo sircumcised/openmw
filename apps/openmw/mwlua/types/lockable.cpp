@@ -1,11 +1,11 @@
-#include "types.hpp"
+#include <cstdint>
 
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/esm3/loadmisc.hpp>
 #include <components/esm3/loadspel.hpp>
 #include <components/misc/resourcehelpers.hpp>
-#include <components/resource/resourcesystem.hpp>
 
-#include "apps/openmw/mwworld/esmstore.hpp"
+#include "types.hpp"
 
 namespace MWLua
 {
@@ -21,10 +21,8 @@ namespace MWLua
                 return sol::nullopt;
             return MWBase::Environment::get().getESMStore()->get<ESM::Miscellaneous>().find(key);
         };
-        lockable["lock"] = [](const GObject& object, sol::optional<int> lockLevel) {
-            object.ptr().getCellRef().setLocked(true);
-
-            int level = 1;
+        lockable["lock"] = [](const GObject& object, sol::optional<std::int32_t> lockLevel) {
+            std::int32_t level = 1;
 
             if (lockLevel)
                 level = lockLevel.value();
@@ -33,14 +31,12 @@ namespace MWLua
             else if (object.ptr().getCellRef().getLockLevel() > 0)
                 level = object.ptr().getCellRef().getLockLevel();
 
-            object.ptr().getCellRef().setLockLevel(level);
+            object.ptr().getCellRef().lock(level);
         };
         lockable["unlock"] = [](const GObject& object) {
             if (!object.ptr().getCellRef().isLocked())
                 return;
-            object.ptr().getCellRef().setLocked(false);
-
-            object.ptr().getCellRef().setLockLevel(-object.ptr().getCellRef().getLockLevel());
+            object.ptr().getCellRef().unlock();
         };
         lockable["setTrapSpell"] = [](const GObject& object, const sol::object& spellOrId) {
             if (spellOrId == sol::nil)

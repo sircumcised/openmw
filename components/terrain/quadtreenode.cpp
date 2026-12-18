@@ -1,8 +1,7 @@
 #include "quadtreenode.hpp"
 
 #include <cassert>
-
-#include <osgUtil/CullVisitor>
+#include <cstdint>
 
 #include "defs.hpp"
 #include "viewdata.hpp"
@@ -33,47 +32,50 @@ namespace Terrain
         }
     }
 
-    ChildDirection reflect(ChildDirection dir, Direction dir2)
+    namespace
     {
-        assert(dir != Root);
-        const int lookupTable[4][4] = {
-            // NW  NE  SW  SE
-            { SW, SE, NW, NE }, // N
-            { NE, NW, SE, SW }, // E
-            { SW, SE, NW, NE }, // S
-            { NE, NW, SE, SW } // W
-        };
-        return (ChildDirection)lookupTable[dir2][dir];
-    }
+        ChildDirection reflect(ChildDirection dir, Direction dir2)
+        {
+            assert(dir != Root);
+            const std::int32_t lookupTable[4][4] = {
+                // NW  NE  SW  SE
+                { SW, SE, NW, NE }, // N
+                { NE, NW, SE, SW }, // E
+                { SW, SE, NW, NE }, // S
+                { NE, NW, SE, SW } // W
+            };
+            return static_cast<ChildDirection>(lookupTable[dir2][dir]);
+        }
 
-    bool adjacent(ChildDirection dir, Direction dir2)
-    {
-        assert(dir != Root);
-        const bool lookupTable[4][4] = {
-            // NW    NE    SW     SE
-            { true, true, false, false }, // N
-            { false, true, false, true }, // E
-            { false, false, true, true }, // S
-            { true, false, true, false } // W
-        };
-        return lookupTable[dir2][dir];
-    }
+        bool adjacent(ChildDirection dir, Direction dir2)
+        {
+            assert(dir != Root);
+            const bool lookupTable[4][4] = {
+                // NW    NE    SW     SE
+                { true, true, false, false }, // N
+                { false, true, false, true }, // E
+                { false, false, true, true }, // S
+                { true, false, true, false } // W
+            };
+            return lookupTable[dir2][dir];
+        }
 
-    QuadTreeNode* searchNeighbour(QuadTreeNode* currentNode, Direction dir)
-    {
-        if (currentNode->getDirection() == Root)
-            return nullptr; // Arrived at root node, the root node does not have neighbours
+        QuadTreeNode* searchNeighbour(QuadTreeNode* currentNode, Direction dir)
+        {
+            if (currentNode->getDirection() == Root)
+                return nullptr; // Arrived at root node, the root node does not have neighbours
 
-        QuadTreeNode* nextNode;
-        if (adjacent(currentNode->getDirection(), dir))
-            nextNode = searchNeighbour(currentNode->getParent(), dir);
-        else
-            nextNode = currentNode->getParent();
+            QuadTreeNode* nextNode = nullptr;
+            if (adjacent(currentNode->getDirection(), dir))
+                nextNode = searchNeighbour(currentNode->getParent(), dir);
+            else
+                nextNode = currentNode->getParent();
 
-        if (nextNode && nextNode->getNumChildren())
-            return nextNode->getChild(reflect(currentNode->getDirection(), dir));
-        else
-            return nullptr;
+            if (nextNode && nextNode->getNumChildren())
+                return nextNode->getChild(reflect(currentNode->getDirection(), dir));
+            else
+                return nullptr;
+        }
     }
 
     QuadTreeNode::QuadTreeNode(QuadTreeNode* parent, ChildDirection direction, float size, const osg::Vec2f& center)
@@ -83,8 +85,8 @@ namespace Terrain
         , mSize(size)
         , mCenter(center)
     {
-        for (unsigned int i = 0; i < 4; ++i)
-            mNeighbours[i] = nullptr;
+        for (auto& neighbour : mNeighbours)
+            neighbour = nullptr;
     }
 
     QuadTreeNode::~QuadTreeNode() {}
@@ -102,10 +104,10 @@ namespace Terrain
 
     void QuadTreeNode::initNeighbours()
     {
-        for (int i = 0; i < 4; ++i)
-            mNeighbours[i] = searchNeighbour(this, (Direction)i);
+        for (std::int32_t i = 0; i < 4; ++i)
+            mNeighbours[i] = searchNeighbour(this, static_cast<Direction>(i));
 
-        for (unsigned int i = 0; i < getNumChildren(); ++i)
+        for (std::uint32_t i = 0; i < getNumChildren(); ++i)
             getChild(i)->initNeighbours();
     }
 
@@ -118,7 +120,7 @@ namespace Terrain
             return;
         else if (lodResult == LodCallback::Deeper && getNumChildren())
         {
-            for (unsigned int i = 0; i < getNumChildren(); ++i)
+            for (std::uint32_t i = 0; i < getNumChildren(); ++i)
                 getChild(i)->traverseNodes(vd, viewPoint, lodCallback);
         }
         else

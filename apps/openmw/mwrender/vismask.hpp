@@ -1,5 +1,6 @@
-#ifndef OPENMW_MWRENDER_VISMASK_H
-#define OPENMW_MWRENDER_VISMASK_H
+#pragma once
+
+#include <cstdint>
 
 namespace MWRender
 {
@@ -19,7 +20,7 @@ namespace MWRender
     /// another mask, or what type of node this mask is usually set on.
     /// @note The mask values are not serialized within models, nor used in any other way that would break backwards
     /// compatibility if the enumeration values were to be changed. Feel free to change them when it makes sense.
-    enum VisMask : unsigned int
+    enum VisMask : std::uint32_t
     {
         Mask_UpdateVisitor = 0x1, // reserved for separating UpdateVisitors from CullVisitors
 
@@ -57,14 +58,15 @@ namespace MWRender
 
         Mask_Groundcover = (1 << 20),
 
+        // Stand-in billboards for distant objects, drawn like statics but kept out of the shadow pass
+        Mask_Billboard = (1 << 21),
+
         // NerevarMoon: player parts hidden from the main camera that still cast shadows (head in Bodyview)
-        Mask_PlayerHidden = (1 << 21),
+        Mask_PlayerHidden = (1 << 22),
     };
 
     // Defines masks to remove when using ToggleWorld command
-    constexpr inline unsigned int sToggleWorldMask
-        = Mask_Actor | Mask_Terrain | Mask_Object | Mask_Static | Mask_Groundcover;
+    constexpr inline std::uint32_t sToggleWorldMask
+        = Mask_Actor | Mask_Terrain | Mask_Object | Mask_Static | Mask_Groundcover | Mask_Billboard;
 
 }
-
-#endif

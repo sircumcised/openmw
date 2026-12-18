@@ -1,15 +1,14 @@
 #include "converter.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 
 #include <osgDB/Registry>
 
-#include <components/crashcatcher/crash.hpp>
 #include <components/esm3/containerstate.hpp>
 #include <components/esm3/creaturestate.hpp>
-
 #include <components/misc/constants.hpp>
 
 #include "convertcntc.hpp"
@@ -18,7 +17,6 @@
 
 namespace
 {
-
     void convertCellRef(const ESSImport::CellRef& cellref, ESM::ObjectState& objstate)
     {
         objstate.mEnabled = cellref.mEnabled;
@@ -46,7 +44,7 @@ namespace
         return index.find_first_not_of("0123456789ABCDEF") == std::string::npos;
     }
 
-    void splitIndexedRefId(const std::string& indexedRefId, int& refIndex, std::string& refId)
+    void splitIndexedRefId(const std::string& indexedRefId, std::int32_t& refIndex, std::string& refId)
     {
         std::stringstream stream;
         stream << std::hex << indexedRefId.substr(indexedRefId.size() - 8, 8);
@@ -59,7 +57,7 @@ namespace
     {
         if (isIndexedRefId(indexedRefId))
         {
-            int refIndex = 0;
+            std::int32_t refIndex = 0;
             std::string refId;
             splitIndexedRefId(indexedRefId, refIndex, refId);
 
@@ -79,15 +77,18 @@ namespace
 namespace ESSImport
 {
 
-    struct MAPH
+    namespace
     {
-        uint32_t size;
-        uint32_t value;
-    };
+        struct MAPH
+        {
+            std::uint32_t size;
+            std::uint32_t value;
+        };
+    }
 
     void ConvertFMAP::read(ESM::ESMReader& esm)
     {
-        MAPH maph;
+        MAPH maph{};
         esm.getHNT("MAPH", maph.size, maph.value);
         std::vector<char> data;
         esm.getSubNameIs("MAPD");
@@ -96,19 +97,21 @@ namespace ESSImport
         esm.getExact(data.data(), data.size());
 
         mGlobalMapImage = new osg::Image;
-        mGlobalMapImage->allocateImage(maph.size, maph.size, 1, GL_RGB, GL_UNSIGNED_BYTE);
+        mGlobalMapImage->allocateImage(
+            static_cast<std::int32_t>(maph.size), static_cast<std::int32_t>(maph.size), 1, GL_RGB, GL_UNSIGNED_BYTE);
         memcpy(mGlobalMapImage->data(), data.data(), data.size());
 
         // to match openmw size
         // FIXME: filtering?
-        mGlobalMapImage->scaleImage(maph.size * 2, maph.size * 2, 1, GL_UNSIGNED_BYTE);
+        mGlobalMapImage->scaleImage(
+            static_cast<std::int32_t>(maph.size * 2), static_cast<std::int32_t>(maph.size * 2), 1, GL_UNSIGNED_BYTE);
     }
 
     void ConvertFMAP::write(ESM::ESMWriter& esm) const
     {
-        int numcells = mGlobalMapImage->s() / 18; // NB truncating, doesn't divide perfectly
-                                                  // with the 512x512 map the game has by default
-        int cellSize = mGlobalMapImage->s() / numcells;
+        std::int32_t numcells = mGlobalMapImage->s() / 18; // NB truncating, doesn't divide perfectly
+                                                           // with the 512x512 map the game has by default
+        std::int32_t cellSize = mGlobalMapImage->s() / numcells;
 
         // Note the upper left corner of the (0,0) cell should be at (width/2, height/2)
 
@@ -118,10 +121,10 @@ namespace ESSImport
         mContext->mGlobalMapState.mBounds.mMaxY = numcells / 2;
 
         osg::ref_ptr<osg::Image> image2(new osg::Image);
-        int width = cellSize * numcells;
-        int height = cellSize * numcells;
-        std::vector<unsigned char> data;
-        data.resize(width * height * 4, 0);
+        std::int32_t width = cellSize * numcells;
+        std::int32_t height = cellSize * numcells;
+        std::vector<std::uint8_t> data;
+        data.resize(static_cast<std::size_t>(width * height) * 4, 0);
 
         image2->allocateImage(width, height, 1, GL_RGBA, GL_UNSIGNED_BYTE);
         memcpy(image2->data(), data.data(), data.size());
@@ -137,22 +140,21 @@ namespace ESSImport
                 continue;
             }
 
-            int imageLeftSrc = mGlobalMapImage->s() / 2;
-            int imageTopSrc = mGlobalMapImage->t() / 2;
+            std::int32_t imageLeftSrc = mGlobalMapImage->s() / 2;
+            std::int32_t imageTopSrc = mGlobalMapImage->t() / 2;
             imageLeftSrc += exploredCell.first * cellSize;
             imageTopSrc -= exploredCell.second * cellSize;
-            int imageLeftDst = width / 2;
-            int imageTopDst = height / 2;
+            std::int32_t imageLeftDst = width / 2;
+            std::int32_t imageTopDst = height / 2;
             imageLeftDst += exploredCell.first * cellSize;
             imageTopDst -= exploredCell.second * cellSize;
-            for (int x = 0; x < cellSize; ++x)
-                for (int y = 0; y < cellSize; ++y)
+            for (std::int32_t x = 0; x < cellSize; ++x)
+                for (std::int32_t y = 0; y < cellSize; ++y)
                 {
-                    unsigned int col = *(unsigned int*)Crash::notNull(
-                        mGlobalMapImage->data(imageLeftSrc + x, imageTopSrc + y, 0), "a global map with no texels");
-                    *(unsigned int*)Crash::notNull(
-                        image2->data(imageLeftDst + x, imageTopDst + y, 0), "a global map with no texels")
-                        = col;
+                    std::uint32_t col = *reinterpret_cast<std::uint32_t*>(mGlobalMapImage->data(
+                        static_cast<std::uint32_t>(imageLeftSrc + x), static_cast<std::uint32_t>(imageTopSrc + y), 0));
+                    *reinterpret_cast<std::uint32_t*>(image2->data(static_cast<std::uint32_t>(imageLeftDst + x),
+                        static_cast<std::uint32_t>(imageTopDst + y), 0)) = col;
                 }
         }
 
@@ -208,7 +210,7 @@ namespace ESSImport
         // seems to be a 1-bit pixel format, 16*16 pixels
         // TODO: add bleeding of FOW into neighbouring cells (openmw handles this by writing to the textures,
         // MW handles it when rendering only)
-        unsigned char nam8[32];
+        std::uint8_t nam8[32];
         // exterior has 1 NAM8, interior can have multiple ones, and have an extra 4 byte flag at the start
         // (probably offset of that specific fog texture?)
         while (esm.isNextSub("NAM8"))
@@ -260,14 +262,14 @@ namespace ESSImport
             // Converting the interior markers correctly could be rather tricky, but is probably similar logic
             // as used for the FoW texture placement, which we need to figure out anyway
             notepos[1] += 31.f;
-            notepos[0] += 0.5f;
-            notepos[1] += 0.5f;
+            notepos[0] += static_cast<float>(0.5);
+            notepos[1] += static_cast<float>(0.5);
             notepos[0] = Constants::CellSizeInUnits * notepos[0] / 32.f;
             notepos[1] = Constants::CellSizeInUnits * notepos[1] / 32.f;
             if (cell.isExterior())
             {
-                notepos[0] += Constants::CellSizeInUnits * cell.mData.mX;
-                notepos[1] += Constants::CellSizeInUnits * cell.mData.mY;
+                notepos[0] += static_cast<float>(Constants::CellSizeInUnits * cell.mData.mX);
+                notepos[1] += static_cast<float>(Constants::CellSizeInUnits * cell.mData.mY);
             }
             // TODO: what encoding is this in?
             std::string note = esm.getHNString("MPNT");
@@ -327,7 +329,7 @@ namespace ESSImport
             }
             else
             {
-                int refIndex = 0;
+                std::int32_t refIndex = 0;
                 std::string outStringId;
                 splitIndexedRefId(cellref.mIndexedRefId, refIndex, outStringId);
                 out.mRefID = ESM::RefId::stringRefId(outStringId);

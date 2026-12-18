@@ -1,19 +1,13 @@
 #include "recharge.hpp"
 
-#include <MyGUI_ScrollView.h>
-
-#include <components/widgets/box.hpp>
-
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwmechanics/recharge.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/esm3/loadcrea.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/windowmanager.hpp"
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/recharge.hpp"
+#include <components/widgets/box.hpp>
 
 #include "inventoryitemmodel.hpp"
 #include "itemchargeview.hpp"
@@ -49,8 +43,7 @@ namespace MWGui
     {
         center();
 
-        SortFilterItemModel* model
-            = new SortFilterItemModel(std::make_unique<InventoryItemModel>(MWMechanics::getPlayer()));
+        auto* model = new SortFilterItemModel(std::make_unique<InventoryItemModel>(MWMechanics::getPlayer()));
         model->setFilter(SortFilterItemModel::Filter_OnlyRechargable);
         mBox->setModel(model);
 
@@ -91,7 +84,7 @@ namespace MWGui
 
         mBox->update();
 
-        Gui::Box* box = dynamic_cast<Gui::Box*>(mMainWidget);
+        auto* box = dynamic_cast<Gui::Box*>(mMainWidget);
         if (box == nullptr)
             throw std::runtime_error("main widget must be a box");
 

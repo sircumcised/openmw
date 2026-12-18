@@ -2,12 +2,15 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include <volk.h>
+
+#include <components/rtx/renderer/rendereroptions.hpp>
 
 #include "loaderlayers.hpp"
 #include "owned.hpp"
@@ -17,6 +20,24 @@ namespace Rtx
 {
     struct ValidationOptions;
 
+    /// What a run's validation asks of the layer once it is loaded: at most one finer check with the one setting of
+    /// the layer's own it needs, the two finer checks never together, and at most one part of the core checks left
+    /// out.
+    struct LayerAsk
+    {
+        std::optional<VkValidationFeatureEnableEXT> mEnabled;
+
+        /// The layer's setting turned on beside `mEnabled`, or null where the level needs none.
+        const char* mSetting = nullptr;
+
+        std::optional<VkValidationFeatureDisableEXT> mDisabled;
+    };
+
+    /// What `options` asks of the layer: its level's finer check, and its shader checks off where
+    /// `ValidationOptions::mShaders` leaves them to another run. Read by an instance that loaded the layer and by
+    /// no other.
+    LayerAsk askOfLayer(const ValidationOptions& options);
+
     /// A `VkInstance` and, when validation is on, the messenger and the log behind it.
     class Instance
     {
@@ -25,11 +46,15 @@ namespace Rtx
         ///        developer feature: nobody enables it in a run they care about the frame rate of.
         /// @param surfaceExtensions what the window's surface needs, or empty for the headless path,
         ///        which is why `openmw-rtxtool` works over ssh.
-        Instance(const ValidationOptions& validation, std::span<const char* const> surfaceExtensions);
+        /// @param extraExtensions what a feature needs besides, such as NGX's: each enabled where
+        ///        the loader offers it and left out where it does not, so `auto` can fall back to
+        ///        the other upscaler; the feature then refuses where it is created, naming why.
+        Instance(const ValidationOptions& options, std::span<const char* const> surfaceExtensions,
+            std::span<const std::string> extraExtensions = {});
 
         /// The version the Vulkan loader offers, loading it into the process the first time it is
         /// asked, or nought where the system has none. Nothing loads it before: no program imports it,
-        /// so a machine without one runs the OpenGL renderer.
+        /// so a machine without one starts, and its error box says what is missing.
         static std::uint32_t getLoaderVersion();
 
         /// The loader's version, where the system has one this renderer runs on, and `Unsupported`
@@ -52,9 +77,8 @@ namespace Rtx
         /// headless, and what the device's swapchain rests on.
         bool hasExtension(std::string_view name) const;
 
-        /// Whether `VK_EXT_debug_utils` was enabled, which is what object names and command-buffer
-        /// labels need. True whenever this build names objects, not only under validation — a
-        /// capture is worth having without paying for the layers.
+        /// Whether `VK_EXT_debug_utils` was enabled, which object names and command-buffer labels need:
+        /// wherever the loader offers it, in every build and not only under validation.
         bool hasDebugUtils() const { return hasExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME); }
 
         /// The version the loader reported, which is at least `sApiVersion`.

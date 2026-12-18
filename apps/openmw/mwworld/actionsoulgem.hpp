@@ -1,5 +1,4 @@
-#ifndef GAME_MWWORLD_ACTIONSOULGEM_H
-#define GAME_MWWORLD_ACTIONSOULGEM_H
+#pragma once
 
 #include "action.hpp"
 
@@ -11,8 +10,6 @@ namespace MWWorld
 
     public:
         /// @param soulgem to use
-        ActionSoulgem(const Ptr& object);
+        explicit ActionSoulgem(const Ptr& object);
     };
 }
-
-#endif

@@ -1,8 +1,8 @@
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <vector>
@@ -14,29 +14,36 @@
 #include <osg/Vec2d>
 #include <osg/Vec3f>
 
-#include <apps/components_tests/rtx/support/device/harness.hpp>
-#include <apps/components_tests/rtx/support/device/memorylimits.hpp>
+#include <apps/components_tests/rtx/support/death.hpp>
 #include <apps/components_tests/rtx/support/geometry.hpp>
+#include <apps/components_tests/rtx/support/layers.hpp>
 #include <apps/components_tests/rtx/support/testcamera.hpp>
 #include <apps/components_tests/rtx/support/testtexture.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/memorylimits.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/scenestander.hpp>
 #include <components/rtx/common/index.hpp>
 #include <components/rtx/frame/camera.hpp>
 #include <components/rtx/frame/frameoptions.hpp>
 #include <components/rtx/frame/reconstruction.hpp>
+#include <components/rtx/frame/renderprofile.hpp>
 #include <components/rtx/frame/upscale.hpp>
 #include <components/rtx/image/texturedata.hpp>
 #include <components/rtx/renderer/channel.hpp>
-#include <components/rtx/renderer/guirenderer.hpp>
+#include <components/rtx/renderer/framereport.hpp>
 #include <components/rtx/renderer/renderer.hpp>
 #include <components/rtx/renderer/slot.hpp>
+#include <components/rtx/scene/material.hpp>
 #include <components/rtx/scene/mesh.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
+#include <components/rtx/scene/sceneidentities.hpp>
 #include <components/rtx/shaders/gbuffer.h>
 #include <components/rtx/shaders/visibility.h>
 #include <components/rtx/world/frameworld.hpp>
 #include <components/rtx/world/skycontent.hpp>
 #include <components/rtxvulkan/device/device.hpp>
 #include <components/rtxvulkan/device/memory/memory.hpp>
+#include <components/rtxvulkan/device/memory/memorybudget.hpp>
 #include <components/rtxvulkan/device/timeline.hpp>
 #include <components/rtxvulkan/scene/sceneacceleration.hpp>
 #include <components/rtxvulkan/vulkanrenderer.hpp>
@@ -57,10 +64,9 @@ namespace Rtx
 
         /// Two frames in flight, and what each of them read.
         ///
-        /// **What is under test is that a frame keeps the world it was given.** The CPU places the
-        /// next frame while the device draws this one, so the tables a frame traces have to be the
-        /// ones it was placed with and not the ones the placement after overwrote — which is why
-        /// every test here places and draws several frames before it asks about any of them.
+        /// **What is under test is that a frame keeps the world it was given.** The CPU places the next frame while
+        /// the device draws this one, so every test here places and draws several frames before it asks about any of
+        /// them.
         class RtxFramesTest : public Testing::RendererTest
         {
         protected:
@@ -75,16 +81,17 @@ namespace Rtx
                     mScene, MeshArrays{ .mPositions = Testing::wallAt(200.0f), .mIndices = Testing::sQuadIndices })
                             .mMesh;
                 mInstance = mScene.addInstance(MeshInstance{ .mMesh = mWall });
-                Testing::poseByOneBone(mScene, mWall, osg::Matrixf::identity());
-                mRenderer.setScene(Rtx::SceneSlot::world(), mScene, {});
+                Testing::poseByOneBone(mScene, mWall, Testing::wallAt(200.0f), osg::Matrixf::identity());
+                Testing::standerOf(mRenderer).setScene(mRenderer, Rtx::SceneSlot::world(), mScene, {});
             }
 
             /// Moves the wall by its instance and hands the placement over, which goes through the
             /// instance rows and the top level.
             void moveTo(float away)
             {
-                mScene.placements().move(mInstance, osg::Matrixf::translate(0.0f, away - 200.0f, 0.0f));
-                mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
+                mScene.placements().move(
+                    mInstance, WorldTransform(osg::Matrixf::translate(0.0f, away - 200.0f, 0.0f)), Stander::Walk);
+                Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
             }
 
             /// Moves the wall by its pose instead, which is what a skinned body does and goes
@@ -92,8 +99,9 @@ namespace Rtx
             void deformTo(float away)
             {
                 mScene.clearPlacement();
-                Testing::poseByOneBone(mScene, mWall, osg::Matrixf::translate(0.0f, away - 200.0f, 0.0f));
-                mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
+                Testing::poseByOneBone(
+                    mScene, mWall, Testing::wallAt(200.0f), osg::Matrixf::translate(0.0f, away - 200.0f, 0.0f));
+                Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
             }
 
             std::uint32_t finishedHits()
@@ -103,9 +111,10 @@ namespace Rtx
                 return result.has_value() ? result->mHits : ~0u;
             }
 
-            SceneDesc mScene;
-            Index mWall = 0;
-            Index mInstance = 0;
+            SceneIdentities mIdentities;
+            SceneDesc mScene{ mIdentities };
+            MeshIndex mWall = MeshIndex(0);
+            PlacementIndex mInstance = PlacementIndex(0);
         };
 
         /// Nothing in flight is nothing to finish, and a frame finished once is finished.
@@ -126,36 +135,34 @@ namespace Rtx
 
         /// A cell arriving while a frame is in flight leaves that frame the world it was placed in.
         ///
-        /// **What `extendScene` not waiting rests on, driven rather than assumed.** An arrival appends
-        /// geometry and grows every table a frame in flight may be reading, and the renderer does
-        /// not drain the ring before it extends: what arrives is written behind the frame's reads.
-        /// This is the case that says whether that holds: the suite runs under the layers'
-        /// synchronization validation, so a hazard between what the arrival writes and what the
-        /// frame in flight traces is reported rather than left to chance.
+        /// **What `extendScene` not waiting rests on, driven rather than assumed.** An arrival grows every table a
+        /// frame in flight may be reading, and the renderer does not drain the ring first, so what arrives is written
+        /// behind the frame's reads. What each frame reads is asserted here; a hazard between the arrival and the
+        /// frame's trace is `check`'s to report, whose synchronization validation runs under every crossing.
         ///
-        /// **A hundred rigged meshes and not one, because the count is what makes a table move.**
-        /// A block is only ever appended to, so one arrival proves nothing about it; a bind table,
-        /// a rig's runs and the instance rows are remade by `growTo`, which doubles — so a hundred
-        /// crosses several of those and each is made again while a frame still reads the one it
-        /// displaced. That is the shape a cell crossing has.
+        /// **A hundred rigged meshes and not one, because the count is what makes a table move.** A block is only
+        /// appended to, but a bind table, a rig's runs and the instance rows are remade by `ensure`, which doubles: a
+        /// hundred crosses several, each made again while a frame still reads the one it displaced, as a cell crossing
+        /// does.
         TEST_F(RtxFramesTest, aCellArrivingWhileAFrameIsInFlightLeavesThatFrameItsOwnWorld)
         {
             mProbe.traceFrame(ahead(), FrameOptions{});
 
             // Behind the camera, so what the second frame sees is decided by the wall that walks
             // away rather than by a hundred quads landing over it.
-            for (int at = 0; at < 100; ++at)
+            for (std::int32_t at = 0; at < 100; ++at)
             {
-                const Index arrived = Testing::addOneBoneBody(
+                const MeshIndex arrived = Testing::addOneBoneBody(
                     mScene, MeshArrays{ .mPositions = Testing::wallAt(-1000.0f), .mIndices = Testing::sQuadIndices })
-                                          .mMesh;
+                                              .mMesh;
                 mScene.addInstance(MeshInstance{ .mMesh = arrived });
-                Testing::poseByOneBone(mScene, arrived, osg::Matrixf::identity());
+                Testing::poseByOneBone(mScene, arrived, Testing::wallAt(-1000.0f), osg::Matrixf::identity());
             }
 
-            mScene.placements().move(mInstance, osg::Matrixf::translate(0.0f, -1000.0f, 0.0f));
-            mRenderer.extendScene(Rtx::SceneSlot::world(), mScene, {});
-            mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
+            mScene.placements().move(
+                mInstance, WorldTransform(osg::Matrixf::translate(0.0f, -1000.0f, 0.0f)), Stander::Walk);
+            Testing::standerOf(mRenderer).extendScene(Rtx::SceneSlot::world(), mScene, {});
+            Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
 
             mProbe.traceFrame(ahead(), FrameOptions{});
 
@@ -163,14 +170,60 @@ namespace Rtx
             EXPECT_EQ(finishedHits(), 0u) << "the frame after the arrival kept the wall the arrival moved";
         }
 
+        /// **A material's layers arrive without a mesh** where the mesh they stand on is one the scene holds already: a
+        /// cell's flat ground, which one geometry is one mesh of (`SceneDesc::addMesh`). The extension stages the runs
+        /// all the same, and the next frame's materials read them, where a stage taken only for arriving meshes left
+        /// the layer table behind its materials.
+        TEST_F(RtxFramesTest, aMaterialsLayersArrivingOnAMeshTheSceneHoldsAreStaged)
+        {
+            mProbe.traceFrame(ahead(), FrameOptions{});
+            const std::uint64_t meshesBefore = mScene.meshes().getRevision();
+
+            constexpr std::array<float, 1> sMask{ 1.0f };
+            const std::array layers{ Testing::layerOf(sNoRow, mScene.materials().addMask(sMask), 1, 1) };
+            Material ground;
+            ground.mKind = MaterialKind::Terrain;
+            ground.mLayers = mScene.materials().addLayers(layers);
+            mScene.addInstance(MeshInstance{ .mMesh = mWall, .mMaterial = mScene.addMaterial(ground) });
+            ASSERT_EQ(mScene.meshes().getRevision(), meshesBefore) << "a mesh arrived, which stages the runs anyway";
+
+            Testing::standerOf(mRenderer).extendScene(Rtx::SceneSlot::world(), mScene, {});
+            Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
+            mProbe.traceFrame(ahead(), FrameOptions{});
+
+            EXPECT_EQ(finishedHits(), sEveryPixel);
+            EXPECT_EQ(finishedHits(), sEveryPixel);
+            EXPECT_EQ(
+                mRenderer.describeHeld(Rtx::SceneSlot::world()).mStructureRevision, mScene.getStructureRevision());
+        }
+
+        /// **Nothing shown is read across targets let go**: a frame drawn is read back, and once any target is made
+        /// again, here the pictures' chain for a wider room with every extent and the arena where they stood, the
+        /// shown frame is one to draw before it is read, whatever the targets let go were.
+        TEST_F(RtxFramesTest, aShownFrameIsNotReadAcrossTargetsLetGo)
+        {
+            mRenderer.reservePicture(16, 16);
+            mProbe.traceFrame(ahead(), FrameOptions{});
+            ASSERT_TRUE(mRenderer.finishFrame().has_value());
+            std::vector<float> values;
+            mProbe.readShownRadiance(values);
+            EXPECT_EQ(values.size(), std::size_t{ sEveryPixel } * 4);
+
+            mRenderer.reservePicture(32, 32);
+            Testing::expectAssertDies(
+                [&] { mProbe.readShownRadiance(values); }, "the shown frame read back before any frame was drawn");
+        }
+
         /// A third frame waits for the first, whose slot it takes, and the first still reports.
         ///
-        /// **Whichever call did the waiting, the report belongs to the frame.** The ring drains
-        /// itself to make room, and a caller asking once a frame is answered once a frame however
-        /// many of them that drain accounted for.
+        /// **Whichever call did the waiting, the report belongs to the frame.** The ring drains itself to make room,
+        /// and a caller asking once a frame is answered once a frame however many that drain accounted for.
         TEST_F(RtxFramesTest, aFrameTheRingDrainedToMakeRoomStillReports)
         {
-            // Placed before every frame, the first included, so the three record the same zones.
+            // Placed before every frame, the first included, so the three record the same zones, after a frame that
+            // takes in what the fixture's hand-over built.
+            mProbe.traceFrame(ahead(), FrameOptions{});
+            ASSERT_TRUE(mRenderer.finishFrame().has_value());
             moveTo(200.0f);
             mProbe.traceFrame(ahead(), FrameOptions{});
             moveTo(-1000.0f);
@@ -273,14 +326,13 @@ namespace Rtx
 
         /// A caller that stops collecting loses the reports that have stopped being true.
         ///
-        /// **A report is a span into its frame's own timer**, good until that slot comes round and
-        /// resolves again — `sFrameSlots` finishes away. Holding one past that would hand back the
-        /// zones of a later frame, so the oldest goes instead. Five frames drawn and nothing asked
-        /// for in between is one more finish than the ring can answer for, and the first frame is
-        /// the one it cannot.
+        /// **A report is a span into its frame's own timer**, good until that slot comes round and resolves again
+        /// (`sFrameSlots` finishes away). Holding one past that would hand back a later frame's zones, so the oldest
+        /// goes instead: five frames drawn and nothing asked for between is one more finish than the ring can answer
+        /// for, and the first frame is the one it cannot.
         TEST_F(RtxFramesTest, aReportIsDroppedRatherThanHeldPastTheFrameItDescribes)
         {
-            for (int at = 0; at < 5; ++at)
+            for (std::int32_t at = 0; at < 5; ++at)
             {
                 if (at > 0)
                     moveTo(at % 2 == 0 ? 200.0f : -1000.0f);
@@ -298,17 +350,20 @@ namespace Rtx
 
         /// Several placements before a trace are one frame, and the trace reads the last of them.
         ///
-        /// **A frame the ring counts is a frame the caller asked for.** A cell crossing hands the
-        /// scene over twice — once for what arrived and once for the walk behind it — and the game
-        /// walks its precipitation beside its world. A placement past the first that closed the frame
-        /// would submit an empty one in its place, spending a slot on a frame that drew nothing and
-        /// handing its nought hits back as though they were the picture's.
+        /// **A frame the ring counts is a frame the caller asked for.** A cell crossing hands the scene over twice,
+        /// and the game walks its precipitation beside its world. A placement past the first that closed the frame
+        /// would submit an empty one, spending a slot on a frame that drew nothing and handing its nought hits back as
+        /// the picture's.
         TEST_F(RtxFramesTest, severalPlacementsBeforeATraceAreOneFrame)
         {
+            // The scene's first placement is the frame's before: a frame places the world twice at the most
+            // (`frameOpensMax`), and these two are this one's.
+            mProbe.traceFrame(ahead(), FrameOptions{});
             moveTo(-1000.0f);
             moveTo(200.0f);
             mProbe.traceFrame(ahead(), FrameOptions{});
 
+            EXPECT_EQ(finishedHits(), sEveryPixel) << "the frame before, the wall where it was stood";
             EXPECT_EQ(finishedHits(), sEveryPixel) << "the trace read a placement other than the last";
             EXPECT_FALSE(mRenderer.finishFrame().has_value()) << "a placement came back as a frame of its own";
         }
@@ -333,12 +388,10 @@ namespace Rtx
             mRenderer.dropGuiTexture(texture);
         }
 
-        /// A picture's copy arrives with the frame that carried it and never sooner, and a drain
-        /// lands it at once.
+        /// A picture's copy arrives with the frame that carried it and never sooner, and a drain lands it at once.
         ///
-        /// The trace rides the next submit, which is the frame after it; the copy is readable once
-        /// that frame has been finished — two frames on, on the game's own cadence — and
-        /// `finishGuiTraces` is the harness's way of not waiting for that.
+        /// The trace rides the next submit, which is the frame after it; the copy is readable once that frame has been
+        /// finished, and `finishGuiTraces` is the harness's way of not waiting for that.
         TEST_F(RtxFramesTest, aPicturesCopyArrivesWithTheFrameThatCarriedIt)
         {
             const GuiSlot texture = mRenderer.addGuiTexture(sSize, sSize);
@@ -366,15 +419,15 @@ namespace Rtx
 
         /// A row appended while one copy of the rows was in flight reaches the other copy whole.
         ///
-        /// **The copy that was not placed when the scene grew is smaller than the mirror**, and its
-        /// next placement owes it the appended row — at an offset past its end. The wall that
-        /// arrives is behind the eye and the first wall is moved behind it, so a copy still holding
-        /// the first wall's old row, or built from past its end, hits something.
+        /// **The copy that was not placed when the scene grew is smaller than the mirror**, and its next placement
+        /// owes it the appended row at an offset past its end. The wall that arrives is behind the eye and the first
+        /// wall is moved behind it, so a copy still holding the first wall's old row, or built from past its end, hits
+        /// something.
         TEST_F(RtxFramesTest, aRowAppendedWhileTheOtherCopyWasInFlightReachesIt)
         {
-            const Index arrived = mScene.addInstance(
-                MeshInstance{ .mTransform = osg::Matrixf::translate(0.0f, -1200.0f, 0.0f), .mMesh = mWall });
-            mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
+            const PlacementIndex arrived = mScene.addInstance(MeshInstance{
+                .mTransform = WorldTransform(osg::Matrixf::translate(0.0f, -1200.0f, 0.0f)), .mMesh = mWall });
+            Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
             mProbe.traceFrame(ahead(), FrameOptions{});
 
             // Placed into the copy the first frame is not reading, while that frame is in flight.
@@ -386,8 +439,8 @@ namespace Rtx
             // round again is reclaimed with its numbers.
             EXPECT_EQ(finishedHits(), sEveryPixel) << "the first wall, before anything moved";
 
-            mScene.placements().move(arrived, osg::Matrixf::identity());
-            mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
+            mScene.placements().move(arrived, WorldTransform(), Stander::Walk);
+            Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
             mProbe.traceFrame(ahead(), FrameOptions{});
 
             EXPECT_EQ(finishedHits(), 0u) << "both walls behind the eye, in the copy that grew late";
@@ -414,23 +467,20 @@ namespace Rtx
             EXPECT_FALSE(mRenderer.finishFrame().has_value());
         }
 
-        /// A surface moved by its pose reprojects exactly as the same surface moved by its instance:
-        /// the motion vector knows where the triangle stood, and not only where the body did.
+        /// A surface moved by its pose reprojects exactly as the same surface moved by its instance: the motion vector
+        /// knows where the triangle stood, and not only where the body did.
         ///
-        /// **The other copy of the poses is last frame's, and this is what reads it.** A frame
-        /// traces the copy its placement synced; the copy it did not trace was synced the frame
-        /// before, so it holds every pose as of then — `GpuTables::mPreviousPoseBlocks` — and a
-        /// hit on a body takes its own step off the pair. Four units along +x at two hundred units
-        /// off is the 1.1085 pixels `aMotionVectorSaysWhereItsSurfaceWasAndNotWhereTheWorldIs`
-        /// derives for a stepping camera, with the sign the surface's own: it went right, so the
-        /// point now under the centre pixel was to its left. Read twice, so the sign is not a
-        /// guess about the instance path, and once more on a frame nothing moved, which is the
+        /// **The other copy of the poses is last frame's, and this is what reads it.** A frame traces the copy its
+        /// placement synced; the other was synced the frame before, so it holds every pose as of then
+        /// (`GpuTables::mPreviousPoseBlocks`) and a hit on a body takes its own step off the pair. Four units along +x
+        /// at two hundred off is the 1.1085 pixels `aMotionVectorSaysWhereItsSurfaceWasAndNotWhereTheWorldIs` derives,
+        /// with the surface's own sign: it went right, so the point now under the centre pixel was to its left. Read
+        /// twice, so the sign is no guess about the instance path, and once on a frame nothing moved, which is the
         /// copies agreeing.
         ///
-        /// **Ten units toward the eye moves the distance and not the screen.** The centre ray leans
-        /// `a = tan 30° / 64` off the axis on two sides, so the point it finds at 190 units ahead
-        /// is `190 sqrt(1 + 2a²)` = 190.0155 off and stood `sqrt(200² + 2 (190a)²)` = 200.0147 off
-        /// the eye a frame ago: 9.9992 farther.
+        /// **Ten units toward the eye moves the distance and not the screen.** The centre ray leans `a = tan 30° / 64`
+        /// off the axis on two sides, so the point it finds at 190 units ahead is `190 sqrt(1 + 2a²)` = 190.0155 off
+        /// and stood `sqrt(200² + 2 (190a)²)` = 200.0147 off the eye a frame ago: 9.9992 farther.
         TEST_F(RtxFramesTest, aPoseMovesAMotionVectorAsAnInstanceDoes)
         {
             constexpr std::size_t centre = std::size_t{ sSize / 2 } * sSize + sSize / 2;
@@ -451,23 +501,23 @@ namespace Rtx
             // pose alone: the instance stands still and the bone carries the wall as far.
             const auto movedBy = [&](const osg::Vec3f& step) {
                 mScene.clearPlacement();
-                Testing::poseByOneBone(mScene, mWall, osg::Matrixf::identity());
-                mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
+                Testing::poseByOneBone(mScene, mWall, Testing::wallAt(200.0f), osg::Matrixf::identity());
+                Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
                 mProbe.traceFrame(ahead(), FrameOptions{});
                 mScene.clearPlacement();
-                mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
+                Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
                 mProbe.traceFrame(ahead(), FrameOptions{});
-                mScene.placements().move(mInstance, osg::Matrixf::translate(step));
-                mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
+                mScene.placements().move(mInstance, WorldTransform(osg::Matrixf::translate(step)), Stander::Walk);
+                Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
                 mProbe.traceFrame(ahead(), FrameOptions{});
                 const osg::Vec3f byInstance = centreMotion();
 
-                mScene.placements().move(mInstance, osg::Matrixf::identity());
-                mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
+                mScene.placements().move(mInstance, WorldTransform(), Stander::Walk);
+                Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
                 mProbe.traceFrame(ahead(), FrameOptions{});
                 mScene.clearPlacement();
-                Testing::poseByOneBone(mScene, mWall, osg::Matrixf::translate(step));
-                mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
+                Testing::poseByOneBone(mScene, mWall, Testing::wallAt(200.0f), osg::Matrixf::translate(step));
+                Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
                 mProbe.traceFrame(ahead(), FrameOptions{});
 
                 return Moved{ .mByInstance = byInstance, .mByPose = centreMotion() };
@@ -482,14 +532,14 @@ namespace Rtx
             EXPECT_NEAR(toward.mByInstance.z(), 9.9992f, 0.01f) << "the surface came ten units nearer";
 
             for (const Moved& moved : { across, toward })
-                for (std::size_t axis = 0; axis < 3; ++axis)
+                for (std::int32_t axis = 0; axis < 3; ++axis)
                     EXPECT_NEAR(moved.mByPose[axis], moved.mByInstance[axis], 1e-3f)
                         << "axis " << axis << ": a pose and an instance moved the same step";
 
             // A frame on which the body did not move: the copy this frame traces and the copy it
             // did not hold the same pose, so the step is nought exactly and not a rounding.
             mScene.clearPlacement();
-            mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
+            Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
             mProbe.traceFrame(ahead(), FrameOptions{});
             const osg::Vec3f still = centreMotion();
             EXPECT_EQ(still.x(), 0.0f) << "nothing moved and the vector says something did";
@@ -501,30 +551,31 @@ namespace Rtx
             }
         }
 
-        /// **A body that arrives has not moved on its first frame**, whichever copy of the poses that
-        /// frame traces: its pose in the copy the frame did not trace is the one it arrived in, and
-        /// not its bind pose. Each arrival is bound at two hundred units and posed ten units nearer
-        /// than the one before, the first wall walked behind the eye so the arrival is what the centre
-        /// meets. Two arrivals on two placements, one on each copy: a copy the arrival left in the
-        /// bind pose reads as a body that came ten or twenty units nearer, a step of about that much
-        /// in the vector's distance.
+        /// **A body that arrives has not moved on its first frame**, whichever copy of the poses that frame traces:
+        /// its pose in the copy the frame did not trace is the one it arrived in, and not its bind pose. Each arrival
+        /// is bound at two hundred units and posed ten nearer than the one before, the first wall walked behind the
+        /// eye so the arrival is what the centre meets. A copy the arrival left in the bind pose reads as a body that
+        /// came ten or twenty units nearer.
         TEST_F(RtxFramesTest, aBodyThatArrivesHasNotMovedOnItsFirstFrame)
         {
             constexpr std::size_t centre = std::size_t{ sSize / 2 } * sSize + sSize / 2;
             moveTo(-1000.0f);
 
-            for (int copy = 0; copy < 2; ++copy)
+            // The fixture's placement and that one are a frame's two (`frameOpensMax`), ended untraced.
+            mRenderer.skipFrame();
+
+            for (std::int32_t copy = 0; copy < 2; ++copy)
             {
                 mScene.clearPlacement();
                 mScene.clearArrivals();
-                const Index arrived = Testing::addOneBoneBody(
+                const MeshIndex arrived = Testing::addOneBoneBody(
                     mScene, MeshArrays{ .mPositions = Testing::wallAt(200.0f), .mIndices = Testing::sQuadIndices })
-                                          .mMesh;
+                                              .mMesh;
                 mScene.addInstance(MeshInstance{ .mMesh = arrived });
-                Testing::poseByOneBone(
-                    mScene, arrived, osg::Matrixf::translate(0.0f, -10.0f * static_cast<float>(copy + 1), 0.0f));
-                mRenderer.extendScene(Rtx::SceneSlot::world(), mScene, {});
-                mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
+                Testing::poseByOneBone(mScene, arrived, Testing::wallAt(200.0f),
+                    osg::Matrixf::translate(0.0f, -10.0f * static_cast<float>(copy + 1), 0.0f));
+                Testing::standerOf(mRenderer).extendScene(Rtx::SceneSlot::world(), mScene, {});
+                Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
                 mProbe.traceFrame(ahead(), FrameOptions{});
 
                 std::vector<float> motion;
@@ -540,43 +591,45 @@ namespace Rtx
             }
         }
 
-        /// **A pose turns a body's shading normal, read off the copy its frame posed, and a standing
-        /// mesh beside it keeps its own.** A wall on one bone whose vertex normals lean off its
-        /// plane, `(1, -1, 0)`, turned a quarter about the view axis by its bone: in
-        /// OpenSceneGraph's row-vector convention a quarter turn about +y takes x to -z, so the
-        /// normal reads `(0, -1, -1) / √2`. Its id unmoved would read the shared blocks' run nothing
-        /// wrote, and the plane, `(0, -1, 0)`; unposed, `(1, -1, 0) / √2`. Two frames, one on each
-        /// copy. Then the bone carries it a thousand units back, behind the eye, and the standing
-        /// wall behind it shows its own lean, `(-1, -1, 0) / √2`, out of the shared blocks. Within
-        /// 1e-3 a component: the channel's code (`packSurfaceNormal`) holds a diagonal to its own
-        /// precision and not exactly.
+        /// **A pose turns a body's shading normal, read off the copy its frame posed, and a standing mesh beside it
+        /// keeps its own.** A wall on one bone whose vertex normals lean off its plane, `(1, -1, 0)`, turned a quarter
+        /// about the view axis by its bone: in OpenSceneGraph's row-vector convention a quarter turn about +y takes x
+        /// to -z, so the normal reads `(0, -1, -1) / √2`. Its id unmoved would read the shared blocks' run nothing
+        /// wrote, `(0, -1, 0)`; unposed, `(1, -1, 0) / √2`. Then the bone carries it a thousand units back, behind the
+        /// eye, and the standing wall shows its own lean, `(-1, -1, 0) / √2`. Within 1e-3 a component:
+        /// `packSurfaceNormal` holds a diagonal to its own precision and not exactly.
         TEST_F(RtxFramesTest, aPoseTurnsABodysShadingNormalOnEveryCopy)
         {
+            SceneIdentities identities;
             const osg::Vec3f leaning(1.0f, -1.0f, 0.0f);
             const std::array normals{ leaning, leaning, leaning, leaning };
 
-            SceneDesc scene;
-            const Index body = Testing::addOneBoneBody(scene,
+            SceneDesc scene(identities);
+            const MeshIndex body = Testing::addOneBoneBody(scene,
                 MeshArrays{
                     .mPositions = Testing::wallAt(200.0f), .mNormals = normals, .mIndices = Testing::sQuadIndices })
-                                   .mMesh;
+                                       .mMesh;
             scene.addInstance(MeshInstance{ .mMesh = body });
 
             const osg::Vec3f back(-1.0f, -1.0f, 0.0f);
             const std::array backward{ back, back, back, back };
-            scene.addInstance(MeshInstance{ .mMesh = scene.addMesh(MeshArrays{ .mPositions = Testing::wallAt(400.0f),
-                                                .mNormals = backward,
-                                                .mIndices = Testing::sQuadIndices }) });
+            scene.addInstance(MeshInstance{ .mMesh = Testing::addMesh(scene,
+                                                MeshArrays{ .mPositions = Testing::wallAt(400.0f),
+                                                    .mNormals = backward,
+                                                    .mIndices = Testing::sQuadIndices }) });
 
-            Testing::poseByOneBone(scene, body, osg::Matrixf::identity());
-            mRenderer.setScene(Rtx::SceneSlot::world(), scene, {});
+            Testing::poseByOneBone(scene, body, Testing::wallAt(200.0f), osg::Matrixf::identity());
+            Testing::standerOf(mRenderer).setScene(mRenderer, Rtx::SceneSlot::world(), scene, {});
+
+            // The fixture's placement and that one are a frame's two (`frameOpensMax`), ended untraced.
+            mRenderer.skipFrame();
 
             // Two floats a pixel: the normal's code, then the distance.
             constexpr std::size_t centre = (std::size_t{ sSize / 2 } * sSize + sSize / 2) * 2;
             const auto centreNormalPosedBy = [&](const osg::Matrixf& bone) {
                 scene.clearPlacement();
-                Testing::poseByOneBone(scene, body, bone);
-                mRenderer.placeScene(Rtx::SceneSlot::world(), scene);
+                Testing::poseByOneBone(scene, body, Testing::wallAt(200.0f), bone);
+                Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), scene);
                 mProbe.traceFrame(ahead(), FrameOptions{});
 
                 std::vector<float> surface;
@@ -585,17 +638,17 @@ namespace Rtx
             };
 
             const osg::Matrixf turn = osg::Matrixf::rotate(osg::PI_2f, osg::Vec3f(0.0f, 1.0f, 0.0f));
-            const osg::Vec3f turned = osg::Vec3f(0.0f, -1.0f, -1.0f) / std::sqrt(2.0f);
-            for (int frame = 0; frame < 2; ++frame)
+            const osg::Vec3f turned = osg::Vec3f(0.0f, -1.0f, -1.0f) / std::numbers::sqrt2_v<float>;
+            for (std::int32_t frame = 0; frame < 2; ++frame)
             {
                 const osg::Vec3f read = centreNormalPosedBy(turn);
-                for (int axis = 0; axis < 3; ++axis)
+                for (std::int32_t axis = 0; axis < 3; ++axis)
                     EXPECT_NEAR(read[axis], turned[axis], 1e-3f) << "frame " << frame << ", axis " << axis;
             }
 
             const osg::Vec3f standing = centreNormalPosedBy(turn * osg::Matrixf::translate(0.0f, -1000.0f, 0.0f));
-            const osg::Vec3f leaningBack = back / std::sqrt(2.0f);
-            for (int axis = 0; axis < 3; ++axis)
+            const osg::Vec3f leaningBack = back / std::numbers::sqrt2_v<float>;
+            for (std::int32_t axis = 0; axis < 3; ++axis)
                 EXPECT_NEAR(standing[axis], leaningBack[axis], 1e-3f) << "the standing wall, axis " << axis;
 
             while (mRenderer.finishFrame().has_value())
@@ -603,36 +656,26 @@ namespace Rtx
             }
         }
 
-        /// **The frame's reserve is the running mode's, and the world is built again only where its
-        /// move changes what the world would stand as.** Native upscaling keeps the upscaler's
-        /// images beside a trace of the same extent, so its reserve stands over the mode with none;
-        /// under each, what the targets hold stays within what is kept for them. A reserve that
-        /// moves within the room content left keeps the world, either way. One that grows past it —
-        /// a budget at the textures' ceiling over the heap, which the native mode's larger reserve
-        /// lowers — releases the world, so the next hand-over stands every texture against the new
-        /// room (`SceneUploader` builds a slot that holds nothing); and so does one that shrinks
-        /// over a world built where the device had no room for its structures. A change that leaves
-        /// the reserve where it was keeps it. A world let go gives back every byte of every use it
-        /// took, so a second release leaves what the first did. And a run that sums, as this one may
-        /// (`RadianceWidth::Summed`), fills its reserve to the byte once a frame sums, upscaled or not:
-        /// the running sum and the deep picture are the last of what it keeps room for, and nothing
-        /// is kept that no frame makes.
-        TEST_F(RtxFramesTest, theReserveIsTheRunningModesAndOnlyAMoveThatChangesTheRoomBuildsTheWorldAgain)
+        /// **The frame's reserve is the running mode's, and the world stays whatever it does.** Native upscaling keeps
+        /// the upscaler's images beside a trace of the same extent, so its reserve stands over the mode with none. A
+        /// reserve that moves within the room content left keeps the world; one that grows past it (a budget that
+        /// leaves the arena a cap of nought, which native mode's larger reserve leaves less) keeps it too, residency
+        /// following the smaller cap over the frames after; one that shrinks keeps it as well. A run that sums
+        /// (`RadianceWidth::Summed`) fills its reserve to the byte once a frame sums, since nothing is kept that no
+        /// frame makes. **A run that names the modes it moves between** (`RunProfile::mReservedUpscales`) reserves the
+        /// largest of theirs under each.
+        TEST_F(RtxFramesTest, theReserveIsTheRunningModesAndTheWorldStaysWhateverItDoes)
         {
             MemoryAllocator& memory = mProbe.getDevice().getMemory();
+            MemoryBudget& budget = mProbe.getDevice().getBudget();
             const std::uint32_t heap = memory.getVideoHeap();
-            const auto worldHeld = [&] { return mRenderer.describeHeld(Rtx::SceneSlot::world()).mIdentity != 0; };
-            const auto contentHeld = [&] {
-                std::array<VkDeviceSize, sMemoryUses> held{};
-                for (std::size_t use = static_cast<std::size_t>(MemoryUse::Essential); use < sMemoryUses; ++use)
-                    held[use] = memory.getHeld(heap, static_cast<MemoryUse>(use));
-                return held;
-            };
+            const auto worldHeld
+                = [&] { return mRenderer.describeHeld(Rtx::SceneSlot::world()).mIdentity != SceneIdentity{}; };
             const auto runAt = [&](Upscale mode) {
                 mRenderer.setUpscale(mode);
-                EXPECT_LE(memory.getHeld(heap, MemoryUse::Frame), memory.getFrameReserve())
+                EXPECT_LE(memory.getHeld(heap, MemoryUse::Frame), budget.getFrameReserve())
                     << "targets past their reserve under " << sUpscaleNames.name(mode);
-                return memory.getFrameReserve();
+                return budget.getFrameReserve();
             };
 
             ASSERT_TRUE(worldHeld());
@@ -646,38 +689,22 @@ namespace Rtx
             EXPECT_TRUE(worldHeld()) << "a reserve that shrank built again a world nothing was held back from";
 
             {
-                const Testing::BudgetLimit atTheHeap(memory, Testing::budgetAbove(memory, MemoryUse::Texture, 0));
+                const Testing::BudgetLimit atTheHeap(budget, Testing::budgetForCap(mProbe.getDevice(), 0));
                 EXPECT_EQ(runAt(Upscale::Native), upscaled);
             }
-            EXPECT_FALSE(worldHeld())
-                << "a reserve that grew past what content left kept content chosen against more room";
-            const std::array<VkDeviceSize, sMemoryUses> released = contentHeld();
+            EXPECT_TRUE(worldHeld()) << "a reserve that grew past what content left built the world again";
 
-            mRenderer.setScene(Rtx::SceneSlot::world(), mScene, {});
-            ASSERT_GT(contentHeld()[static_cast<std::size_t>(MemoryUse::Structure)],
-                released[static_cast<std::size_t>(MemoryUse::Structure)])
-                << "the world built again holds no structure, so the release below proves nothing";
             EXPECT_EQ(runAt(Upscale::Native), upscaled);
             EXPECT_TRUE(worldHeld()) << "a reserve that stayed where it was built the world again";
 
-            // Let go of first, since content fills the ranges the world gives back however full the
-            // device is, and built again with no room for content.
-            mRenderer.setScene(Rtx::SceneSlot::world(), SceneDesc{}, {});
-            {
-                const Testing::NoRoomForContent full(mProbe.getDevice());
-                mRenderer.setScene(Rtx::SceneSlot::world(), mScene, {});
-            }
-            ASSERT_FALSE(mRenderer.getRefusals(Rtx::SceneSlot::world()).empty())
-                << "the device had room for the world, so nothing was held back";
             EXPECT_EQ(runAt(Upscale::Off), alone);
-            EXPECT_FALSE(worldHeld()) << "a reserve that shrank kept content held to less room than it has";
-            EXPECT_EQ(contentHeld(), released) << "a world let go kept memory past its release";
+            EXPECT_TRUE(worldHeld()) << "a reserve that shrank built the world again";
 
             ASSERT_EQ(mRenderer.getProfile().mRadianceWidth, RadianceWidth::Summed);
-            mRenderer.setScene(Rtx::SceneSlot::world(), mScene, {});
+            Testing::standerOf(mRenderer).setScene(mRenderer, Rtx::SceneSlot::world(), mScene, {});
             mProbe.traceFrame(ahead(), FrameOptions{ .mAccumulate = 1 });
             ASSERT_TRUE(mRenderer.finishFrame().has_value());
-            EXPECT_EQ(memory.getHeld(heap, MemoryUse::Frame), memory.getFrameReserve())
+            EXPECT_EQ(memory.getHeld(heap, MemoryUse::Frame), budget.getFrameReserve())
                 << "the reserve and what a summing frame holds differ";
 
             // **And under the upscaler**, whose images the frame's arena shares with the trace's: the
@@ -685,9 +712,46 @@ namespace Rtx
             runAt(Upscale::Native);
             mProbe.traceFrame(ahead(), FrameOptions{ .mAccumulate = 1 });
             ASSERT_TRUE(mRenderer.finishFrame().has_value());
-            EXPECT_EQ(memory.getHeld(heap, MemoryUse::Frame), memory.getFrameReserve())
+            EXPECT_EQ(memory.getHeld(heap, MemoryUse::Frame), budget.getFrameReserve())
                 << "the reserve and what an upscaled summing frame holds differ";
             runAt(Upscale::Off);
+
+            mProbe.setReservedUpscales({ Upscale::Off, Upscale::Native });
+            ASSERT_TRUE(worldHeld());
+            EXPECT_EQ(runAt(Upscale::Off), upscaled) << "the reserve kept no room for a mode the run named";
+            {
+                const Testing::BudgetLimit atTheHeap(budget, Testing::budgetForCap(mProbe.getDevice(), 0));
+                EXPECT_EQ(runAt(Upscale::Native), upscaled);
+                EXPECT_TRUE(worldHeld()) << "a move between two modes the run named built the world again";
+                EXPECT_EQ(runAt(Upscale::Off), upscaled);
+                EXPECT_TRUE(worldHeld()) << "a move back built the world again";
+            }
+            mProbe.setReservedUpscales({});
+            EXPECT_EQ(runAt(Upscale::Off), alone) << "the reserve did not follow the run's modes back";
+        }
+
+        /// **The placements of what a hand-over built are written in it**: a wall arrives behind nothing, its structure
+        /// built into the slot residency named in the hand-over that brought it, and the frame after hits it at every
+        /// pixel, its rows written naming the structure in that same hand-over.
+        TEST_F(RtxFramesTest, aStructureBuiltInAHandOverIsPlacedByIt)
+        {
+            // The fixture's wall walks behind the eye, so what a frame hits is the arrival alone.
+            mScene.clearArrivals();
+            mScene.placements().move(
+                mInstance, WorldTransform(osg::Matrixf::translate(0.0f, -1000.0f, 0.0f)), Stander::Walk);
+            Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
+            mScene.placements().advance();
+            mProbe.traceFrame(ahead(), FrameOptions{});
+            ASSERT_EQ(finishedHits(), 0u) << "the fixture's wall was hit behind the eye";
+
+            const MeshIndex arrival = Testing::addMesh(
+                mScene, MeshArrays{ .mPositions = Testing::wallAt(100.0f), .mIndices = Testing::sQuadIndices });
+            mScene.addInstance(MeshInstance{ .mMesh = arrival });
+            Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
+            mScene.clearArrivals();
+            mScene.placements().advance();
+            mProbe.traceFrame(ahead(), FrameOptions{});
+            EXPECT_EQ(finishedHits(), sEveryPixel) << "the wall was built and no row placing it was written";
         }
 
         /// **A picture's scene let go gives back every allocation it took**, once the queue has run
@@ -696,6 +760,7 @@ namespace Rtx
         /// stood before the scene was made, after a first scene grew what holds the scenes.
         TEST_F(RtxFramesTest, aPicturesSceneLetGoGivesBackEveryAllocation)
         {
+            SceneIdentities identities;
             const Device& device = mProbe.getDevice();
             MemoryAllocator& memory = device.getMemory();
             const std::uint32_t heap = memory.getVideoHeap();
@@ -710,12 +775,12 @@ namespace Rtx
             mRenderer.reservePicture(sSize, sSize);
             const auto cycle = [&] {
                 const SceneSlot doll = mRenderer.addViewScene();
-                SceneDesc scene;
+                SceneDesc scene(identities);
                 scene.addInstance(MeshInstance{ .mMesh = Testing::addQuadMesh(scene, Testing::wallAt(300.0f)) });
                 const Testing::Model model = Testing::addModel(scene, VFS::Path::NormalizedView("textures/grey.dds"));
                 const std::array<std::uint8_t, 4> grey{ 128, 128, 128, 255 };
                 const TextureData described = Testing::describeTexel(grey, model.mTexture);
-                mRenderer.setScene(doll, scene, std::span(&described, 1));
+                Testing::standerOf(mRenderer).setScene(mRenderer, doll, scene, std::span(&described, 1));
                 mProbe.tracePicture(texture, doll, ahead(), GuiTraceOptions{});
                 const std::size_t taken = memory.getLiveCount();
                 mRenderer.dropViewScene(doll);
@@ -734,53 +799,14 @@ namespace Rtx
             mRenderer.dropGuiTexture(texture);
         }
 
-        /// **A world built again stands every body in the pose it held**, though nothing moved since:
-        /// the walk names a pose only where it changed (`MeshTable::getDeformed`), and a hand-over
-        /// clears what arrived, so a still body is on no list when a change of mode lets the world go
-        /// and the uploader builds it again. The wall posed a thousand units behind the eye, then the
-        /// lists cleared as the uploader clears them and the reserve grown past what content left: a
-        /// body built in its bind pose stands two hundred units ahead and fills the frame. Two
-        /// frames, one on each copy of the poses, since each copy is posed by the placement that
-        /// writes it.
-        TEST_F(RtxFramesTest, aWorldBuiltAgainStandsEveryBodyInThePoseItHeld)
-        {
-            deformTo(-1000.0f);
-            mProbe.traceFrame(ahead(), FrameOptions{});
-            ASSERT_EQ(finishedHits(), 0u) << "the pose did not carry the wall away, so this proves nothing";
-
-            mScene.clearPlacement();
-            mScene.clearArrivals();
-            const Upscale held = mRenderer.getProfile().mUpscale;
-            mRenderer.setUpscale(Upscale::Off);
-            {
-                MemoryAllocator& memory = mProbe.getDevice().getMemory();
-                const Testing::BudgetLimit atTheHeap(memory, Testing::budgetAbove(memory, MemoryUse::Texture, 0));
-                mRenderer.setUpscale(Upscale::Native);
-            }
-            ASSERT_EQ(mRenderer.describeHeld(Rtx::SceneSlot::world()).mIdentity, 0u)
-                << "the reserve did not grow past what content left, so nothing was built again";
-            mRenderer.setScene(Rtx::SceneSlot::world(), mScene, {});
-
-            for (int copy = 0; copy < 2; ++copy)
-            {
-                mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
-                mProbe.traceFrame(ahead(), FrameOptions{});
-                EXPECT_EQ(finishedHits(), 0u) << "copy " << copy << " stood the body in its bind pose";
-            }
-
-            // The renderer every test shares, given back in the mode it was found in.
-            mRenderer.setUpscale(held);
-        }
-
-        /// A refitted structure is built whole again on a rota: the posed body built longest ago,
-        /// on every placement that poses anything, one a placement, and never one built whole on
-        /// its own arrival.
+        /// A refitted structure is built whole again on a rota: the posed body built longest ago, on every placement
+        /// that poses anything, one a placement, and never one built whole on its own arrival.
         ///
-        /// **Counted through the scene's report and driven through the placements a frame makes**,
-        /// so the rule is read where a run reads it. The wall alone is built whole on every posed
-        /// placement after the one it arrived on. A second body arriving is not built again on the
-        /// placement that brings it; the two then share the rota, each placement building exactly
-        /// one of them. A placement that poses neither is not a tick of the rota at all.
+        /// **Counted through the scene's report and driven through the placements a frame makes**, each a frame ended
+        /// untraced, since a frame places the world twice at the most (`frameOpensMax`). The wall alone is
+        /// built whole on every posed placement after the one it arrived on. A second body is not built again on the
+        /// placement that brings it; the two then share the rota, each placement building exactly one. A placement
+        /// that poses neither is not a tick of the rota.
         TEST_F(RtxFramesTest, aRefittedStructureIsBuiltWholeAgainOnARota)
         {
             // The fixture's `setScene` left the wall among the arrivals, as the uploader would not
@@ -796,6 +822,7 @@ namespace Rtx
             const std::uint64_t alone = rebuilt();
             for (std::uint64_t placement = 1; placement <= 3; ++placement)
             {
+                mRenderer.skipFrame();
                 deformTo(200.0f + static_cast<float>(placement));
                 EXPECT_EQ(rebuilt(), alone + placement) << "the wall alone, built whole on every posed placement";
             }
@@ -807,34 +834,37 @@ namespace Rtx
 
             // A second body, arriving now and posed alone on the placement that brings it: its
             // arrival built it whole for that placement, so the placement builds nothing whole.
-            const Index second = Testing::addOneBoneBody(
+            const MeshIndex second = Testing::addOneBoneBody(
                 mScene, MeshArrays{ .mPositions = Testing::wallAt(300.0f), .mIndices = Testing::sQuadIndices })
-                                     .mMesh;
+                                         .mMesh;
             mScene.addInstance(MeshInstance{ .mMesh = second });
             mScene.clearPlacement();
-            Testing::poseByOneBone(mScene, second, osg::Matrixf::identity());
-            mRenderer.extendScene(Rtx::SceneSlot::world(), mScene, {});
-            mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
+            Testing::poseByOneBone(mScene, second, Testing::wallAt(300.0f), osg::Matrixf::identity());
+            Testing::standerOf(mRenderer).extendScene(Rtx::SceneSlot::world(), mScene, {});
+            Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
             mScene.clearArrivals();
             const std::uint64_t arrived = rebuilt();
             EXPECT_EQ(arrived, alone + 3) << "an arrival is built again on the placement that brings it";
 
             const auto deformBoth = [&](float x) {
                 mScene.clearPlacement();
-                Testing::poseByOneBone(mScene, mWall, osg::Matrixf::translate(x, 0.0f, 0.0f));
-                Testing::poseByOneBone(mScene, second, osg::Matrixf::translate(-x, 0.0f, 0.0f));
-                mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
+                Testing::poseByOneBone(mScene, mWall, Testing::wallAt(200.0f), osg::Matrixf::translate(x, 0.0f, 0.0f));
+                Testing::poseByOneBone(
+                    mScene, second, Testing::wallAt(300.0f), osg::Matrixf::translate(-x, 0.0f, 0.0f));
+                Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
             };
             for (std::uint64_t placement = 1; placement <= 4; ++placement)
             {
+                mRenderer.skipFrame();
                 deformBoth(static_cast<float>(placement % 3));
                 EXPECT_EQ(rebuilt(), arrived + placement) << "one built whole a placement, and never two";
             }
 
             // And a placement that poses neither is not a placement of the rota at all, however
             // long it has been.
+            mRenderer.skipFrame();
             mScene.clearPlacement();
-            mRenderer.placeScene(Rtx::SceneSlot::world(), mScene);
+            Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), mScene);
             EXPECT_EQ(rebuilt(), arrived + 4);
 
             // A frame over the placements above, because the zones a placement opens are the next
@@ -844,27 +874,26 @@ namespace Rtx
             EXPECT_EQ(finishedHits(), sEveryPixel);
         }
 
-        /// A picture still deferred traces the copy it was placed with, however many placements of
-        /// its scene follow it in the frame.
+        /// A picture still deferred traces the copy it was placed with, however many placements of its scene follow it
+        /// in the frame.
         ///
-        /// **Content, not memory.** A picture inside the interface is a deferred batch: its
-        /// placement built the top level from the rows of the moment and its trace reads that
-        /// copy's instance table, both carried by the next submit. A third placement of the scene
-        /// in the same frame writes that copy again from the host, ahead of the submit — no race,
-        /// because nothing is on the queue yet, and so nothing the tables' stamps would wait for.
-        /// The picture would then trace the first placement's top level against the third's rows,
-        /// and here read the wall's opacity as the fade the third placement wrote and see through
-        /// it. So a placement into a copy whose picture is still deferred carries the picture
-        /// first, and a placement into the other copy does not.
+        /// **Content, not memory.** A picture inside the interface is a deferred batch: its placement built the top
+        /// level from the rows of the moment and its trace reads that copy's instance table, both carried by the next
+        /// submit. A third placement of the scene in the same frame writes that copy again from the host ahead of the
+        /// submit, with nothing on the queue for the tables' stamps to wait for, so the picture would trace the first
+        /// placement's top level against the third's rows and see through the wall's faded opacity. So a placement
+        /// into a copy whose picture is still deferred carries the picture first, and a placement into the other copy
+        /// does not.
         TEST_F(RtxFramesTest, aPlacementIntoTheCopyADeferredPictureReadsCarriesThePictureFirst)
         {
+            SceneIdentities identities;
             // A scene of its own, because a picture's placements are deferred like its trace: the
             // world's placement would carry the picture on its own submit.
             const SceneSlot doll = mRenderer.addViewScene();
-            SceneDesc scene;
-            const Index wall = Testing::addQuadMesh(scene, Testing::wallAt(200.0f));
-            const Index standing = scene.addInstance(MeshInstance{ .mMesh = wall });
-            mRenderer.setScene(doll, scene, {});
+            SceneDesc scene(identities);
+            const MeshIndex wall = Testing::addQuadMesh(scene, Testing::wallAt(200.0f));
+            const PlacementIndex standing = scene.addInstance(MeshInstance{ .mMesh = wall });
+            Testing::standerOf(mRenderer).setScene(mRenderer, doll, scene, {});
 
             const GuiSlot texture = mRenderer.addGuiTexture(sSize, sSize);
 
@@ -880,9 +909,9 @@ namespace Rtx
             // Faded out, and placed twice: into the other copy, which leaves the picture deferred,
             // and then into the picture's own.
             scene.placements().fade(standing, 0.0f);
-            mRenderer.placeScene(doll, scene);
+            Testing::standerOf(mRenderer).placeScene(mRenderer, doll, scene);
             EXPECT_FALSE(mRenderer.takeGuiCopy(texture, copy)) << "a placement into the other copy carried it";
-            mRenderer.placeScene(doll, scene);
+            Testing::standerOf(mRenderer).placeScene(mRenderer, doll, scene);
 
             mRenderer.finishGuiTraces();
             ASSERT_TRUE(mRenderer.takeGuiCopy(texture, copy));
@@ -898,14 +927,15 @@ namespace Rtx
         /// whole. A drain here idled the device every time the inventory or the race menu opened.
         TEST_F(RtxFramesTest, aPictureSceneOpensWithoutASubmitAndKeepsAPictureOfTheOneItReplaced)
         {
+            SceneIdentities identities;
             const SceneSlot doll = mRenderer.addViewScene();
-            SceneDesc scene;
-            const Index wall = Testing::addQuadMesh(scene, Testing::wallAt(200.0f));
+            SceneDesc scene(identities);
+            const MeshIndex wall = Testing::addQuadMesh(scene, Testing::wallAt(200.0f));
             scene.addInstance(MeshInstance{ .mMesh = wall });
 
             const Timeline& timeline = mProbe.getDevice().getTimeline();
             const std::uint64_t opened = timeline.getNext();
-            mRenderer.setScene(doll, scene, {});
+            Testing::standerOf(mRenderer).setScene(mRenderer, doll, scene, {});
             EXPECT_EQ(timeline.getNext(), opened) << "opening a picture's scene submitted";
 
             const GuiSlot texture = mRenderer.addGuiTexture(sSize, sSize);
@@ -920,7 +950,8 @@ namespace Rtx
 
             // An empty scene in its place, with the picture of the wall still deferred.
             const std::uint64_t replaced = timeline.getNext();
-            mRenderer.setScene(doll, SceneDesc{}, {});
+            SceneIdentities emptied;
+            Testing::standerOf(mRenderer).setScene(mRenderer, doll, SceneDesc(emptied), {});
             EXPECT_EQ(timeline.getNext(), replaced) << "replacing a picture's scene submitted";
             EXPECT_FALSE(mRenderer.takeGuiCopy(texture, copy)) << "replacing the scene carried the picture";
 
@@ -944,11 +975,12 @@ namespace Rtx
         /// after it went. A drain here idled the device every time the inventory closed.
         TEST_F(RtxFramesTest, aViewSceneGivenBackWithAPictureStillDeferredIsCarriedAndThenLetGo)
         {
+            SceneIdentities identities;
             const SceneSlot doll = mRenderer.addViewScene();
-            SceneDesc scene;
-            const Index wall = Testing::addQuadMesh(scene, Testing::wallAt(200.0f));
+            SceneDesc scene(identities);
+            const MeshIndex wall = Testing::addQuadMesh(scene, Testing::wallAt(200.0f));
             scene.addInstance(MeshInstance{ .mMesh = wall });
-            mRenderer.setScene(doll, scene, {});
+            Testing::standerOf(mRenderer).setScene(mRenderer, doll, scene, {});
 
             const GuiSlot texture = mRenderer.addGuiTexture(sSize, sSize);
 
@@ -963,7 +995,7 @@ namespace Rtx
             // happened: three frames, which is more than the ring holds, so the scene's submit has
             // been waited out by the end of them and the scene has gone.
             mRenderer.dropViewScene(doll);
-            for (int frame = 0; frame < 3; ++frame)
+            for (std::int32_t frame = 0; frame < 3; ++frame)
             {
                 moveTo(-1000.0f + 100.0f * static_cast<float>(frame));
                 mProbe.traceFrame(ahead(), FrameOptions{});
@@ -981,11 +1013,10 @@ namespace Rtx
             mRenderer.dropGuiTexture(texture);
         }
 
-        /// **A frame a host asks for is its viewpoint with its world described over it, and its air
-        /// carried on**: the block the renderer traced and the carry it hands back are what
-        /// `constantsFor` and `describeWorld` make of the request — the one writer of each field —
-        /// and `holdAir` stands the carry where a harness recorded it. Outdoors, so the air drifts
-        /// along the deck's heading, which a sky with no sheet reads as north.
+        /// **A frame a host asks for is its viewpoint with its world described over it, and its air carried on**: the
+        /// block the renderer traced and the carry it hands back are what `constantsFor` and `describeWorld` make of
+        /// the request, the one writer of each field, and `holdAir` stands the carry where a harness recorded it.
+        /// Outdoors, so the air drifts along the deck's heading, which a sky with no sheet reads as north.
         TEST_F(RtxFramesTest, aRequestIsTracedAsItsWorldDescribesItAndCarriesTheAirOn)
         {
             const SkyContent sky;
@@ -994,7 +1025,7 @@ namespace Rtx
                     .mView = makeCameraFromView(osg::Matrixf::lookAt(osg::Vec3f(), osg::Vec3f(0.0f, 100.0f, 0.0f),
                                                     osg::Vec3f(0.0f, 0.0f, 1.0f)),
                         60.0f, sSize, sSize, sNearPlane, 100000.0f)
-                                 .value(),
+                        .value(),
                     .mRayMask = Shaders::MASK_STATIC,
                     .mLamps = false,
                     .mSampleFrame = 7,
@@ -1019,12 +1050,13 @@ namespace Rtx
                 const FrameTraced traced = mRenderer.renderFrame(request);
                 finishedHits();
 
-                Shaders::VisibilityConstants expected = constantsFor(request.mView);
+                Shaders::VisibilityConstants expected = constantsFor(request.mView, SceneOrigin());
                 expected.mRayMask = Shaders::MASK_STATIC;
                 expected.mNoLamps = 1;
                 expected.mFrame = 7;
-                WorldOptions options;
-                describeWorld(request.mWorld, sky, drift, expected, options);
+                describeWorld(request.mWorld, sky, drift, SceneOrigin(), expected);
+                // The constants the frame uploads, compared byte for byte as the GPU reads them.
+                // NOLINTNEXTLINE(bugprone-suspicious-memory-comparison)
                 EXPECT_EQ(std::memcmp(&traced.mConstants, &expected, sizeof(expected)), 0) << "at " << seconds << " s";
                 EXPECT_EQ(traced.mCarried, drift.get()) << "at " << seconds << " s";
             }

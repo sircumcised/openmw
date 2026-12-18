@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -17,7 +20,12 @@
 #include <osgParticle/ParticleSystemUpdater>
 #include <osgUtil/IncrementalCompileOperation>
 
-#include <components/crashcatcher/crash.hpp>
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/scriptmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwclass/esm4base.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <components/esm/gameformat.hpp>
 #include <components/esm/path.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/loadacti.hpp>
@@ -33,11 +41,13 @@
 #include <components/esm4/loadfurn.hpp>
 #include <components/esm4/loadstat.hpp>
 #include <components/esm4/loadtree.hpp>
+#include <components/esm4/loadwrld.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
 #include <components/nifosg/autotransform.hpp>
 #include <components/resource/scenemanager.hpp>
+#include <components/sceneutil/billboardgeometry.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/material.hpp>
 #include <components/sceneutil/morphgeometry.hpp>
@@ -51,12 +61,6 @@
 #include <components/settings/values.hpp>
 #include <components/vfs/manager.hpp>
 
-#include "apps/openmw/mwbase/environment.hpp"
-#include "apps/openmw/mwbase/scriptmanager.hpp"
-#include "apps/openmw/mwbase/world.hpp"
-#include "apps/openmw/mwclass/esm4base.hpp"
-#include "apps/openmw/mwworld/esmstore.hpp"
-
 #include "objectstorage.hpp"
 #include "vismask.hpp"
 
@@ -65,8 +69,10 @@ namespace MWRender
 
     namespace
     {
+        constexpr float sLargeRefLODGridDistance = 5.5f;
+
         // The paging's own kinds unless a caller names others: what a chunk stands, and never a light
-        bool typeFilter(int type, bool far, Terrain::RefKinds kinds = Terrain::RefKinds::Paged)
+        bool typeFilter(std::int32_t type, bool far, Terrain::RefKinds kinds = Terrain::RefKinds::Paged)
         {
             if (type == ESM::REC_LIGH)
                 return Terrain::holds(kinds, Terrain::RefKinds::Lit);
@@ -93,15 +99,69 @@ namespace MWRender
             }
         }
 
+        VFS::Path::Normalized getDistantModel(std::int32_t type, ESM::RefId id, const ESM::GameFormat gameFormat,
+            const MWWorld::ESMStore& store, const VFS::Path::Normalized& model, std::uint8_t lod,
+            const VFS::Manager& vfs)
+        {
+            // Use name patterns to guess the LOD mesh's name
+            if (gameFormat < ESM::GameFormat::TES5) // TODO: better TES4-FNV handling
+                return Misc::ResourceHelpers::getLODMeshName(gameFormat, model, vfs, lod);
+
+            if (type == ESM::REC_TREE4 && gameFormat == ESM::GameFormat::TES5)
+            {
+                // TODO: Replace with LODs from .btt files
+                std::string path(model.value());
+                if (const std::size_t pos = Misc::findExtension(path); pos != std::string::npos)
+                {
+                    path.insert(pos, "_lod_flat");
+                    VFS::Path::Normalized flat(std::move(path));
+                    if (vfs.exists(flat))
+                        return flat;
+                }
+                return model;
+            }
+
+            // Use mesh paths and flags directly from the record
+            if (type == ESM::REC_STAT4)
+            {
+                const ESM4::Static* record = store.get<ESM4::Static>().searchStatic(id);
+                if (record != nullptr && record->isFlaggedHasDistantLOD())
+                {
+                    // mLOD starts at 4 cells, so subtracting 2 from the lod level maps it to the correct indexes
+                    const std::int32_t last = static_cast<std::int32_t>(record->mLOD.size()) - 1;
+                    const std::int32_t target = std::min(static_cast<std::int32_t>(lod) - 2, last);
+
+                    // Find the first LOD level more or as-detailed as the target
+                    for (std::int32_t level = target; level >= 0; --level)
+                    {
+                        const std::string& levelModel = record->mLOD[static_cast<std::size_t>(level)];
+                        if (levelModel.empty())
+                            continue;
+                        VFS::Path::Normalized path
+                            = Misc::ResourceHelpers::correctMeshPath(VFS::Path::Normalized(levelModel));
+                        if (vfs.exists(path))
+                            return path;
+                    }
+                    return model;
+                }
+            }
+            return {};
+        }
+
         template <typename Record>
         VFS::Path::Normalized getEsm4Model(const Record& record)
         {
+            if (record == nullptr)
+                return {};
+            if (MWClass::ESM4Impl::isFlaggedMarker(*record) && !MWClass::ESM4Impl::isFlaggedHasDistantLOD(*record))
+                return {};
+            // TODO: There should be a better way to hide unflagged markers
             if (MWClass::ESM4Impl::isMarkerModel(record->mModel.getOriginal()))
                 return {};
             return record->mModel.getNormalized();
         }
 
-        VFS::Path::Normalized getModel(int type, ESM::RefId id, const MWWorld::ESMStore& store)
+        VFS::Path::Normalized getModel(std::int32_t type, ESM::RefId id, const MWWorld::ESMStore& store)
         {
             switch (type)
             {
@@ -131,8 +191,8 @@ namespace MWRender
         }
     }
 
-    osg::ref_ptr<osg::Node> ObjectPaging::getChunk(float size, const osg::Vec2f& center, unsigned char /*lod*/,
-        unsigned int lodFlags, bool activeGrid, const osg::Vec3f& viewPoint, bool compile)
+    osg::ref_ptr<osg::Node> ObjectPaging::getChunk(float size, const osg::Vec2f& center, std::uint8_t /*lod*/,
+        std::uint32_t lodFlags, bool activeGrid, const osg::Vec3f& viewPoint, bool compile)
     {
         if (activeGrid && !mActiveGrid)
             return nullptr;
@@ -142,7 +202,7 @@ namespace MWRender
         if (const osg::ref_ptr<osg::Object> obj = mCache->getRefFromObjectCache(id))
             return static_cast<osg::Node*>(obj.get());
 
-        const unsigned char lod = static_cast<unsigned char>(lodFlags >> (4 * 4));
+        const auto lod = static_cast<std::uint8_t>(lodFlags >> (4 * 4));
         osg::ref_ptr<osg::Node> node = createChunk(size, center, activeGrid, viewPoint, compile, lod);
         mCache->addEntryToObjectCache(id, node.get());
         return node;
@@ -154,12 +214,12 @@ namespace MWRender
         {
         public:
             bool isOperationPermissibleForObjectImplementation(
-                const SceneUtil::Optimizer* optimizer, const osg::Drawable* node, unsigned int option) const override
+                const SceneUtil::Optimizer* optimizer, const osg::Drawable* node, std::uint32_t option) const override
             {
                 return true;
             }
             bool isOperationPermissibleForObjectImplementation(
-                const SceneUtil::Optimizer* optimizer, const osg::Node* node, unsigned int option) const override
+                const SceneUtil::Optimizer* optimizer, const osg::Node* node, std::uint32_t option) const override
             {
                 return (node->getDataVariance() != osg::Object::DYNAMIC);
             }
@@ -202,7 +262,7 @@ namespace MWRender
                     attachTo->addChild(operator()(toCopy));
                 else
                 {
-                    for (unsigned int i = 0; i < groupToCopy->getNumChildren(); ++i)
+                    for (std::uint32_t i = 0; i < groupToCopy->getNumChildren(); ++i)
                         attachTo->addChild(operator()(groupToCopy->getChild(i)));
                 }
             }
@@ -222,17 +282,17 @@ namespace MWRender
 
                 if (const osg::Switch* sw = node->asSwitch())
                 {
-                    osg::Group* n = new osg::Group;
-                    for (unsigned int i = 0; i < sw->getNumChildren(); ++i)
+                    auto* n = new osg::Group;
+                    for (std::uint32_t i = 0; i < sw->getNumChildren(); ++i)
                         if (sw->getValue(i))
                             n->addChild(operator()(sw->getChild(i)));
                     n->setDataVariance(osg::Object::STATIC);
                     return n;
                 }
-                if (const osg::LOD* lod = dynamic_cast<const osg::LOD*>(node))
+                if (const auto* lod = dynamic_cast<const osg::LOD*>(node))
                 {
                     std::vector<std::pair<osg::ref_ptr<osg::Node>, LODRange>> children;
-                    for (unsigned int i = 0; i < lod->getNumChildren(); ++i)
+                    for (std::uint32_t i = 0; i < lod->getNumChildren(); ++i)
                         if (const auto r = intersection(lod->getRangeList()[i], mDistances); !empty(r))
                             children.emplace_back(operator()(lod->getChild(i)), lod->getRangeList()[i]);
                     if (children.empty())
@@ -242,7 +302,7 @@ namespace MWRender
                         return children.front().first.release();
                     else
                     {
-                        osg::LOD* n = new osg::LOD;
+                        auto* n = new osg::LOD;
                         for (const auto& [child, range] : children)
                             n->addChild(child, range.first, range.second);
                         n->setRangeMode(lod->getRangeMode());
@@ -253,10 +313,11 @@ namespace MWRender
                         return n;
                     }
                 }
-                if (const osg::Sequence* sq = dynamic_cast<const osg::Sequence*>(node))
+                if (const auto* sq = dynamic_cast<const osg::Sequence*>(node))
                 {
-                    osg::Group* n = new osg::Group;
-                    n->addChild(operator()(sq->getChild(sq->getValue() != -1 ? sq->getValue() : 0)));
+                    auto* n = new osg::Group;
+                    n->addChild(operator()(
+                        sq->getChild(sq->getValue() != -1 ? static_cast<std::uint32_t>(sq->getValue()) : 0)));
                     n->setDataVariance(osg::Object::STATIC);
                     return n;
                 }
@@ -265,10 +326,10 @@ namespace MWRender
                 {
                     if (const auto* autoTransform = dynamic_cast<const NifOsg::AutoTransform*>(node))
                     {
-                        osg::MatrixTransform* n = new osg::MatrixTransform();
+                        auto* n = new osg::MatrixTransform();
                         n->setMatrix(autoTransform->computeMatrix(nullptr));
 
-                        for (unsigned int i = 0; i < autoTransform->getNumChildren(); ++i)
+                        for (std::uint32_t i = 0; i < autoTransform->getNumChildren(); ++i)
                             if (osg::Node* clonedChild = operator()(autoTransform->getChild(i)))
                                 n->addChild(clonedChild);
 
@@ -280,7 +341,7 @@ namespace MWRender
                     }
                 }
 
-                osg::Node* cloned = static_cast<osg::Node*>(node->clone(*this));
+                auto* cloned = static_cast<osg::Node*>(node->clone(*this));
                 if (!mActiveGrid)
                     cloned->setDataVariance(osg::Object::STATIC);
                 cloned->setUserDataContainer(nullptr);
@@ -294,12 +355,11 @@ namespace MWRender
             void handleCallbacks(const osg::Node* node, osg::Node* cloned) const
             {
                 for (const osg::Callback* callback = node->getCullCallback(); callback != nullptr;
-                     callback = callback->getNestedCallback())
+                    callback = callback->getNestedCallback())
                 {
                     if (node->getCullCallback()->getNestedCallback())
                     {
-                        osg::Callback* clonedCallback = Crash::notNull(
-                            osg::clone(callback, osg::CopyOp::SHALLOW_COPY), "a cull callback OSG could not clone");
+                        osg::Callback* clonedCallback = osg::clone(callback, osg::CopyOp::SHALLOW_COPY);
                         clonedCallback->setNestedCallback(nullptr);
                         cloned->addCullCallback(clonedCallback);
                     }
@@ -317,14 +377,14 @@ namespace MWRender
 
                 if (dynamic_cast<const SceneUtil::OsgaRigGeometry*>(drawable))
                     return nullptr;
-                if (const SceneUtil::RigGeometry* rig = dynamic_cast<const SceneUtil::RigGeometry*>(drawable))
+                if (const auto* rig = dynamic_cast<const SceneUtil::RigGeometry*>(drawable))
                     return operator()(rig->getSourceGeometry());
-                if (const SceneUtil::MorphGeometry* morph = dynamic_cast<const SceneUtil::MorphGeometry*>(drawable))
+                if (const auto* morph = dynamic_cast<const SceneUtil::MorphGeometry*>(drawable))
                     return operator()(morph->getSourceGeometry());
 
                 if (getCopyFlags() & DEEP_COPY_DRAWABLES)
                 {
-                    osg::Drawable* d = static_cast<osg::Drawable*>(drawable->clone(*this));
+                    auto* d = static_cast<osg::Drawable*>(drawable->clone(*this));
                     d->setDataVariance(osg::Object::STATIC);
                     d->setUserDataContainer(nullptr);
                     d->setName("");
@@ -339,18 +399,18 @@ namespace MWRender
         class AnalyzeVisitor : public osg::NodeVisitor
         {
         public:
-            AnalyzeVisitor(osg::Node::NodeMask analyzeMask)
+            explicit AnalyzeVisitor(osg::Node::NodeMask analyzeMask)
                 : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
                 , mCurrentStateSet(nullptr)
             {
                 setTraversalMask(analyzeMask);
             }
 
-            typedef std::unordered_map<osg::StateSet*, unsigned int> StateSetCounter;
+            typedef std::unordered_map<osg::StateSet*, std::uint32_t> StateSetCounter;
             struct Result
             {
                 StateSetCounter mStateSetCounter;
-                unsigned int mNumVerts = 0;
+                std::uint32_t mNumVerts = 0;
             };
 
             void apply(osg::Node& node) override
@@ -360,21 +420,21 @@ namespace MWRender
 
                 if (osg::Switch* sw = node.asSwitch())
                 {
-                    for (unsigned int i = 0; i < sw->getNumChildren(); ++i)
+                    for (std::uint32_t i = 0; i < sw->getNumChildren(); ++i)
                         if (sw->getValue(i))
                             traverse(*sw->getChild(i));
                     return;
                 }
-                if (osg::LOD* lod = dynamic_cast<osg::LOD*>(&node))
+                if (auto* lod = dynamic_cast<osg::LOD*>(&node))
                 {
-                    for (unsigned int i = 0; i < lod->getNumChildren(); ++i)
+                    for (std::uint32_t i = 0; i < lod->getNumChildren(); ++i)
                         if (const auto r = intersection(lod->getRangeList()[i], mDistances); !empty(r))
                             traverse(*lod->getChild(i));
                     return;
                 }
-                if (osg::Sequence* sq = dynamic_cast<osg::Sequence*>(&node))
+                if (auto* sq = dynamic_cast<osg::Sequence*>(&node))
                 {
-                    traverse(*sq->getChild(sq->getValue() != -1 ? sq->getValue() : 0));
+                    traverse(*sq->getChild(sq->getValue() != -1 ? static_cast<std::uint32_t>(sq->getValue()) : 0));
                     return;
                 }
 
@@ -407,9 +467,9 @@ namespace MWRender
                 float mergeBenefit = 0;
                 for (auto pair : result.mStateSetCounter)
                 {
-                    mergeBenefit += mGlobalStateSetCounter[pair.first];
+                    mergeBenefit += static_cast<float>(mGlobalStateSetCounter[pair.first]);
                 }
-                mergeBenefit /= result.mStateSetCounter.size();
+                mergeBenefit /= static_cast<float>(result.mStateSetCounter.size());
                 return mergeBenefit;
             }
 
@@ -448,7 +508,7 @@ namespace MWRender
         class AddRefnumMarkerVisitor : public osg::NodeVisitor
         {
         public:
-            AddRefnumMarkerVisitor(ESM::RefNum refnum)
+            explicit AddRefnumMarkerVisitor(ESM::RefNum refnum)
                 : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
                 , mRefnum(refnum)
             {
@@ -483,6 +543,38 @@ namespace MWRender
     {
         using PagedCellRef = Terrain::PagedCellRef;
 
+        osg::Quat makeAttitude(const osg::Vec3f& rotation)
+        {
+            return osg::Quat(rotation.z(), osg::Vec3f(0, 0, -1)) * osg::Quat(rotation.y(), osg::Vec3f(0, -1, 0))
+                * osg::Quat(rotation.x(), osg::Vec3f(-1, 0, 0));
+        }
+
+        const SceneUtil::BillboardGeometry* findBillboard(const osg::Node& node)
+        {
+            const osg::Group* group = node.asGroup();
+            if (group == nullptr || group->getNumChildren() != 1)
+                return nullptr;
+            return dynamic_cast<const SceneUtil::BillboardGeometry*>(group->getChild(0));
+        }
+
+        // One instanced draw for every copy of a billboard in the chunk, the objects shader turns each to face the
+        // camera
+        osg::ref_ptr<osg::Node> createBillboardInstances(const SceneUtil::BillboardGeometry& billboard,
+            const std::vector<const PagedCellRef*>& refs, const osg::Vec3f& worldCenter)
+        {
+            std::vector<SceneUtil::BillboardGeometry::Instance> instances;
+            instances.reserve(refs.size());
+            for (const PagedCellRef* ref : refs)
+            {
+                instances.push_back({
+                    .mOrigin = ref->mPosition - worldCenter,
+                    .mWidth = ref->mScale.x(),
+                    .mUp = makeAttitude(ref->mRotation) * osg::Vec3f(0, 0, ref->mScale.z()),
+                });
+            }
+            return billboard.createInstances(instances);
+        }
+
         PagedCellRef makePagedCellRef(const ESM::CellRef& value)
         {
             return PagedCellRef{
@@ -490,7 +582,7 @@ namespace MWRender
                 .mRefNum = value.mRefNum,
                 .mPosition = value.mPos.asVec3(),
                 .mRotation = value.mPos.asRotationVec3(),
-                .mScale = value.mScale,
+                .mScale = osg::Vec3f(value.mScale, value.mScale, value.mScale),
             };
         }
 
@@ -501,7 +593,8 @@ namespace MWRender
                 .mRefNum = value.mId,
                 .mPosition = value.mPos.asVec3(),
                 .mRotation = value.mPos.asRotationVec3(),
-                .mScale = value.mScale,
+                .mScale = osg::Vec3f(value.mScale, value.mScale, value.mScale),
+                .mHasFullLOD = value.isFlaggedHasFullLOD(),
             };
         }
 
@@ -517,21 +610,23 @@ namespace MWRender
         };
 
         template <class Sink>
-        void visitESM3References(float size, const osg::Vec2i& startCell, const MWWorld::ESMStore& store,
+        void visitESM3References(float size, const osg::Vec2i& startCell, const StaticRecords& records,
             Terrain::RefKinds kinds, ESM::ReadersCache& readers, Sink& refs)
         {
-            for (int cellX = startCell.x(); cellX < startCell.x() + size; ++cellX)
+            for (std::int32_t cellX = startCell.x();
+                static_cast<float>(cellX) < static_cast<float>(startCell.x()) + size; ++cellX)
             {
-                for (int cellY = startCell.y(); cellY < startCell.y() + size; ++cellY)
+                for (std::int32_t cellY = startCell.y();
+                    static_cast<float>(cellY) < static_cast<float>(startCell.y()) + size; ++cellY)
                 {
-                    const ESM::Cell* cell = store.get<ESM::Cell>().searchStatic(cellX, cellY);
+                    const ESM::Cell* cell = records.searchExterior(cellX, cellY);
                     if (!cell)
                         continue;
-                    for (size_t i = 0; i < cell->mContextList.size(); ++i)
+                    for (std::size_t i = 0; i < cell->mContextList.size(); ++i)
                     {
                         try
                         {
-                            const std::size_t index = static_cast<std::size_t>(cell->mContextList[i].index);
+                            const auto index = static_cast<std::size_t>(cell->mContextList[i].index);
                             const ESM::ReadersCache::BusyItem reader = readers.get(index);
                             cell->restore(*reader, i);
                             ESM::CellRef ref;
@@ -548,7 +643,7 @@ namespace MWRender
                                     != cell->mMovedRefs.end())
                                     continue;
 
-                                int type = store.findStatic(ref.mRefID);
+                                std::int32_t type = records.findType(ref.mRefID);
                                 if (!typeFilter(type, size >= 2, kinds))
                                     continue;
                                 if (deleted)
@@ -573,7 +668,7 @@ namespace MWRender
                             refs.erase(ref.mRefNum);
                             continue;
                         }
-                        int type = store.findStatic(ref.mRefID);
+                        std::int32_t type = records.findType(ref.mRefID);
                         if (!typeFilter(type, size >= 2, kinds))
                             continue;
                         refs.assign(ref.mRefNum, makePagedCellRef(ref));
@@ -587,7 +682,7 @@ namespace MWRender
         {
             RefMap refs;
             ESM::ReadersCache readers;
-            visitESM3References(size, startCell, store, kinds, readers, refs);
+            visitESM3References(size, startCell, StaticRecords(store), kinds, readers, refs);
             return std::move(refs.mRefs);
         }
 
@@ -596,9 +691,12 @@ namespace MWRender
             float size, const osg::Vec2i& startCell, ESM::RefId worldspace, Terrain::RefKinds kinds, Sink& refs)
         {
             const auto& store = MWBase::Environment::get().getWorld()->getStore();
-            for (int cellX = startCell.x(); cellX < startCell.x() + size; ++cellX)
+            const ESM4::World* world = store.get<ESM4::World>().search(worldspace);
+            for (std::int32_t cellX = startCell.x();
+                static_cast<float>(cellX) < static_cast<float>(startCell.x()) + size; ++cellX)
             {
-                for (int cellY = startCell.y(); cellY < startCell.y() + size; ++cellY)
+                for (std::int32_t cellY = startCell.y();
+                    static_cast<float>(cellY) < static_cast<float>(startCell.y()) + size; ++cellY)
                 {
                     const ESM4::Cell* cell
                         = store.get<ESM4::Cell>().searchExterior(ESM::ExteriorCellLocation(cellX, cellY, worldspace));
@@ -606,9 +704,9 @@ namespace MWRender
                         continue;
                     for (const ESM4::Reference* ref4 : store.get<ESM4::Reference>().getByCell(cell->mId))
                     {
-                        if (ref4->mFlags & ESM4::Rec_Disabled)
+                        if (ref4->mFlags & (ESM4::Rec_Disabled | ESM4::Rec_Deleted) || ref4->mIsImposter)
                             continue;
-                        int type = store.findStatic(ref4->mBaseObj);
+                        std::int32_t type = store.findStatic(ref4->mBaseObj);
                         if (!typeFilter(type, size >= 2, kinds))
                             continue;
                         if (!ref4->mEsp.parent.isZeroOrUnset())
@@ -623,7 +721,16 @@ namespace MWRender
                                     continue;
                             }
                         }
-                        refs.assign(ref4->mId, makePagedCellRef(*ref4));
+                        PagedCellRef pagedRef = makePagedCellRef(*ref4);
+                        if (type == ESM::REC_TREE4)
+                        {
+                            pagedRef.mScale = osg::componentMultiply(pagedRef.mScale,
+                                MWClass::ESM4Impl::getTreeModelScale(*store.get<ESM4::Tree>().find(ref4->mBaseObj)));
+                        }
+                        pagedRef.mIsLargeRef = world != nullptr
+                            && std::binary_search(
+                                world->mLargeReferences.begin(), world->mLargeReferences.end(), ref4->mId);
+                        refs.assign(ref4->mId, pagedRef);
                     }
                 }
             }
@@ -648,10 +755,10 @@ namespace MWRender
     }
 
     osg::ref_ptr<osg::Node> ObjectPaging::createChunk(float size, const osg::Vec2f& center, bool activeGrid,
-        const osg::Vec3f& viewPoint, bool compile, unsigned char lod)
+        const osg::Vec3f& viewPoint, bool compile, std::uint8_t lod)
     {
-        const osg::Vec2i startCell(static_cast<int>(std::floor(center.x() - size / 2.f)),
-            static_cast<int>(std::floor(center.y() - size / 2.f)));
+        const osg::Vec2i startCell(static_cast<std::int32_t>(std::floor(center.x() - size / 2.f)),
+            static_cast<std::int32_t>(std::floor(center.y() - size / 2.f)));
         const MWBase::World& world = *MWBase::Environment::get().getWorld();
         const MWWorld::ESMStore& store = world.getStore();
 
@@ -668,7 +775,7 @@ namespace MWRender
 
         if (activeGrid && !refs.empty())
         {
-            std::lock_guard<std::mutex> lock(mRefTrackerMutex);
+            std::scoped_lock lock(mRefTrackerMutex);
             const std::set<ESM::RefNum>& blacklist = getRefTracker().mBlacklist;
             if (blacklist.size() < refs.size())
             {
@@ -684,9 +791,9 @@ namespace MWRender
         const osg::Vec2f minBound = (center - osg::Vec2f(size / 2.f, size / 2.f));
         const osg::Vec2f maxBound = (center + osg::Vec2f(size / 2.f, size / 2.f));
         const osg::Vec2i floorMinBound(
-            static_cast<int>(std::floor(minBound.x())), static_cast<int>(std::floor(minBound.y())));
+            static_cast<std::int32_t>(std::floor(minBound.x())), static_cast<std::int32_t>(std::floor(minBound.y())));
         const osg::Vec2i ceilMaxBound(
-            static_cast<int>(std::ceil(maxBound.x())), static_cast<int>(std::ceil(maxBound.y())));
+            static_cast<std::int32_t>(std::ceil(maxBound.x())), static_cast<std::int32_t>(std::ceil(maxBound.y())));
         struct InstanceList
         {
             std::vector<const PagedCellRef*> mInstances;
@@ -703,32 +810,32 @@ namespace MWRender
         // Since ObjectPaging does not handle VisController, we can just ignore both types of nodes.
         constexpr auto copyMask = ~Mask_UpdateVisitor;
 
-        const int cellSize = getCellSize(mWorldspace);
-        const float smallestDistanceToChunk = (size > 1 / 8.f) ? (size * cellSize) : 0.f;
+        const std::int32_t cellSize = getCellSize(mWorldspace);
+        const float smallestDistanceToChunk = (size > 1 / 8.f) ? (size * static_cast<float>(cellSize)) : 0.f;
         const float higherDistanceToChunk
-            = activeGrid ? ((size < 1) ? 5 : 3) * cellSize * size + 1 : smallestDistanceToChunk + 1;
+            = activeGrid ? static_cast<float>(((size < 1) ? 5 : 3) * cellSize) * size + 1 : smallestDistanceToChunk + 1;
         const LODRange lodDistances = activeGrid ? LODRange{ 0.f, std::numeric_limits<float>::max() }
                                                  : LODRange{ smallestDistanceToChunk, higherDistanceToChunk };
 
         AnalyzeVisitor analyzeVisitor(copyMask);
-        const float minSize = mMinSizeMergeFactor ? mMinSize * mMinSizeMergeFactor : mMinSize;
+        const float minSize = static_cast<bool>(mMinSizeMergeFactor) ? mMinSize * mMinSizeMergeFactor : mMinSize;
         for (const auto& [refNum, ref] : refs)
         {
             if (size < 1.f)
             {
                 const osg::Vec3f cellPos = ref.mPosition / static_cast<float>(cellSize);
-                if ((minBound.x() > floorMinBound.x() && cellPos.x() < minBound.x())
-                    || (minBound.y() > floorMinBound.y() && cellPos.y() < minBound.y())
-                    || (maxBound.x() < ceilMaxBound.x() && cellPos.x() >= maxBound.x())
-                    || (maxBound.y() < ceilMaxBound.y() && cellPos.y() >= maxBound.y()))
+                if ((minBound.x() > static_cast<float>(floorMinBound.x()) && cellPos.x() < minBound.x())
+                    || (minBound.y() > static_cast<float>(floorMinBound.y()) && cellPos.y() < minBound.y())
+                    || (maxBound.x() < static_cast<float>(ceilMaxBound.x()) && cellPos.x() >= maxBound.x())
+                    || (maxBound.y() < static_cast<float>(ceilMaxBound.y()) && cellPos.y() >= maxBound.y()))
                     continue;
             }
 
             const float dSqr = (viewPoint - ref.mPosition).length2();
             if (!activeGrid)
             {
-                std::lock_guard<std::mutex> lock(mSizeCacheMutex);
-                SizeCache::iterator found = mSizeCache.find(refNum);
+                std::scoped_lock lock(mSizeCacheMutex);
+                auto found = mSizeCache.find(refNum);
                 if (found != mSizeCache.end() && found->second < dSqr * minSize * minSize)
                     continue;
             }
@@ -736,10 +843,21 @@ namespace MWRender
             if (Misc::ResourceHelpers::isHiddenMarker(ref.mRefId))
                 continue;
 
-            const int type = store.findStatic(ref.mRefId);
+            const std::int32_t type = store.findStatic(ref.mRefId);
             VFS::Path::Normalized model = getModel(type, ref.mRefId, store);
             if (model.empty())
                 continue;
+
+            bool isLODMarker = false;
+            if (type == ESM::REC_STAT4)
+            {
+                // FIXME: LOD markers should be hidden again when we start reading .bto files
+                const ESM4::Static* stat = store.get<ESM4::Static>().searchStatic(ref.mRefId);
+                isLODMarker = stat->isFlaggedMarker() && stat->isFlaggedHasDistantLOD();
+            }
+            if (activeGrid && isLODMarker)
+                continue;
+
             model = Misc::ResourceHelpers::correctMeshPath(model);
 
             if (activeGrid && type != ESM::REC_STAT && type != ESM::REC_STAT4)
@@ -758,17 +876,35 @@ namespace MWRender
 
             if (!activeGrid)
             {
-                std::lock_guard<std::mutex> lock(mLODNameCacheMutex);
-                LODNameCacheKey key{ model, lod };
-                LODNameCache::const_iterator found = mLODNameCache.lower_bound(key);
-                if (found != mLODNameCache.end() && found->first == key)
-                    model = found->second;
-                else
-                    model = mLODNameCache
-                                .emplace_hint(found, std::move(key),
-                                    Misc::ResourceHelpers::getLODMeshName(world.getGameFormats()[refNum.mContentFile],
-                                        model, *mSceneManager->getVFS(), lod))
-                                ->second;
+                const VFS::Manager& vfs = *mSceneManager->getVFS();
+                const ESM::GameFormat gameFormat
+                    = world.getGameFormats()[static_cast<std::size_t>(refNum.mContentFile)];
+                const bool useRecordLOD = gameFormat >= ESM::GameFormat::TES5;
+
+                const bool isNearLargeRef = ref.mIsLargeRef
+                    && smallestDistanceToChunk <= sLargeRefLODGridDistance * static_cast<float>(cellSize);
+                const bool useFullModel = useRecordLOD && !isLODMarker && (ref.mHasFullLOD || isNearLargeRef);
+
+                if (!useFullModel)
+                {
+                    std::scoped_lock lock(mLODNameCacheMutex);
+                    LODNameCacheKey key;
+                    if (useRecordLOD)
+                        key = { ref.mRefId.toString(), lod }; // two records can share a model, with different LODs
+                    else
+                        key = { model, lod };
+
+                    auto found = mLODNameCache.lower_bound(key);
+                    if (found != mLODNameCache.end() && found->first == key)
+                        model = found->second;
+                    else
+                        model = mLODNameCache
+                                    .emplace_hint(found, std::move(key),
+                                        getDistantModel(type, ref.mRefId, gameFormat, store, model, lod, vfs))
+                                    ->second;
+                    if (model.empty())
+                        continue;
+                }
             }
 
             osg::ref_ptr<const osg::Node> cnode = mSceneManager->getTemplate(model, false);
@@ -786,15 +922,15 @@ namespace MWRender
             }
 
             {
-                std::lock_guard<std::mutex> lock(mRefTrackerMutex);
-                if (getRefTracker().mDisabled.count(refNum))
+                std::scoped_lock lock(mRefTrackerMutex);
+                if (getRefTracker().mDisabled.contains(refNum))
                     continue;
             }
 
-            const float radius2 = cnode->getBound().radius2() * ref.mScale * ref.mScale;
+            const float radius2 = cnode->getBound().radius2() * ref.getMaxScale() * ref.getMaxScale();
             if (radius2 < dSqr * minSize * minSize && !activeGrid)
             {
-                std::lock_guard<std::mutex> lock(mSizeCacheMutex);
+                std::scoped_lock lock(mSizeCacheMutex);
                 mSizeCache[refNum] = radius2;
                 continue;
             }
@@ -802,7 +938,7 @@ namespace MWRender
             const auto emplaced = nodes.emplace(std::move(cnode), InstanceList());
             if (emplaced.second)
             {
-                analyzeVisitor.mDistances = lodDistances / ref.mScale;
+                analyzeVisitor.mDistances = lodDistances / ref.getMaxScale();
                 const osg::Node* const nodePtr = emplaced.first->first.get();
                 // const-trickery required because there is no const version of NodeVisitor
                 const_cast<osg::Node*>(nodePtr)->accept(analyzeVisitor);
@@ -825,9 +961,16 @@ namespace MWRender
         {
             const osg::Node* cnode = pair.first;
 
+            if (const SceneUtil::BillboardGeometry* billboard = findBillboard(*cnode))
+            {
+                group->addChild(createBillboardInstances(*billboard, pair.second.mInstances, worldCenter));
+                templateRefs.emplace_back(cnode);
+                continue;
+            }
+
             const AnalyzeVisitor::Result& analyzeResult = pair.second.mAnalyzeResult;
 
-            const float mergeCost = analyzeResult.mNumVerts * size;
+            const float mergeCost = static_cast<float>(analyzeResult.mNumVerts) * size;
             const float mergeBenefit = analyzeVisitor.getMergeBenefit(analyzeResult) * mMergeFactor;
             const bool merge = mergeBenefit > mergeCost;
 
@@ -836,21 +979,19 @@ namespace MWRender
             const float minSizeMergeFactor2 = (1 - factor2) * mMinSizeMergeFactor + factor2;
             const float minSizeMerged = minSizeMergeFactor2 > 0 ? mMinSize * minSizeMergeFactor2 : mMinSize;
 
-            unsigned int numinstances = 0;
+            std::uint32_t numinstances = 0;
             for (const PagedCellRef* refPtr : pair.second.mInstances)
             {
                 const PagedCellRef& ref = *refPtr;
 
                 if (!activeGrid && minSizeMerged != minSize
-                    && cnode->getBound().radius2() * ref.mScale * ref.mScale
+                    && cnode->getBound().radius2() * ref.getMaxScale() * ref.getMaxScale()
                         < (viewPoint - ref.mPosition).length2() * minSizeMerged * minSizeMerged)
                     continue;
 
                 const osg::Vec3f nodePos = ref.mPosition - worldCenter;
-                const osg::Quat nodeAttitude = osg::Quat(ref.mRotation.z(), osg::Vec3f(0, 0, -1))
-                    * osg::Quat(ref.mRotation.y(), osg::Vec3f(0, -1, 0))
-                    * osg::Quat(ref.mRotation.x(), osg::Vec3f(-1, 0, 0));
-                const osg::Vec3f nodeScale(ref.mScale, ref.mScale, ref.mScale);
+                const osg::Quat nodeAttitude = makeAttitude(ref.mRotation);
+                const osg::Vec3f& nodeScale = ref.mScale;
 
                 osg::ref_ptr<osg::Group> trans;
                 if (merge)
@@ -866,8 +1007,7 @@ namespace MWRender
                 else
                 {
                     trans = new SceneUtil::PositionAttitudeTransform;
-                    SceneUtil::PositionAttitudeTransform* pat
-                        = static_cast<SceneUtil::PositionAttitudeTransform*>(trans.get());
+                    auto* pat = static_cast<SceneUtil::PositionAttitudeTransform*>(trans.get());
                     pat->setPosition(nodePos);
                     pat->setScale(nodeScale);
                     pat->setAttitude(nodeAttitude);
@@ -881,7 +1021,7 @@ namespace MWRender
                 // BufferObjects of the original geometry. (ensured by needvbo() in optimizer.cpp)
                 copyop.setCopyFlags(merge ? osg::CopyOp::DEEP_COPY_NODES | osg::CopyOp::DEEP_COPY_DRAWABLES
                                           : osg::CopyOp::DEEP_COPY_NODES);
-                copyop.mDistances = lodDistances / ref.mScale;
+                copyop.mDistances = lodDistances / ref.getMaxScale();
                 copyop.copy(cnode, trans);
 
                 if (activeGrid)
@@ -911,10 +1051,10 @@ namespace MWRender
 
                 if (pair.second.mNeedCompile)
                 {
-                    int mode = osgUtil::GLObjectsVisitor::COMPILE_STATE_ATTRIBUTES;
+                    std::int32_t mode = osgUtil::GLObjectsVisitor::COMPILE_STATE_ATTRIBUTES;
                     if (!merge)
                         mode |= osgUtil::GLObjectsVisitor::COMPILE_DISPLAY_LISTS;
-                    stateToCompile._mode = mode;
+                    stateToCompile._mode = static_cast<osgUtil::GLObjectsVisitor::Mode>(mode);
                     const_cast<osg::Node*>(cnode)->accept(stateToCompile);
                 }
             }
@@ -931,7 +1071,7 @@ namespace MWRender
                 optimizer.setMergeAlphaBlending(true);
             }
             optimizer.setIsOperationPermissibleForObjectCallback(new CanOptimizeCallback);
-            const unsigned int options = SceneUtil::Optimizer::FLATTEN_STATIC_TRANSFORMS
+            const std::uint32_t options = SceneUtil::Optimizer::FLATTEN_STATIC_TRANSFORMS
                 | SceneUtil::Optimizer::REMOVE_REDUNDANT_NODES | SceneUtil::Optimizer::MERGE_GEOMETRY;
 
             optimizer.optimize(mergeGroup, options);
@@ -973,7 +1113,7 @@ namespace MWRender
         return group;
     }
 
-    unsigned int ObjectPaging::getNodeMask()
+    std::uint32_t ObjectPaging::getNodeMask()
     {
         return Mask_Static;
     }
@@ -982,8 +1122,8 @@ namespace MWRender
     {
         osg::Vec2f clampToCell(const osg::Vec3f& cellPos, const osg::Vec2i& cell)
         {
-            return osg::Vec2f(std::clamp(cellPos.x(), static_cast<float>(cell.x()), cell.x() + 1.f),
-                std::clamp(cellPos.y(), static_cast<float>(cell.y()), cell.y() + 1.f));
+            return osg::Vec2f(std::clamp(cellPos.x(), static_cast<float>(cell.x()), static_cast<float>(cell.x()) + 1.f),
+                std::clamp(cellPos.y(), static_cast<float>(cell.y()), static_cast<float>(cell.y()) + 1.f));
         }
 
         class CollectIntersecting
@@ -1022,13 +1162,13 @@ namespace MWRender
     }
 
     bool ObjectPaging::enableObject(
-        int type, ESM::RefNum refnum, const osg::Vec3f& pos, const osg::Vec2i& cell, bool enabled)
+        std::int32_t type, ESM::RefNum refnum, const osg::Vec3f& pos, const osg::Vec2i& cell, bool enabled)
     {
         if (!typeFilter(type, false))
             return false;
 
         {
-            std::lock_guard<std::mutex> lock(mRefTrackerMutex);
+            std::scoped_lock lock(mRefTrackerMutex);
             if (enabled && !getWritableRefTracker().mDisabled.erase(refnum))
                 return false;
             if (!enabled && !getWritableRefTracker().mDisabled.insert(refnum).second)
@@ -1046,13 +1186,14 @@ namespace MWRender
         return true;
     }
 
-    bool ObjectPaging::blacklistObject(int type, ESM::RefNum refnum, const osg::Vec3f& pos, const osg::Vec2i& cell)
+    bool ObjectPaging::blacklistObject(
+        std::int32_t type, ESM::RefNum refnum, const osg::Vec3f& pos, const osg::Vec2i& cell)
     {
         if (!typeFilter(type, false))
             return false;
 
         {
-            std::lock_guard<std::mutex> lock(mRefTrackerMutex);
+            std::scoped_lock lock(mRefTrackerMutex);
             if (!getWritableRefTracker().mBlacklist.insert(refnum).second)
                 return false;
             if (mRefTrackerLocked)
@@ -1070,7 +1211,7 @@ namespace MWRender
 
     void ObjectPaging::clear()
     {
-        std::lock_guard<std::mutex> lock(mRefTrackerMutex);
+        std::scoped_lock lock(mRefTrackerMutex);
         mRefTrackerNew.mDisabled.clear();
         mRefTrackerNew.mBlacklist.clear();
         mRefTrackerLocked = true;
@@ -1081,7 +1222,7 @@ namespace MWRender
         if (!mRefTrackerLocked)
             return false;
         {
-            std::lock_guard<std::mutex> lock(mRefTrackerMutex);
+            std::scoped_lock lock(mRefTrackerMutex);
             mRefTrackerLocked = false;
             if (mRefTracker == mRefTrackerNew)
                 return false;
@@ -1096,7 +1237,7 @@ namespace MWRender
     {
         struct GetRefnumsFunctor
         {
-            GetRefnumsFunctor(std::vector<ESM::RefNum>& output)
+            explicit GetRefnumsFunctor(std::vector<ESM::RefNum>& output)
                 : mOutput(output)
             {
             }
@@ -1105,8 +1246,10 @@ namespace MWRender
                 if (!std::get<2>(chunkId))
                     return;
                 const osg::Vec2f& center = std::get<0>(chunkId);
-                const bool activeGrid = (center.x() > mActiveGrid.x() || center.y() > mActiveGrid.y()
-                    || center.x() < mActiveGrid.z() || center.y() < mActiveGrid.w());
+                const bool activeGrid = (center.x() > static_cast<float>(mActiveGrid.x())
+                    || center.y() > static_cast<float>(mActiveGrid.y())
+                    || center.x() < static_cast<float>(mActiveGrid.z())
+                    || center.y() < static_cast<float>(mActiveGrid.w()));
                 if (!activeGrid)
                     return;
 
@@ -1127,13 +1270,13 @@ namespace MWRender
         out.erase(std::unique(out.begin(), out.end()), out.end());
     }
 
-    void ObjectPaging::reportStats(unsigned int frameNumber, osg::Stats* stats) const
+    void ObjectPaging::reportStats(std::uint32_t frameNumber, osg::Stats* stats) const
     {
         Resource::reportStats("Object Chunk", frameNumber, mCache->getStats(), *stats);
     }
 
     // Defined here because the walk it wraps is file-local
-    bool ObjectStorage::handsOver(const int type)
+    bool ObjectStorage::handsOver(const std::int32_t type)
     {
         return typeFilter(type, false, Terrain::RefKinds::Both);
     }
@@ -1142,14 +1285,13 @@ namespace MWRender
         Terrain::RefCollector& collector, std::vector<Terrain::PagedCellRef>& into) const
     {
         assert(dynamic_cast<RefBuffer*>(&collector) != nullptr && "a collector another storage made");
-        RefBuffer& buffer = static_cast<RefBuffer&>(collector);
+        auto& buffer = static_cast<RefBuffer&>(collector);
 
         into.clear();
         buffer.mStack.clear();
 
-        const MWWorld::ESMStore& store = MWBase::Environment::get().getWorld()->getStore();
         if (worldspace == ESM::Cell::sDefaultWorldspaceId)
-            visitESM3References(size, startCell, store, kinds, buffer.mReaders, buffer.mStack);
+            visitESM3References(size, startCell, records(), kinds, buffer.mReaders, buffer.mStack);
         else
             visitESM4References(size, startCell, worldspace, kinds, buffer.mStack);
 
@@ -1165,25 +1307,55 @@ namespace MWRender
 
     std::optional<SceneUtil::LightCommon> ObjectStorage::getLight(const ESM::RefId& id) const
     {
-        const MWWorld::ESMStore& store = MWBase::Environment::get().getWorld()->getStore();
+        return records().getLight(id);
+    }
 
-        const ESM::Light* found = store.get<ESM::Light>().search(id);
+    VFS::Path::Normalized ObjectStorage::getModel(const ESM::RefId& id) const
+    {
+        const StaticRecords answers = records();
+        return answers.getModel(answers.findType(id), id);
+    }
+
+    StaticRecords ObjectStorage::records()
+    {
+        return StaticRecords(MWBase::Environment::get().getWorld()->getStore());
+    }
+
+    std::int32_t StaticRecords::findType(const ESM::RefId& id) const
+    {
+        return mStore.findStatic(id);
+    }
+
+    const ESM::Cell* StaticRecords::searchExterior(const std::int32_t x, const std::int32_t y) const
+    {
+        return mStore.get<ESM::Cell>().searchStatic(x, y);
+    }
+
+    std::optional<SceneUtil::LightCommon> StaticRecords::getLight(const ESM::RefId& id) const
+    {
+        const ESM::Light* found = mStore.get<ESM::Light>().searchStatic(id);
         if (found == nullptr)
             return std::nullopt;
 
         return SceneUtil::LightCommon(*found);
     }
 
-    VFS::Path::Normalized ObjectStorage::getModel(const ESM::RefId& id) const
+    VFS::Path::Normalized StaticRecords::getModel(const std::int32_t type, const ESM::RefId& id) const
     {
-        const MWWorld::ESMStore& store = MWBase::Environment::get().getWorld()->getStore();
-        const int type = store.findStatic(id);
-
         // Apart from the paging's own answer, which never meets a lamp: `REC_LIGH` is no paged type.
         if (type == ESM::REC_LIGH)
-            return store.get<ESM::Light>().searchStatic(id)->mModel.getNormalized();
+            return mStore.get<ESM::Light>().searchStatic(id)->mModel.getNormalized();
 
-        return MWRender::getModel(type, id, store);
+        // The paging's near answer, which the ray tracer reads its cells by (`Rtx::CellReader`): a marker flagged
+        // to stand in the distance alone stands nothing near, as `createChunk` skips it in the active grid's chunks.
+        if (type == ESM::REC_STAT4)
+        {
+            const ESM4::Static* stat = mStore.get<ESM4::Static>().searchStatic(id);
+            if (stat->isFlaggedMarker() && stat->isFlaggedHasDistantLOD())
+                return {};
+        }
+
+        return MWRender::getModel(type, id, mStore);
     }
 
 }

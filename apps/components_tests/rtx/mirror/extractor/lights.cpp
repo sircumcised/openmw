@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 
 #include <gtest/gtest.h>
@@ -12,7 +13,7 @@
 #include <osg/Image>
 #include <osg/Matrix>
 #include <osg/MatrixTransform>
-#include <osg/Matrixf>
+#include <osg/Matrixd>
 #include <osg/Node>
 #include <osg/Referenced>
 #include <osg/StateAttribute>
@@ -22,9 +23,11 @@
 #include <osg/Vec3f>
 #include <osg/Vec4f>
 #include <osg/ref_ptr>
+#include <osgParticle/ParticleSystem>
 
 #include <apps/components_tests/rtx/support/graph.hpp>
 #include <apps/components_tests/rtx/support/graphlight.hpp>
+#include <apps/components_tests/rtx/support/image.hpp>
 #include <components/esm3/loadligh.hpp>
 #include <components/rtx/mirror/extractionstats.hpp>
 #include <components/rtx/mirror/lightbuilder.hpp>
@@ -33,10 +36,11 @@
 #include <components/rtx/scene/material.hpp>
 #include <components/rtx/scene/mesh.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
+#include <components/rtx/scene/sceneidentities.hpp>
+#include <components/rtx/scene/sceneorigin.hpp>
 #include <components/rtx/shaders/scene.h>
 #include <components/sceneutil/lampbody.hpp>
 #include <components/sceneutil/lightcommon.hpp>
-#include <components/sceneutil/lightcontroller.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/lightutil.hpp>
 #include <components/sceneutil/material.hpp>
@@ -48,14 +52,12 @@ namespace Rtx::Testing
 {
     namespace
     {
-        /// What a white lamp of radius 100 radiates, once `makeLight` has derived it: the square of
-        /// the recorded radius by a quarter of pi, 7853.98, and white decodes to one.
+        /// What a white lamp of radius 100 radiates once `makeLight` has derived it: the square of the
+        /// radius by a quarter of pi, 7853.98, and white decodes to one.
         ///
-        /// **Formed as `makeLight` forms it and not written down**, because the pulse's peak is held
-        /// against it exactly. Six digits of it sat two thousandths under the float the walk
-        /// produces, and a lamp whose phase put a sample on the peak read over the bound by that —
-        /// the phase is the light's id, which is the count of lights the process made before it, so
-        /// which tests ran first decided whether this one passed.
+        /// **Formed as `makeLight` forms it, not written down**, because the pulse's peak is held against it
+        /// exactly: a six-digit literal sat two thousandths under the walk's float, and the phase (the light's
+        /// id, so test order) decided whether a sample on the peak read over the bound.
         const float sWhiteLampAtHundred = 100.0f * 100.0f * (0.25f * Shaders::PI);
 
         /// A light is sized by the radius the content states, and not by the cut-off the rasterizer
@@ -94,8 +96,8 @@ namespace Rtx::Testing
             EXPECT_FLOAT_EQ(lights[0].mIntensity.x(), sWhiteLampAtHundred);
             EXPECT_NEAR(lights[1].mReach, 260.0f, 0.01f) << "the bolt's own sixty-six";
 
-            EXPECT_EQ(lights[0].mTraits, Shaders::lightTraits(false, Shaders::MASK_STATIC));
-            EXPECT_EQ(lights[1].mTraits, Shaders::lightTraits(false, Shaders::MASK_ACTOR));
+            EXPECT_EQ(lights[0].mTraits, Shaders::lightTraits(Shaders::LIGHT_LAMP, Shaders::MASK_STATIC));
+            EXPECT_EQ(lights[1].mTraits, Shaders::lightTraits(Shaders::LIGHT_LAMP, Shaders::MASK_ACTOR));
         }
 
         /// A magic effect's glowing sheets light the world as one fill lamp of their own size and
@@ -116,9 +118,7 @@ namespace Rtx::Testing
         {
             constexpr osg::Node::NodeMask sEffect = 1u << 1;
 
-            osg::ref_ptr<osg::Image> map = new osg::Image;
-            map->setFileName("textures/vfx_fireball01.tga");
-            map->allocateImage(2, 2, 1, GL_RGBA, GL_UNSIGNED_BYTE);
+            osg::ref_ptr<osg::Image> map = Testing::makeImage("textures/vfx_fireball01.tga", 2, 2);
             for (std::size_t texel = 0; texel < 4; ++texel)
             {
                 map->data()[texel * 4] = 255;
@@ -163,7 +163,8 @@ namespace Rtx::Testing
             EXPECT_FLOAT_EQ(lamp.mSourceRadius, 50.0f);
             EXPECT_EQ(lamp.mClearance, lamp.mSourceRadius);
             EXPECT_FLOAT_EQ(lamp.mReach, 800.0f);
-            EXPECT_EQ(lamp.mTraits, Shaders::lightTraits(true, Shaders::MASK_EFFECT)) << "a fill, the effect's";
+            EXPECT_EQ(lamp.mTraits, Shaders::lightTraits(Shaders::LIGHT_FILL, Shaders::MASK_EFFECT))
+                << "a fill, the effect's";
 
             // The map was averaged once and every sheet that adds reads that mean, the one
             // outside the effect included, which lights nothing with it.
@@ -185,6 +186,15 @@ namespace Rtx::Testing
             mScene.clearPlacement();
             walk(*makeSheet(GL_ONE));
             EXPECT_TRUE(mScene.lights().empty());
+
+            // **About the scene's origin, as everything a walk describes anew is**: from the corner a tile east
+            // of the world's own the same ball stands 8,192 less along x.
+            mScene.clearPlacement();
+            mScene.setOrigin(SceneOrigin::nearest(Misc::WorldPosition(8192.0, 0.0, 0.0)));
+            walk(*stood);
+            ASSERT_EQ(mScene.lights().size(), 1u);
+            EXPECT_EQ(mScene.lights().front().mPosition, osg::Vec3f(-7142.0f, 50.0f, 0.0f));
+            EXPECT_FLOAT_EQ(mScene.lights().front().mSourceRadius, 50.0f);
         }
 
         /// A magic effect's flames light the world as the effect's lamp too, read after the walk
@@ -214,9 +224,7 @@ namespace Rtx::Testing
         {
             constexpr osg::Node::NodeMask sEffect = 1u << 1;
 
-            osg::ref_ptr<osg::Image> map = new osg::Image;
-            map->setFileName("textures/vfx_fireglow.tga");
-            map->allocateImage(2, 2, 1, GL_RGBA, GL_UNSIGNED_BYTE);
+            osg::ref_ptr<osg::Image> map = Testing::makeImage("textures/vfx_fireglow.tga", 2, 2);
             for (std::size_t texel = 0; texel < 4; ++texel)
             {
                 map->data()[texel * 4] = 255;
@@ -251,9 +259,7 @@ namespace Rtx::Testing
             EXPECT_EQ(Shaders::lightFill(lamp.mTraits), 1.0f);
 
             {
-                osg::ref_ptr<osg::Image> half = new osg::Image;
-                half->setFileName("textures/vfx_fireglow_half.tga");
-                half->allocateImage(2, 2, 1, GL_RGBA, GL_UNSIGNED_BYTE);
+                osg::ref_ptr<osg::Image> half = Testing::makeImage("textures/vfx_fireglow_half.tga", 2, 2);
                 for (std::size_t texel = 0; texel < 4; ++texel)
                 {
                     half->data()[texel * 4] = 255;
@@ -320,11 +326,11 @@ namespace Rtx::Testing
             EXPECT_NEAR(mScene.lights().front().mIntensity.x(), 416.0f, 1e-2f) << "the flames' glow, once";
         }
 
-        /// **What the walk asks a `LightSource` is what it radiates, and nothing else.**
+        /// **What the walk asks a `LightSource` is what it radiates, and of what it hangs on only its kind.**
         ///
-        /// Two things it does not ask. `getEmpty` means the model this light hangs on has no
-        /// geometry — a rasterizer's reason to skip drawing one, not a statement that the light is
-        /// off — and a `LIGH` whose mesh is empty still burns. And the diffuse alone is not a light's
+        /// `getEmpty` means the model this light hangs on has no geometry — a rasterizer's reason to skip
+        /// drawing one, not a statement that the light is off — and a `LIGH` whose mesh is empty still burns
+        /// as brightly, a lamp with no body (`Shaders::LIGHT_BODILESS`). And the diffuse alone is not a light's
         /// colour: `Animation::setLightEffect` puts a glow light's whole colour in the ambient, so a
         /// Light spell read that way lit nothing at all.
         TEST_F(RtxSceneExtractorTest, aLightIsMirroredForWhatItRadiatesRatherThanForWhatItHangsOn)
@@ -357,6 +363,10 @@ namespace Rtx::Testing
 
             EXPECT_NEAR(lights[0].mIntensity.x(), sWhiteLampAtHundred, 0.01f);
             EXPECT_EQ(lights[1].mIntensity, lights[0].mIntensity) << "an empty model dimmed the light hanging on it";
+            EXPECT_EQ(lights[1].mReach, lights[0].mReach);
+            EXPECT_EQ(lights[1].mSourceRadius, lights[0].mSourceRadius);
+            EXPECT_EQ(lights[0].mTraits, Shaders::lightTraits(Shaders::LIGHT_LAMP, Shaders::MASK_STATIC));
+            EXPECT_EQ(lights[1].mTraits, Shaders::lightTraits(Shaders::LIGHT_BODILESS, Shaders::MASK_STATIC));
 
             // The same white lamp and no brighter, although 1.5 of ambient decodes to 2.54, because
             // the ambient is the whole of what it radiates and so it is a Light spell's: stood 64
@@ -369,6 +379,61 @@ namespace Rtx::Testing
 
             EXPECT_EQ(Shaders::lightFill(lights[0].mTraits), 0.0f) << "a lamp with a diffuse is no fill";
             EXPECT_EQ(lights[0].mSourceRadius, 100.0f / 16.0f);
+
+            // **Each about the scene's origin**: from the corner a tile east and two north of the world's own,
+            // (8,192, 16,384), the three stand 8,182 west and 16,364 south of it, the spell's 64 up as before.
+            mScene.clearPlacement();
+            mScene.setOrigin(SceneOrigin::nearest(Misc::WorldPosition(8192.0, 16384.0, 0.0)));
+            walk(*where);
+            ASSERT_EQ(mScene.lights().size(), 3u);
+            EXPECT_EQ(mScene.lights()[0].mPosition, osg::Vec3f(-8182.0f, -16364.0f, 30.0f));
+            EXPECT_EQ(mScene.lights()[1].mPosition, osg::Vec3f(-8182.0f, -16364.0f, 30.0f));
+            EXPECT_EQ(mScene.lights()[2].mPosition, osg::Vec3f(-8182.0f, -16364.0f, 94.0f));
+        }
+
+        /// **A lamp whose model holds nothing drawn is a lamp with no body** (`Shaders::LIGHT_BODILESS`), by the mark
+        /// the game leaves on the light it hangs on one (`SceneUtil::addLight`, `LightSource::getEmpty`).
+        ///
+        /// A group of nothing but its `AttachLight`, as the content's lights with no model stand, against a lantern
+        /// whose paper is a quad: one lamp each, of the two kinds. A model of a particle system alone is a body by
+        /// the same rule, a flame's. What else the mark leaves alone is
+        /// `aLightIsMirroredForWhatItRadiatesRatherThanForWhatItHangsOn`'s.
+        TEST_F(RtxSceneExtractorTest, aLampWhoseModelHoldsNothingDrawnIsALampWithNoBody)
+        {
+            const auto modelOf = [](const osg::ref_ptr<osg::Node>& drawn) {
+                osg::ref_ptr<osg::Group> group = new osg::Group;
+                if (drawn != nullptr)
+                    group->addChild(drawn);
+                osg::ref_ptr<osg::MatrixTransform> attach = new osg::MatrixTransform(osg::Matrix::translate(0, 0, 30));
+                attach->setName("AttachLight");
+                group->addChild(attach);
+                return group;
+            };
+            const auto hung = [](const osg::ref_ptr<osg::Group>& model) {
+                ESM::Light record;
+                record.mData.mRadius = 100;
+                record.mData.mColor = 0x00FFFFFF;
+                record.mData.mFlags = 0;
+                SceneUtil::addLight(model.get(), SceneUtil::LightCommon(record), sLightMask, /*isExterior=*/false);
+                return model;
+            };
+
+            const osg::ref_ptr<osg::Group> bare = modelOf(nullptr);
+            const osg::ref_ptr<osg::Group> papered = modelOf(makeQuad());
+            const osg::ref_ptr<osg::Group> flame = modelOf(new osgParticle::ParticleSystem);
+            EXPECT_TRUE(SceneUtil::isEmptyOfBody(*bare));
+            EXPECT_FALSE(SceneUtil::isEmptyOfBody(*papered));
+            EXPECT_FALSE(SceneUtil::isEmptyOfBody(*flame)) << "a flame of particles is a body";
+
+            walk(*hung(bare));
+            ASSERT_EQ(mScene.lights().size(), 1u);
+            EXPECT_EQ(
+                mScene.lights().front().mTraits, Shaders::lightTraits(Shaders::LIGHT_BODILESS, Shaders::MASK_STATIC));
+
+            mScene.clearPlacement();
+            walk(*hung(papered));
+            ASSERT_EQ(mScene.lights().size(), 1u);
+            EXPECT_EQ(mScene.lights().front().mTraits, Shaders::lightTraits(Shaders::LIGHT_LAMP, Shaders::MASK_STATIC));
         }
 
         /// **A light's own model is a lamp body, and nothing else is** (`SceneUtil::LampBody`).
@@ -413,10 +478,10 @@ namespace Rtx::Testing
 
             const auto rows = mScene.placements().getRows();
             ASSERT_EQ(rows.size(), 4u);
-            EXPECT_TRUE(rows[0].mInstance.mLampBody) << "the paper beside the light is its model";
-            EXPECT_FALSE(rows[1].mInstance.mLampBody) << "a quad beside the lantern";
-            EXPECT_FALSE(rows[2].mInstance.mLampBody) << "a negative lamp's model";
-            EXPECT_FALSE(rows[3].mInstance.mLampBody) << "a marker whose light has gone";
+            EXPECT_TRUE(rows[PlacementIndex(0)].mInstance.mLampBody) << "the paper beside the light is its model";
+            EXPECT_FALSE(rows[PlacementIndex(1)].mInstance.mLampBody) << "a quad beside the lantern";
+            EXPECT_FALSE(rows[PlacementIndex(2)].mInstance.mLampBody) << "a negative lamp's model";
+            EXPECT_FALSE(rows[PlacementIndex(3)].mInstance.mLampBody) << "a marker whose light has gone";
 
             ASSERT_EQ(mScene.lights().size(), 2u) << "one lamp a light, and no second for its marker";
             EXPECT_EQ(mScene.lights()[0].mPosition, osg::Vec3f(0.0f, 0.0f, 30.0f));
@@ -448,15 +513,120 @@ namespace Rtx::Testing
             EXPECT_EQ(SceneUtil::LampBody::find(*world), nullptr);
         }
 
+        TEST_F(RtxSceneExtractorTest, particleEmittersKeepFirstPersonOwnershipWithoutChangingTheirColour)
+        {
+            constexpr osg::Node::NodeMask sHand = 1u << 3;
+            mExtractor.setClassMask(Rtx::InstanceClass::FirstPerson, sHand);
+            for (const bool firstPerson : { false, true })
+            {
+                for (const bool additive : { false, true })
+                {
+                    const Plume plume = makePlume(osg::Matrix::identity(), additive);
+                    emit(*plume.mParticles, osg::Vec3f(), 3.0f, osg::Vec4f(1, 1, 1, 1));
+                    osg::ref_ptr<osg::Group> root = new osg::Group;
+                    root->setNodeMask(firstPerson ? sHand : (1u << 4));
+                    root->addChild(plume.mRoot);
+                    mScene.clearPlacement();
+                    walk(*root);
+                    ASSERT_EQ(mScene.sprites().size(), 1u);
+                    EXPECT_EQ(mScene.sprites().front().mColour, osg::Vec3f(1, 1, 1));
+                    EXPECT_FLOAT_EQ(mScene.sprites().front().mAlpha, 1.0f);
+                    ASSERT_EQ(mScene.emitters().size(), 1u);
+                    EXPECT_EQ((mScene.emitters().front().mFlags & Shaders::EMITTER_FIRST_PERSON) != 0u, firstPerson);
+                }
+            }
+        }
+
+        TEST_F(RtxSceneExtractorTest, creatureFlamesShareOneLightUnlessTheCreatureAlreadyHasOne)
+        {
+            constexpr osg::Node::NodeMask sActor = 1u << 2;
+            mExtractor.setClassMask(Rtx::InstanceClass::Actor, sActor);
+
+            osg::ref_ptr<osg::Image> map = Testing::makeImage("textures/creature_flame.tga", 1, 1);
+            for (std::size_t channel = 0; channel < 4; ++channel)
+                map->data()[channel] = 255;
+
+            const Plume first = makePlume(osg::Matrix::translate(0.0, 0.0, 0.0), true, map);
+            const Plume second = makePlume(osg::Matrix::translate(0.0, 0.0, 10.0), true, map);
+            emit(*first.mParticles, osg::Vec3f(), 3.0f, osg::Vec4f(1.0f, 0.2f, 0.0f, 1.0f));
+            emit(*second.mParticles, osg::Vec3f(), 3.0f, osg::Vec4f(1.0f, 0.2f, 0.0f, 1.0f));
+
+            osg::ref_ptr<osg::Group> actor = new osg::Group;
+            actor->setNodeMask(sActor);
+            actor->addChild(first.mRoot);
+            actor->addChild(second.mRoot);
+            walk(*actor);
+
+            ASSERT_EQ(mScene.lights().size(), 1u);
+            const Rtx::Light shared = mScene.lights().front();
+            EXPECT_EQ(shared.mTraits, Shaders::lightTraits(Shaders::LIGHT_FILL, Shaders::MASK_ACTOR));
+
+            // The same flames under an effect are the same lamp: a creature's are not priced apart.
+            constexpr osg::Node::NodeMask sEffect = 1u << 5;
+            mExtractor.setClassMask(Rtx::InstanceClass::Effect, sEffect);
+            actor->setNodeMask(sEffect);
+            mScene.clearPlacement();
+            walk(*actor);
+            ASSERT_EQ(mScene.lights().size(), 1u);
+            EXPECT_EQ(mScene.lights().front().mIntensity, shared.mIntensity);
+            EXPECT_EQ(mScene.lights().front().mPosition, shared.mPosition);
+            EXPECT_EQ(mScene.lights().front().mReach, shared.mReach);
+            actor->setNodeMask(sActor);
+
+            // Each creature its own lamp, and none outside a creature.
+            osg::ref_ptr<osg::Group> other = new osg::Group;
+            other->setNodeMask(sActor);
+            const Plume third = makePlume(osg::Matrix::translate(500.0, 0.0, 0.0), true, map);
+            emit(*third.mParticles, osg::Vec3f(), 3.0f, osg::Vec4f(1.0f, 0.2f, 0.0f, 1.0f));
+            other->addChild(third.mRoot);
+            osg::ref_ptr<osg::Group> both = new osg::Group;
+            both->addChild(actor);
+            both->addChild(other);
+            mScene.clearPlacement();
+            walk(*both);
+            EXPECT_EQ(mScene.lights().size(), 2u);
+
+            mScene.clearPlacement();
+            other->setNodeMask(1u << 4);
+            walk(*other);
+            EXPECT_TRUE(mScene.lights().empty()) << "a flame on no actor lights as it always did";
+
+            actor->addChild(makeLightSource(66.0f, osg::Vec4f(1, 1, 1, 1)));
+            mScene.clearPlacement();
+            walk(*actor);
+            ASSERT_EQ(mScene.lights().size(), 1u) << "the creature's authored lamp replaces the generated fill";
+            EXPECT_EQ(Shaders::lightFill(mScene.lights().front().mTraits), 0.0f);
+
+            actor->removeChildren(0, actor->getNumChildren());
+            const Plume smoke = makePlume(osg::Matrix::identity(), false, map);
+            emit(*smoke.mParticles, osg::Vec3f(), 3.0f, osg::Vec4f(1, 1, 1, 1));
+            actor->addChild(smoke.mRoot);
+            mScene.clearPlacement();
+            walk(*actor);
+            EXPECT_TRUE(mScene.lights().empty()) << "ordinary creature particles do not emit light";
+
+            // 300 actors with no flame against the world's room of 256 glows: each asks for none.
+            ASSERT_LT(sWorldExtractorRoom.mEffects, 300u);
+            osg::ref_ptr<osg::Group> town = new osg::Group;
+            for (std::int32_t at = 0; at < 300; ++at)
+            {
+                osg::ref_ptr<osg::Group> bystander = new osg::Group;
+                bystander->setNodeMask(sActor);
+                town->addChild(bystander);
+            }
+            mScene.clearPlacement();
+            walk(*town);
+            EXPECT_EQ(mExtractor.countPastRoom(), PastRoom{});
+        }
+
         /// A lamp the record says animates is mirrored at the instant the walk was told, not at rest.
         ///
-        /// **Because nothing else here would do it.** The game animates its lights in the update
-        /// traversal, and the harness runs none over the cell it stages — so every lamp in a `shot`,
-        /// a `view` and a `bench` burned at its resting brightness while the same lamp in the game
-        /// flickered. The walk holds the world's clock already, and a light's animation is a
-        /// function of that clock alone, so the walk is where the two can be made to agree.
+        /// **Because nothing else here would do it.** The game animates its lights in the update traversal,
+        /// which the harness does not run over the cell it stages; a light's animation is a function of the
+        /// world's clock alone, which the walk holds, so the walk is where the two can agree.
         TEST_F(RtxSceneExtractorTest, aWalkMirrorsALampAtTheInstantItWasToldRatherThanAtRest)
         {
+            Rtx::SceneIdentities identities;
             ESM::Light record;
             record.mData.mRadius = 100;
             record.mData.mColor = 0x00FFFFFF;
@@ -465,12 +635,12 @@ namespace Rtx::Testing
             osg::ref_ptr<SceneUtil::LightSource> lamp
                 = SceneUtil::createLightSource(SceneUtil::LightCommon(record), sLightMask, /*isExterior=*/false);
 
-            const auto litAt = [&lamp](double seconds) {
-                Rtx::SceneDesc scene;
-                WalkContext context{ .mSpecular = SpecularLayout::Classic };
-                SceneExtractor extractor(scene, context, sSubjectExtractorRoom);
-                extractor.setSimulationTime(seconds, 0.0);
-                extractor.extract(*lamp, osg::Matrixf::identity(), 0);
+            const auto litAt = [&lamp, &identities](double seconds) {
+                Rtx::SceneDesc scene(identities);
+                WalkContext context{};
+                SceneExtractor extractor(scene, context, sSubjectExtractorRoom, HoldTier::Shown);
+                extractor.stepClock(seconds, 0.0);
+                extractor.extract(*lamp, osg::Matrixd::identity(), 0);
 
                 const std::span<const Rtx::Light> lights = scene.lights();
                 EXPECT_EQ(lights.size(), 1u);
@@ -482,7 +652,7 @@ namespace Rtx::Testing
 
             // A slow pulse turns once in two seconds. Eight samples across it put one within an
             // eighth of a turn of an end, so the deepest is at least `0.75 * 0.375` from the middle.
-            for (int i = 0; i < 8; ++i)
+            for (std::int32_t i = 0; i < 8; ++i)
             {
                 const float lit = litAt(static_cast<double>(i) * 0.25);
 

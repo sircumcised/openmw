@@ -1,5 +1,4 @@
-#ifndef CSV_PREFS_CONTEXTMENULIST_H
-#define CSV_PREFS_CONTEXTMENULIST_H
+#pragma once
 
 #include <QListWidget>
 
@@ -13,7 +12,7 @@ namespace CSVPrefs
         Q_OBJECT
 
     public:
-        ContextMenuList(QWidget* parent = nullptr);
+        explicit ContextMenuList(QWidget* parent = nullptr);
 
     protected:
         void contextMenuEvent(QContextMenuEvent* e) override;
@@ -27,5 +26,3 @@ namespace CSVPrefs
         void resetAll();
     };
 }
-
-#endif

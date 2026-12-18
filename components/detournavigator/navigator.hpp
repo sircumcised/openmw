@@ -1,22 +1,24 @@
-﻿#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_NAVIGATOR_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_NAVIGATOR_H
+#pragma once
 
 #include <cassert>
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
 
+#include <components/esm/refid.hpp>
+#include <components/resource/bulletshape.hpp>
+
+#include "agentbounds.hpp"
 #include "cellgridbounds.hpp"
 #include "heightfieldshape.hpp"
 #include "objectid.hpp"
-#include "objecttransform.hpp"
+#include "objectplacement.hpp"
 #include "recastmeshtiles.hpp"
 #include "sharednavmeshcacheitem.hpp"
 #include "updateguard.hpp"
 #include "waitconditiontype.hpp"
-
-#include <components/esm/refid.hpp>
-#include <components/resource/bulletshape.hpp>
 
 namespace ESM
 {
@@ -30,21 +32,22 @@ namespace Loading
     class Listener;
 }
 
+namespace Resource
+{
+    class CacheBudget;
+}
+
 namespace DetourNavigator
 {
     struct Settings;
-    struct AgentBounds;
     struct Stats;
 
     struct ObjectShapes
     {
         std::shared_ptr<const Resource::BulletShapeInstance> mShapeInstance;
-        ObjectTransform mTransform;
 
-        ObjectShapes(
-            const std::shared_ptr<const Resource::BulletShapeInstance>& shapeInstance, const ObjectTransform& transform)
+        explicit ObjectShapes(const std::shared_ptr<const Resource::BulletShapeInstance>& shapeInstance)
             : mShapeInstance(shapeInstance)
-            , mTransform(transform)
         {
             assert(mShapeInstance != nullptr);
         }
@@ -56,8 +59,8 @@ namespace DetourNavigator
         osg::Vec3f mConnectionEnd;
 
         DoorShapes(const std::shared_ptr<const Resource::BulletShapeInstance>& shapeInstance,
-            const ObjectTransform& transform, const osg::Vec3f& connectionStart, const osg::Vec3f& connectionEnd)
-            : ObjectShapes(shapeInstance, transform)
+            const osg::Vec3f& connectionStart, const osg::Vec3f& connectionEnd)
+            : ObjectShapes(shapeInstance)
             , mConnectionStart(connectionStart)
             , mConnectionEnd(connectionEnd)
         {
@@ -93,28 +96,37 @@ namespace DetourNavigator
 
         // Updates bounds for recast mesh and navmesh tiles, removes tiles outside the range.
         virtual void updateBounds(ESM::RefId worldspace, const std::optional<CellGridBounds>& cellGridBounds,
-            const osg::Vec3f& playerPosition, const UpdateGuard* guard)
-            = 0;
+            const osg::Vec3f& playerPosition, const UpdateGuard* guard) = 0;
 
         /**
          * @brief addObject is used to add complex object with allowed to walk and avoided to walk shapes
          * @param id is used to distinguish different objects
          * @param shape members must live until object is updated by another shape removed from Navigator
          * @param transform allows to setup objects geometry according to its world state
+         * @param placement whether that is where the content placed the object
          */
-        virtual void addObject(
-            const ObjectId id, const ObjectShapes& shapes, const btTransform& transform, const UpdateGuard* guard)
-            = 0;
+        virtual void addObject(const ObjectId id, const ObjectShapes& shapes, const btTransform& transform,
+            ObjectPlacement placement, const UpdateGuard* guard) = 0;
 
         /**
          * @brief addObject is used to add doors.
          * @param id is used to distinguish different objects.
          * @param shape members must live until object is updated by another shape or removed from Navigator.
          * @param transform allows to setup objects geometry according to its world state.
+         * @param placement whether that is where the content placed the door.
          */
-        virtual void addObject(
-            const ObjectId id, const DoorShapes& shapes, const btTransform& transform, const UpdateGuard* guard)
-            = 0;
+        virtual void addObject(const ObjectId id, const DoorShapes& shapes, const btTransform& transform,
+            ObjectPlacement placement, const UpdateGuard* guard) = 0;
+
+        /**
+         * @brief updateObject tells where an object stands now. The navmesh holds it where it last rested until
+         * settle finds it at rest again.
+         * @param id is used to find object.
+         * @param shape members must live until object is updated by another shape removed from Navigator.
+         * @param transform allows to setup objects geometry according to its world state.
+         */
+        virtual void updateObject(
+            const ObjectId id, const ObjectShapes& shapes, const btTransform& transform, const UpdateGuard* guard) = 0;
 
         /**
          * @brief updateObject replace object geometry by given data.
@@ -123,18 +135,15 @@ namespace DetourNavigator
          * @param transform allows to setup objects geometry according to its world state.
          */
         virtual void updateObject(
-            const ObjectId id, const ObjectShapes& shapes, const btTransform& transform, const UpdateGuard* guard)
-            = 0;
+            const ObjectId id, const DoorShapes& shapes, const btTransform& transform, const UpdateGuard* guard) = 0;
 
         /**
-         * @brief updateObject replace object geometry by given data.
-         * @param id is used to find object.
-         * @param shape members must live until object is updated by another shape removed from Navigator.
-         * @param transform allows to setup objects geometry according to its world state.
+         * @brief settle lets every object told elsewhere that has gone the min update interval of the world's time
+         * without another telling rest where it stands, and its tiles are built once. Called once a step of the
+         * world, after the step's updateObject calls.
+         * @param elapsed is the time the world ran over the step, none while it is paused.
          */
-        virtual void updateObject(
-            const ObjectId id, const DoorShapes& shapes, const btTransform& transform, const UpdateGuard* guard)
-            = 0;
+        virtual void settle(std::chrono::nanoseconds elapsed, const UpdateGuard* guard) = 0;
 
         /**
          * @brief removeObject to make it no more available at the scene.
@@ -148,7 +157,8 @@ namespace DetourNavigator
          * @param cellSize set cell borders. std::numeric_limits<int>::max() disables cell borders.
          * @param shift set global shift of cell center.
          */
-        virtual void addWater(const osg::Vec2i& cellPosition, int cellSize, float level, const UpdateGuard* guard) = 0;
+        virtual void addWater(
+            const osg::Vec2i& cellPosition, std::int32_t cellSize, float level, const UpdateGuard* guard) = 0;
 
         /**
          * @brief removeWater to make it no more available at the scene.
@@ -156,9 +166,8 @@ namespace DetourNavigator
          */
         virtual void removeWater(const osg::Vec2i& cellPosition, const UpdateGuard* guard) = 0;
 
-        virtual void addHeightfield(
-            const osg::Vec2i& cellPosition, int cellSize, const HeightfieldShape& shape, const UpdateGuard* guard)
-            = 0;
+        virtual void addHeightfield(const osg::Vec2i& cellPosition, std::int32_t cellSize,
+            const HeightfieldShape& shape, const UpdateGuard* guard) = 0;
 
         virtual void removeHeightfield(const osg::Vec2i& cellPosition, const UpdateGuard* guard) = 0;
 
@@ -200,9 +209,10 @@ namespace DetourNavigator
         virtual float getMaxNavmeshAreaRealRadius() const = 0;
     };
 
-    std::unique_ptr<Navigator> makeNavigator(const Settings& settings, const std::filesystem::path& userDataPath);
+    /// A navigator whose tiles are kept under `cachePath` where `settings` ask for the disk cache, and in memory as
+    /// `budget`, which outlives it, holds the caches of the process.
+    std::unique_ptr<Navigator> makeNavigator(
+        const Settings& settings, const std::filesystem::path& cachePath, Resource::CacheBudget& budget);
 
     std::unique_ptr<Navigator> makeNavigatorStub();
 }
-
-#endif

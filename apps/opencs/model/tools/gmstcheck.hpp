@@ -1,13 +1,11 @@
-#ifndef CSM_TOOLS_GMSTCHECK_H
-#define CSM_TOOLS_GMSTCHECK_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 
+#include <apps/opencs/model/doc/stage.hpp>
+#include <apps/opencs/model/world/idcollection.hpp>
 #include <components/esm3/variant.hpp>
-
-#include "../world/idcollection.hpp"
-
-#include "../doc/stage.hpp"
 
 namespace CSMDoc
 {
@@ -25,12 +23,12 @@ namespace CSMTools
     class GmstCheckStage : public CSMDoc::Stage
     {
     public:
-        GmstCheckStage(const CSMWorld::IdCollection<ESM::GameSetting>& gameSettings);
+        explicit GmstCheckStage(const CSMWorld::IdCollection<ESM::GameSetting>& gameSettings);
 
-        int setup() override;
+        std::int32_t setup() override;
         ///< \return number of steps
 
-        void perform(int stage, CSMDoc::Messages& messages) override;
+        void perform(std::int32_t stage, CSMDoc::Messages& messages) override;
         ///< Messages resulting from this stage will be appended to \a messages
 
     private:
@@ -40,5 +38,3 @@ namespace CSMTools
         std::string varTypeToString(ESM::VarType);
     };
 }
-
-#endif

@@ -1,11 +1,16 @@
 #include "textinputdialog.hpp"
 
+#include <cstdint>
+
 #include <QApplication>
+#include <QColor>
 #include <QDialogButtonBox>
 #include <QLabel>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QValidator>
+
+#include <components/graphite/palette.hpp>
 
 Launcher::TextInputDialog::TextInputDialog(const QString& title, const QString& text, QWidget* parent)
     : QDialog(parent)
@@ -30,12 +35,7 @@ Launcher::TextInputDialog::TextInputDialog(const QString& title, const QString& 
     dialogLayout->addWidget(mLineEdit);
     dialogLayout->addWidget(mButtonBox);
 
-    // Messageboxes on mac have no title
-#ifndef Q_OS_MAC
     setWindowTitle(title);
-#else
-    Q_UNUSED(title);
-#endif
 
     setModal(true);
 
@@ -43,7 +43,7 @@ Launcher::TextInputDialog::TextInputDialog(const QString& title, const QString& 
     connect(mButtonBox, &QDialogButtonBox::rejected, this, &TextInputDialog::reject);
 }
 
-int Launcher::TextInputDialog::exec()
+std::int32_t Launcher::TextInputDialog::exec()
 {
     mLineEdit->clear();
     mLineEdit->setFocus();
@@ -56,7 +56,7 @@ void Launcher::TextInputDialog::setOkButtonEnabled(bool enabled)
     okButton->setEnabled(enabled);
 
     QPalette palette;
-    palette.setColor(QPalette::Text, Qt::red);
+    palette.setColor(QPalette::Text, QColor::fromRgb(Graphite::errorInk(Graphite::sDark)));
 
     if (enabled)
     {

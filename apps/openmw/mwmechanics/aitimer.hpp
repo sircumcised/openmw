@@ -1,5 +1,4 @@
-#ifndef OPENMW_MECHANICS_AITIMER_H
-#define OPENMW_MECHANICS_AITIMER_H
+#pragma once
 
 #include <components/misc/rng.hpp>
 #include <components/misc/timer.hpp>
@@ -13,7 +12,7 @@ namespace MWMechanics
     public:
         static constexpr float sDeviation = 0.1f;
 
-        AiReactionTimer(Misc::Rng::Generator& prng)
+        explicit AiReactionTimer(Misc::Rng::Generator& prng)
             : mPrng{ prng }
             , mImpl{ AI_REACTION_TIME, sDeviation, Misc::Rng::deviate(0, sDeviation, prng) }
         {
@@ -28,5 +27,3 @@ namespace MWMechanics
         Misc::DeviatingPeriodicTimer mImpl;
     };
 }
-
-#endif

@@ -1,14 +1,13 @@
 #include "bulletnifloader.hpp"
-#include <memory>
 
 #include <cassert>
-#include <sstream>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <tuple>
-#include <variant>
 #include <vector>
 
 #include <components/debug/debuglog.hpp>
-#include <components/files/conversion.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/nif/extra.hpp>
@@ -40,14 +39,14 @@ namespace NifBullet
 
         mShape->mFileHash = nif.getHash();
 
-        const size_t numRoots = nif.numRoots();
+        const std::size_t numRoots = nif.numRoots();
         std::vector<const Nif::NiAVObject*> roots;
-        for (size_t i = 0; i < numRoots; ++i)
+        for (std::size_t i = 0; i < numRoots; ++i)
         {
             const Nif::Record* r = nif.getRoot(i);
             if (!r)
                 continue;
-            const Nif::NiAVObject* node = dynamic_cast<const Nif::NiAVObject*>(r);
+            const auto* node = dynamic_cast<const Nif::NiAVObject*>(r);
             if (node)
                 roots.emplace_back(node);
         }
@@ -166,7 +165,7 @@ namespace NifBullet
                 }
             }
 
-            const Nif::NiNode* ninode = dynamic_cast<const Nif::NiNode*>(&node);
+            const auto* ninode = dynamic_cast<const Nif::NiNode*>(&node);
             if (ninode)
                 args.mCollisionNode = ninode->findRootCollisionNode(recursiveRcn);
             if (!args.mCollisionNode)
@@ -237,14 +236,10 @@ namespace NifBullet
             args.mAvoid = true;
 
         if (args.mGenerateCollision)
-        {
-            auto geometry = dynamic_cast<const Nif::NiGeometry*>(&node);
-            if (geometry)
-                handleGeometry(*geometry, parent, args);
-        }
+            handleGeometry(node, parent, args);
 
         // For NiNodes, loop through children
-        if (const Nif::NiNode* ninode = dynamic_cast<const Nif::NiNode*>(&node))
+        if (const auto* ninode = dynamic_cast<const Nif::NiNode*>(&node))
         {
             const Nif::Parent currentParent{ *ninode, parent };
             for (const auto& child : ninode->mChildren)
@@ -264,24 +259,38 @@ namespace NifBullet
     }
 
     void BulletNifLoader::handleGeometry(
-        const Nif::NiGeometry& niGeometry, const Nif::Parent* nodeParent, HandleNodeArgs args)
+        const Nif::NiAVObject& geometry, const Nif::Parent* nodeParent, HandleNodeArgs args)
     {
         // This flag comes from BSXFlags
-        if (args.mHasMarkers && Misc::StringUtils::ciStartsWith(niGeometry.mName, "EditorMarker"))
+        if (args.mHasMarkers && Misc::StringUtils::ciStartsWith(geometry.mName, "EditorMarker"))
             return;
 
         // This flag comes from Morrowind
-        if (args.mHasTriMarkers && Misc::StringUtils::ciStartsWith(niGeometry.mName, "Tri EditorMarker"))
+        if (args.mHasTriMarkers && Misc::StringUtils::ciStartsWith(geometry.mName, "Tri EditorMarker"))
             return;
 
-        if (!niGeometry.mSkin.empty())
-            args.mAnimated = false;
+        std::unique_ptr<btCollisionShape> childShape;
+        if (Nif::isTypeNiGeometry(geometry.mRecordType))
+        {
+            const auto& niGeometry = static_cast<const Nif::NiGeometry&>(geometry);
+            if (!niGeometry.mSkin.empty())
+                args.mAnimated = false;
+            childShape = niGeometry.getCollisionShape();
+        }
+        else if (Nif::isTypeBSGeometry(geometry.mRecordType))
+        {
+            const auto& bsTriShape = static_cast<const Nif::BSTriShape&>(geometry);
+            if (!bsTriShape.mSkin.empty())
+                args.mAnimated = false;
+            childShape = bsTriShape.getCollisionShape();
+        }
+        else
+            return;
 
-        std::unique_ptr<btCollisionShape> childShape = niGeometry.getCollisionShape();
         if (childShape == nullptr)
             return;
 
-        osg::Matrixf transform = niGeometry.mTransform.toMatrix();
+        osg::Matrixf transform = geometry.mTransform.toMatrix();
         for (const Nif::Parent* parent = nodeParent; parent != nullptr; parent = parent->mParent)
             transform *= parent->mNiNode.mTransform.toMatrix();
 
@@ -302,8 +311,8 @@ namespace NifBullet
 
         btTransform trans;
         trans.setOrigin(Misc::Convert::toBullet(transform.getTrans()));
-        for (int i = 0; i < 3; ++i)
-            for (int j = 0; j < 3; ++j)
+        for (std::int32_t i = 0; i < 3; ++i)
+            for (std::int32_t j = 0; j < 3; ++j)
                 trans.getBasis()[i][j] = transform(j, i);
 
         if (!args.mAvoid)
@@ -312,7 +321,7 @@ namespace NifBullet
                 mCompoundShape.reset(new btCompoundShape);
 
             if (args.mAnimated)
-                mShape->mAnimatedShapes.emplace(niGeometry.mRecordIndex, mCompoundShape->getNumChildShapes());
+                mShape->mAnimatedShapes.emplace(geometry.mRecordIndex, mCompoundShape->getNumChildShapes());
             mCompoundShape->addChildShape(trans, childShape.get());
         }
         else

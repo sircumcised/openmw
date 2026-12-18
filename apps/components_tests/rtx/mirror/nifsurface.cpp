@@ -85,7 +85,8 @@ namespace Rtx
         struct RtxNifSurfaceTest : Test
         {
             VFS::Manager mVfs;
-            Resource::ImageManager mImageManager{ &mVfs, 0 };
+            Resource::CacheBudget mBudget{ Resource::CacheBudget::sUnbounded };
+            Resource::ImageManager mImageManager{ &mVfs, mBudget };
             Resource::BgsmFileManager mMaterialManager{ &mVfs, 0 };
 
             /// What one triangle carrying `properties` describes as, read off the state the loader
@@ -193,12 +194,10 @@ namespace Rtx
 
         /// A surface shows one face unless a stencil property draws both.
         ///
-        /// **The default is what the scene root does, and the record is the only thing that changes
-        /// it.** The game turns `GL_CULL_FACE` on over the whole scene and the three shipped archives
-        /// hold no `NiStencilProperty` at all, so nearly every surface in Morrowind is the first row.
-        /// The three shapes differ in the one property, so the difference in the answer can only be the
-        /// draw mode — and the two-sided row is what keeps the other two from being an assertion of the
-        /// default.
+        /// **The default is what the scene root does, and the record is the only thing that changes it.** The game
+        /// turns `GL_CULL_FACE` on over the whole scene and the three shipped archives hold no `NiStencilProperty`, so
+        /// nearly every Morrowind surface is the first row. The shapes differ in the one property, so the draw mode
+        /// alone can differ the answer, and the two-sided row keeps the other two from asserting the default.
         TEST_F(RtxNifSurfaceTest, aSurfaceShowsOneFaceUnlessAStencilPropertyDrawsBoth)
         {
             using DrawMode = Nif::NiStencilProperty::DrawMode;
@@ -265,8 +264,9 @@ namespace Rtx
 
             Rtx::SurfaceDescription described;
             Rtx::describeStateSet(*state, described);
-            EXPECT_EQ(described.mTextureScale, osg::Vec2f(2.0f, 4.0f));
-            EXPECT_EQ(described.mTextureOffset, osg::Vec2f(-0.25f, 0.5f));
+            EXPECT_EQ(described.mUnitTransforms[0].mScale, osg::Vec2f(2.0f, 4.0f));
+            EXPECT_EQ(described.mUnitTransforms[0].mOffset, osg::Vec2f(-0.25f, 0.5f));
+            EXPECT_EQ(described.mUnitTransforms[1], Rtx::UnitTransform{}) << "a unit the controller does not drive";
         }
 
         /// Blending wins over testing, and the threshold survives for a renderer that would rather cut.

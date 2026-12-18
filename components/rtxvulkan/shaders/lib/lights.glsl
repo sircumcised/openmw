@@ -3,9 +3,8 @@
 
 // Which lamps could reach a point, and what one delivers at a distance.
 //
-// **The two halves every consumer of a lamp must agree on.** Two places accumulate lamps — a surface and
-// the air — and they differ in the cosine, the shadow ray and the phase function. What they may not differ
-// in is the reach and the falloff.
+// **The two halves every consumer of a lamp must agree on**: a surface and the air differ in the cosine, the
+// shadow ray and the phase function, but not in the reach and the falloff.
 
 #include "colour.h"
 #include "gbuffer.h"
@@ -20,9 +19,8 @@
 
 /// The `source`th light in the sky, read off the frame: `SKY_SOURCE_SUN`, then the two moons.
 ///
-/// **Read and not assembled.** The frame carries the sun as the record this returns, and a moon's disc
-/// carries the same record as `MoonDisc::mSource` — so nothing here derives a fact the frame already
-/// states. `SkySource` says what the three are one of.
+/// **Read and not assembled**: the frame carries the sun as this record and a moon's disc as
+/// `MoonDisc::mSource`, so nothing here derives a fact the frame already states.
 SkySource skySourceAt(uint source)
 {
     if (source == SKY_SOURCE_SUN)
@@ -33,15 +31,15 @@ SkySource skySourceAt(uint source)
 
 /// What the world leaves of a light in the sky at a point, from none of it to all.
 ///
-/// **One question, asked by every reader.** A surface, a froxel of the air and a step of a water shaft each
-/// asked it their own way, and their answers parted. The ray is drawn across the disc's own penumbra: the
-/// sun's for the reason `SUN_SHADOW_RADIUS` gives, a moon's at its own limb.
+/// **One question, asked by every reader**, so a surface, a froxel of the air and a step of a water shaft
+/// cannot part in their answers. The ray is drawn across the disc's own penumbra: the sun's for the reason
+/// `SUN_SHADOW_RADIUS` gives, a moon's at its own limb.
 ///
-/// **The cloud deck stands in no ray's way.** The content dims the sun for each weather (`Sun_*_Color`),
-/// and that is the whole of what a deck does to the light under it.
+/// **The cloud deck stands in no ray's way**: the content dims the sun per weather (`Sun_*_Color`), which is
+/// all a deck does to the light under it.
 ///
-/// **Two halves, `Passage`'s**: whether the ray was stopped, and the rest — what the translucent surfaces
-/// it crossed let through.
+/// **Two halves, `Passage`'s**: whether the ray was stopped, and what the translucent surfaces it crossed
+/// let through.
 ///
 /// @param step the step off the triangle `position` stands on (`stepOf`), or nought for a point in
 ///        the air.
@@ -57,22 +55,12 @@ RayAsk skyAsk(SkySource sky, vec3 position, vec3 step, vec2 draw, bool nearest)
     return skyLightAsk(leaveSurface(position, step, towards), towards, frame.mReach, nearest);
 }
 
-/// The same, traced at once and read as one number: the product `throughAnswered` makes of its
-/// own halves.
-float skyVisible(SkySource sky, vec3 position, vec3 step, vec2 draw)
-{
-    return throughAnswered(answerAsked(skyAsk(sky, position, step, draw, false)));
-}
-
 /// Which lamps one cell of the grid holds, as a range into the light list.
 ///
-/// **A shading point should not have to ask every lamp in the cell whether it is near.** Walking them all
-/// costs the same whether one contributes or none do — and the fog made that unaffordable rather than
-/// merely wasteful, since a march asks twenty-four times per pixel where a surface asks once per hit.
-///
-/// **By cell rather than by point, because a walk along a ray has the cell already.** The stretch a ray
-/// spends inside one cell is one list asked once, which is what `weighLamps` is built on.
-///
+/// **By cell rather than by point, because a walk along a ray has the cell already**: the stretch a ray
+/// spends in one cell is one list asked once, which `weighLamps` is built on. Walking every lamp of a cell
+/// costs the same whether one contributes or none, which the fog's twenty-four asks per pixel made
+/// unaffordable.
 /// @param key nought for the lamps that light, one for those that take light away: each cell keeps
 ///        the two runs side by side — `Rtx::LightGrid::getCells`.
 uvec2 lightRunInCell(vec3 cell, uint key)
@@ -109,15 +97,10 @@ uvec2 darkeningReaching(vec3 position)
 
 /// How many lamps one point may weigh before it stops.
 ///
-/// **A budget, and not a limit a healthy grid reaches.** `Rtx::LightGrid` trades its cell size against two
-/// budgets — the cells it may hold and the entries those cells may name — so a lamp whose reach is
-/// unusually long makes the cell *coarser* rather than the table larger. Carried far enough that is one
-/// cell holding every lamp in the scene, and every point inside it walking all of them.
-///
-/// **So the length of this walk is a property of the shader and never of the content.** Nothing the world
-/// can hold makes a kernel here run for an unbounded time. What a scene past the budget loses is the lamps
-/// a point weighs last, which are the ones its cell listed last — a bias, and one that only appears where
-/// the alternative is no picture at all.
+/// **A budget, and not a limit a healthy grid reaches.** `Rtx::LightGrid` makes a cell coarser rather than
+/// the table larger when a lamp's reach is long, so in the limit one cell holds every lamp; the bound keeps a
+/// kernel's run time a property of the shader and never of the content. A scene past it loses the lamps its
+/// cell listed last: a bias, and only where the alternative is no picture.
 const uint LAMPS_AT_A_POINT = 256u;
 
 /// The same range, cut to that budget.
@@ -132,32 +115,17 @@ uvec2 lampsReaching(vec3 position)
     return lampsInCell(lightCellOf(position));
 }
 
-/// The size a lamp's singularity is softened by: its own extent, and one unit where it carries less.
-///
-/// **The lamp's own extent, because that is what a lamp is.** An inverse square is the field of a point,
-/// and a point has no field at itself: within a flame's own radius the arithmetic runs away, and what it
-/// draws is a hard bright bead hanging in the air wherever the fog samples beside a lamp — a firefly, and
-/// not the glow of the thing it belongs to. A sphere's irradiance flattens inside its own surface instead.
-float lampSoftening(float source)
+/// The run of `reaching` a surface walks, cut to the budget: an empty one, selected, for a picture no lamp lights
+/// (`FrameConstants::mNoLamps`) or a surface none lights (`Surface::mLampLit`), and the loop is over.
+uvec2 lampRunOf(uvec2 reaching, bool lampLit)
 {
-    return max(source, 1.0);
+    return frame.mNoLamps != 0u || !lampLit ? uvec2(0u) : lampsWithin(reaching);
 }
 
-/// How much of a light `distance` away arrives, per unit intensity.
-float falloff(float distance, float reach, float source)
-{
-    const float ratio = distance / reach;
-    const float window = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
-    const float held = lampSoftening(source);
-
-    return window * window / (distance * distance + held * held);
-}
-
-/// The integral of `falloff` along a ray, over the stretch of it between `from` and `to`.
+/// The integral of `falloffAt` along a ray, over the stretch of it between `from` and `to`.
 ///
-/// **The same window and the same inverse square, integrated instead of sampled.** A froxel's whole share
-/// of a lamp is this over its own stretch, and it is the sum a march of that stretch converges to rather
-/// than an estimate of one. `lampsInAir` is the caller.
+/// **The same window and the same inverse square, integrated instead of sampled**: a froxel's whole share of
+/// a lamp, which a march of that stretch converges to. `lampsInAir` is the caller.
 ///
 /// @param perpendicular how far the lamp stands off the ray's line.
 /// @param from where the stretch starts, measured from the closest approach and signed: inside the
@@ -169,7 +137,7 @@ float falloffAlong(float perpendicular, float from, float to, float reach, float
     const float low = from / reach;
     const float high = to / reach;
 
-    // In units of the reach, where the chord runs from `bump` to one and the guard `falloff` keeps
+    // In units of the reach, where the chord runs from `bump` to one and the guard `falloffAt` keeps
     // against the singularity is this much of it.
     const float bump = perpendicular * perpendicular / (reach * reach);
     const float held = lampSoftening(source);
@@ -202,10 +170,8 @@ float falloffAlong(float perpendicular, float from, float to, float reach, float
 
 /// One lamp as it arrives at a point.
 ///
-/// **The reach test and the falloff, which is the whole of what a lamp is at a distance.** Two places
-/// accumulate lamps — a surface and the air — and they differ in the cosine, the shadow ray and the phase
-/// function. This is the part they may not differ in, so it is written once and each of them weighs it its
-/// own way.
+/// **The reach test and the falloff**, the part a surface and the air may not differ in: written once, and
+/// each weighs it its own way.
 struct Lamp
 {
     /// Unit, from the point toward the lamp. Zero where the lamp does not reach.
@@ -223,34 +189,27 @@ Lamp lampAt(GpuLight lamp, vec3 position)
     const vec3 offset = lamp.mPosition - position;
     const float squared = dot(offset, offset);
 
-    // **An early-out and not a rule**: the window in `falloff` is already exactly zero at and beyond the
-    // reach, so this changes no pixel.
-    //
-    // **On the square, before the root and the divide**, because most of a cell's list fails here: a cell
-    // lists every lamp whose reach touches it, and at a point that is several lamps for each one that
-    // reaches.
+    // **An early-out and not a rule**: the window in `falloffAt` is already exactly zero at and beyond the
+    // reach, so this changes no pixel. On the square, before the root and the divide, because most of a
+    // cell's list fails here.
     if (squared >= lamp.mReach * lamp.mReach || squared <= 0.0)
         return Lamp(vec3(0.0), 0.0, 0.0);
 
     const float distance = sqrt(squared);
 
-    return Lamp(offset / distance, falloff(distance, lamp.mReach, lamp.mSourceRadius), distance);
+    return Lamp(offset / distance, falloffAt(squared, lamp.mReach, lamp.mSourceRadius), distance);
 }
 
 /// One lamp held out of all the ones that could reach a point, and what it stands for.
 ///
-/// **A reservoir is one candidate and the weight of everything it beat.** That second number is what makes
-/// the estimator unbiased rather than merely cheap: the one held is divided by the chance it was held,
-/// which is its own weight over the total, so a dim lamp that happens to win still speaks for the whole
-/// cell.
+/// **A reservoir is one candidate and the weight of everything it beat**: the one held is divided by the
+/// chance it was held, so a dim lamp that happens to win still speaks for the whole cell.
 ///
-/// **The lamp is named and not copied.** What the one ray needs of it — where it stands, how wide it is,
-/// how far short of it to stop — is read off its row when the ray is aimed, so nine words of live state
-/// become one and a reservoir whose origin moved aims from where it now is for nothing.
+/// **The lamp is named and not copied**: where it stands, how wide it is and how far short to stop are read
+/// off its row when the ray is aimed, so a reservoir whose origin moved aims from where it now is.
 struct Reservoir
 {
-    /// Where the ray this buys leaves from — a shading point lifted off its facet (`Surface::mLift`),
-    /// or a froxel of the air.
+    /// Where the ray this buys leaves from: a path end's shading point lifted toward the lamp held (`lampLeaving`).
     vec3 mFrom;
 
     /// What the lamp held would deliver there with nothing in the way: `LightCandidate::mRadiance`.
@@ -293,10 +252,15 @@ struct Facing
     /// `Surface::mGeometric` on a sheet.
     vec3 mSide;
 
-    /// The normal under the map, which a light near its horizon fades the mapped light by
-    /// (`bumpShadowing`): `Surface::mSmooth` on a solid. On a sheet the normal itself, which fades
-    /// nothing: a sheet's far side is a light's other half and not a terminator.
-    vec3 mBase;
+    /// Whether a map leans the normal off the one under it, `mSide` on a solid, whose horizon a light near
+    /// it fades the mapped light by, and the surface's half of that fade (`bumpTerminator`), made once a
+    /// surface where every light made it again. **False exactly where nothing is mapped**, selected and not
+    /// worked out: a unit normal's square is one to a rounding, so a vanilla surface would move by an ulp it
+    /// has no reason to. False on a sheet, whose far side is a light's other half and not a terminator, and in
+    /// a tuple that maps nothing (`HAS_MAPS`), which the specialization folds the fade away under where the
+    /// float comparison cannot be folded under the pinning.
+    bool mMapped;
+    float mTerminator;
 
     /// What the far side of a sheet is worth, `Surface::mTransmission`. Nought for a solid.
     float mTransmission;
@@ -305,32 +269,30 @@ struct Facing
 Facing facingOf(Surface surface)
 {
     return Facing(surface.mNormal, surface.mSheet ? surface.mGeometric : surface.mSmooth,
-        surface.mSheet ? surface.mNormal : surface.mSmooth, surface.mTransmission);
+        HAS_MAPS && !surface.mSheet && any(notEqual(surface.mSmooth, surface.mNormal)),
+        bumpTerminator(dot(surface.mSmooth, surface.mNormal)), surface.mTransmission);
 }
 
-/// `bumpShadowing` for one light's direction, which a lit cosine and a lobe both take.
+/// What a mapped normal's light is kept of for one light (`bumpShadowingAt`), which a lit cosine and a lobe
+/// both take, and all of it where nothing is mapped.
 ///
-/// **One exactly where nothing is mapped**, selected and not worked out: a unit normal's square is one to a
-/// rounding, and the share it would be divided into is a rounding off one, so a vanilla surface would move
-/// by an ulp it has no reason to.
-float terminatorShare(Facing facing, vec3 towards)
+/// @param sideCosine the cosine of the light to `Facing::mSide`.
+float terminatorShare(Facing facing, float sideCosine)
 {
-    const float share
-        = bumpShadowing(dot(facing.mBase, towards), dot(facing.mNormal, towards), dot(facing.mBase, facing.mNormal));
-    return all(equal(facing.mBase, facing.mNormal)) ? 1.0 : share;
+    return facing.mMapped ? bumpShadowingAt(sideCosine, facing.mTerminator) : 1.0;
 }
 
 /// The cosine a diffuse surface takes a light at, with what a sheet takes from its far side.
 ///
 /// **One statement of what "facing" means, used by the sun, the moons and every lamp.** A solid takes the
-/// near side and nothing from behind; a sheet with a mask — a leaf — takes the far side at
-/// `SHEET_TRANSMISSION` of the near, `MESH_SHEET` having said so. Never both at once: a direction is on one
-/// side of a surface or the other.
+/// near side and nothing from behind; a masked sheet (a leaf) takes the far side at `SHEET_TRANSMISSION` of
+/// the near (`MESH_SHEET`), never both at once.
 float litCosine(Facing facing, vec3 towards)
 {
     const float cosine = dot(facing.mNormal, towards);
-    return dot(facing.mSide, towards) > 0.0 ? max(cosine, 0.0) * terminatorShare(facing, towards)
-                                            : facing.mTransmission * max(-cosine, 0.0);
+    const float sideCosine = dot(facing.mSide, towards);
+    return sideCosine > 0.0 ? max(cosine, 0.0) * terminatorShare(facing, sideCosine)
+                            : facing.mTransmission * max(-cosine, 0.0);
 }
 
 /// The cosine of the receiver's own plane to a light, either side: what a penumbra laid on it is stretched
@@ -359,12 +321,11 @@ struct WeightedPick
 
 /// Picks among three weights in proportion to them, with one draw in `[0, 1)`.
 ///
-/// **Against the weights and never against a quotient.** `draw < first / total` says the same on paper and
-/// not on the card: a divide is allowed 2.5 ULP here, `first / first` came back one ulp under one, and the
-/// one draw in sixteen million that equals it picked a moon while she was down — a chance of nought, a `0 /
-/// 0` in the froxel, and a NaN the fog's history then spread across the frame in eight-pixel blocks. A
-/// product is correctly rounded and never exceeds `total`, and a weight of nought is never the pick, so the
-/// fallback past every comparison is the last weight that is anything.
+/// **Against the weights and never against a quotient.** A divide is allowed 2.5 ULP here: `first / first`
+/// came back one ulp under one, and the one draw in sixteen million equal to it picked a moon while she was
+/// down, a `0 / 0` and a NaN the fog's history spread over the frame. A product is correctly rounded and
+/// never exceeds `total`, and a weight of nought is never the pick, so the fallback past every comparison
+/// is the last weight that is anything.
 WeightedPick pickByWeight(float first, float second, float third, float draw)
 {
     const float total = first + second + third;
@@ -401,15 +362,14 @@ struct LightCandidate
 /// A light as a surface weighs it.
 ///
 /// **One target for every light a surface draws between**: a glossy surface weighs a light by all it sends
-/// back — the diffuse half net of what the lobe took, and the lobe — so a metal holds the lights its
+/// back, the diffuse half net of what the lobe took plus the lobe, so a metal holds the lights its
 /// highlights come from.
 ///
 /// @param unshadowed what the diffuse half would receive per unit albedo.
-/// @param plain the weight of a surface with no lobe, which is the luminance of `unshadowed` up to a
-///        scale the whole draw shares. **Handed in, because each kind rounds it its own way and the
-///        vanilla pictures were drawn with those roundings**: a lamp's is the luminance of the
-///        product, and a sky source's the cosine times the luminance of the irradiance. Worked out
-///        here the one way, the moons' pick flipped at a boundary and moved a night's pixels.
+/// @param plain the weight of a surface with no lobe, the luminance of `unshadowed` up to a scale the whole
+///        draw shares. **Handed in, because each kind rounds it its own way and the vanilla pictures were
+///        drawn with those roundings**: a lamp's is the luminance of the product, a sky source's the cosine
+///        times the luminance of the irradiance.
 /// @param arriving the light's irradiance square to its direction, which the lobe reflects.
 /// @param sine the sine of the light's half angle, which sizes its highlight (`reflectionAt`).
 /// @param facing which side a light has to stand on, as `reflectionAt` takes it, and what fades the
@@ -421,7 +381,7 @@ LightCandidate surfaceCandidate(
     if (gloss.mGlossy)
     {
         const Reflection reflected = reflectionAt(gloss, facing.mSide, towards, sine);
-        candidate.mSpecular = arriving * (reflected.mLobe * terminatorShare(facing, towards));
+        candidate.mSpecular = arriving * (reflected.mLobe * terminatorShare(facing, dot(facing.mSide, towards)));
         candidate.mFresnel = reflected.mFresnel;
         candidate.mWeight = dot(unshadowed * gloss.mDiffuse * (1.0 - reflected.mFresnel) + candidate.mSpecular,
             LUMINANCE_WEIGHTS);
@@ -438,15 +398,8 @@ LightCandidate airCandidate(vec3 share)
 
 /// One sky source, weighed for a point that is about to draw between them.
 ///
-/// **Named rather than kept in an array, because a computed index is a spill.** The three were held in two
-/// `float[3]` locals and read back at the one the draw picked, and that index is not one the compiler can
-/// fold: the trace's closest-hit module of the time carried six `float[3]` variables in the function
-/// storage class, which is what a local array with a computed index becomes on this hardware. Three named
-/// values cost registers instead.
-///
-/// **The spills are gone and the trace did not move.** That stage held six of those arrays and holds none
-/// now, over three interleaved pairs that read the same to within the card's own drift. Kept because a
-/// spill is what the compiler cannot undo for the next reader who adds a fourth source.
+/// **Named rather than kept in an array, because a computed index is a spill**: an array with a computed
+/// index becomes function-storage locals on this hardware, and three named values cost registers instead.
 struct SkyChoice
 {
     SkySource mSky;
@@ -514,27 +467,53 @@ GpuLight shownLightAt(uint row)
     return held;
 }
 
+/// What the lamp at `row` of the table delivers to a Lambert surface at `from` with nothing in the way, and the
+/// weight it is drawn by (`surfaceCandidate`). The air weighs its lamps along a ray (`lampsInAir`).
+///
+/// **Inside a fill's ball the cosine to the centre is blended out**, by how deep the point stands, because the ball
+/// glows on every side of it there.
+///
+/// **And no test on the reach or the cosine.** A lamp out of reach carries no direction and no share, so its weight
+/// is nought, and `considerLamp` refuses a weight of nought; two branches inside a walk of up to `LAMPS_AT_A_POINT`
+/// saved one dot and one luminance apiece. The depth is selected and not divided for such a lamp, whose distance is
+/// nought over a source that may be a point.
+///
+/// @param gloss the surface's specular half, with its diffuse albedo, which weigh a lamp as `surfaceCandidate`
+///        says.
+LightCandidate lampCandidateAt(uint row, vec3 from, Facing facing, Gloss gloss)
+{
+    const GpuLight held = shownLightAt(row);
+    const Lamp lamp = lampAt(held, from);
+
+    const float faced = litCosine(facing, lamp.mTowards);
+    const float depth = lamp.mReaching > 0.0
+        ? lightFill(held.mTraits) * clamp(1.0 - lamp.mDistance / held.mSourceRadius, 0.0, 1.0)
+        : 0.0;
+    const float cosine = mix(faced, 1.0, depth);
+    const vec3 unshadowed = held.mIntensity * (cosine * lamp.mReaching * INV_PI);
+    return surfaceCandidate(unshadowed, dot(unshadowed, LUMINANCE_WEIGHTS), held.mIntensity * lamp.mReaching,
+        lamp.mTowards,
+        held.mSourceRadius > 0.0 ? held.mSourceRadius / max(lamp.mDistance, held.mSourceRadius) : 0.0, gloss, facing);
+}
+
+/// What a candidate adds to a reservoir's unshadowed sum: its diffuse half, less the share its own lobe took.
+vec3 unshadowedOf(LightCandidate candidate)
+{
+    return candidate.mRadiance * (1.0 - candidate.mFresnel);
+}
+
 /// Weighs every lamp reaching `from` into `kept`, or `candidates` of them drawn from the cell.
 ///
 /// **The surface's walk of the grid, about a point.** The air's — `lampsInAir` — walks the same grid along
 /// a ray, and the two feed one rule, `considerLamp`, so what unbiased means cannot come apart between them.
 ///
-/// @param facing the surface's, or a normal of nothing for a point in the air, which has no direction
-///        to face away from, so every lamp reaching it counts whole.
-/// @param scale what this asker's own share of a lamp is worth: `INV_PI` for a Lambert surface,
-///        `INV_FOUR_PI` times a step's weight for the air.
-/// @param gloss the surface's specular half, with its diffuse albedo, which weigh a lamp as
-///        `surfaceCandidate` says.
+/// @param facing,gloss as `lampCandidateAt` takes them.
 /// @param lampLit whether the lamps light the surface at all — `Surface::mLampLit`.
 /// @param candidates how many lamps to draw where the cell holds more, and nought for every one.
-void weighLamps(inout Reservoir kept, inout uint state, vec3 from, Facing facing, float scale, Gloss gloss,
-    bool lampLit, uint candidates)
+void weighLamps(
+    inout Reservoir kept, inout uint state, vec3 from, Facing facing, Gloss gloss, bool lampLit, uint candidates)
 {
-    const bool sided = dot(facing.mNormal, facing.mNormal) > 0.0;
-
-    // None, for a picture no lamp lights or a surface none lights: an empty run, selected, and the
-    // loop is over.
-    const uvec2 near = frame.mNoLamps != 0u || !lampLit ? uvec2(0u) : lampsWithin(lampsReaching(from));
+    const uvec2 near = lampRunOf(lampsReaching(from), lampLit);
 
     // **A fixed count of candidates where the run is longer than it**, drawn uniformly and resampled (RIS,
     // Talbot 2005; Bitterli et al. 2020): each is offered at its own weight, and the total and the
@@ -546,29 +525,9 @@ void weighLamps(inout Reservoir kept, inout uint state, vec3 from, Facing facing
     {
         const uint i = near.x + (sampled ? min(uint(randomNext(state) * float(count)), count - 1u) : step);
         const uint row = lightListAt(i);
-        const GpuLight held = shownLightAt(row);
-        const Lamp lamp = lampAt(held, from);
+        const LightCandidate candidate = lampCandidateAt(row, from, facing, gloss);
 
-        // **Inside a fill's ball the cosine to the centre is blended out**, by how deep the point stands,
-        // because the ball glows on every side of it there.
-        //
-        // **And no test on the reach or the cosine before the offer.** A lamp out of reach carries no
-        // direction and no share, so its weight below is nought, and `considerLamp` refuses a weight of
-        // nought; two branches inside a loop of up to `LAMPS_AT_A_POINT` saved one dot and one luminance
-        // apiece. The depth is selected and not divided for such a lamp, whose distance is nought over a
-        // source that may be a point.
-        const float faced = sided ? litCosine(facing, lamp.mTowards) : 1.0;
-        const float depth = lamp.mReaching > 0.0
-            ? lightFill(held.mTraits) * clamp(1.0 - lamp.mDistance / held.mSourceRadius, 0.0, 1.0)
-            : 0.0;
-        const float cosine = mix(faced, 1.0, depth);
-        const vec3 unshadowed = held.mIntensity * (cosine * lamp.mReaching * scale);
-        const LightCandidate candidate = surfaceCandidate(unshadowed, dot(unshadowed, LUMINANCE_WEIGHTS),
-            held.mIntensity * lamp.mReaching, lamp.mTowards,
-            held.mSourceRadius > 0.0 ? held.mSourceRadius / max(lamp.mDistance, held.mSourceRadius) : 0.0, gloss,
-            facing);
-
-        kept.mUnshadowed += candidate.mRadiance * (1.0 - candidate.mFresnel);
+        kept.mUnshadowed += unshadowedOf(candidate);
         considerLamp(kept, state, candidate, row);
     }
 
@@ -577,49 +536,127 @@ void weighLamps(inout Reservoir kept, inout uint state, vec3 from, Facing facing
     kept.mUnshadowed *= spread;
 }
 
+/// The lamps a pixel's tile saw last frame, which its draw steers to: `LAMP_LIST_ROWS` rows of the light table two
+/// to a word, `LAMP_LIST_SLOT_NONE` past the last, or none.
+struct LampList
+{
+    uvec4 mRows;
+};
+
+LampList noLampList()
+{
+    return LampList(uvec4(LAMP_LIST_SLOT_NONE | (LAMP_LIST_SLOT_NONE << 16u)));
+}
+
+/// The list `pixel`'s draw steers by: the frame before's at the tile its surface stood in then, `moved` being where it
+/// stood less where it stands (`CHANNEL_MOTION`), picked among the four tiles nearest that place by their bilinear
+/// weights, an axis a draw (MegaLights' "stochastic bilinear visible light list lookup"), so a tile's edge is no
+/// seam where the draw changes lists. None where the frame before's lists stand for nothing here
+/// (`VisibilityConstants::mLampListsHeld`), or the place stood off the frame.
+LampList lampListOf(uvec2 pixel, vec2 moved)
+{
+    const uvec2 extent = uvec2(frame.mEyes.mWorld.mWidth, frame.mEyes.mWorld.mHeight);
+    const vec2 at = vec2(pixel) + 0.5 + frame.mEyes.mWorld.mJitter + moved;
+
+    // Asked as "inside", so a place that is not a number is outside, as `lightRunInCell` asks.
+    if (frame.mLampListsHeld == 0u || !all(greaterThanEqual(at, vec2(0.0))) || !all(lessThan(at, vec2(extent))))
+        return noLampList();
+
+    const uvec2 tiles = (extent + LAMP_LIST_TILE - 1u) / LAMP_LIST_TILE;
+    const vec2 tile = at / float(LAMP_LIST_TILE) - 0.5;
+    const vec2 low = floor(tile);
+
+    uint state = randomSeed(pixelKey(pixel) + SEED_LAMP_LIST_PICK);
+    const vec2 draw = vec2(randomNext(state), randomNext(state));
+    const ivec2 picked = clamp(ivec2(low) + ivec2(lessThan(draw, tile - low)), ivec2(0), ivec2(tiles) - 1);
+    const uint index = uint(picked.y) * tiles.x + uint(picked.x);
+    return LampList(lampListAt(index));
+}
+
+/// Whether the lamp at `row` is on `list`. A row no lamp of the table has never is, so a list a changed table left
+/// behind only steers the draw; and a row no slot can name never is either.
+bool listedIn(LampList list, uint row)
+{
+    return row < LAMP_LIST_SLOT_NONE
+        && (any(equal(list.mRows & LAMP_LIST_SLOT_NONE, uvec4(row))) || any(equal(list.mRows >> 16u, uvec4(row))));
+}
+
+/// Weighs every lamp reaching `from`, into `listed` where it is on `list` and into `rest` where it is not: **the
+/// lamps a pixel draws its two rays between, a stratum each** (`docs/architecture.md`, "The lamps' draw is two
+/// strata"). Every lamp is weighed once and offered to the one reservoir it belongs to, so each reservoir's sum is
+/// its stratum's exact unshadowed light, and what one draws is independent of the other's.
+///
+/// **Offered to both, at its weight in one and nought in the other**: `considerLamp` refuses a weight of nought
+/// before it draws, so a lamp steps the sequence once whichever stratum it is in, and the walk has one path. With
+/// no list every lamp is the rest's, and the rest is `weighLamps`' reservoir of every lamp to the bit.
+///
+/// @param facing,gloss,lampLit as `weighLamps` takes them; every lamp, and never a fixed count, since each
+///        stratum's sum must be exact.
+void weighLampStrata(inout Reservoir listed, inout Reservoir rest, inout uint state, vec3 from, Facing facing,
+    Gloss gloss, bool lampLit, LampList list)
+{
+    const uvec2 near = lampRunOf(lampsReaching(from), lampLit);
+    for (uint i = near.x; i < near.y; ++i)
+    {
+        const uint row = lightListAt(i);
+        const LightCandidate candidate = lampCandidateAt(row, from, facing, gloss);
+        const float on = listedIn(list, row) ? 1.0 : 0.0;
+
+        LightCandidate onList = candidate;
+        onList.mWeight *= on;
+        LightCandidate offList = candidate;
+        offList.mWeight *= 1.0 - on;
+
+        listed.mUnshadowed += unshadowedOf(candidate) * on;
+        rest.mUnshadowed += unshadowedOf(candidate) * (1.0 - on);
+        considerLamp(listed, state, onList, row);
+        considerLamp(rest, state, offList, row);
+    }
+}
+
 /// What every lamp that takes light away takes from a surface's direct lamp term, per unit albedo: its
 /// unshadowed share, as the rasterizer subtracts a negative light — no shadow ray, because the rasterizer
 /// casts none from a point light, and nothing from the far side of a solid.
 ///
-/// @param scale the asker's own share of a lamp, as `weighLamps` takes it: `INV_PI` for a surface.
 /// @param lampLit whether the lamps light the surface at all, as `weighLamps` takes it.
-vec3 darkeningAt(vec3 from, Facing facing, float scale, bool lampLit)
+vec3 darkeningAt(vec3 from, Facing facing, bool lampLit)
 {
     vec3 taken = vec3(0.0);
-    const uvec2 near = frame.mNoLamps != 0u || !lampLit ? uvec2(0u) : lampsWithin(darkeningReaching(from));
+    const uvec2 near = lampRunOf(darkeningReaching(from), lampLit);
     for (uint i = near.x; i < near.y; ++i)
     {
         const GpuLight held = shownLightAt(lightListAt(i));
         const Lamp lamp = lampAt(held, from);
-        taken -= held.mIntensity * (litCosine(facing, lamp.mTowards) * lamp.mReaching * scale);
+        taken -= held.mIntensity * (litCosine(facing, lamp.mTowards) * lamp.mReaching * INV_PI);
     }
 
     return taken;
 }
 
-/// What the world leaves of the lamp a reservoir held, in `Passage`'s two halves.
+/// What the world leaves of the lamp at `row` of the table, the one a reservoir held, in `Passage`'s two halves.
 ///
-/// **The one ray**, aimed somewhere on the lamp.
-///
-/// **It stops at its own closest approach to the lamp, less the clearance, and not at the centre.** Those
-/// are the same length only for the ray down the middle; aimed off-axis and stopped at the centre's
-/// distance, a ray runs *past* the source. A record's lamp keeps no clearance (`Rtx::makeLight` says why),
-/// so its ray runs to the flame, and what keeps a lantern's frame, a sconce's bracket or a candle's holder
-/// from shadowing it is the facing: the ray culls the faces turned toward where it left (`lampLightAsk`),
-/// and a fitting is met from outside.
+/// **The one ray**, aimed somewhere on the lamp, stopping at its closest approach to it less the clearance
+/// and not at the centre: aimed off-axis, a ray stopped at the centre's distance runs *past* the source. A
+/// record's lamp keeps no clearance (`Rtx::makeLight` says why), so its ray runs to the flame, and the facing
+/// keeps a lantern's frame or a candle's holder from shadowing it: the ray culls the faces turned toward
+/// where it left (`lampLightAsk`).
 ///
 /// **The clearance and the size are two numbers because they answer two questions**: how far short of the
 /// lamp nothing shadows it, and how wide the source a penumbra opens to.
 ///
-/// @param step the step off the triangle the reservoir's point stands on (`stepOf`), or nought for a
-///        point in the air.
-RayAsk lampAsk(Reservoir kept, vec3 step, vec2 draw, bool nearest)
+/// **Of the row and not the reservoir**, which an asker that makes the ray at its turn does not hold through the
+/// traversals before it (`heldLampRay`).
+///
+/// @param from where the ray leaves from: a shading point lifted toward the lamp (`lampLeaving`), or a froxel of
+///        the air.
+/// @param step the step off the triangle that point stands on (`stepOf`), or nought for a point in the air.
+RayAsk lampRowAsk(uint row, vec3 from, vec3 step, vec2 draw, bool nearest)
 {
     // Aimed from where the ray leaves and not from where the lamp was weighed, with no reach test:
     // a caller that moved its origin after weighing — a lifted surface and the air both do — still
     // aims at the lamp it held.
-    const GpuLight lamp = lightAt(kept.mLamp);
-    const vec3 offset = lamp.mPosition - kept.mFrom;
+    const GpuLight lamp = lightAt(row);
+    const vec3 offset = lamp.mPosition - from;
     const float distance = length(offset);
     if (!(distance > 0.0))
         return noRay();
@@ -632,15 +669,21 @@ RayAsk lampAsk(Reservoir kept, vec3 step, vec2 draw, bool nearest)
     const float along = distance * dot(towards, axis);
 
     return lampLightAsk(
-        leaveSurface(kept.mFrom, step, towards), towards, along - max(lamp.mClearance, SHADOW_BIAS), nearest);
+        leaveSurface(from, step, towards), towards, along - max(lamp.mClearance, SHADOW_BIAS), nearest);
+}
+
+/// The tangent of a half angle given as its sine (`SkySource::mLimb`): a penumbra's radius over its
+/// occluder's distance.
+float tangentOfLimb(float limb)
+{
+    return limb / sqrt(max(1.0 - limb * limb, 1e-12));
 }
 
 /// How wide the penumbra stands where a ray to a source was stopped `occluder` along it, as its radius in
 /// world units, or `SHADOW_PENUMBRA_CLEAR` where nothing stopped it.
 float skyPenumbra(SkySource sky, float occluder)
 {
-    return occluder < SHADOW_PENUMBRA_CLEAR ? occluder * sky.mLimb / sqrt(max(1.0 - sky.mLimb * sky.mLimb, 1e-12))
-                                            : SHADOW_PENUMBRA_CLEAR;
+    return occluder < SHADOW_PENUMBRA_CLEAR ? occluder * tangentOfLimb(sky.mLimb) : SHADOW_PENUMBRA_CLEAR;
 }
 
 /// The same for a lamp `radius` across at `distance`, `radius occluder / (distance - occluder)`.
@@ -648,13 +691,6 @@ float lampPenumbra(float radius, float distance, float occluder)
 {
     return occluder < SHADOW_PENUMBRA_CLEAR ? radius * occluder / max(distance - occluder, SHADOW_BIAS)
                                             : SHADOW_PENUMBRA_CLEAR;
-}
-
-/// `lampAsk`'s two halves, now and as one number, from none of the lamp to all: `throughAnswered`'s
-/// product, exact for the reason it gives.
-float lampVisible(Reservoir kept, vec3 step, vec2 draw)
-{
-    return throughAnswered(answerAsked(lampAsk(kept, step, draw, false)));
 }
 
 /// What the lamp a reservoir held is worth to the estimate of every lamp it stands for: the

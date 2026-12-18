@@ -5,19 +5,13 @@
 
 // Derived from the FidelityFX SDK (v1.1.4), `ffx_denoiser_shadows_prepare.h`, whose notice follows.
 
-// The rays' bits, packed two words to an 8×4 tile — the SDK's `PrepareShadowMask`, with which pixels
+// The rays' bits, packed two words to an 8x4 tile — the SDK's `PrepareShadowMask`, with which pixels
 // receive beside them (`shadow.h` says why).
 //
-// **Once a pixel, so the classification reads words and not texels.** Its kernel and its three filter
-// levels reach a 24×24 square around each tile; read off `CHANNEL_SHADOWED` directly, that was every texel
-// nine times over, and the classification cost 0.24 ms at 1080p whether it filtered anything or not.
-//
-// **Shared words and an atomic OR, not the SDK's wave-wide OR**, which assumes a wave of 32 lanes laid out
-// as the tile: AMD's are 32 or 64 and Intel's 8 to 32.
-//
-// **And the widest penumbra of the workgroup's bits, a half a workgroup**: the workgroup's two words are
-// one tile of the classification, which reads the nine around its own rather than the 576 penumbrae they
-// stand for.
+// Once a pixel, so the classification reads words and not texels: its kernel and three filter levels reach a
+// 24x24 square around each tile, which off `CHANNEL_SHADOWED` was every texel nine times over (0.24 ms at
+// 1080p). Shared words and an atomic OR replace the SDK's wave-wide OR, which assumes a wave of 32 lanes laid
+// out as the tile; AMD's are 32 or 64 and Intel's 8 to 32.
 
 #include "colour.h"
 #include "gbuffer.h"
@@ -39,6 +33,10 @@ layout(set = SET_PASS, binding = SHADOW_MASK_BIND_SURFACE, GBUFFER_SURFACE) unif
 
 layout(set = SET_PASS, binding = SHADOW_MASK_BIND_MASK, SHADOW_MASK) uniform writeonly uimage2D mask;
 
+/// How much of the lamps' light got through, `CHANNEL_LAMPED_SHARE`: what says where all of it did, for a field of
+/// fractions (`ShadowMaskConstants::mFraction`), and bound but read for nothing where the field is bits.
+layout(set = SET_PASS, binding = SHADOW_MASK_BIND_SHARE, GBUFFER_LAMPED_SHARE) uniform readonly image2D share;
+
 /// The widest penumbra in the workgroup.
 layout(set = SET_PASS, binding = SHADOW_MASK_BIND_PENUMBRA_TILES, SHADOW_PENUMBRA_TILES)
     uniform writeonly image2D penumbraTiles;
@@ -49,9 +47,10 @@ layout(push_constant, scalar) uniform Push
 };
 
 /// The two tiles one workgroup covers, the upper and the lower: the pixels that receive and whose
-/// rays got through, and the pixels that receive.
+/// rays got through, the pixels that receive, and the pixels that receive and all of whose light got through.
 shared uint gOpen[2];
 shared uint gReceiving[2];
+shared uint gWhole[2];
 
 /// The widest penumbra in the workgroup, as the bits of a float that is never below nought, which
 /// order as the float does.
@@ -66,6 +65,7 @@ void main()
     {
         gOpen[gl_LocalInvocationIndex] = 0u;
         gReceiving[gl_LocalInvocationIndex] = 0u;
+        gWhole[gl_LocalInvocationIndex] = 0u;
     }
     if (gl_LocalInvocationIndex == 0u)
         gWidest = 0u;
@@ -82,6 +82,8 @@ void main()
             atomicOr(gReceiving[local.y / SHADOW_MASK_HEIGHT], bit);
             if (shadowOpen(light.a))
                 atomicOr(gOpen[local.y / SHADOW_MASK_HEIGHT], bit);
+            if (frame.mFraction != 0u ? imageLoad(share, stored).r >= 1.0 : shadowOpen(light.a))
+                atomicOr(gWhole[local.y / SHADOW_MASK_HEIGHT], bit);
         }
 
         const float radius = shadowPenumbra(light.a);
@@ -98,6 +100,8 @@ void main()
     {
         const ivec2 tile = ivec2(gl_WorkGroupID.x, gl_WorkGroupID.y * 2u + gl_LocalInvocationIndex);
         if (tile.y * int(SHADOW_MASK_HEIGHT) < int(frame.mHeight))
-            RTX_STORE_WORDS(mask, tile, uvec4(gOpen[gl_LocalInvocationIndex], gReceiving[gl_LocalInvocationIndex], 0u, 0u))
+            RTX_STORE_WORDS(mask, tile,
+                uvec4(gOpen[gl_LocalInvocationIndex], gReceiving[gl_LocalInvocationIndex],
+                    gWhole[gl_LocalInvocationIndex], 0u))
     }
 }

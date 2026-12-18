@@ -1,10 +1,12 @@
-#ifndef OPENMW_MWGUI_COMPANIONWINDOW_H
-#define OPENMW_MWGUI_COMPANIONWINDOW_H
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+#include <components/misc/notnullptr.hpp>
 
 #include "referenceinterface.hpp"
 #include "windowbase.hpp"
-
-#include <components/misc/notnullptr.hpp>
 
 namespace MWGui
 {
@@ -44,28 +46,28 @@ namespace MWGui
         CompanionItemModel* getModel() { return mModel; }
 
     private:
-        ItemView* mItemView;
+        ItemView* mItemView{};
         SortFilterItemModel* mSortModel;
         CompanionItemModel* mModel;
-        int mSelectedItem;
+        std::int32_t mSelectedItem;
         bool mUpdateNextFrame;
 
         Misc::NotNullPtr<DragAndDrop> mDragAndDrop;
         Misc::NotNullPtr<ItemTransfer> mItemTransfer;
 
-        MyGUI::Button* mCloseButton;
-        MyGUI::EditBox* mFilterEdit;
-        MyGUI::TextBox* mProfitLabel;
-        Widgets::MWDynamicStat* mEncumbranceBar;
+        MyGUI::Button* mCloseButton{};
+        MyGUI::EditBox* mFilterEdit{};
+        MyGUI::TextBox* mProfitLabel{};
+        Widgets::MWDynamicStat* mEncumbranceBar{};
         MessageBoxManager* mMessageBoxManager;
 
-        void onItemSelected(int index);
+        void onItemSelected(std::int32_t index);
         void onNameFilterChanged(MyGUI::EditBox* sender);
         void onBackgroundSelected();
         void dragItem(MyGUI::Widget* sender, std::size_t count);
         void transferItem(MyGUI::Widget* sender, std::size_t count);
 
-        void onMessageBoxButtonClicked(int button);
+        void onMessageBoxButtonClicked(std::int32_t button);
 
         void updateEncumbranceBar();
 
@@ -79,5 +81,3 @@ namespace MWGui
     };
 
 }
-
-#endif

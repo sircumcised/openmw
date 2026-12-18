@@ -16,6 +16,7 @@
 #include <components/rtxvulkan/device/device.hpp>
 #include <components/rtxvulkan/device/gputimer.hpp>
 #include <components/rtxvulkan/device/memory/barriers.hpp>
+#include <components/rtxvulkan/device/memory/batch.hpp>
 #include <components/rtxvulkan/device/memory/formats.hpp>
 #include <components/rtxvulkan/device/memory/imageuse.hpp>
 #include <components/rtxvulkan/device/requirements.hpp>
@@ -74,8 +75,12 @@ namespace Rtx
 
     WavePass::WavePass(const Device& device)
         : mDevice(device)
-        , mRowsPipeline(device, sRowsBindings, {}, "waverows.comp.spv", "wave rows")
-        , mColumnsPipeline(device, sColumnsBindings, {}, "wavecolumns.comp.spv", "wave columns")
+        , mRowsLayout(computeLayout<Shaders::WaveRowsConstants>(device, sRowsBindings))
+        , mRowsPipeline(device, { .mLayout = mRowsLayout, .mModule = "waverows.comp.spv", .mName = "wave rows" })
+        , mColumnsLayout(computeLayout<Shaders::WaveColumnsConstants>(device, sColumnsBindings))
+        , mColumnsPipeline(
+              device, { .mLayout = mColumnsLayout, .mModule = "wavecolumns.comp.spv", .mName = "wave columns" })
+        , mMips(device)
         , mSampler(makeContentSampler(device, "wave"))
         , mTwiddles(uploadTwiddles(device))
     {
@@ -128,12 +133,12 @@ namespace Rtx
         mSynthesised.reset();
     }
 
-    void WavePass::handOver(VkCommandBuffer commands) const
+    void WavePass::orderForReaders(VkCommandBuffer commands) const
     {
         // The synthesis is a dispatch and the trace that samples what it left is a launch. Written
         // as well as read, because the transform runs in place and a dependency naming only the
         // read leaves the two writes unordered.
-        Rtx::handOver(commands, Use::sBufferComputeWrite,
+        handOver(commands, Use::sBufferComputeWrite,
             BufferUse{ VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
                 VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT });
     }
@@ -151,7 +156,8 @@ namespace Rtx
         // Every level is written whole below, so none needs what the last frame left in it. The
         // last frame's trace may still be sampling it, and the head barrier `CommandPool::begin`
         // recorded is what orders this buffer after that.
-        std::array<const Image*, 2 * Shaders::WAVE_CASCADES> images{};
+        static_assert(2 * Shaders::WAVE_CASCADES <= Shaders::MIPCHAIN_CHAINS_MOST, "a tile's chains past the record's");
+        std::array<const Image*, std::size_t{ 2 } * Shaders::WAVE_CASCADES> images{};
         for (std::size_t index = 0; index < Shaders::WAVE_CASCADES; ++index)
         {
             images[2 * index] = &mTiles[index].mSurface;
@@ -163,11 +169,10 @@ namespace Rtx
             image->addTransition(opened, Use::sUndefined, Use::sComputeWrite);
         opened.flush();
 
-        // **Two dispatches a cascade and one barrier between them.** The rows form the spectrum
-        // where they transform it, a row a workgroup and the three fields together; the columns
-        // transform it and write the texels, a column a workgroup. The fields go through memory
-        // once, between the halves: a pass of its own forming them or unpacking them would be
-        // another trip of all three.
+        // Two dispatches a cascade and one barrier between them: the rows form the spectrum where they transform it, a
+        // row a workgroup and the three fields together; the columns transform it and write the texels. The fields go
+        // through memory once, between the halves; a pass of its own forming or unpacking them would be another trip of
+        // all three.
         for (std::size_t index = 0; index < Shaders::WAVE_CASCADES; ++index)
         {
             const Tile& tile = mTiles[index];
@@ -186,7 +191,7 @@ namespace Rtx
             };
             dispatch(commands, mRowsPipeline, rows, shaped, Groups{ .mX = grid });
         }
-        handOver(commands);
+        orderForReaders(commands);
 
         for (std::size_t index = 0; index < Shaders::WAVE_CASCADES; ++index)
         {
@@ -203,6 +208,6 @@ namespace Rtx
             dispatch(commands, mColumnsPipeline, columns, unpacked, Groups{ .mX = grid });
         }
 
-        Image::buildMips(commands, images);
+        mMips.record(commands, images);
     }
 }

@@ -1,15 +1,15 @@
-#ifndef OPENMW_COMPONENTS_SCENEUTIL_SCREENCAPTURE_H
-#define OPENMW_COMPONENTS_SCENEUTIL_SCREENCAPTURE_H
+#pragma once
 
-#include <components/misc/guarded.hpp>
-
-#include <osg/ref_ptr>
-#include <osgViewer/ViewerEventHandlers>
-
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
+
+#include <osg/ref_ptr>
+#include <osgViewer/ViewerEventHandlers>
+
+#include <components/misc/guarded.hpp>
 
 namespace osg
 {
@@ -27,10 +27,10 @@ namespace SceneUtil
     class WriteScreenshotToFileOperation : public osgViewer::ScreenCaptureHandler::CaptureOperation
     {
     public:
-        WriteScreenshotToFileOperation(const std::filesystem::path& screenshotPath, const std::string& screenshotFormat,
+        WriteScreenshotToFileOperation(std::filesystem::path screenshotPath, std::string screenshotFormat,
             std::function<void(std::string)> callback);
 
-        void operator()(const osg::Image& image, unsigned int contextId) override;
+        void operator()(const osg::Image& image, std::uint32_t contextId) override;
 
     private:
         const std::filesystem::path mScreenshotPath;
@@ -44,11 +44,13 @@ namespace SceneUtil
         AsyncScreenCaptureOperation(std::shared_ptr<SceneUtil::WorkQueue> queue,
             osg::ref_ptr<osgViewer::ScreenCaptureHandler::CaptureOperation> impl);
 
-        ~AsyncScreenCaptureOperation();
+        ~AsyncScreenCaptureOperation() override;
+        AsyncScreenCaptureOperation(const AsyncScreenCaptureOperation&) = delete;
+        AsyncScreenCaptureOperation& operator=(const AsyncScreenCaptureOperation&) = delete;
 
         void stop();
 
-        void operator()(const osg::Image& image, unsigned int contextId) override;
+        void operator()(const osg::Image& image, std::uint32_t contextId) override;
 
     private:
         const std::shared_ptr<SceneUtil::WorkQueue> mQueue;
@@ -56,5 +58,3 @@ namespace SceneUtil
         Misc::ScopeGuarded<std::vector<std::shared_ptr<SceneUtil::WorkItem>>> mWorkItems;
     };
 }
-
-#endif

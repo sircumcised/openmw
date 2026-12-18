@@ -1,12 +1,17 @@
 #include "terrainstorage.hpp"
 
+#include <algorithm>
+#include <cstdint>
+
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <components/bgsm/file.hpp>
+#include <components/debug/debuglog.hpp>
 #include <components/esm3/loadland.hpp>
 #include <components/esm4/loadltex.hpp>
 #include <components/esm4/loadtxst.hpp>
 #include <components/esm4/loadwrld.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwworld/esmstore.hpp"
+#include <components/resource/bgsmfilemanager.hpp>
 
 #include "landmanager.hpp"
 
@@ -17,7 +22,7 @@ namespace MWRender
         std::string_view normalHeightMapPattern, bool autoUseNormalMaps, std::string_view specularMapPattern,
         bool autoUseSpecularMaps)
         : ESMTerrain::Storage(resourceSystem->getVFS(), normalMapPattern, normalHeightMapPattern, autoUseNormalMaps,
-            specularMapPattern, autoUseSpecularMaps)
+              specularMapPattern, autoUseSpecularMaps)
         , mLandManager(new LandManager(
               ESM::Land::DATA_VCLR | ESM::Land::DATA_VHGT | ESM::Land::DATA_VNML | ESM::Land::DATA_VTEX))
         , mResourceSystem(resourceSystem)
@@ -48,16 +53,15 @@ namespace MWRender
         }
     }
 
-    static void BoundUnion(float& minX, float& maxX, float& minY, float& maxY, float x, float y)
+    namespace
     {
-        if (x < minX)
-            minX = x;
-        if (x > maxX)
-            maxX = x;
-        if (y < minY)
-            minY = y;
-        if (y > maxY)
-            maxY = y;
+        void BoundUnion(float& minX, float& maxX, float& minY, float& maxY, float x, float y)
+        {
+            minX = std::min(x, minX);
+            maxX = std::max(x, maxX);
+            minY = std::min(y, minY);
+            maxY = std::max(y, maxY);
+        }
     }
 
     void TerrainStorage::getBounds(float& minX, float& maxX, float& minY, float& maxY, ESM::RefId worldspace)
@@ -86,7 +90,7 @@ namespace MWRender
         }
         else
         {
-            MWWorld::Store<ESM::Land>::iterator it = esmStore.get<ESM::Land>().begin();
+            auto it = esmStore.get<ESM::Land>().begin();
             for (; it != esmStore.get<ESM::Land>().end(); ++it)
             {
                 BoundUnion(minX, maxX, minY, maxY, static_cast<float>(it->mX), static_cast<float>(it->mY));
@@ -107,7 +111,7 @@ namespace MWRender
         return mLandManager->getLand(cellLocation);
     }
 
-    const VFS::Path::Normalized* TerrainStorage::getLandTexture(std::uint16_t index, int plugin)
+    const VFS::Path::Normalized* TerrainStorage::getLandTexture(std::uint16_t index, std::int32_t plugin)
     {
         const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
         if (const ESM::Path* const path = esmStore.get<ESM::LandTexture>().search(index, plugin))
@@ -125,5 +129,18 @@ namespace MWRender
     {
         const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
         return esmStore.get<ESM4::TextureSet>().search(txstId);
+    }
+
+    Bgsm::MaterialFilePtr TerrainStorage::getEsm4Material(VFS::Path::NormalizedView path) const
+    {
+        try
+        {
+            return mResourceSystem->getBgsmFileManager()->get(path);
+        }
+        catch (const std::exception& e)
+        {
+            Log(Debug::Warning) << "Failed to load material: " << e.what();
+            return nullptr;
+        }
     }
 }

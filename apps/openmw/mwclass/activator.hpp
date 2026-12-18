@@ -1,7 +1,8 @@
-#ifndef GAME_MWCLASS_ACTIVATOR_H
-#define GAME_MWCLASS_ACTIVATOR_H
+#pragma once
 
-#include "../mwworld/registeredclass.hpp"
+#include <cstdint>
+
+#include <apps/openmw/mwworld/registeredclass.hpp>
 
 namespace MWClass
 {
@@ -13,7 +14,7 @@ namespace MWClass
 
         MWWorld::Ptr copyToCellImpl(const MWWorld::ConstPtr& ptr, MWWorld::CellStore& cell) const override;
 
-        static int getSndGenTypeFromName(std::string_view name);
+        static std::int32_t getSndGenTypeFromName(std::string_view name);
 
     public:
         void insertObjectRendering(const MWWorld::Ptr& ptr, const std::string& model,
@@ -32,7 +33,7 @@ namespace MWClass
         bool hasToolTip(const MWWorld::ConstPtr& ptr) const override;
         ///< @return true if this object has a tooltip when focused (default implementation: true)
 
-        MWGui::ToolTipInfo getToolTipInfo(const MWWorld::ConstPtr& ptr, int count) const override;
+        MWGui::ToolTipInfo getToolTipInfo(const MWWorld::ConstPtr& ptr, std::int32_t count) const override;
         ///< @return the content of the tool tip to be displayed. raises exception if the object has no tooltip.
 
         ESM::RefId getScript(const MWWorld::ConstPtr& ptr) const override;
@@ -53,5 +54,3 @@ namespace MWClass
         ESM::RefId getSoundIdFromSndGen(const MWWorld::Ptr& ptr, std::string_view name) const override;
     };
 }
-
-#endif

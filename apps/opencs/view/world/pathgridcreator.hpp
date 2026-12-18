@@ -1,12 +1,11 @@
-#ifndef PATHGRIDCREATOR_HPP
-#define PATHGRIDCREATOR_HPP
+#pragma once
 
 #include <string>
 
-#include "genericcreator.hpp"
-
 #include <apps/opencs/model/world/universalid.hpp>
-#include <apps/opencs/view/world/creator.hpp>
+
+#include "creator.hpp"
+#include "genericcreator.hpp"
 
 namespace CSMDoc
 {
@@ -72,5 +71,3 @@ namespace CSVWorld
         Creator* makeCreator(CSMDoc::Document& document, const CSMWorld::UniversalId& id) const override;
     };
 }
-
-#endif // PATHGRIDCREATOR_HPP

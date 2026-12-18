@@ -1,5 +1,12 @@
-#ifndef OPENCS_VIEW_OBJECT_MARKER_H
-#define OPENCS_VIEW_OBJECT_MARKER_H
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+
+#include <osg/Node>
+#include <osg/Vec3d>
+#include <osg/ref_ptr>
 
 #include "object.hpp"
 
@@ -21,9 +28,9 @@ namespace CSVRender
     class ObjectMarkerTag : public ObjectTag
     {
     public:
-        ObjectMarkerTag(Object* object, int axis);
+        ObjectMarkerTag(Object* object, std::int32_t axis);
 
-        int mAxis;
+        std::int32_t mAxis;
     };
 
     class ObjectMarker
@@ -35,12 +42,11 @@ namespace CSVRender
         NodeMap mMarkerNodes;
         osg::ref_ptr<osg::PositionAttitudeTransform> mBaseNode;
         osg::ref_ptr<osg::PositionAttitudeTransform> mRootNode;
-        std::unordered_map<std::string, osg::Vec4f> mOriginalColors;
         std::vector<std::string> mSelectionHistory;
         std::string mLastHitNode;
         std::unordered_map<std::string, SceneUtil::Material*> mLastHighlightedNodes;
         float mMarkerScale;
-        int mSubMode;
+        std::int32_t mSubMode;
 
         ObjectMarker(WorldspaceWidget* worldspaceWidget, Resource::ResourceSystem* resourceSystem);
 
@@ -58,10 +64,11 @@ namespace CSVRender
         ObjectMarker(ObjectMarker&&) = delete;
         ObjectMarker& operator=(const ObjectMarker&) = delete;
         ObjectMarker& operator=(ObjectMarker&&) = delete;
+        ~ObjectMarker() = default;
 
         void toggleVisibility();
 
-        bool hitBehindMarker(const osg::Vec3d& hitPos, osg::ref_ptr<osg::Camera> camera);
+        bool hitBehindMarker(const osg::Vec3d& hitPos, const osg::ref_ptr<osg::Camera>& camera);
 
         void detachMarker();
 
@@ -71,11 +78,10 @@ namespace CSVRender
 
         void resetMarkerHighlight();
 
-        void updateMarkerHighlight(const std::string_view hitNode, const int axis);
+        void updateMarkerHighlight(const std::string_view hitNode, const std::int32_t axis);
 
-        void setSubMode(const int subMode);
+        void setSubMode(const std::int32_t subMode);
 
         void updateScale(const float scale);
     };
 }
-#endif // OPENCS_VIEW_OBJECT_MARKER_H

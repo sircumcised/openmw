@@ -1,5 +1,4 @@
-#ifndef OPENMW_LUAUI_IMAGE
-#define OPENMW_LUAUI_IMAGE
+#pragma once
 
 #include <vector>
 
@@ -34,8 +33,6 @@ namespace LuaUi
         void initialize() override;
         void updateProperties() override;
         const std::vector<std::string_view>& allUsedProperties() const override;
-        LuaTileRect* mTileRect;
+        LuaTileRect* mTileRect{};
     };
 }
-
-#endif // OPENMW_LUAUI_IMAGE

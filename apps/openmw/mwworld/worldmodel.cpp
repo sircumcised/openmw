@@ -2,9 +2,14 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <ranges>
 #include <stdexcept>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/esm/defs.hpp>
 #include <components/esm3/cellid.hpp>
@@ -19,9 +24,6 @@
 
 #include "cellstore.hpp"
 #include "esmstore.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/luamanager.hpp"
 
 namespace MWWorld
 {
@@ -114,7 +116,7 @@ namespace MWWorld
             }
             auto [cell, created] = createExteriorCell(location, store);
             const ESM::RefId id = cell.getId();
-            CellStore* const cellStore = &emplaceCellStore(id, std::move(cell), store, readers, cells);
+            CellStore* const cellStore = &emplaceCellStore(id, cell, store, readers, cells);
             exteriors.emplace(location, cellStore);
             if (created && triggerEvent)
                 MWBase::Environment::get().getLuaManager()->exteriorCreated(*cellStore);
@@ -165,7 +167,8 @@ void MWWorld::WorldModel::clear()
     mInteriors.clear();
     mExteriors.clear();
     mCells.clear();
-    std::fill(mIdCache.begin(), mIdCache.end(), std::make_pair(ESM::RefId(), (MWWorld::CellStore*)nullptr));
+    std::fill(
+        mIdCache.begin(), mIdCache.end(), std::make_pair(ESM::RefId(), static_cast<MWWorld::CellStore*>(nullptr)));
     mIdCacheIndex = 0;
 }
 
@@ -205,7 +208,7 @@ void MWWorld::WorldModel::writeCell(ESM::ESMWriter& writer, CellStore& cell) con
 MWWorld::WorldModel::WorldModel(MWWorld::ESMStore& store, ESM::ReadersCache& readers)
     : mStore(store)
     , mReaders(readers)
-    , mIdCache(Settings::cells().mPointersCacheSize, { ESM::RefId(), nullptr })
+    , mIdCache(static_cast<std::size_t>(Settings::cells().mPointersCacheSize), { ESM::RefId(), nullptr })
 {
     mDraftCell.mId = draftCellId;
 }
@@ -281,7 +284,7 @@ namespace MWWorld
         if (!cell.has_value())
             return nullptr;
 
-        CellStore& cellStore = emplaceCellStore(id, std::move(*cell), mStore, mReaders, mCells);
+        CellStore& cellStore = emplaceCellStore(id, *cell, mStore, mReaders, mCells);
 
         if (cellStore.isExterior())
             mExteriors.emplace(ESM::ExteriorCellLocation(cellStore.getCell()->getGridX(),
@@ -391,16 +394,16 @@ MWWorld::Ptr MWWorld::WorldModel::getPtrByRefId(const ESM::RefId& name)
     // Then check cells that are already listed
     // Search in reverse, this is a workaround for an ambiguous chargen_plank reference in the vanilla game.
     // there is one at -22,16 and one at -2,-9, the latter should be used.
-    for (auto iter = mExteriors.rbegin(); iter != mExteriors.rend(); ++iter)
+    for (auto& exterior : std::views::reverse(mExteriors))
     {
-        Ptr ptr = getPtrAndCache(name, *iter->second);
+        Ptr ptr = getPtrAndCache(name, *exterior.second);
         if (!ptr.isEmpty())
             return ptr;
     }
 
-    for (auto iter = mInteriors.begin(); iter != mInteriors.end(); ++iter)
+    for (auto& interior : mInteriors)
     {
-        Ptr ptr = getPtrAndCache(name, *iter->second);
+        Ptr ptr = getPtrAndCache(name, *interior.second);
         if (!ptr.isEmpty())
             return ptr;
     }
@@ -443,12 +446,10 @@ std::vector<MWWorld::Ptr> MWWorld::WorldModel::getAll(ESM::RefId id, ESM::RefId 
             return;
         if (cellStore.getState() == CellStore::State_Unloaded)
             cellStore.preload();
+        if (!cellStore.hasId(id))
+            return;
         if (cellStore.getState() == CellStore::State_Preloaded)
-        {
-            if (!cellStore.hasId(id))
-                return;
             cellStore.load();
-        }
         cellStore.forEach([&](const Ptr& ptr) {
             if (ptr.getCellRef().getRefId() == id)
                 result.push_back(ptr);
@@ -498,9 +499,10 @@ std::vector<MWWorld::Ptr> MWWorld::WorldModel::getAll(ESM::RefId id, ESM::RefId 
     return result;
 }
 
-size_t MWWorld::WorldModel::countSavedGameRecords() const
+std::size_t MWWorld::WorldModel::countSavedGameRecords() const
 {
-    return std::count_if(mCells.begin(), mCells.end(), [](const auto& v) { return v.second.hasState(); });
+    return static_cast<std::size_t>(
+        std::count_if(mCells.begin(), mCells.end(), [](const auto& v) { return v.second.hasState(); }));
 }
 
 void MWWorld::WorldModel::write(ESM::ESMWriter& writer, Loading::Listener& progress) const
@@ -516,7 +518,7 @@ void MWWorld::WorldModel::write(ESM::ESMWriter& writer, Loading::Listener& progr
 struct MWWorld::WorldModel::GetCellStoreCallback : public CellStore::GetCellStoreCallback
 {
 public:
-    GetCellStoreCallback(WorldModel& worldModel)
+    explicit GetCellStoreCallback(WorldModel& worldModel)
         : mWorldModel(worldModel)
     {
     }
@@ -535,7 +537,7 @@ public:
     }
 };
 
-bool MWWorld::WorldModel::readRecord(ESM::ESMReader& reader, uint32_t type)
+bool MWWorld::WorldModel::readRecord(ESM::ESMReader& reader, std::uint32_t type)
 {
     if (type == ESM::REC_CSTA)
     {

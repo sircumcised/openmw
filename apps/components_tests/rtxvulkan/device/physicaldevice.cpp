@@ -1,6 +1,9 @@
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -10,6 +13,7 @@
 #include <vulkan/vulkan_core.h>
 
 #include <apps/components_tests/rtx/support/cardmemory.hpp>
+#include <components/rtxvulkan/device/driverprofile.hpp>
 #include <components/rtxvulkan/device/physicaldevice.hpp>
 #include <components/rtxvulkan/device/requirements.hpp>
 
@@ -35,13 +39,12 @@ namespace Rtx
             return names;
         }
 
-        /// An RTX 2060 as the Vulkan Hardware Database reports it: report 46422, driver 590.48.01 on
-        /// Linux, Vulkan 1.4.325.
+        /// An RTX 2060 as the Vulkan Hardware Database reports it: report 46422, driver 590.48.01 on Linux, Vulkan
+        /// 1.4.325.
         ///
-        /// **A card nobody here owns, described from what it says of itself.** Three heaps — six
-        /// gigabytes of video memory, twenty-five of system memory, and a 246 MiB window the host
-        /// writes into. A `Card` lists every required extension, and
-        /// `aCardShortOfOneThingIsNamedForThatThing` takes one out again.
+        /// **A card nobody here owns, described from what it says of itself.** Three heaps: six gigabytes of video
+        /// memory, twenty-five of system memory, and a 246 MiB window the host writes into. A `Card` lists every
+        /// required extension, and `aCardShortOfOneThingIsNamedForThatThing` takes one out again.
         void describeTuring(DeviceProperties& properties)
         {
             properties.mProperties2.properties.apiVersion = VK_MAKE_API_VERSION(0, 1, 4, 325);
@@ -54,7 +57,7 @@ namespace Rtx
         /// A high-end NVIDIA laptop GPU, as `openmw-rtxtool info` reports it.
         ///
         /// **One heap of video memory, host-visible throughout**, which is what resizable BAR makes
-        /// of a card — so the aperture the profile measures is the whole of it.
+        /// of a card.
         void describeAda(DeviceProperties& properties)
         {
             properties.mProperties2.properties.apiVersion = VK_MAKE_API_VERSION(0, 1, 4, 341);
@@ -92,7 +95,16 @@ namespace Rtx
                 mProperties.mVulkan13.maxSubgroupSize = 32;
                 mProperties.mVulkan13.requiredSubgroupSizeStages = VK_SHADER_STAGE_COMPUTE_BIT;
                 mProperties.mProperties2.properties.limits.maxPushConstantsSize = sPushConstantsFloor;
+                mProperties.mProperties2.properties.limits.maxComputeWorkGroupInvocations = 1024;
+                mProperties.mProperties2.properties.limits.maxComputeWorkGroupSize[0] = 1024;
+                mProperties.mProperties2.properties.limits.maxComputeSharedMemorySize = 32768;
                 mProperties.mVulkan12.shaderSignedZeroInfNanPreserveFloat32 = VK_TRUE;
+
+                // The arrays bound after use, at the million NVIDIA's drivers state.
+                mProperties.mVulkan12.maxDescriptorSetUpdateAfterBindSampledImages = 1u << 20;
+                mProperties.mVulkan12.maxPerStageDescriptorUpdateAfterBindSampledImages = 1u << 20;
+                mProperties.mVulkan12.maxDescriptorSetUpdateAfterBindSamplers = 1u << 20;
+                mProperties.mVulkan12.maxPerStageDescriptorUpdateAfterBindSamplers = 1u << 20;
 
                 // Every required format offered whole, in optimal tiling, which is where an image
                 // the trace samples lives.
@@ -127,12 +139,9 @@ namespace Rtx
             std::vector<VkBool32> mPresents;
         };
 
-        /// Two cards this fork targets, and the profile differs in exactly what their hardware does.
-        ///
-        /// **The whole reason the type exists.** Neither card is asked, only described, and both
-        /// answers matter: an RTX 2060 runs the same trace, and its 246 MiB aperture is what decides
-        /// where the scene's tables live.
-        TEST(RtxPhysicalDeviceTest, twoCardsDifferExactlyWhereTheirHardwareDoes)
+        /// Two cards this fork targets are both taken, whatever window the host maps of their video memory: an RTX
+        /// 2060's 246 MiB beside it, and an Ada card's whole heap. Neither card is asked, only described.
+        TEST(RtxPhysicalDeviceTest, twoCardsThisForkTargetsAreBothTaken)
         {
             Card turing(&describeTuring);
             Card ada(&describeAda);
@@ -140,27 +149,61 @@ namespace Rtx
             const PhysicalDevice::Profile onTuring = turing.profile();
             const PhysicalDevice::Profile onAda = ada.profile();
 
-            EXPECT_EQ(onTuring.mObstacle, "") << "an RTX 2060 was refused";
+            EXPECT_EQ(onTuring.mObstacle, "") << "an RTX 2060 was refused for its window";
             EXPECT_EQ(onAda.mObstacle, "") << "an Ada card was refused";
 
-            // 246 MiB against the whole of video memory, which is the difference resizable BAR
-            // makes. `PhysicalDevice::Profile::mHostWrittenBytes` says what the figure then decides.
-            EXPECT_EQ(onTuring.mHostWrittenBytes, 257949696ull);
-            EXPECT_EQ(onAda.mHostWrittenBytes, 17171480576ull);
-            EXPECT_NE(onTuring.mHostWrittenBytes, onAda.mHostWrittenBytes);
-
-            // What both agree on, so a difference above is the hardware's and not the fixture's.
             EXPECT_EQ(onTuring.mQueueFamily, 0u);
             EXPECT_EQ(onAda.mQueueFamily, 0u);
             EXPECT_EQ(onTuring.mTimestampBits, 64u);
             EXPECT_EQ(onTuring.mTextureSide, 32768u);
         }
 
-        /// **A queue is chosen for what this renderer submits and, where there is a window, for
-        /// presenting to it**: graphics and compute, whether or not the family says it transfers,
-        /// which Vulkan leaves it free not to; the first family that presents where the first that
-        /// can do the rest does not; and a device with no family that presents, or no swapchain, is
-        /// refused by name at selection rather than when the swapchain is made.
+        /// **A driver's profile is read off its vendor and its driver alone**: NGX runs on NVIDIA's id
+        /// and on no other; each driver names its statistics its own way, RADV and AMD's own
+        /// differently on one card, and a driver that names none has none; NVIDIA's alone holds scratch
+        /// at no cost, 112 bytes a lane. **A scratch figure is read as a lane's bytes**: RADV's counts a
+        /// subgroup's, so a launch's 10240 over 32 lanes is its stack of 320, and NVIDIA's flag above its
+        /// bytes is no byte. AMD's own alone is handed its ray-query modules without their reconvergence,
+        /// which its compiler fails on.
+        TEST(RtxPhysicalDeviceTest, aDriversProfileIsItsCapabilitiesAndItsStatisticsNames)
+        {
+            const DriverProfile nvidia = DriverProfile::of(0x10DE, VK_DRIVER_ID_NVIDIA_PROPRIETARY);
+            EXPECT_TRUE(nvidia.mNgx);
+            EXPECT_EQ(nvidia.mStatistics.mRegisters, "Register Count");
+            EXPECT_EQ(nvidia.mStatistics.mScratch, "Local Memory Size");
+            EXPECT_EQ(nvidia.mStatistics.mScratchBits, 0xFFFFFFFFu);
+            EXPECT_EQ(nvidia.mStatistics.mScratchFreeBytes, 112u);
+            EXPECT_EQ(nvidia.mStatistics.mScratchScope, ScratchScope::Lane);
+            // 2^36 + 96, whatever the lanes.
+            EXPECT_EQ(nvidia.mStatistics.laneScratchBytes((std::uint64_t{ 1 } << 36) + 96, 32), 96u);
+            EXPECT_TRUE(nvidia.mReconvergesRayQueries);
+
+            const DriverProfile radv = DriverProfile::of(0x1002, VK_DRIVER_ID_MESA_RADV);
+            EXPECT_FALSE(radv.mNgx);
+            EXPECT_EQ(radv.mStatistics.mScratch, "Scratch size");
+            EXPECT_EQ(radv.mStatistics.mScratchBits, ~std::uint64_t{ 0 });
+            EXPECT_EQ(radv.mStatistics.mScratchFreeBytes, 0u);
+            EXPECT_EQ(radv.mStatistics.mScratchScope, ScratchScope::Subgroup);
+            // 10240 / 32 and 20480 / 64; an executable that states no lanes is read as one lane wide.
+            EXPECT_EQ(radv.mStatistics.laneScratchBytes(10240, 32), 320u);
+            EXPECT_EQ(radv.mStatistics.laneScratchBytes(20480, 64), 320u);
+            EXPECT_EQ(radv.mStatistics.laneScratchBytes(10240, 0), 10240u);
+            EXPECT_TRUE(radv.mReconvergesRayQueries);
+            const DriverProfile amd = DriverProfile::of(0x1002, VK_DRIVER_ID_AMD_PROPRIETARY);
+            EXPECT_EQ(amd.mStatistics.mScratch, "scratchMemUsageInBytes");
+            EXPECT_EQ(amd.mStatistics.mScratchFreeBytes, 0u);
+            EXPECT_EQ(amd.mStatistics.laneScratchBytes(272, 32), 272u);
+            EXPECT_FALSE(amd.mReconvergesRayQueries);
+
+            const DriverProfile other = DriverProfile::of(0x5143, VK_DRIVER_ID_QUALCOMM_PROPRIETARY);
+            EXPECT_FALSE(other.mNgx);
+            EXPECT_TRUE(other.mStatistics.mRegisters.empty());
+        }
+
+        /// **A queue is chosen for what this renderer submits and, where there is a window, for presenting to it**:
+        /// graphics and compute, whether or not the family says it transfers, which Vulkan leaves it free not to; the
+        /// first family that presents where the first that can do the rest does not; and a device with no presenting
+        /// family, or no swapchain, is refused by name at selection rather than when the swapchain is made.
         TEST(RtxPhysicalDeviceTest, aQueueIsChosenForWhatIsSubmittedAndForTheWindow)
         {
             Card card(&describeTuring);
@@ -201,9 +244,8 @@ namespace Rtx
 
         /// An optional extension is taken where the device lists it and left where it does not.
         ///
-        /// **Neither answer refuses the device**, which is the whole difference between this list
-        /// and the required one: a card without `VK_EXT_device_fault` traces the same frames and
-        /// says less about a device loss.
+        /// **Neither answer refuses the device**, which is the difference between this list and the required one: a
+        /// card without `VK_EXT_device_fault` traces the same frames and says less about a device loss.
         TEST(RtxPhysicalDeviceTest, anOptionalExtensionIsTakenOnlyWhereTheDeviceListsIt)
         {
             Card bare(&describeTuring);
@@ -244,9 +286,9 @@ namespace Rtx
                     "reports Vulkan 1.3.0");
             }
             {
-                Card short_(&describeTuring);
-                short_.mExtensions.erase(short_.mExtensions.begin());
-                EXPECT_EQ(short_.profile().mObstacle,
+                Card lacking(&describeTuring);
+                lacking.mExtensions.erase(lacking.mExtensions.begin());
+                EXPECT_EQ(lacking.profile().mObstacle,
                     "missing extensions: " + std::string(getRequiredDeviceExtensions().front()));
             }
             {
@@ -258,10 +300,10 @@ namespace Rtx
                 EXPECT_EQ(foreign.profile().mObstacle, "");
             }
             {
-                Card short_(&describeTuring);
+                Card lacking(&describeTuring);
                 const RequiredFeature& first = getRequiredDeviceFeatures().front();
-                first.mField(short_.mFeatures) = VK_FALSE;
-                EXPECT_EQ(short_.profile().mObstacle, "missing features: " + std::string(first.mName));
+                first.mField(lacking.mFeatures) = VK_FALSE;
+                EXPECT_EQ(lacking.profile().mObstacle, "missing features: " + std::string(first.mName));
             }
             {
                 // Offered for linear tiling only, which is not where an image the trace samples
@@ -274,25 +316,47 @@ namespace Rtx
                 EXPECT_EQ(flat.profile().mObstacle,
                     "missing format features for " + std::string(getRequiredFormats().front().mFor));
 
-                // **Every row of the table is a requirement**, and none a slot a fixed size left
-                // empty: an empty one asked every device about an undefined format for no reason.
-                for (const RequiredFormat& required : getRequiredFormats())
+                // **What is asked is the storage table's optional rows, in its order**: the seven formats the
+                // specification's "Required Format Support" tables leave a device to store images in or not,
+                // each for the storage image and by the qualifier a kernel declares it with.
+                constexpr std::array sAsked{
+                    VK_FORMAT_R8_UNORM,
+                    VK_FORMAT_R8G8_UNORM,
+                    VK_FORMAT_R16_UNORM,
+                    VK_FORMAT_R16_SFLOAT,
+                    VK_FORMAT_R16G16_SFLOAT,
+                    VK_FORMAT_R16G16B16A16_UNORM,
+                    VK_FORMAT_R8_UINT,
+                };
+                const std::span<const RequiredFormat> required = getRequiredFormats();
+                ASSERT_EQ(required.size(), sAsked.size());
+                for (std::size_t at = 0; at < sAsked.size(); ++at)
                 {
-                    EXPECT_NE(required.mFormat, VK_FORMAT_UNDEFINED);
-                    EXPECT_FALSE(std::string_view(required.mFor).empty());
+                    EXPECT_EQ(required[at].mFormat, sAsked[at]) << at;
+                    EXPECT_EQ(required[at].mFeatures, VkFormatFeatureFlags{ VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT })
+                        << at;
                 }
+                EXPECT_EQ(required.front().mFor, "storage images of r8");
+                EXPECT_EQ(required.back().mFor, "storage images of r8ui");
+
+                // And each is asked for alone: a device short of the fifth and the last is told both.
+                Card short2(&describeTuring);
+                short2.mFormats[4].optimalTilingFeatures = 0;
+                short2.mFormats.back().optimalTilingFeatures = 0;
+                EXPECT_EQ(short2.profile().mObstacle,
+                    "missing format features for storage images of rg16f, storage images of r8ui");
             }
             {
-                // Quads in the fragment stage alone, and in compute only the basic operations.
-                Card fragmentQuads(&describeTuring);
-                fragmentQuads.mProperties.mVulkan11.subgroupSupportedStages = VK_SHADER_STAGE_FRAGMENT_BIT;
-                EXPECT_EQ(fragmentQuads.profile().mObstacle, "no quad subgroup operations in compute shaders");
+                // Subgroups in the fragment stage alone, and in compute only the basic operations.
+                Card fragmentAlone(&describeTuring);
+                fragmentAlone.mProperties.mVulkan11.subgroupSupportedStages = VK_SHADER_STAGE_FRAGMENT_BIT;
+                EXPECT_EQ(fragmentAlone.profile().mObstacle, "no ballot subgroup operations in compute shaders");
 
                 Card basic(&describeTuring);
                 basic.mProperties.mVulkan11.subgroupSupportedOperations = VK_SUBGROUP_FEATURE_BASIC_BIT;
-                EXPECT_EQ(basic.profile().mObstacle, "no quad subgroup operations in compute shaders");
+                EXPECT_EQ(basic.profile().mObstacle, "no ballot subgroup operations in compute shaders");
 
-                // Each of the other two the stages lean on, missing alone.
+                // Each of the two the stages lean on, missing alone, and the quads no shader swaps within.
                 Card noBallot(&describeTuring);
                 noBallot.mProperties.mVulkan11.subgroupSupportedOperations
                     &= ~VkSubgroupFeatureFlags{ VK_SUBGROUP_FEATURE_BALLOT_BIT };
@@ -302,6 +366,11 @@ namespace Rtx
                 noArithmetic.mProperties.mVulkan11.subgroupSupportedOperations
                     &= ~VkSubgroupFeatureFlags{ VK_SUBGROUP_FEATURE_ARITHMETIC_BIT };
                 EXPECT_EQ(noArithmetic.profile().mObstacle, "no arithmetic subgroup operations in compute shaders");
+
+                Card noQuads(&describeTuring);
+                noQuads.mProperties.mVulkan11.subgroupSupportedOperations
+                    &= ~VkSubgroupFeatureFlags{ VK_SUBGROUP_FEATURE_QUAD_BIT };
+                EXPECT_EQ(noQuads.profile().mObstacle, "") << "a card was refused for an operation no shader asks";
             }
             {
                 // Subgroups of eight to sixteen lanes, and of 32 a compute stage cannot ask for.
@@ -332,6 +401,38 @@ namespace Rtx
                 EXPECT_EQ(cramped.profile().mObstacle, "push constants of 128 bytes, under 256");
             }
             {
+                // Vulkan 1.4's own 256 lanes and 16384 bytes, under the sprites' kernels' 1024 and 28672: the
+                // invocations and the first side each bound a workgroup of one row.
+                Card narrow(&describeTuring);
+                narrow.mProperties.mProperties2.properties.limits.maxComputeWorkGroupInvocations = 256;
+                EXPECT_EQ(narrow.profile().mObstacle, "compute workgroups of 256 lanes, under 1024");
+                narrow.mProperties.mProperties2.properties.limits.maxComputeWorkGroupInvocations = 1024;
+                narrow.mProperties.mProperties2.properties.limits.maxComputeWorkGroupSize[0] = 1023;
+                EXPECT_EQ(narrow.profile().mObstacle, "compute workgroups of 1023 lanes, under 1024");
+                narrow.mProperties.mProperties2.properties.limits.maxComputeWorkGroupSize[0] = 1024;
+                narrow.mProperties.mProperties2.properties.limits.maxComputeSharedMemorySize = 16384;
+                EXPECT_EQ(
+                    narrow.profile().mObstacle, "16384 bytes of a compute workgroup's shared memory, under 28672");
+                narrow.mProperties.mProperties2.properties.limits.maxComputeSharedMemorySize = 28672;
+                EXPECT_EQ(narrow.profile().mObstacle, "");
+            }
+            {
+                // **The texture set's arrays**, two images for each of 65536 slots, 131072, and eight samplers,
+                // held to the set's limit and the stage's, whichever is less.
+                Card few(&describeAda);
+                few.mProperties.mVulkan12.maxPerStageDescriptorUpdateAfterBindSampledImages = 131071;
+                EXPECT_EQ(few.profile().mObstacle, "131071 sampled images bound after use, under 131072");
+                few.mProperties.mVulkan12.maxPerStageDescriptorUpdateAfterBindSampledImages = 131072;
+                few.mProperties.mVulkan12.maxDescriptorSetUpdateAfterBindSampledImages = 131071;
+                EXPECT_EQ(few.profile().mObstacle, "131071 sampled images bound after use, under 131072")
+                    << "the set's limit as well as the stage's";
+                few.mProperties.mVulkan12.maxDescriptorSetUpdateAfterBindSampledImages = 131072;
+                few.mProperties.mVulkan12.maxDescriptorSetUpdateAfterBindSamplers = 7;
+                EXPECT_EQ(few.profile().mObstacle, "7 samplers bound after use, under 8");
+                few.mProperties.mVulkan12.maxDescriptorSetUpdateAfterBindSamplers = 8;
+                EXPECT_EQ(few.profile().mObstacle, "") << "exactly what the set needs";
+            }
+            {
                 // One under the largest frame's side, which RDNA 2 reports exactly.
                 Card small(&describeTuring);
                 small.mProperties.mProperties2.properties.limits.maxImageDimension2D = 16383;
@@ -343,35 +444,46 @@ namespace Rtx
                 EXPECT_EQ(split.profile().mObstacle, "no queue family with graphics and compute");
             }
             {
-                // The whole of what makes such a card unusable: `Buffer::hostWritten` has nowhere to
-                // go, and nothing in this renderer stages instead.
+                // No video memory the host writes into at all, which staged writes do not need.
                 Card walled(&describeTuring);
                 walled.mProperties.mMemory.memoryTypeCount = 4;
-                const PhysicalDevice::Profile profile = walled.profile();
-                EXPECT_EQ(profile.mHostWrittenBytes, 0u);
-                EXPECT_EQ(profile.mObstacle, "no memory type the host writes into and the device reads");
+                EXPECT_EQ(walled.profile().mObstacle, "");
             }
         }
 
-        /// A second aperture does not add to the first.
-        ///
-        /// **A buffer goes in one heap.** Two windows of 128 MiB hold no table a single 256 MiB one
-        /// would not, so the profile reports the largest rather than the sum — and a sum would say a
-        /// card had room it has nowhere.
-        TEST(RtxPhysicalDeviceTest, twoAperturesReportTheLargerAndNotTheirSum)
+        /// **The first discrete device nothing stops is chosen, else the first nothing stops**, and the survey says
+        /// what became of every device: an integrated card listed before a discrete one is passed over, a second
+        /// discrete one for the first, and a software rasterizer is refused with its obstacle. With no discrete card
+        /// the first standing device is chosen; with none standing, none is.
+        TEST(RtxPhysicalDeviceTest, theFirstDiscreteDeviceIsChosenAndTheSurveySaysWhatBecameOfEachDevice)
         {
-            Card split(&describeTuring);
-            VkPhysicalDeviceMemoryProperties& memory = split.mProperties.mMemory;
+            const SurveyedDevice integrated{ .mName = "Intel UHD", .mDetails = "integrated", .mObstacle = "" };
+            const SurveyedDevice rtx{ .mName = "RTX", .mDetails = "discrete", .mObstacle = "", .mDiscrete = true };
+            const SurveyedDevice second{ .mName = "RTX 2", .mDetails = "discrete", .mObstacle = "", .mDiscrete = true };
+            const SurveyedDevice software{
+                .mName = "llvmpipe", .mDetails = "software", .mObstacle = "no ray tracing pipeline"
+            };
 
-            memory.memoryHeaps[2].size = 134217728ull;
-            memory.memoryHeaps[memory.memoryHeapCount] = VkMemoryHeap{ 201326592ull, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT };
-            memory.memoryTypes[memory.memoryTypeCount] = VkMemoryType{ VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
-                    | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                memory.memoryHeapCount };
-            ++memory.memoryHeapCount;
-            ++memory.memoryTypeCount;
+            const std::vector<SurveyedDevice> laptop{ integrated, software, rtx, second };
+            ASSERT_EQ(chooseDevice(laptop), 2u);
+            EXPECT_EQ(describeSurvey(laptop, 2),
+                "  Intel UHD: passed over for a discrete device (integrated)\n"
+                "  llvmpipe: refused, no ray tracing pipeline (software)\n"
+                "  RTX: chosen\n"
+                "  RTX 2: passed over for one listed before it (discrete)");
 
-            EXPECT_EQ(split.profile().mHostWrittenBytes, 201326592ull) << "two apertures were added together";
+            const std::vector<SurveyedDevice> handheld{ software, integrated, integrated };
+            ASSERT_EQ(chooseDevice(handheld), 1u);
+            EXPECT_EQ(describeSurvey(handheld, 1),
+                "  llvmpipe: refused, no ray tracing pipeline (software)\n"
+                "  Intel UHD: chosen\n"
+                "  Intel UHD: passed over for one listed before it (integrated)");
+
+            const std::vector<SurveyedDevice> none{ software };
+            EXPECT_EQ(chooseDevice(none), std::nullopt);
+            EXPECT_EQ(describeSurvey(none, std::nullopt), "  llvmpipe: refused, no ray tracing pipeline (software)");
+            EXPECT_EQ(describeSurvey(std::vector<SurveyedDevice>{}, std::nullopt), "");
+            EXPECT_EQ(chooseDevice(std::vector<SurveyedDevice>{}), std::nullopt);
         }
     }
 }

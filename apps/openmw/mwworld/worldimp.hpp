@@ -1,10 +1,14 @@
-#ifndef GAME_MWWORLD_WORLDIMP_H
-#define GAME_MWWORLD_WORLDIMP_H
+#pragma once
 
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 
 #include <osg/ref_ptr>
 
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwphysics/raycasting.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/gibstate.hpp>
 #include <components/esm3/ragdollstate.hpp>
@@ -15,9 +19,6 @@
 #include <components/misc/rng.hpp>
 #include <components/settings/settings.hpp>
 #include <components/vfs/pathutil.hpp>
-
-#include "../mwbase/world.hpp"
-#include "../mwphysics/raycasting.hpp"
 
 #include "contentloader.hpp"
 #include "datetimemanager.hpp"
@@ -160,8 +161,9 @@ namespace MWWorld
         std::vector<std::string> mContentFiles;
 
         std::filesystem::path mUserDataPath;
+        std::filesystem::path mCachePath;
 
-        int mActivationDistanceOverride;
+        std::int32_t mActivationDistanceOverride;
 
         std::string mStartCell;
 
@@ -173,7 +175,7 @@ namespace MWWorld
         bool mTeleportEnabled;
         bool mLevitationEnabled;
         bool mGoToJail;
-        int mDaysInPrison;
+        std::int32_t mDaysInPrison;
         bool mPlayerTraveling;
         bool mPlayerInJail;
 
@@ -182,25 +184,34 @@ namespace MWWorld
         std::map<MWWorld::Ptr, MWWorld::DoorState> mDoorStates;
         ///< only holds doors that are currently moving. 1 = opening, 2 = closing
 
-        uint32_t mRandomSeed{};
+        std::uint32_t mRandomSeed{};
         bool mIdsRebuilt{};
 
         // not implemented
-        World(const World&) = delete;
-        World& operator=(const World&) = delete;
 
         void updateWeather(float duration, bool paused = false);
 
-        void initObjectInCell(const Ptr& ptr, CellStore& cell, bool adjustPos);
-        Ptr moveObjectToCell(const Ptr& ptr, CellStore* cell, ESM::Position pos, bool adjustPos);
-        Ptr copyObjectToCell(const ConstPtr& ptr, CellStore* cell, ESM::Position pos, int count, bool adjustPos);
+        void initObjectInCell(const Ptr& object, CellStore& cell, bool adjustPos);
+        Ptr moveObjectToCell(const Ptr& object, CellStore* cell, ESM::Position pos, bool adjustPos);
+        Ptr copyObjectToCell(
+            const ConstPtr& object, CellStore* cell, ESM::Position pos, std::int32_t count, bool adjustPos);
 
         void updateSoundListener();
 
-        /// `moveObject`, saying whether the reference was put somewhere else in one step rather
-        /// than walked there, which is what `RenderingManager::notifyJumped` is told.
-        Ptr moveObject(const Ptr& ptr, CellStore* newCell, const osg::Vec3f& position, bool movePhysics,
-            bool keepActive, bool jumps);
+        /// How a reference reached where `moveObject` puts it, which is what
+        /// `RenderingManager::notifyJumped` is told.
+        enum class MoveKind
+        {
+            /// Stepped there, as physics walks it.
+            Walked,
+
+            /// Put somewhere else in one step.
+            Placed,
+        };
+
+        /// `moveObject`, saying how the reference got there.
+        Ptr moveObject(const Ptr& ptr, CellStore* newCell, const Misc::WorldPosition& position, bool movePhysics,
+            bool keepActive, MoveKind kind);
 
         /// The cell a move to `position` lands `ptr` in.
         CellStore* cellForMove(const Ptr& ptr, const osg::Vec3f& position, bool moveToActive);
@@ -216,11 +227,11 @@ namespace MWWorld
         void processDoors(float duration);
         ///< Run physics simulation and modify \a world accordingly.
 
-        void doPhysics(
-            float duration, Misc::FrameClock::time_point statsEpoch, unsigned int frameNumber, Misc::FrameStats& stats);
+        void doPhysics(float duration, Misc::FrameClock::time_point statsEpoch, std::uint32_t frameNumber,
+            Misc::FrameStats& stats);
         ///< Run physics simulation and modify \a world accordingly.
 
-        void updateNavigator();
+        void updateNavigator(std::chrono::nanoseconds elapsed);
 
         // After a collision object's transform or shape changed.
         void collisionObjectChanged(
@@ -246,6 +257,8 @@ namespace MWWorld
         MWWorld::ConstPtr getClosestMarkerFromExteriorPosition(const osg::Vec3f& worldPos, const ESM::RefId& id);
 
     public:
+        World(const World&) = delete;
+        World& operator=(const World&) = delete;
         WorldModel& getWorldModel() { return mWorldModel; }
         Scene& getWorldScene() { return *mWorldScene; }
 
@@ -253,32 +266,33 @@ namespace MWWorld
         void addContainerScripts(const Ptr& reference, CellStore* cell) override;
         void removeContainerScripts(const Ptr& reference) override;
 
-        World(Resource::ResourceSystem* resourceSystem, int activationDistanceOverride, const std::string& startCell,
-            const std::filesystem::path& userDataPath);
+        World(Resource::ResourceSystem* resourceSystem, std::int32_t activationDistanceOverride, std::string startCell,
+            std::filesystem::path userDataPath, std::filesystem::path cachePath);
 
         void loadData(const Files::Collections& fileCollections, const std::vector<std::string>& contentFiles,
             const std::vector<std::string>& groundcoverFiles, ToUTF8::Utf8Encoder* encoder,
             Loading::Listener* listener);
 
         // Must be called after `loadData`.
-        void init(Debug::Level maxRecastLogLevel, MWRender::Renderer& renderer, osg::ref_ptr<osg::Group> rootNode,
-            const std::shared_ptr<SceneUtil::WorkQueue>& workQueue, SceneUtil::UnrefQueue& unrefQueue);
+        void init(Debug::Level maxRecastLogLevel, MWRender::Renderer& renderer,
+            const osg::ref_ptr<osg::Group>& rootNode, const std::shared_ptr<SceneUtil::WorkQueue>& workQueue,
+            SceneUtil::UnrefQueue& unrefQueue);
 
-        virtual ~World();
+        ~World() override;
 
-        void setRandomSeed(uint32_t seed) override;
+        void setRandomSeed(std::uint32_t seed) override;
 
         void startNewGame(bool bypass) override;
         ///< \param bypass Bypass regular game start.
 
         void clear() override;
 
-        size_t countSavedGameRecords() const override;
-        size_t countSavedGameCells() const override;
+        std::size_t countSavedGameRecords() const override;
+        std::size_t countSavedGameCells() const override;
 
         void write(ESM::ESMWriter& writer, Loading::Listener& progress) const override;
 
-        void readRecord(ESM::ESMReader& reader, uint32_t type) override;
+        void readRecord(ESM::ESMReader& reader, std::uint32_t type) override;
 
         // switch to POV before showing player's death animation
         void useDeathCamera() override;
@@ -309,20 +323,20 @@ namespace MWWorld
 
         bool isCellQuasiExterior() const override;
 
-        const std::set<CellStore*, std::less<>>& getActiveCells() const override;
+        const std::vector<CellStore*>& getActiveCells() const override;
 
         ESM::RefId getCurrentWorldspace() const;
 
         void getDoorMarkers(MWWorld::CellStore& cell, std::vector<DoorMarker>& out) override;
         ///< get a list of teleport door markers for a given cell, to be displayed on the local map
 
-        void setGlobalInt(GlobalVariableName name, int value) override;
+        void setGlobalInt(GlobalVariableName name, std::int32_t value) override;
         ///< Set value independently from real type.
 
         void setGlobalFloat(GlobalVariableName name, float value) override;
         ///< Set value independently from real type.
 
-        int getGlobalInt(GlobalVariableName name) const override;
+        std::int32_t getGlobalInt(GlobalVariableName name) const override;
         ///< Get value independently from real type.
 
         float getGlobalFloat(GlobalVariableName name) const override;
@@ -360,9 +374,9 @@ namespace MWWorld
         void fixPosition() override;
         ///< Attempt to fix position so that the player is not stuck inside the geometry.
 
-        void enable(const Ptr& ptr) override;
+        void enable(const Ptr& reference) override;
 
-        void disable(const Ptr& ptr) override;
+        void disable(const Ptr& reference) override;
 
         void advanceTime(double hours, bool incremental = false) override;
         ///< Advance in-game time.
@@ -379,9 +393,9 @@ namespace MWWorld
 
         MWWorld::WeatherStore& getAllWeather() const override;
 
-        int getCurrentWeatherScriptId() const override;
+        std::int32_t getCurrentWeatherScriptId() const override;
         const MWWorld::Weather* getCurrentWeather() const override;
-        int getNextWeatherScriptId() const override;
+        std::int32_t getNextWeatherScriptId() const override;
         const MWWorld::Weather* getNextWeather() const override;
 
         float getWeatherTransition() const override;
@@ -392,18 +406,18 @@ namespace MWWorld
 
         void setWeatherRainLook(float streak, float haze, float mx, float my) override;
 
-        unsigned int getNightDayMode() const override;
+        std::uint32_t getNightDayMode() const override;
 
-        int getMasserPhase() const override;
+        std::int32_t getMasserPhase() const override;
 
-        int getSecundaPhase() const override;
+        std::int32_t getSecundaPhase() const override;
 
         std::vector<MWWorld::Moon> getCurrentMoons() const override;
 
         void setMoonColour(bool red) override;
 
-        void modRegion(ESM::RefId regionid, const std::map<ESM::RefId, uint8_t>& chances) override;
-        const std::map<ESM::RefId, uint8_t>& getRegionWeatherChances(ESM::RefId regionid) const override;
+        void modRegion(ESM::RefId regionid, const std::map<ESM::RefId, std::uint8_t>& chances) override;
+        const std::map<ESM::RefId, std::uint8_t>& getRegionWeatherChances(ESM::RefId regionid) const override;
 
         void changeToInteriorCell(const std::string_view cellName, const ESM::Position& position, bool adjustPlayerPos,
             bool changeEvent = true) override;
@@ -426,15 +440,15 @@ namespace MWWorld
 
         void undeleteObject(const Ptr& ptr) override;
 
-        MWWorld::Ptr moveObject(
-            const Ptr& ptr, const osg::Vec3f& position, bool movePhysics = true, bool moveToActive = false) override;
+        MWWorld::Ptr moveObject(const Ptr& ptr, const Misc::WorldPosition& position, bool movePhysics = true,
+            bool moveToActive = false) override;
         ///< @return an updated Ptr in case the Ptr's cell changes
 
-        MWWorld::Ptr moveObject(const Ptr& ptr, CellStore* newCell, const osg::Vec3f& position, bool movePhysics = true,
-            bool keepActive = false) override;
+        MWWorld::Ptr moveObject(const Ptr& ptr, CellStore* newCell, const Misc::WorldPosition& position,
+            bool movePhysics = true, bool keepActive = false) override;
         ///< @return an updated Ptr
 
-        MWWorld::Ptr moveObjectBy(const Ptr& ptr, const osg::Vec3f& vec, bool moveToActive) override;
+        MWWorld::Ptr moveObjectBy(const Ptr& ptr, const osg::Vec3d& vec, bool moveToActive) override;
         ///< @return an updated Ptr
 
         void scaleObject(const Ptr& ptr, float scale, bool force = false) override;
@@ -465,7 +479,7 @@ namespace MWWorld
         ///< Place an object. Makes a copy of the Ptr.
 
         MWWorld::Ptr safePlaceObject(const MWWorld::ConstPtr& ptr, const MWWorld::ConstPtr& referenceObject,
-            MWWorld::CellStore* referenceCell, int direction, float distance) override;
+            MWWorld::CellStore* referenceCell, std::int32_t direction, float distance) override;
         ///< Place an object in a safe place next to \a referenceObject. \a direction and \a distance specify the wanted
         ///< placement
         /// relative to \a referenceObject (but the object may be placed somewhere else if the wanted location is
@@ -499,12 +513,12 @@ namespace MWWorld
 
         void update(float duration, bool paused);
         void updatePhysics(float duration, bool paused, Misc::FrameClock::time_point statsEpoch,
-            unsigned int frameNumber, Misc::FrameStats& stats);
+            std::uint32_t frameNumber, Misc::FrameStats& stats);
 
         void updateFocusObject();
 
         MWWorld::Ptr placeObject(
-            const MWWorld::Ptr& object, float cursorX, float cursorY, int amount, bool copy = true) override;
+            const MWWorld::Ptr& object, float cursorX, float cursorY, std::int32_t amount, bool copy = true) override;
         ///< copy and place an object into the gameworld at the specified cursor position
         /// @param object
         /// @param cursor X (relative 0-1)
@@ -512,7 +526,7 @@ namespace MWWorld
         /// @param number of objects to place
 
         MWWorld::Ptr dropObjectOnGround(
-            const MWWorld::Ptr& actor, const MWWorld::Ptr& object, int amount, bool copy = true) override;
+            const MWWorld::Ptr& actor, const MWWorld::Ptr& object, std::int32_t amount, bool copy = true) override;
         ///< copy and place an object into the gameworld at the given actor's position
         /// @param actor giving the dropped object position
         /// @param object
@@ -572,16 +586,16 @@ namespace MWWorld
             const MWWorld::ConstPtr& object) override; ///< @return true if the player is colliding with \a object
         bool getActorCollidingWith(
             const MWWorld::ConstPtr& object) override; ///< @return true if any actor is colliding with \a object
-        void hurtStandingActors(const MWWorld::ConstPtr& object, float dmgPerSecond) override;
+        void hurtStandingActors(const MWWorld::ConstPtr& object, float healthPerSecond) override;
         ///< Apply a health difference to any actors standing on \a object.
         /// To hurt actors, healthPerSecond should be a positive value. For a negative value, actors will be healed.
-        void hurtCollidingActors(const MWWorld::ConstPtr& object, float dmgPerSecond) override;
+        void hurtCollidingActors(const MWWorld::ConstPtr& object, float healthPerSecond) override;
         ///< Apply a health difference to any actors colliding with \a object.
         /// To hurt actors, healthPerSecond should be a positive value. For a negative value, actors will be healed.
 
         float getWindSpeed() const override;
 
-        void getContainersOwnedBy(const MWWorld::ConstPtr& npc, std::vector<MWWorld::Ptr>& out) override;
+        void getContainersOwnedBy(const MWWorld::ConstPtr& owner, std::vector<MWWorld::Ptr>& out) override;
         ///< get all containers in active cells owned by this Npc
         void getItemsOwnedBy(const MWWorld::ConstPtr& npc, std::vector<MWWorld::Ptr>& out) override;
         ///< get all items in active cells owned by this Npc
@@ -594,7 +608,7 @@ namespace MWWorld
 
         void enableActorCollision(const MWWorld::Ptr& actor, bool enable) override;
 
-        int canRest() const override;
+        std::int32_t canRest() const override;
         ///< check if the player is allowed to rest
 
         void rest(double hours) override;
@@ -606,7 +620,7 @@ namespace MWWorld
         void reattachPlayerCamera() override;
 
         /// \todo this does not belong here
-        std::vector<char> screenshot(int w, int h) override;
+        std::vector<char> screenshot(std::int32_t w, std::int32_t h) override;
 
         /// Find center of exterior cell above land surface
         /// \return false if exterior with given name not exists, true otherwise
@@ -646,7 +660,7 @@ namespace MWWorld
          * @brief Cast the actual spell, should be called mid-animation
          * @param actor
          */
-        void castSpell(const MWWorld::Ptr& actor, bool manualSpell = false) override;
+        void castSpell(const MWWorld::Ptr& actor, bool scriptedSpell = false) override;
 
         void launchMagicBolt(const ESM::RefId& spellId, const MWWorld::Ptr& caster, const osg::Vec3f& fallbackDirection,
             ESM::RefNum item, const std::optional<MWMechanics::MovingTarget>& movingTarget) override;
@@ -725,7 +739,7 @@ namespace MWWorld
         void setVisibilityGate(std::uint32_t gate, Terrain::GateState state) override;
 
         /// Return physical or rendering half extents of the given actor.
-        osg::Vec3f getHalfExtents(const MWWorld::ConstPtr& actor, bool rendering = false) const override;
+        osg::Vec3f getHalfExtents(const MWWorld::ConstPtr& object, bool rendering = false) const override;
 
         /// Export scene graph to a file and return the filename.
         /// \param ptr object to export scene graph for (if empty, export entire scene graph)
@@ -751,7 +765,7 @@ namespace MWWorld
 
         bool isAreaOccupiedByOtherActor(const MWWorld::ConstPtr& actor, const osg::Vec3f& position) const override;
 
-        void reportStats(unsigned int frameNumber, Misc::FrameStats& stats) const override;
+        void reportStats(std::uint32_t frameNumber, Misc::FrameStats& stats) const override;
 
         std::vector<MWWorld::Ptr> getAll(const ESM::RefId& id) override;
 
@@ -766,5 +780,3 @@ namespace MWWorld
         void setActorActive(const MWWorld::Ptr& ptr, bool value) override;
     };
 }
-
-#endif

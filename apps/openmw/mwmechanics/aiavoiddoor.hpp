@@ -1,5 +1,6 @@
-#ifndef GAME_MWMECHANICS_AIAVOIDDOOR_H
-#define GAME_MWMECHANICS_AIAVOIDDOOR_H
+#pragma once
+
+#include <cstdint>
 
 #include "typedaipackage.hpp"
 
@@ -33,7 +34,7 @@ namespace MWMechanics
         float mDuration;
         const MWWorld::ConstPtr mDoorPtr;
         osg::Vec3f mLastPos;
-        int mDirection;
+        std::int32_t mDirection;
 
         bool isStuck(const osg::Vec3f& actorPos) const;
 
@@ -42,4 +43,3 @@ namespace MWMechanics
         float getAdjustedAngle() const;
     };
 }
-#endif

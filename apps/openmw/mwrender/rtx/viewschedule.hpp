@@ -35,7 +35,7 @@ namespace MWRender
         /// Draws the pictures asked for since the last flush: every subject's and up to `worldViews`
         /// of the world's, the rest waiting for the next. A picture of the world whose ground
         /// `ground` has not stood yet waits for it and counts nothing against the budget. Each
-        /// view drawn is handed `drawn`.
+        /// view drawn is handed `ground` and `drawn`.
         template <class Ground, class... Drawn>
         void draw(const std::uint32_t worldViews, const Ground& ground, Drawn&... drawn)
         {
@@ -59,10 +59,22 @@ namespace MWRender
                 if (view->isOfWorld())
                     ++world;
 
-                view->draw(drawn...);
+                view->draw(ground, drawn...);
             }
 
             mDrawing.clear();
+        }
+
+        /// Hands over every view of `alive` whose scene holds room up (`View::holdsRoom`) and that the next flush
+        /// does not draw, which hands it over itself: once a frame, before the flush, each handed `handed`. A view
+        /// is handed over while it holds a slot a drain waits to move, whether or not anything shows it.
+        template <class Alive, class... Handed>
+        void handOverHolding(const Alive& alive, Handed&... handed)
+        {
+            assert(!isDrawing() && "a hand-over inside a flush");
+            for (View* view : alive)
+                if (view->holdsRoom() && std::find(mDeferred.begin(), mDeferred.end(), view) == mDeferred.end())
+                    view->handOver(handed...);
         }
 
         /// Whether a flush is in progress, which a flush inside a flush must not be.

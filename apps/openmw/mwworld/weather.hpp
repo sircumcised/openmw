@@ -1,7 +1,7 @@
-#ifndef GAME_MWWORLD_WEATHER_H
-#define GAME_MWWORLD_WEATHER_H
+#pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -11,15 +11,14 @@
 #include <osg/Vec2f>
 #include <osg/Vec4f>
 
+#include <apps/openmw/mwbase/soundmanager.hpp>
+#include <apps/openmw/mwrender/skystate.hpp>
+#include <apps/openmw/mwrender/skyutil.hpp>
 #include <components/esm/refid.hpp>
 #include <components/fallback/fallback.hpp>
+#include <components/misc/rng.hpp>
 #include <components/sky/timeofday.hpp>
 #include <components/vfs/pathutil.hpp>
-
-#include "../mwbase/soundmanager.hpp"
-
-#include "../mwrender/skystate.hpp"
-#include "../mwrender/skyutil.hpp"
 
 namespace ESM
 {
@@ -52,7 +51,7 @@ namespace MWWorld
     {
         std::string_view mName;
         MWRender::MoonState::Phase mPhase;
-        unsigned int mPhaseValue;
+        std::uint32_t mPhaseValue;
         float mAlpha;
     };
 
@@ -62,12 +61,6 @@ namespace MWWorld
         ExteriorNight = 1,
         InteriorDay = 2
     };
-
-    // Lifted to components/sky so a renderer can light an hour without the game
-    using WeatherSetting = Sky::WeatherSetting;
-    using TimeOfDaySettings = Sky::TimeOfDaySettings;
-    template <typename T>
-    using TimeOfDayInterpolator = Sky::TimeOfDayInterpolator<T>;
 
     /// Defines a single weather setting (according to INI)
     class Weather
@@ -92,70 +85,70 @@ namespace MWWorld
         std::array<ESM::RefId, 4> mThunderSoundID;
 
         // Sky (atmosphere) color
-        TimeOfDayInterpolator<osg::Vec4f> mSkyColor;
+        Sky::TimeOfDayInterpolator<osg::Vec4f> mSkyColor;
         // Fog color
-        TimeOfDayInterpolator<osg::Vec4f> mFogColor;
+        Sky::TimeOfDayInterpolator<osg::Vec4f> mFogColor;
         // Ambient lighting color
-        TimeOfDayInterpolator<osg::Vec4f> mAmbientColor;
+        Sky::TimeOfDayInterpolator<osg::Vec4f> mAmbientColor;
         // Sun (directional) lighting color
-        TimeOfDayInterpolator<osg::Vec4f> mSunColor;
+        Sky::TimeOfDayInterpolator<osg::Vec4f> mSunColor;
 
         // Fog depth/density
-        TimeOfDayInterpolator<float> mLandFogDepth;
+        Sky::TimeOfDayInterpolator<float> mLandFogDepth;
 
         // Color modulation for the sun itself during sunset
         osg::Vec4f mSunDiscSunsetColor;
 
         osg::Vec3f mStormDirection;
         osg::Vec3f mStormParticleRotation;
-        int mScriptId;
+        std::int32_t mScriptId{};
 
         // Used by scripts to animate signs, etc based on the wind (GetWindSpeed)
-        float mWindSpeed;
+        float mWindSpeed{};
 
         // Cloud animation speed multiplier
-        float mCloudSpeed;
+        float mCloudSpeed{};
 
         // Value between 0 and 1, defines the strength of the sun glare effect.
         // Also appears to modify how visible the sun, moons, and stars are for various weather effects.
-        float mGlareView;
+        float mGlareView{};
 
         // Fog factor and offset used with distant land rendering.
         struct
         {
             float FogFactor;
             float FogOffset;
-        } mDL;
+        } mDL{};
 
         // How fast does rain travel down?
         // In Morrowind.ini this is set globally, but we may want to change it per weather later.
-        float mRainSpeed;
+        float mRainSpeed{};
 
         // How often does a new rain mesh spawn?
-        float mRainEntranceSpeed;
+        float mRainEntranceSpeed{};
 
         // Maximum count of rain particles
-        int mRainMaxRaindrops;
+        std::int32_t mRainMaxRaindrops{};
 
         // Radius of rain effect
-        float mRainDiameter;
+        float mRainDiameter{};
 
         // Transition threshold to spawn rain
-        float mRainThreshold;
+        float mRainThreshold{};
 
         // Height of rain particles spawn
-        float mRainMinHeight;
-        float mRainMaxHeight;
+        float mRainMinHeight{};
+        float mRainMaxHeight{};
 
-        float mCloudsMaximumPercent;
-        float mTransitionDelta;
+        float mCloudsMaximumPercent{};
+        float mTransitionDelta{};
 
         // Note: In MW, only thunderstorms support these attributes, but in the interest of making weather more
         // flexible, these settings are imported for all weather types. Only thunderstorms will normally have any
         // non-zero values.
-        float mThunderFrequency;
-        float mThunderThreshold;
-        float mFlashDecrement;
+        float mThunderFrequency{};
+        float mThunderThreshold{};
+        float mFlashDecrement{};
 
         // Note: For Weather Blight, there is a "Disease Chance" (=0.1) setting. But according to MWSFD this feature
         // is broken in the vanilla game and was disabled.
@@ -168,7 +161,7 @@ namespace MWWorld
         void blank();
 
     private:
-        float mFlashBrightness;
+        float mFlashBrightness{};
 
         void flashDecrement(const float elapsedSeconds);
         float thunderChance(const float transitionRatio, const float elapsedSeconds) const;
@@ -180,11 +173,18 @@ namespace MWWorld
         // - Characters will animate their hand to protect eyes from the storm when looking in its direction (idlestorm
         // animation)
         // - Slower movement when walking against the storm (fStromWalkMult)
-        bool mIsStorm;
-        bool mRipplesEnabled;
-        bool mUseTorches;
-        bool mOcclusionEnabled;
+        bool mIsStorm{};
+        bool mRipplesEnabled{};
+        bool mUseTorches{};
+        bool mOcclusionEnabled{};
     };
+
+    /// The wind's speed a frame on from `currentSpeed` under `weather`: a step drawn from `prng` either way, kept where
+    /// it stays within half and twice the weather's gusts, eight times its wind speed and at most 70, at which a still
+    /// wind starts. **No step on a paused frame**, as `Weather::calculateThunder` strikes none:
+    /// `WeatherManager::update` keeps nothing a paused frame computes, so the draw would only use up the world's
+    /// generator, which a save keeps, and shake the paused sky.
+    float windSpeedAfter(const Weather& weather, float currentSpeed, bool paused, Misc::Rng::Generator& prng);
 
     class WeatherStore;
 
@@ -195,11 +195,13 @@ namespace MWWorld
         explicit RegionWeather(const ESM::Region& region);
         explicit RegionWeather(const ESM::RegionWeatherState& state);
 
+        // The region's weather converts to the state a save holds.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         operator ESM::RegionWeatherState() const;
 
-        void setChances(const std::map<ESM::RefId, uint8_t>& chances, const WeatherStore& store);
-        const std::map<ESM::RefId, uint8_t>& getChances() const { return mChances; }
-        uint8_t getChance(ESM::RefId weather) const;
+        void setChances(const std::map<ESM::RefId, std::uint8_t>& chances, const WeatherStore& store);
+        const std::map<ESM::RefId, std::uint8_t>& getChances() const { return mChances; }
+        std::uint8_t getChance(ESM::RefId weather) const;
 
         void setWeather(ESM::RefId weatherID);
 
@@ -207,7 +209,7 @@ namespace MWWorld
 
     private:
         ESM::RefId mWeather;
-        std::map<ESM::RefId, uint8_t> mChances;
+        std::map<ESM::RefId, std::uint8_t> mChances;
 
         void chooseNewWeather(const WeatherStore& store);
     };
@@ -216,7 +218,7 @@ namespace MWWorld
     class MoonModel
     {
     public:
-        MoonModel(const std::string& name);
+        explicit MoonModel(const std::string& name);
         MoonModel(float fadeInStart, float fadeInFinish, float fadeOutStart, float fadeOutFinish, float axisOffset,
             float speed, float dailyIncrement, float fadeStartAngle, float fadeEndAngle, float moonShadowEarlyFadeAngle,
             float sunriseHour, float sunsetHour);
@@ -236,13 +238,13 @@ namespace MWWorld
         static constexpr float sRiseHourEpsilon = 1e-4f;
 
         // The moon repeats itself over this cycle.
-        static constexpr int sDaysPerPhase = 3;
-        static constexpr int sPhasesPerCycle = 8;
-        static constexpr int sDaysPerCycle = sDaysPerPhase * sPhasesPerCycle;
+        static constexpr std::int32_t sDaysPerPhase = 3;
+        static constexpr std::int32_t sPhasesPerCycle = 8;
+        static constexpr std::int32_t sDaysPerCycle = sDaysPerPhase * sPhasesPerCycle;
 
         // This arises from the start date of 16 Last Seed, 427 (with 17 increments).
         // TODO: Find an alternate formula that doesn't rely on this day being fixed.
-        static constexpr int sStartIncrements = 17;
+        static constexpr std::int32_t sStartIncrements = 17;
 
         float mFadeInStart;
         float mFadeInFinish;
@@ -250,7 +252,7 @@ namespace MWWorld
         float mFadeOutFinish;
         float mAxisOffset;
         float mSpeed;
-        float mDegreesPerHour;
+        float mDegreesPerHour{};
         float mDailyIncrement;
         float mFadeStartAngle;
         float mFadeEndAngle;
@@ -261,15 +263,15 @@ namespace MWWorld
         CycleDay mCycle[sDaysPerCycle];
 
         static float hourOfDay(float hours);
-        static int dayOfCycle(int gameDay);
-        static MWRender::MoonState::Phase phase(int gameDay, bool postHandover);
+        static std::int32_t dayOfCycle(std::int32_t gameDay);
+        static MWRender::MoonState::Phase phase(std::int32_t gameDay, bool postHandover);
 
         void calculateSettings();
         void buildCycle();
 
         float hoursUntilVisible() const;
         float hoursUntilInvisible() const;
-        float riseHour(int gameDay) const;
+        float riseHour(std::int32_t gameDay) const;
         float handoverHour(float prevRiseHour, float nextRiseHour) const;
         float rotation(float hours) const;
         float angle(float gameHour, float riseHour) const;
@@ -289,11 +291,12 @@ namespace MWWorld
         WeatherStore() = default;
         WeatherStore(const WeatherStore&) = delete;
         WeatherStore& operator=(const WeatherStore&) = delete;
+        ~WeatherStore() = default;
 
         void reset();
 
-        size_t getSize() const { return mShared.size(); }
-        const Weather* at(size_t index) const { return mShared.at(index); }
+        std::size_t getSize() const { return mShared.size(); }
+        const Weather* at(std::size_t index) const { return mShared.at(index); }
 
         const Weather* search(ESM::RefId id) const;
         const Weather* find(ESM::RefId id) const;
@@ -333,8 +336,8 @@ namespace MWWorld
         /// nothing is left held once the harness stops asking.
         void holdWeather(ESM::RefId current, ESM::RefId next, float crossed);
 
-        void modRegion(ESM::RefId regionID, const std::map<ESM::RefId, uint8_t>& chances);
-        const std::map<ESM::RefId, uint8_t>& getRegionChances(ESM::RefId regionID) const;
+        void modRegion(ESM::RefId regionID, const std::map<ESM::RefId, std::uint8_t>& chances);
+        const std::map<ESM::RefId, std::uint8_t>& getRegionChances(ESM::RefId regionID) const;
         void playerTeleported(const ESM::RefId& playerRegion, bool isExterior);
 
         /**
@@ -384,14 +387,14 @@ namespace MWWorld
         /// `MoonState::phaseToInt` counts it: the last exterior's, as vanilla answers indoors, and
         /// the date's where no exterior update ran since a new game or a load — a game started
         /// in the prison ship, or a save loaded indoors, which the sky's own state does not know.
-        unsigned int getMoonPhase(std::size_t index, const TimeStamp& time) const;
+        std::uint32_t getMoonPhase(std::size_t index, const TimeStamp& time) const;
 
         /// What this settled about the sky, for whatever draws it.
         const MWRender::SkyState& getSkyState() const { return mSky; }
 
         void write(ESM::ESMWriter& writer, Loading::Listener& progress) const;
 
-        bool readRecord(ESM::ESMReader& reader, uint32_t type);
+        bool readRecord(ESM::ESMReader& reader, std::uint32_t type);
 
         void clear();
 
@@ -411,7 +414,7 @@ namespace MWWorld
         /// upstream's name, so the code that fills it reads as upstream's, and `update` moves the
         /// result upstream's `calculateWeatherResult` returns into its `mWeather`.
         MWRender::SkyState mSky;
-        TimeOfDaySettings& mTimeSettings = mSky.mTimes;
+        Sky::TimeOfDaySettings& mTimeSettings = mSky.mTimes;
 
         /// The record `mSky.mWeather` names, copied at each update and named in its place: the
         /// renderers read it while the Lua worker runs, and a global script writes a record's
@@ -419,12 +422,12 @@ namespace MWWorld
         Weather mShownWeather;
 
         // fading of night skydome
-        TimeOfDayInterpolator<float> mNightFade;
+        Sky::TimeOfDayInterpolator<float> mNightFade;
 
         float mHoursBetweenWeatherChanges;
 
         // underwater fog not really related to weather, but we handle it here because it's convenient
-        TimeOfDayInterpolator<float> mUnderwaterFog;
+        Sky::TimeOfDayInterpolator<float> mUnderwaterFog;
 
         WeatherStore* mWeatherStore;
         MoonModel mMasser;
@@ -470,11 +473,9 @@ namespace MWWorld
 
         MWRender::WeatherResult calculateWeatherResult(
             const float gameHour, const float elapsedSeconds, const bool isPaused) const;
-        MWRender::WeatherResult calculateResult(const Weather& weather, const float gameHour) const;
-        MWRender::WeatherResult calculateTransitionResult(
-            const Weather& currentWeather, const Weather& nextWeather, const float factor, const float gameHour) const;
-        float calculateWindSpeed(const Weather& weather, float currentSpeed) const;
+        MWRender::WeatherResult calculateResult(
+            const Weather& current, const float gameHour, const bool isPaused) const;
+        MWRender::WeatherResult calculateTransitionResult(const Weather& currentWeather, const Weather& nextWeather,
+            const float factor, const float gameHour, const bool isPaused) const;
     };
 }
-
-#endif // GAME_MWWORLD_WEATHER_H

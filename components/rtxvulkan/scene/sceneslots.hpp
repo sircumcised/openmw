@@ -1,7 +1,6 @@
 #pragma once
 
 #include <memory>
-#include <vector>
 
 #include <components/rtx/common/slots.hpp>
 #include <components/rtx/renderer/slot.hpp>
@@ -44,15 +43,16 @@ namespace Rtx
         const DeviceScene& at(SceneSlot slot) const;
         DeviceScene& at(SceneSlot slot);
 
-        /// `visit` over every scene a slot holds, the world's first.
-        template <class Visit>
+        /// `visit` over every scene a slot holds and its slot, the world's first.
+        template <std::invocable<SceneSlot, DeviceScene&> Visit>
         void forEach(Visit&& visit)
         {
             if (mWorld != nullptr)
-                visit(*mWorld);
-            for (const std::unique_ptr<DeviceScene>& view : mViews)
-                if (view != nullptr)
-                    visit(*view);
+                visit(SceneSlot::world(), *mWorld);
+            const auto views = mViews.getRows();
+            for (std::uint32_t at = 0; at < views.size(); ++at)
+                if (views[ViewRow(at)] != nullptr)
+                    visit(SceneSlot::view(at), *views[ViewRow(at)]);
         }
 
     private:
@@ -60,7 +60,8 @@ namespace Rtx
         std::unique_ptr<DeviceScene>& slotAt(SceneSlot slot);
 
         std::unique_ptr<DeviceScene> mWorld;
-        std::vector<std::unique_ptr<DeviceScene>> mViews;
-        SlotPool mFreeViews;
+        /// A freed slot's scene is let go at its drop, so a null row is a slot nothing holds whether or not it is out.
+        using ViewRow = RowIndex<struct ViewSceneRows>;
+        SlotRows<std::unique_ptr<DeviceScene>, ViewRow> mViews;
     };
 }

@@ -9,31 +9,31 @@
 #include <string_view>
 #include <vector>
 
-#include <apps/rtxtool/compare.hpp>
 #include <apps/rtxtool/model/benchrun.hpp>
+#include <apps/rtxtool/model/exitstatus.hpp>
 #include <apps/rtxtool/model/pictureshelf.hpp>
 #include <components/misc/result.hpp>
-#include <components/rtx/frame/frameextents.hpp>
 #include <components/rtx/frame/reconstruction.hpp>
 #include <components/rtx/shaders/look.h>
+
+#include "compare.hpp"
 
 namespace RtxTool
 {
     /// How many frames an unfiltered picture at a held exposure warms up over: its one history is
     /// the air's, which keeps `FOG_VOLUME_HISTORY` of itself a frame, so this is where the air's
     /// weight on the frame the cut left falls under what `sHistoryFrames` leaves of the
-    /// accumulator's, `(1 - 1/N)^4N`: 39 at a history of 0.9 and an `N` of 32, against 128.
-    inline const std::uint32_t sAirFrames = static_cast<std::uint32_t>(std::ceil(
-        std::log(std::pow(1.0 - 1.0 / static_cast<double>(Rtx::Shaders::ACCUMULATE_FRAMES), double(sHistoryFrames)))
-        / std::log(static_cast<double>(Rtx::Shaders::FOG_VOLUME_HISTORY))));
+    /// longest history's, `(1 - 1/N)^4N`: 39 at a history of 0.9 and an `N` of 32, against 128.
+    inline const std::uint32_t sAirFrames = static_cast<std::uint32_t>(
+        std::ceil(std::log(std::pow(1.0 - 1.0 / static_cast<double>(Rtx::Shaders::ACCUMULATE_FRAMES),
+                      static_cast<double>(sHistoryFrames)))
+            / std::log(static_cast<double>(Rtx::Shaders::FOG_VOLUME_HISTORY))));
 
-    /// How many frames `noise` averages into the reference, and into the bar. **The reference at
-    /// 256**: a second reference drawn from another sequence stood 5 levels from it at the 99th
-    /// percentile at the Seyda Neen pier, so what is left of its own noise does not decide a bias.
-    /// **The bar at 16 is a decision, not a derivation**: the frame a player sees is to be as clean
-    /// as sixteen samples a pixel, a quarter of one sample's noise. Moving it moves what the claim
-    /// says. A frame whose history could not hold that many is held to what it could —
-    /// `noiseBarFramesAfter`.
+    /// How many frames `noise` averages into the reference, and into the bar. The reference at 256: a second
+    /// reference drawn from another sequence stood 5 levels from it at the 99th percentile at the Seyda Neen pier,
+    /// so what is left of its own noise does not decide a bias. The bar at 16 is a decision, not a derivation: the
+    /// frame a player sees is to be as clean as sixteen samples a pixel. A frame whose history could not hold that
+    /// many is held to what it could (`NoiseFrame::mBar`).
     inline constexpr std::uint32_t sNoiseReferenceFrames = 256;
     inline constexpr std::uint32_t sNoiseBarFrames = 16;
 
@@ -59,18 +59,6 @@ namespace RtxTool
     /// of world, which over 150 units is a player running.
     inline constexpr std::uint32_t sNoiseFlightFrames = 30;
 
-    /// How many frames the bar averages for a frame whose history is `frames` long: as many samples a
-    /// shown pixel as that history could hold, and never more than `sNoiseBarFrames`.
-    ///
-    /// **A trace that covers fewer pixels than it shows has fewer samples to show.** An upscaled mode
-    /// traces the share `extents` say of the shown pixels, so after a flight's thirty frames quality
-    /// holds at most 13 samples a shown pixel and ultra performance 3, however well each is used.
-    /// Held to sixteen, every upscaled mode failed strafed by arithmetic, in the order of their
-    /// shares (the pond 2.64 at quality to 3.41 at ultra performance, against 2.54); held to what it
-    /// had, the verdict says whether the chain uses its samples as well as plain averaging does.
-    /// Rounded down, since the history holds at most that many; never under one.
-    std::uint32_t noiseBarFramesAfter(std::uint32_t frames, const Rtx::FrameExtents& extents);
-
     /// How `noise` takes the frame it judges, out of what the line asked.
     struct NoiseFrame
     {
@@ -78,28 +66,30 @@ namespace RtxTool
         /// one every picture of a place converges over.
         std::optional<std::uint32_t> mWarmup;
 
-        /// How many frames the bar averages: `noiseBarFramesAfter` the history the frame holds.
-        std::uint32_t mBarFrames = 0;
+        /// How many frames the bar averages: as many samples a shown pixel as the frame's history holds, never more
+        /// than `sNoiseBarFrames`, settled once the renderer has made the run's extents. A trace that covers fewer
+        /// pixels than it shows has fewer samples to show: an upscaled mode traces the share its extents say, so
+        /// after a flight's thirty frames quality holds at most 13 samples a shown pixel and ultra performance 3.
+        /// Held to sixteen, every upscaled mode failed strafed by arithmetic (the pond 2.64 at quality to 3.41 at
+        /// ultra performance, against 2.54); held to what it had, the verdict says whether the chain uses its
+        /// samples as well as plain averaging does.
+        HeldFrames mBar;
     };
 
-    /// The frame `noise` judges: standing after its history converged, flown in over
-    /// `sNoiseFlightFrames` where `flies`, or `cut` frames after the cut its stop begins with.
-    /// **Each held to what its history could hold**, standing as well: its warm-up is
-    /// `sHistoryFrames`, so its history holds `sHistoryFrames + 2` frames, which at ultra
-    /// performance is fewer samples a shown pixel than `sNoiseBarFrames`.
+    /// The frame `noise` judges: standing after its history converged, flown in over `sNoiseFlightFrames` where
+    /// `flies`, or `cut` frames after the cut its stop begins with, each held to what its history could hold.
+    /// Standing too: its warm-up is `sHistoryFrames`, so its history holds `sHistoryFrames + 2` frames, which at
+    /// ultra performance is fewer samples a shown pixel than `sNoiseBarFrames`.
     ///
-    /// **A stop begins with a cut already** (`Stager::forgetHistory`), and its first frame, the one
-    /// the cut resets, draws the world and is not measured. So the frame `cut` frames after it is a
-    /// warm-up of `cut - 1`, and its history holds `cut + 1` frames, which is what its bar holds —
-    /// where the world stands whole on the stop's first frame, as it does at a place earlier stops
-    /// already loaded. A stop that waited for its world says so in the run's notes, and its frame
-    /// then holds the frames it waited as well.
-    /// That is where the fireflies were reported: the first frames after a door, a load or a
-    /// teleport, before a history holds enough to tell a rare bright bounce from the light.
+    /// A stop begins with a cut already (`Staging::forgetHistory`), and its first frame, the one the cut resets, is
+    /// not measured. So the frame `cut` frames after it is a warm-up of `cut - 1` and its history holds `cut + 1`
+    /// frames, which is what its bar holds, where the world stands whole on the stop's first frame; a stop that
+    /// waited for its world says so in the run's notes, and its frame then holds the frames it waited as well. That
+    /// is where the fireflies were reported: the first frames after a door, a load or a teleport, before a history
+    /// can tell a rare bright bounce from the light.
     ///
     /// A cut and a flight are two ways to take the frame, and a line naming both is refused.
-    Misc::Result<NoiseFrame, std::string> noiseFrameFor(
-        std::uint32_t cut, bool flies, const Rtx::FrameExtents& extents);
+    Result<NoiseFrame, std::string> noiseFrameFor(std::uint32_t cut, bool flies);
 
     /// What `noise` names the pictures of a place, after the place's own name: the reference, the
     /// bar, the bar's limit and the frame's mean. The frame is the place's name alone.
@@ -124,8 +114,8 @@ namespace RtxTool
 
     /// One place's frame as `judgeNoise` measured it, which its line prints and `writeNoiseRecord`
     /// writes: the frame's noise against its own mean and the bar's against the bar's limit, each by
-    /// the mean and the 99th percentile, each one's bias against the reference, and the frame's
-    /// fireflies in a thousand pixels.
+    /// the mean and the 99th percentile, each one's bias against the reference, the frame's
+    /// fireflies in a thousand pixels, and its noisiest tile.
     struct NoiseFigures
     {
         std::string mPlace;
@@ -134,6 +124,7 @@ namespace RtxTool
         double mBias = 0.0;
         double mBarBias = 0.0;
         double mFireflies = 0.0;
+        TileNoise mWorstTile;
 
         /// Whether the frame is as clean as its bar, by the mean and at the 99th percentile.
         bool clean() const { return mNoise.mMean <= mBarNoise.mMean && mNoise.mP99 <= mBarNoise.mP99; }
@@ -145,28 +136,30 @@ namespace RtxTool
     /// What `noise --versus` names the second side's pictures of a place, after the place's name.
     inline constexpr std::string_view sNoiseVersusSuffix = "-versus";
 
-    /// Takes the five pictures `noise` wrote of each of `places` into `wrote`, kept on `drawn` as they
-    /// were written, and says whether each frame is as clean as its bar: **its noise** — how far it stands from its own
-    /// mean — no more than the bar's from the bar's own limit, by the mean and at the 99th percentile. Beside it,
-    /// **each one's bias**: how far its mean stands from the reference, blurred by `sNoiseBiasBlur`. Returns a process
-    /// exit status, non-zero where any frame is noisier than its bar, any picture was not written or is of another
-    /// size, or no place was named.
+    /// Takes the five pictures `noise` wrote of each of `places` into `wrote`, kept on `drawn`, and says whether
+    /// each frame is as clean as its bar: its noise, how far it stands from its own mean, no more than the bar's
+    /// from the bar's own limit, by the mean and at the 99th percentile. Beside it, each one's bias: how far its
+    /// mean stands from the reference, blurred by `sNoiseBiasBlur`. Differed where a frame is noisier than its bar,
+    /// failed where a picture was not written or is of another size, or no place was named.
     ///
-    /// **Noise against noise, because a frame and its bar are drawn two ways.** Held to the one
-    /// reference, each carried the difference between its own reconstruction and the reference's
-    /// box over the pixel as well: at the Seyda Neen shore, three native frames of independent draws
-    /// stood 0.27 apart and each 1.83 from the reference, and their mean stood 1.83 from it too —
-    /// FSR's kernel against the box, which failed every upscaled mode as noise it was not.
+    /// Noise against noise, because a frame and its bar are drawn two ways: held to the one reference, each also
+    /// carried the difference between its own reconstruction and the reference's box over the pixel (at the Seyda
+    /// Neen shore three native frames of independent draws stood 0.27 apart and each 1.83 from the reference, and
+    /// so did their mean: FSR's kernel against the box, which failed every upscaled mode as noise it was not).
     ///
     /// @param barFrames how many frames the bars averaged, which the report names.
     /// @param measured where each place measured is appended, for `writeNoiseRecord`.
-    int judgeNoise(const PictureShelf& drawn, const std::filesystem::path& wrote, std::span<const NoiseSide> places,
-        std::uint32_t barFrames, std::vector<NoiseFigures>& measured);
+    ExitStatus judgeNoise(const PictureShelf& drawn, const std::filesystem::path& wrote,
+        std::span<const NoiseSide> places, std::uint32_t barFrames, std::vector<NoiseFigures>& measured);
+
+    /// Of `sides`, those whose frame the run stood at, in their order: a place whose stops are among `passedOver`
+    /// wrote none of its pictures, so it is no frame to measure.
+    std::vector<NoiseSide> sidesStood(std::span<const NoiseSide> sides, std::span<const std::string> passedOver);
 
     /// Writes what each side of a `noise` run measured to `path` as JSON — `{"sides": [[...], ...]}`,
     /// a side a list of its places' figures, the first side first — for a reader that is no person:
     /// `omw noise --ab` reads it, and never the report's sentences.
-    Misc::Result<void, std::string> writeNoiseRecord(
+    Result<void, std::string> writeNoiseRecord(
         const std::filesystem::path& path, std::span<const std::vector<NoiseFigures>> sides);
 
     /// What `planNoise` plans from: the places, the folder the pictures go to, and what the line
@@ -189,9 +182,6 @@ namespace RtxTool
         /// `--cut`: the frame taken this many frames after its stop's cut, or nought for none.
         std::uint32_t mCut = 0;
 
-        /// What the run traces and shows, which the bar is held to.
-        Rtx::FrameExtents mExtents;
-
         /// How far the world steps a frame, in seconds (`worldStep`), which a flight is paced by.
         float mStep = 0.0f;
     };
@@ -205,8 +195,8 @@ namespace RtxTool
         std::vector<NoiseSide> mSides;
         std::vector<NoiseSide> mVersusSides;
 
-        /// How many frames the bars average: `NoiseFrame::mBarFrames`.
-        std::uint32_t mBarFrames = 0;
+        /// How many frames the bars average: `NoiseFrame::mBar`, which the session settles in the bars' stops.
+        HeldFrames mBar;
 
         /// Whether the other side traces a bar and a reference of its own.
         bool mOwnBar = false;

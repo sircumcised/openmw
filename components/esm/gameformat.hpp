@@ -1,12 +1,11 @@
-#ifndef COMPONENT_ESM_GAMEFORMAT_H
-#define COMPONENT_ESM_GAMEFORMAT_H
+#pragma once
 
 #include <cstdint>
 #include <iosfwd>
 #include <optional>
 #include <span>
 
-#include <components/esm/common.hpp>
+#include "common.hpp"
 
 namespace ESM
 {
@@ -16,7 +15,7 @@ namespace ESM
         TES3,
         TES4,
         FO3,
-        FONV,
+        FNV,
         TES5,
         FO4,
     };
@@ -34,5 +33,3 @@ namespace ESM
     GameFormat getGameFormat(std::uint32_t version, std::optional<std::uint16_t> headerFormVersion,
         std::span<const MasterData> masters = {}, std::span<const GameFormat> masterFormats = {});
 }
-
-#endif // COMPONENT_ESM_GAMEFORMAT_H

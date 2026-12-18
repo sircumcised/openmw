@@ -1,68 +1,95 @@
 #include "animation.hpp"
 
 #include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <exception>
+#include <initializer_list>
 #include <limits>
+#include <map>
+#include <memory>
 #include <optional>
+#include <ranges>
+#include <span>
+#include <stdexcept>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
 #include <osg/BlendFunc>
+#include <osg/Callback>
+#include <osg/Drawable>
+#include <osg/Geometry>
 #include <osg/Matrix>
 #include <osg/MatrixTransform>
+#include <osg/NodeVisitor>
+#include <osg/Object>
+#include <osg/StateAttribute>
+#include <osg/StateSet>
 #include <osg/Switch>
-
+#include <osg/Transform>
+#include <osg/Uniform>
+#include <osg/Vec3f>
 #include <osg/Vec4f>
+#include <osg/ref_ptr>
+#include <osgAnimation/Bone>
+#include <osgAnimation/UpdateBone>
 #include <osgParticle/ParticleProcessor>
 #include <osgParticle/ParticleSystem>
 
-#include <osgAnimation/Bone>
-#include <osgAnimation/UpdateBone>
-
-#include <components/crashcatcher/crash.hpp>
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/character.hpp> // FIXME: for MWMechanics::Priority
+#include <apps/openmw/mwmechanics/weapontype.hpp>
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/containerstore.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/livecellref.hpp>
+#include <apps/openmw/mwworld/movementdirection.hpp>
 #include <components/debug/debuglog.hpp>
-
-#include <components/resource/animblendrulesmanager.hpp>
-#include <components/resource/keyframemanager.hpp>
-#include <components/resource/scenemanager.hpp>
-
 #include <components/esm3/loadcont.hpp>
 #include <components/esm3/loadcrea.hpp>
-#include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadrace.hpp>
 #include <components/esm4/loadligh.hpp>
-
 #include <components/misc/constants.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/resourcehelpers.hpp>
-
-#include <components/vfs/manager.hpp>
-#include <components/vfs/pathutil.hpp>
-#include <components/vfs/recursivedirectoryiterator.hpp>
-
+#include <components/misc/strings/algorithm.hpp>
+#include <components/misc/strings/lower.hpp>
+#include <components/nifosg/matrixtransform.hpp>
+#include <components/nifosg/particle.hpp>
+#include <components/resource/animblendrulesmanager.hpp>
+#include <components/resource/keyframemanager.hpp>
+#include <components/resource/scenemanager.hpp>
+#include <components/sceneutil/animblendrules.hpp>
+#include <components/sceneutil/controller.hpp>
 #include <components/sceneutil/keyframe.hpp>
 #include <components/sceneutil/lightcommon.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/lightutil.hpp>
-#include <components/sceneutil/positionattitudetransform.hpp>
+#include <components/sceneutil/nodecallback.hpp>
+#include <components/sceneutil/positionattitudetransform.hpp> // IWYU pragma: keep: the transform whole, which the ref_ptr releasing it needs
 #include <components/sceneutil/skeleton.hpp>
 #include <components/sceneutil/statesetupdater.hpp>
 #include <components/sceneutil/bonephysics.hpp>
+#include <components/sceneutil/textkeymap.hpp>
 #include <components/sceneutil/util.hpp>
 #include <components/sceneutil/visitor.hpp>
-
 #include <components/settings/values.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/luamanager.hpp"
-#include "../mwbase/world.hpp"
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/class.hpp"
-#include "../mwworld/containerstore.hpp"
-#include "../mwworld/esmstore.hpp"
-
-#include "../mwmechanics/character.hpp" // FIXME: for MWMechanics::Priority
-#include "../mwmechanics/weapontype.hpp"
+#include <components/vfs/manager.hpp>
+#include <components/vfs/pathutil.hpp>
+#include <components/vfs/recursivedirectoryiterator.hpp> // IWYU pragma: keep: the range whole, which a call returns by value
 
 #include "actorutil.hpp"
+#include "animblendcontroller.hpp"
+#include "blendmask.hpp"
 #include "rotatecontroller.hpp"
 #include "util.hpp"
 #include "vismask.hpp"
@@ -90,7 +117,7 @@ namespace
 
         void apply(osg::Drawable& drw) override
         {
-            if (osgParticle::ParticleSystem* partsys = dynamic_cast<osgParticle::ParticleSystem*>(&drw))
+            if (auto* partsys = dynamic_cast<osgParticle::ParticleSystem*>(&drw))
                 mToRemove.emplace_back(partsys);
         }
 
@@ -114,8 +141,8 @@ namespace
     public:
         void operator()(osg::Switch* node, osg::NodeVisitor* nv)
         {
-            unsigned int state = MWBase::Environment::get().getWorld()->getNightDayMode();
-            const unsigned int newState = node->getNumChildren() > state ? state : 0;
+            std::uint32_t state = MWBase::Environment::get().getWorld()->getNightDayMode();
+            const std::uint32_t newState = node->getNumChildren() > state ? state : 0;
 
             const osg::Switch::ValueList& values = node->getValueList();
             if (newState >= values.size() || !values[newState] || std::count(values.begin(), values.end(), true) != 1)
@@ -262,7 +289,7 @@ namespace
             if (callback)
             {
                 // We should remove empty transformation nodes and finished callbacks here
-                MWRender::UpdateVfxCallback* vfxCallback = dynamic_cast<MWRender::UpdateVfxCallback*>(callback);
+                auto* vfxCallback = dynamic_cast<MWRender::UpdateVfxCallback*>(callback);
                 if (vfxCallback)
                 {
                     if (vfxCallback->mFinished)
@@ -287,7 +314,7 @@ namespace
         {
         }
 
-        RemoveCallbackVisitor(std::string_view effectId)
+        explicit RemoveCallbackVisitor(std::string_view effectId)
             : RemoveVisitor()
             , mHasMagicEffects(false)
             , mEffectId(effectId)
@@ -303,10 +330,10 @@ namespace
             osg::Callback* callback = node.getUpdateCallback();
             if (callback)
             {
-                MWRender::UpdateVfxCallback* vfxCallback = dynamic_cast<MWRender::UpdateVfxCallback*>(callback);
+                auto* vfxCallback = dynamic_cast<MWRender::UpdateVfxCallback*>(callback);
                 if (vfxCallback)
                 {
-                    bool toRemove = mEffectId == "" || vfxCallback->mParams.mEffectId == mEffectId;
+                    bool toRemove = mEffectId.empty() || vfxCallback->mParams.mEffectId == mEffectId;
                     if (toRemove)
                         mToRemove.emplace_back(node.asNode(), node.getParent(0));
                     else
@@ -331,7 +358,7 @@ namespace
         {
         }
 
-        FindVfxCallbacksVisitor(std::string_view effectId)
+        explicit FindVfxCallbacksVisitor(std::string_view effectId)
             : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
             , mEffectId(effectId)
         {
@@ -344,10 +371,10 @@ namespace
             osg::Callback* callback = node.getUpdateCallback();
             if (callback)
             {
-                MWRender::UpdateVfxCallback* vfxCallback = dynamic_cast<MWRender::UpdateVfxCallback*>(callback);
+                auto* vfxCallback = dynamic_cast<MWRender::UpdateVfxCallback*>(callback);
                 if (vfxCallback)
                 {
-                    if (mEffectId == "" || vfxCallback->mParams.mEffectId == mEffectId)
+                    if (mEffectId.empty() || vfxCallback->mParams.mEffectId == mEffectId)
                     {
                         mCallbacks.push_back(vfxCallback);
                     }
@@ -370,7 +397,7 @@ namespace
             // Wrapping in a custom callback object allows for nested callback chaining, otherwise it has link to self
             // issues we need to share the base BoneAnimBlendController as that contains blending information and is
             // guaranteed to update before
-            osgAnimation::Bone* bone = static_cast<osgAnimation::Bone*>(parent);
+            auto* bone = static_cast<osgAnimation::Bone*>(parent);
             osg::ref_ptr<osg::Callback> cb = new MWRender::BoneAnimBlendControllerWrapper(controller, bone);
 
             // Ensure there is no other AnimBlendController - this can happen when using
@@ -412,7 +439,7 @@ namespace
         // Traverse child bones if this is a group
         osg::Group* group = parent->asGroup();
         if (group)
-            for (unsigned int i = 0; i < group->getNumChildren(); ++i)
+            for (std::uint32_t i = 0; i < group->getNumChildren(); ++i)
                 assignBoneBlendCallbackRecursive(controller, group->getChild(i), false);
     }
 }
@@ -437,7 +464,7 @@ namespace MWRender
     protected:
         void setDefaults(osg::StateSet* stateset) override
         {
-            osg::BlendFunc* blendfunc(new osg::BlendFunc);
+            auto* blendfunc(new osg::BlendFunc);
             stateset->setAttributeAndModes(blendfunc, osg::StateAttribute::ON);
 
             stateset->setRenderingHint(osg::StateSet::TRANSPARENT_BIN);
@@ -553,8 +580,8 @@ namespace MWRender
         , mPlayScriptedOnly(false)
         , mRequiresBoneMap(false)
     {
-        for (size_t i = 0; i < sNumBlendMasks; i++)
-            mAnimationTimePtr[i] = std::make_shared<AnimationTime>();
+        for (auto& entry : mAnimationTimePtr)
+            entry = std::make_shared<AnimationTime>();
 
         mLightListCallback = new SceneUtil::LightListCallback;
     }
@@ -564,7 +591,7 @@ namespace MWRender
         removeFromSceneImpl();
     }
 
-    void Animation::setActive(int active)
+    void Animation::setActive(std::int32_t active)
     {
         if (mSkeleton)
             mSkeleton->setActive(static_cast<SceneUtil::Skeleton::ActiveType>(active));
@@ -584,7 +611,7 @@ namespace MWRender
     }
 
     // controllerName is used for Collada animated deforming models
-    size_t Animation::detectBlendMask(const osg::Node* node, const std::string& controllerName) const
+    std::size_t Animation::detectBlendMask(const osg::Node* node, const std::string& controllerName) const
     {
         static const std::string_view sBlendMaskRoots[sNumBlendMasks] = {
             "", /* Lower body / character root */
@@ -596,7 +623,7 @@ namespace MWRender
         while (node != mObjectRoot)
         {
             const std::string& name = node->getName();
-            for (size_t i = 1; i < sNumBlendMasks; i++)
+            for (std::size_t i = 1; i < sNumBlendMasks; i++)
             {
                 if (name == sBlendMaskRoots[i] || controllerName == sBlendMaskRoots[i])
                     return i;
@@ -671,11 +698,10 @@ namespace MWRender
 
         const NodeMap& nodeMap = getNodeMap();
         const auto& controllerMap = animsrc->mKeyframes->mKeyframeControllers;
-        for (SceneUtil::KeyframeHolder::KeyframeControllerMap::const_iterator it = controllerMap.begin();
-             it != controllerMap.end(); ++it)
+        for (const auto& entry : controllerMap)
         {
-            std::string bonename = Misc::StringUtils::lowerCase(it->first);
-            NodeMap::const_iterator found = nodeMap.find(bonename);
+            std::string bonename = Misc::StringUtils::lowerCase(entry.first);
+            auto found = nodeMap.find(bonename);
             if (found == nodeMap.end())
             {
                 Log(Debug::Warning) << "Warning: addAnimSource: can't find bone '" + bonename << "' in " << baseModel
@@ -685,11 +711,11 @@ namespace MWRender
 
             osg::Node* node = found->second;
 
-            size_t blendMask = detectBlendMask(node, it->second->getName());
+            std::size_t blendMask = detectBlendMask(node, entry.second->getName());
 
             // clone the controller, because each Animation needs its own ControllerSource
             osg::ref_ptr<SceneUtil::KeyframeController> cloned
-                = osg::clone(it->second.get(), osg::CopyOp::SHALLOW_COPY);
+                = osg::clone(entry.second.get(), osg::CopyOp::SHALLOW_COPY);
             cloned->setSource(mAnimationTimePtr[blendMask]);
 
             animsrc->mControllerMap[blendMask].insert(std::make_pair(bonename, cloned));
@@ -709,16 +735,15 @@ namespace MWRender
         {
             // Priority matters! bip01 is preferred.
             static const std::initializer_list<std::string_view> accumRootNames = { "bip01", "root bone" };
-            NodeMap::const_iterator found = nodeMap.end();
+            auto found = nodeMap.end();
             for (const std::string_view& name : accumRootNames)
             {
                 found = nodeMap.find(name);
                 if (found == nodeMap.end())
                     continue;
-                for (SceneUtil::KeyframeHolder::KeyframeControllerMap::const_iterator it = controllerMap.begin();
-                     it != controllerMap.end(); ++it)
+                for (const auto& entry : controllerMap)
                 {
-                    if (Misc::StringUtils::ciEqual(it->first, name))
+                    if (Misc::StringUtils::ciEqual(entry.first, name))
                     {
                         mAccumRoot = found->second;
                         break;
@@ -767,8 +792,8 @@ namespace MWRender
     {
         mStates.clear();
 
-        for (size_t i = 0; i < sNumBlendMasks; i++)
-            mAnimationTimePtr[i]->setTimePtr(std::shared_ptr<float>());
+        for (auto& entry : mAnimationTimePtr)
+            entry->setTimePtr(std::shared_ptr<float>());
 
         mAccumCtrl = nullptr;
 
@@ -781,7 +806,7 @@ namespace MWRender
 
     bool Animation::hasAnimation(std::string_view anim) const
     {
-        return mSupportedAnimations.find(anim) != mSupportedAnimations.end();
+        return mSupportedAnimations.contains(anim);
     }
 
     bool Animation::isLoopingAnimation(std::string_view group) const
@@ -816,14 +841,14 @@ namespace MWRender
         }
         group.remove_suffix(suffixLength);
 
-        return loopingAnimations.count(group) > 0;
+        return loopingAnimations.contains(group);
     }
 
     float Animation::getStartTime(const std::string& groupname) const
     {
-        for (AnimSourceList::const_reverse_iterator iter(mAnimSources.rbegin()); iter != mAnimSources.rend(); ++iter)
+        for (const auto& animSource : std::views::reverse(mAnimSources))
         {
-            const SceneUtil::TextKeyMap& keys = (*iter)->getTextKeys();
+            const SceneUtil::TextKeyMap& keys = animSource->getTextKeys();
 
             const auto found = keys.findGroupStart(groupname);
             if (found != keys.end())
@@ -834,14 +859,14 @@ namespace MWRender
 
     float Animation::getTextKeyTime(std::string_view textKey) const
     {
-        for (AnimSourceList::const_reverse_iterator iter(mAnimSources.rbegin()); iter != mAnimSources.rend(); ++iter)
+        for (const auto& animSource : std::views::reverse(mAnimSources))
         {
-            const SceneUtil::TextKeyMap& keys = (*iter)->getTextKeys();
+            const SceneUtil::TextKeyMap& keys = animSource->getTextKeys();
 
-            for (auto iterKey = keys.begin(); iterKey != keys.end(); ++iterKey)
+            for (const auto& key : keys)
             {
-                if (iterKey->second.starts_with(textKey))
-                    return iterKey->first;
+                if (key.second.starts_with(textKey))
+                    return key.first;
             }
         }
 
@@ -861,7 +886,7 @@ namespace MWRender
 
         if (evt.starts_with(groupname) && evt.substr(groupname.size()).starts_with(": "))
         {
-            size_t off = groupname.size() + 2;
+            std::size_t off = groupname.size() + 2;
             if (evt.substr(off) == "loop start")
                 state.mLoopStartTime = key->first;
             else if (evt.substr(off) == "loop stop")
@@ -879,9 +904,9 @@ namespace MWRender
         }
     }
 
-    void Animation::play(std::string_view groupname, const AnimPriority& priority, int blendMask, bool autodisable,
-        float speedmult, std::string_view start, std::string_view stop, float startpoint, uint32_t loops,
-        bool loopfallback)
+    void Animation::play(std::string_view groupname, const AnimPriority& priority, std::int32_t blendMask,
+        bool autodisable, float speedmult, std::string_view start, std::string_view stop, float startpoint,
+        std::uint32_t loops, bool loopfallback)
     {
         if (!mObjectRoot || mAnimSources.empty() || mRagdoll)
             return;
@@ -892,13 +917,13 @@ namespace MWRender
             return;
         }
 
-        AnimStateMap::iterator foundstateiter = mStates.find(groupname);
+        auto foundstateiter = mStates.find(groupname);
         if (foundstateiter != mStates.end())
         {
             foundstateiter->second.mPriority = priority;
         }
 
-        AnimStateMap::iterator stateiter = mStates.begin();
+        auto stateiter = mStates.begin();
         while (stateiter != mStates.end())
         {
             if (stateiter->second.mPriority == priority && stateiter->first != groupname)
@@ -918,7 +943,7 @@ namespace MWRender
 
         /* Look in reverse; last-inserted source has priority. */
         AnimState state;
-        AnimSourceList::reverse_iterator iter(mAnimSources.rbegin());
+        auto iter(mAnimSources.rbegin());
         for (; iter != mAnimSources.rend(); ++iter)
         {
             const SceneUtil::TextKeyMap& textkeys = (*iter)->getTextKeys();
@@ -1068,7 +1093,7 @@ namespace MWRender
 
     template <typename ControllerType>
     inline osg::Callback* Animation::handleBlendTransform(const osg::ref_ptr<osg::Node>& node,
-        osg::ref_ptr<SceneUtil::KeyframeController> keyframeController,
+        const osg::ref_ptr<SceneUtil::KeyframeController>& keyframeController,
         std::map<osg::ref_ptr<osg::Node>, osg::ref_ptr<ControllerType>>& blendControllers,
         const AnimBlendStateData& stateData, const std::shared_ptr<const SceneUtil::AnimBlendRules>& blendRules,
         const AnimState& active)
@@ -1113,31 +1138,32 @@ namespace MWRender
         if (mRagdoll)
             return; // the ragdoll owns the bones; other bones keep their last pose
         // remove all previous external controllers from the scene graph
-        for (auto it = mActiveControllers.begin(); it != mActiveControllers.end(); ++it)
+        for (auto& activeController : mActiveControllers)
         {
-            osg::Node* node = it->first;
-            node->removeUpdateCallback(it->second);
+            osg::Node* node = activeController.first;
+            node->removeUpdateCallback(activeController.second);
 
             // Should be no longer needed with OSG 3.4
-            it->second->setNestedCallback(nullptr);
+            activeController.second->setNestedCallback(nullptr);
         }
 
         mActiveControllers.clear();
 
         mAccumCtrl = nullptr;
 
-        for (size_t blendMask = 0; blendMask < sNumBlendMasks; blendMask++)
+        for (std::size_t blendMask = 0; blendMask < sNumBlendMasks; blendMask++)
         {
-            AnimStateMap::const_iterator active = mStates.end();
+            auto active = mStates.end();
 
-            AnimStateMap::const_iterator state = mStates.begin();
+            auto state = mStates.begin();
             for (; state != mStates.end(); ++state)
             {
                 if (!state->second.blendMaskContains(blendMask))
                     continue;
 
                 if (active == mStates.end()
-                    || active->second.mPriority[(BoneGroup)blendMask] < state->second.mPriority[(BoneGroup)blendMask])
+                    || active->second.mPriority[static_cast<BoneGroup>(blendMask)]
+                        < state->second.mPriority[static_cast<BoneGroup>(blendMask)])
                     active = state;
             }
 
@@ -1151,8 +1177,8 @@ namespace MWRender
                 const AnimBlendStateData stateData
                     = { .mGroupname = active->second.mGroupname, .mStartKey = active->second.mStartKey };
 
-                for (AnimSource::ControllerMap::iterator it = animsrc->mControllerMap[blendMask].begin();
-                     it != animsrc->mControllerMap[blendMask].end(); ++it)
+                for (auto it = animsrc->mControllerMap[blendMask].begin();
+                    it != animsrc->mControllerMap[blendMask].end(); ++it)
                 {
                     osg::ref_ptr<osg::Node> node = getNodeMap().at(
                         it->first); // this should not throw, we already checked for the node existing in addAnimSource
@@ -1174,8 +1200,7 @@ namespace MWRender
                         }
                     }
 
-                    Crash::notNull(node.get(), "an animated node the node map holds empty")
-                        ->addUpdateCallback(callback);
+                    node.get()->addUpdateCallback(callback);
                     mActiveControllers.emplace_back(node, callback);
 
                     if (blendMask == 0 && node == mAccumRoot)
@@ -1209,22 +1234,23 @@ namespace MWRender
 
     void Animation::adjustSpeedMult(const std::string& groupname, float speedmult)
     {
-        AnimStateMap::iterator state(mStates.find(groupname));
+        auto state(mStates.find(groupname));
         if (state != mStates.end())
             state->second.mSpeedMult = speedmult;
     }
 
     bool Animation::isPlaying(std::string_view groupname) const
     {
-        AnimStateMap::const_iterator state(mStates.find(groupname));
+        auto state(mStates.find(groupname));
         if (state != mStates.end())
             return state->second.mPlaying;
         return false;
     }
 
-    bool Animation::getInfo(std::string_view groupname, float* complete, float* speedmult, uint32_t* loopcount) const
+    bool Animation::getInfo(
+        std::string_view groupname, float* complete, float* speedmult, std::uint32_t* loopcount) const
     {
-        AnimStateMap::const_iterator iter = mStates.find(groupname);
+        auto iter = mStates.find(groupname);
         if (iter == mStates.end())
         {
             if (complete)
@@ -1259,7 +1285,7 @@ namespace MWRender
 
     float Animation::getCurrentTime(std::string_view groupname) const
     {
-        AnimStateMap::const_iterator iter = mStates.find(groupname);
+        auto iter = mStates.find(groupname);
         if (iter == mStates.end())
             return -1.f;
 
@@ -1268,7 +1294,7 @@ namespace MWRender
 
     void Animation::disable(std::string_view groupname)
     {
-        AnimStateMap::iterator iter = mStates.find(groupname);
+        auto iter = mStates.find(groupname);
         if (iter != mStates.end())
         {
             animationEnded(iter->second);
@@ -1282,12 +1308,12 @@ namespace MWRender
         if (!mAccumRoot)
             return 0.0f;
 
-        std::map<std::string, float>::const_iterator found = mAnimVelocities.find(groupname);
+        auto found = mAnimVelocities.find(groupname);
         if (found != mAnimVelocities.end())
             return found->second;
 
         // Look in reverse; last-inserted source has priority.
-        AnimSourceList::const_reverse_iterator animsrc(mAnimSources.rbegin());
+        auto animsrc(mAnimSources.rbegin());
         for (; animsrc != mAnimSources.rend(); ++animsrc)
         {
             const SceneUtil::TextKeyMap& keys = (*animsrc)->getTextKeys();
@@ -1301,11 +1327,11 @@ namespace MWRender
         const SceneUtil::TextKeyMap& keys = (*animsrc)->getTextKeys();
 
         const AnimSource::ControllerMap& ctrls = (*animsrc)->mControllerMap[0];
-        for (AnimSource::ControllerMap::const_iterator it = ctrls.begin(); it != ctrls.end(); ++it)
+        for (const auto& ctrl : ctrls)
         {
-            if (Misc::StringUtils::ciEqual(it->first, mAccumRoot->getName()))
+            if (Misc::StringUtils::ciEqual(ctrl.first, mAccumRoot->getName()))
             {
-                velocity = calcAnimVelocity(keys, it->second, mAccumulate, groupname);
+                velocity = calcAnimVelocity(keys, ctrl.second, mAccumulate, groupname);
                 break;
             }
         }
@@ -1313,7 +1339,7 @@ namespace MWRender
         // If there's no velocity, keep looking
         if (!(velocity > 1.0f))
         {
-            AnimSourceList::const_reverse_iterator animiter = mAnimSources.rbegin();
+            auto animiter = mAnimSources.rbegin();
             while (*animiter != *animsrc)
                 ++animiter;
 
@@ -1322,11 +1348,11 @@ namespace MWRender
                 const SceneUtil::TextKeyMap& keys2 = (*animiter)->getTextKeys();
 
                 const AnimSource::ControllerMap& ctrls2 = (*animiter)->mControllerMap[0];
-                for (AnimSource::ControllerMap::const_iterator it = ctrls2.begin(); it != ctrls2.end(); ++it)
+                for (const auto& entry : ctrls2)
                 {
-                    if (Misc::StringUtils::ciEqual(it->first, mAccumRoot->getName()))
+                    if (Misc::StringUtils::ciEqual(entry.first, mAccumRoot->getName()))
                     {
-                        velocity = calcAnimVelocity(keys2, it->second, mAccumulate, groupname);
+                        velocity = calcAnimVelocity(keys2, entry.second, mAccumulate, groupname);
                         break;
                     }
                 }
@@ -1349,7 +1375,7 @@ namespace MWRender
     {
         clearGetupBlends(true);
         osg::Vec3f movement(0.f, 0.f, 0.f);
-        AnimStateMap::iterator stateiter = mStates.begin();
+        auto stateiter = mStates.begin();
         while (stateiter != mStates.end())
         {
             AnimState& state = stateiter->second;
@@ -1465,64 +1491,88 @@ namespace MWRender
 
     void Animation::setLoopingEnabled(std::string_view groupname, bool enabled)
     {
-        AnimStateMap::iterator state(mStates.find(groupname));
+        auto state(mStates.find(groupname));
         if (state != mStates.end())
             state->second.mLoopingEnabled = enabled;
     }
 
-    void loadBonesFromFile(
-        osg::ref_ptr<osg::Node>& baseNode, VFS::Path::NormalizedView model, Resource::ResourceSystem* resourceSystem)
+    namespace
     {
-        const osg::Node* node = resourceSystem->getSceneManager()->getTemplate(model).get();
-        osg::ref_ptr<osg::Node> sheathSkeleton(
-            const_cast<osg::Node*>(node)); // const-trickery required because there is no const version of NodeVisitor
-
-        GetExtendedBonesVisitor getBonesVisitor;
-        sheathSkeleton->accept(getBonesVisitor);
-        for (auto& nodePair : getBonesVisitor.mFoundBones)
+        void loadBonesFromFile(osg::ref_ptr<osg::Node>& baseNode, VFS::Path::NormalizedView model,
+            Resource::ResourceSystem* resourceSystem)
         {
-            SceneUtil::FindByNameVisitor findVisitor(nodePair.second->getName());
-            baseNode->accept(findVisitor);
+            const osg::Node* node = resourceSystem->getSceneManager()->getTemplate(model).get();
+            osg::ref_ptr<osg::Node> sheathSkeleton(const_cast<osg::Node*>(
+                node)); // const-trickery required because there is no const version of NodeVisitor
 
-            osg::Group* sheathParent = findVisitor.mFoundNode;
-            if (sheathParent)
+            GetExtendedBonesVisitor getBonesVisitor;
+            sheathSkeleton->accept(getBonesVisitor);
+            for (auto& nodePair : getBonesVisitor.mFoundBones)
             {
-                osg::Node* copy = static_cast<osg::Node*>(nodePair.first->clone(osg::CopyOp::DEEP_COPY_NODES));
-                sheathParent->addChild(copy);
+                SceneUtil::FindByNameVisitor findVisitor(nodePair.second->getName());
+                baseNode->accept(findVisitor);
+
+                osg::Group* sheathParent = findVisitor.mFoundNode;
+                if (sheathParent)
+                {
+                    osg::Node* copy = static_cast<osg::Node*>(nodePair.first->clone(osg::CopyOp::DEEP_COPY_NODES));
+                    sheathParent->addChild(copy);
+                }
             }
         }
-    }
 
-    void injectCustomBones(
-        osg::ref_ptr<osg::Node>& node, const std::string& model, Resource::ResourceSystem* resourceSystem)
-    {
-        if (model.empty())
-            return;
-
-        std::string animationPath = model;
-        if (animationPath.find("meshes") == 0)
+        void injectCustomBones(
+            osg::ref_ptr<osg::Node>& node, const std::string& model, Resource::ResourceSystem* resourceSystem)
         {
-            animationPath.replace(0, 6, "animations");
+            if (model.empty())
+                return;
+
+            std::string animationPath = model;
+            if (animationPath.starts_with("meshes"))
+            {
+                animationPath.replace(0, 6, "animations");
+            }
+            animationPath.replace(animationPath.size() - 4, 4, "/");
+
+            for (const VFS::Path::Normalized& name :
+                resourceSystem->getVFS()->getRecursiveDirectoryIterator(animationPath))
+            {
+                if (Misc::getFileExtension(name) == "nif")
+                    loadBonesFromFile(node, name, resourceSystem);
+            }
         }
-        animationPath.replace(animationPath.size() - 4, 4, "/");
 
-        for (const VFS::Path::Normalized& name : resourceSystem->getVFS()->getRecursiveDirectoryIterator(animationPath))
+        osg::ref_ptr<osg::Node> getModelInstance(Resource::ResourceSystem* resourceSystem, const std::string& model,
+            bool baseonly, bool inject, const std::string& defaultSkeleton)
         {
-            if (Misc::getFileExtension(name) == "nif")
-                loadBonesFromFile(node, name, resourceSystem);
-        }
-    }
+            Resource::SceneManager* sceneMgr = resourceSystem->getSceneManager();
+            if (baseonly)
+            {
+                typedef std::map<std::string, osg::ref_ptr<osg::Node>> Cache;
+                static Cache cache;
+                auto found = cache.find(model);
+                if (found == cache.end())
+                {
+                    osg::ref_ptr<osg::Node> created = sceneMgr->getInstance(VFS::Path::toNormalized(model));
 
-    osg::ref_ptr<osg::Node> getModelInstance(Resource::ResourceSystem* resourceSystem, const std::string& model,
-        bool baseonly, bool inject, const std::string& defaultSkeleton)
-    {
-        Resource::SceneManager* sceneMgr = resourceSystem->getSceneManager();
-        if (baseonly)
-        {
-            typedef std::map<std::string, osg::ref_ptr<osg::Node>> Cache;
-            static Cache cache;
-            Cache::iterator found = cache.find(model);
-            if (found == cache.end())
+                    if (inject)
+                    {
+                        injectCustomBones(created, defaultSkeleton, resourceSystem);
+                        injectCustomBones(created, model, resourceSystem);
+                    }
+
+                    SceneUtil::CleanObjectRootVisitor removeDrawableVisitor;
+                    created->accept(removeDrawableVisitor);
+                    removeDrawableVisitor.remove();
+
+                    cache.insert(std::make_pair(model, created));
+
+                    return sceneMgr->getInstance(created);
+                }
+                else
+                    return sceneMgr->getInstance(found->second);
+            }
+            else
             {
                 osg::ref_ptr<osg::Node> created = sceneMgr->getInstance(VFS::Path::toNormalized(model));
 
@@ -1532,28 +1582,8 @@ namespace MWRender
                     injectCustomBones(created, model, resourceSystem);
                 }
 
-                SceneUtil::CleanObjectRootVisitor removeDrawableVisitor;
-                created->accept(removeDrawableVisitor);
-                removeDrawableVisitor.remove();
-
-                cache.insert(std::make_pair(model, created));
-
-                return sceneMgr->getInstance(created);
+                return created;
             }
-            else
-                return sceneMgr->getInstance(found->second);
-        }
-        else
-        {
-            osg::ref_ptr<osg::Node> created = sceneMgr->getInstance(VFS::Path::toNormalized(model));
-
-            if (inject)
-            {
-                injectCustomBones(created, defaultSkeleton, resourceSystem);
-                injectCustomBones(created, model, resourceSystem);
-            }
-
-            return created;
         }
     }
 
@@ -1706,7 +1736,7 @@ namespace MWRender
         }
     }
 
-    void Animation::addExtraLight(osg::ref_ptr<osg::Group> parent, const SceneUtil::LightCommon& esmLight)
+    void Animation::addExtraLight(const osg::ref_ptr<osg::Group>& parent, const SceneUtil::LightCommon& esmLight)
     {
         bool exterior = mPtr.isInCell() && mPtr.getCell()->getCell()->isExterior();
 
@@ -1724,11 +1754,8 @@ namespace MWRender
         FindVfxCallbacksVisitor visitor(effectId);
         mInsert->accept(visitor);
 
-        for (std::vector<UpdateVfxCallback*>::iterator it = visitor.mCallbacks.begin(); it != visitor.mCallbacks.end();
-             ++it)
+        for (auto callback : visitor.mCallbacks)
         {
-            UpdateVfxCallback* callback = *it;
-
             if (loop && !callback->mFinished && callback->mParams.mLoop && callback->mParams.mBoneName == bonename)
                 return;
         }
@@ -1740,7 +1767,7 @@ namespace MWRender
             parentNode = mInsert;
         else
         {
-            NodeMap::const_iterator found = getNodeMap().find(bonename);
+            auto found = getNodeMap().find(bonename);
             if (found == getNodeMap().end())
                 throw std::runtime_error("Can't find bone " + std::string{ bonename });
 
@@ -1834,11 +1861,8 @@ namespace MWRender
 
         std::vector<std::string_view> out;
 
-        for (std::vector<UpdateVfxCallback*>::iterator it = visitor.mCallbacks.begin(); it != visitor.mCallbacks.end();
-             ++it)
+        for (auto callback : visitor.mCallbacks)
         {
-            UpdateVfxCallback* callback = *it;
-
             if (callback->mParams.mLoop && !callback->mFinished)
                 out.push_back(callback->mParams.mEffectId);
         }
@@ -1862,12 +1886,12 @@ namespace MWRender
 
     bool Animation::upperBodyReady() const
     {
-        for (AnimStateMap::const_iterator stateiter = mStates.begin(); stateiter != mStates.end(); ++stateiter)
+        for (const auto& state : mStates)
         {
-            if (stateiter->second.mPriority.contains(int(MWMechanics::Priority_Hit))
-                || stateiter->second.mPriority.contains(int(MWMechanics::Priority_Weapon))
-                || stateiter->second.mPriority.contains(int(MWMechanics::Priority_Knockdown))
-                || stateiter->second.mPriority.contains(int(MWMechanics::Priority_Death)))
+            if (state.second.mPriority.contains(static_cast<std::int32_t>(MWMechanics::Priority_Hit))
+                || state.second.mPriority.contains(static_cast<std::int32_t>(MWMechanics::Priority_Weapon))
+                || state.second.mPriority.contains(static_cast<std::int32_t>(MWMechanics::Priority_Knockdown))
+                || state.second.mPriority.contains(static_cast<std::int32_t>(MWMechanics::Priority_Death)))
                 return false;
         }
         return true;
@@ -1875,7 +1899,7 @@ namespace MWRender
 
     const osg::Node* Animation::getNode(std::string_view name) const
     {
-        NodeMap::const_iterator found = getNodeMap().find(name);
+        auto found = getNodeMap().find(name);
         if (found == getNodeMap().end())
             return nullptr;
         else
@@ -2420,6 +2444,22 @@ namespace MWRender
     void Animation::removeFromScene()
     {
         removeFromSceneImpl();
+    }
+
+    std::optional<osg::Matrixf> Animation::getNodeTransformRelativeToBase(std::int32_t nifRecordIndex)
+    {
+        auto nodePathFound = mNifRecordIndexToNodePath.find(nifRecordIndex);
+        if (nodePathFound == mNifRecordIndexToNodePath.end())
+        {
+            NifOsg::FindGroupByRecordIndex visitor(static_cast<std::uint32_t>(nifRecordIndex));
+            mInsert->accept(visitor);
+            if (!visitor.mFound)
+                return std::nullopt;
+            osg::NodePath nodePath = visitor.mFoundPath;
+            nodePath.erase(nodePath.begin());
+            nodePathFound = mNifRecordIndexToNodePath.emplace(nifRecordIndex, nodePath).first;
+        }
+        return osg::computeLocalToWorld(nodePathFound->second);
     }
 
     void Animation::removeFromSceneImpl()

@@ -1,5 +1,6 @@
-#ifndef PROCESSINVOKER_HPP
-#define PROCESSINVOKER_HPP
+#pragma once
+
+#include <cstdint>
 
 #include <QProcess>
 #include <QString>
@@ -12,8 +13,8 @@ namespace Process
         Q_OBJECT
 
     public:
-        ProcessInvoker(QObject* parent = nullptr);
-        ~ProcessInvoker();
+        explicit ProcessInvoker(QObject* parent = nullptr);
+        ~ProcessInvoker() override;
 
         //        void setProcessName(const QString &name);
         //        void setProcessArguments(const QStringList &arguments);
@@ -41,8 +42,6 @@ namespace Process
 
     private slots:
         void processError(QProcess::ProcessError error);
-        void processFinished(int exitCode, QProcess::ExitStatus exitStatus);
+        void processFinished(std::int32_t exitCode, QProcess::ExitStatus exitStatus);
     };
 }
-
-#endif // PROCESSINVOKER_HPP

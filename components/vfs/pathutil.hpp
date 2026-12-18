@@ -1,7 +1,4 @@
-#ifndef OPENMW_COMPONENTS_VFS_PATHUTIL_H
-#define OPENMW_COMPONENTS_VFS_PATHUTIL_H
-
-#include <components/misc/strings/lower.hpp>
+#pragma once
 
 #include <algorithm>
 #include <cassert>
@@ -9,6 +6,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+
+#include <components/misc/strings/lower.hpp>
 
 namespace VFS::Path
 {
@@ -78,7 +77,7 @@ namespace VFS::Path
         return out;
     }
 
-    inline constexpr auto findSeparatorOrExtensionSeparator(auto begin, auto end)
+    inline constexpr auto findSeparatorOrExtensionSeparator(const auto& begin, const auto& end)
     {
         return std::find_if(begin, end, [](char v) { return v == extensionSeparator || v == separator; });
     }
@@ -113,27 +112,14 @@ namespace VFS::Path
 
         friend constexpr bool operator==(const ExtensionView& lhs, const auto& rhs) { return lhs.mValue == rhs; }
 
-#if defined(_MSC_VER) && _MSC_VER <= 1935
-        friend constexpr bool operator==(const auto& lhs, const ExtensionView& rhs)
-        {
-            return lhs == rhs.mValue;
-        }
-#endif
-
         friend constexpr bool operator<(const ExtensionView& lhs, const ExtensionView& rhs)
         {
             return lhs.mValue < rhs.mValue;
         }
 
-        friend constexpr bool operator<(const ExtensionView& lhs, const auto& rhs)
-        {
-            return lhs.mValue < rhs;
-        }
+        friend constexpr bool operator<(const ExtensionView& lhs, const auto& rhs) { return lhs.mValue < rhs; }
 
-        friend constexpr bool operator<(const auto& lhs, const ExtensionView& rhs)
-        {
-            return lhs < rhs.mValue;
-        }
+        friend constexpr bool operator<(const auto& lhs, const ExtensionView& rhs) { return lhs < rhs.mValue; }
 
         friend std::ostream& operator<<(std::ostream& stream, const ExtensionView& value)
         {
@@ -160,6 +146,8 @@ namespace VFS::Path
                 throw std::invalid_argument("NormalizedView value is not normalized: \"" + std::string(mValue) + "\"");
         }
 
+        // A view of a normalized path converts from the path, as a string view does from a string.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         NormalizedView(const Normalized& value) noexcept;
 
         explicit NormalizedView(const std::string&) = delete;
@@ -176,27 +164,14 @@ namespace VFS::Path
 
         friend constexpr bool operator==(const NormalizedView& lhs, const auto& rhs) { return lhs.mValue == rhs; }
 
-#if defined(_MSC_VER) && _MSC_VER <= 1935
-        friend constexpr bool operator==(const auto& lhs, const NormalizedView& rhs)
-        {
-            return lhs == rhs.mValue;
-        }
-#endif
-
         friend constexpr bool operator<(const NormalizedView& lhs, const NormalizedView& rhs)
         {
             return lhs.mValue < rhs.mValue;
         }
 
-        friend constexpr bool operator<(const NormalizedView& lhs, const auto& rhs)
-        {
-            return lhs.mValue < rhs;
-        }
+        friend constexpr bool operator<(const NormalizedView& lhs, const auto& rhs) { return lhs.mValue < rhs; }
 
-        friend constexpr bool operator<(const auto& lhs, const NormalizedView& rhs)
-        {
-            return lhs < rhs.mValue;
-        }
+        friend constexpr bool operator<(const auto& lhs, const NormalizedView& rhs) { return lhs < rhs.mValue; }
 
         friend std::ostream& operator<<(std::ostream& stream, const NormalizedView& value)
         {
@@ -256,6 +231,8 @@ namespace VFS::Path
         {
         }
 
+        // A path converts from the string that holds it.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         Normalized(const std::string& value)
             : Normalized(std::string_view(value))
         {
@@ -282,8 +259,11 @@ namespace VFS::Path
 
         constexpr std::size_t size() const { return mValue.size(); }
 
+        // A path reads as the string that spells it.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         operator std::string_view() const { return mValue; }
 
+        // NOLINTNEXTLINE(google-explicit-constructor)
         operator const std::string&() const { return mValue; }
 
         bool changeExtension(ExtensionView extension)
@@ -292,7 +272,7 @@ namespace VFS::Path
             if (it == mValue.rend() || *it == separator)
                 return false;
             const std::string::difference_type pos = mValue.rend() - it;
-            mValue.replace(pos, mValue.size(), extension.value());
+            mValue.replace(static_cast<std::size_t>(pos), mValue.size(), extension.value());
             return true;
         }
 
@@ -319,9 +299,10 @@ namespace VFS::Path
                 mValue += separator;
             const std::size_t offset = mValue.size();
             mValue += value;
-            const auto [begin, end] = normalizeFilenameInPlace(mValue.begin() + offset, mValue.end());
-            std::copy(begin, end, mValue.begin() + offset);
-            mValue.resize(offset + (end - begin));
+            const auto [begin, end]
+                = normalizeFilenameInPlace(mValue.begin() + static_cast<std::ptrdiff_t>(offset), mValue.end());
+            std::copy(begin, end, mValue.begin() + static_cast<std::ptrdiff_t>(offset));
+            mValue.resize(offset + (static_cast<std::size_t>(end - begin)));
         }
 
         void append(const std::string& value) { append(std::string_view(value)); }
@@ -363,67 +344,30 @@ namespace VFS::Path
 
         friend bool operator==(const Normalized& lhs, const auto& rhs) { return lhs.mValue == rhs; }
 
-#if defined(_MSC_VER) && _MSC_VER <= 1935
-        friend bool operator==(const auto& lhs, const Normalized& rhs)
-        {
-            return lhs == rhs.mValue;
-        }
-#endif
+        friend bool operator==(const Normalized& lhs, const NormalizedView& rhs) { return lhs.mValue == rhs.value(); }
 
-        friend bool operator==(const Normalized& lhs, const NormalizedView& rhs)
-        {
-            return lhs.mValue == rhs.value();
-        }
+        friend bool operator<(const Normalized& lhs, const Normalized& rhs) { return lhs.mValue < rhs.mValue; }
 
-        friend bool operator<(const Normalized& lhs, const Normalized& rhs)
-        {
-            return lhs.mValue < rhs.mValue;
-        }
+        friend bool operator<(const Normalized& lhs, const auto& rhs) { return lhs.mValue < rhs; }
 
-        friend bool operator<(const Normalized& lhs, const auto& rhs)
-        {
-            return lhs.mValue < rhs;
-        }
+        friend bool operator<(const auto& lhs, const Normalized& rhs) { return lhs < rhs.mValue; }
 
-        friend bool operator<(const auto& lhs, const Normalized& rhs)
-        {
-            return lhs < rhs.mValue;
-        }
+        friend bool operator<(const Normalized& lhs, const NormalizedView& rhs) { return lhs.mValue < rhs.value(); }
 
-        friend bool operator<(const Normalized& lhs, const NormalizedView& rhs)
-        {
-            return lhs.mValue < rhs.value();
-        }
-
-        friend bool operator<(const NormalizedView& lhs, const Normalized& rhs)
-        {
-            return lhs.value() < rhs.mValue;
-        }
+        friend bool operator<(const NormalizedView& lhs, const Normalized& rhs) { return lhs.value() < rhs.mValue; }
 
         friend std::ostream& operator<<(std::ostream& stream, const Normalized& value)
         {
             return stream << value.mValue;
         }
 
-        NormalizedView parent() const
-        {
-            return NormalizedView(*this).parent();
-        }
+        NormalizedView parent() const { return NormalizedView(*this).parent(); }
 
-        std::string_view stem() const
-        {
-            return NormalizedView(*this).stem();
-        }
+        std::string_view stem() const { return NormalizedView(*this).stem(); }
 
-        NormalizedView filename() const
-        {
-            return NormalizedView(*this).filename();
-        }
+        NormalizedView filename() const { return NormalizedView(*this).filename(); }
 
-        ExtensionView extension() const
-        {
-            return NormalizedView(*this).extension();
-        }
+        ExtensionView extension() const { return NormalizedView(*this).extension(); }
 
     private:
         std::string mValue;
@@ -504,5 +448,3 @@ namespace VFS::Path
         return result;
     }
 }
-
-#endif

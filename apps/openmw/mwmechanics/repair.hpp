@@ -1,7 +1,6 @@
-#ifndef OPENMW_MWMECHANICS_REPAIR_H
-#define OPENMW_MWMECHANICS_REPAIR_H
+#pragma once
 
-#include "../mwworld/ptr.hpp"
+#include <apps/openmw/mwworld/ptr.hpp>
 
 namespace MWMechanics
 {
@@ -19,5 +18,3 @@ namespace MWMechanics
     };
 
 }
-
-#endif

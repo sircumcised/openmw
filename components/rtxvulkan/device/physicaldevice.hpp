@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -12,10 +13,33 @@
 
 #include <components/rtx/common/cardaddress.hpp>
 
+#include "driverprofile.hpp"
 #include "requirements.hpp"
 
 namespace Rtx
 {
+    /// One device the loader listed, as selection found it: what stops this renderer running on it,
+    /// empty where nothing does, and what a log names it by.
+    struct SurveyedDevice
+    {
+        std::string mName;
+
+        /// Its kind, identifiers, Vulkan version, driver and video memory, as far as it answered.
+        std::string mDetails;
+
+        std::string mObstacle;
+        bool mDiscrete = false;
+    };
+
+    /// The device selection takes of `devices`: the first discrete one nothing stops, else the first
+    /// one nothing stops, or none.
+    std::optional<std::size_t> chooseDevice(std::span<const SurveyedDevice> devices);
+
+    /// One line a device of `devices`, saying whether it is `chosen`, passed over for it, or refused
+    /// and why, with its details but for the chosen one's; no line break after the last, which a log and
+    /// an error message each end as they do.
+    std::string describeSurvey(std::span<const SurveyedDevice> devices, std::optional<std::size_t> chosen);
+
     /// A physical device that qualified, what it reported about itself, and what this renderer
     /// decided from that. `select` asks the device and `profileOf` decides, so a test can judge a
     /// card nobody here owns. A device that lacks a required extension or feature is rejected
@@ -36,13 +60,6 @@ namespace Rtx
             /// The queue family that can do everything this renderer submits.
             std::uint32_t mQueueFamily = 0;
 
-            /// The largest heap carrying memory the host writes into and the device reads, which
-            /// every table the frame rewrites lives in and nothing stages around: nought is an
-            /// obstacle, and the figure is reported. Every card this fork targets offers such a
-            /// type; what differs is the room behind it — all of video memory where the firmware
-            /// maps it, and about 246 MiB where it does not.
-            VkDeviceSize mHostWrittenBytes = 0;
-
             /// Which of the options' extensions (`getOptionalExtensions`) this device offers, in the
             /// table's order: what it offers, and not what a device made on it takes, which the
             /// options' needs decide. The pointers are the static table's own, so they outlive
@@ -57,6 +74,9 @@ namespace Rtx
             /// is made as (`getRequiredTextureImages`), which is what `vkCreateImage` is valid
             /// against, and never more than `maxImageDimension2D`.
             std::uint32_t mTextureSide = 0;
+
+            /// What differs by the device's vendor and driver.
+            DriverProfile mDriver{};
         };
 
         /// Reads a device's own answers into the decisions this renderer makes from them. Nothing here
@@ -76,14 +96,23 @@ namespace Rtx
         /// Whether a queue family of a device presents to the window; empty for no window.
         using PresentQuery = std::function<bool(VkPhysicalDevice device, std::uint32_t family)>;
 
-        /// Picks a device, preferring discrete over anything else. Throws `Unsupported` listing
-        /// every candidate and what each was missing when none qualifies — the one moment where a
-        /// wall of text is the useful answer.
+        /// Picks a device (`chooseDevice`) and logs every one the loader listed with what became of it
+        /// (`describeSurvey`). Throws `Unsupported` listing every candidate and what each was missing
+        /// when none qualifies — the one moment where a wall of text is the useful answer.
         static PhysicalDevice select(VkInstance instance, const PresentQuery& presents);
 
         VkPhysicalDevice getHandle() const { return mHandle; }
 
         const DeviceProperties& getProperties() const { return *mProperties; }
+
+        /// Every extension the device lists, as it was asked once where the device was chosen.
+        std::span<const std::string> getOfferedExtensions() const { return mOffered; }
+
+        /// Whether the device's memory is the system's: an integrated device, as its type states.
+        bool isUnified() const
+        {
+            return mProperties->mProperties2.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+        }
 
         /// The queue family with graphics and compute, and that presents to the window where there
         /// is one.
@@ -101,6 +130,9 @@ namespace Rtx
 
         /// The largest side a texture may have — `Profile::mTextureSide`.
         std::uint32_t getTextureSide() const { return mProfile.mTextureSide; }
+
+        /// What differs by the device's vendor and driver — `Profile::mDriver`.
+        const DriverProfile& getDriver() const { return mProfile.mDriver; }
 
         /// What a build's scratch has to be aligned to, read once here for the two builders that
         /// lay scratch out.
@@ -127,5 +159,7 @@ namespace Rtx
         std::unique_ptr<DeviceProperties> mProperties;
 
         Profile mProfile;
+
+        std::vector<std::string> mOffered;
     };
 }

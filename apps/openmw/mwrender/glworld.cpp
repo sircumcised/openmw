@@ -1,5 +1,6 @@
 #include "glworld.hpp"
 
+#include <cstdint>
 #include <string>
 #include <utility>
 
@@ -91,9 +92,9 @@ namespace
         bool mDoThreadUnsafeOps = false;
     };
 
-    unsigned int getIndoorShadowCastingMask()
+    std::uint32_t getIndoorShadowCastingMask()
     {
-        unsigned int mask = MWRender::Mask_Scene;
+        std::uint32_t mask = MWRender::Mask_Scene;
         if (Settings::shadows().mActorShadows)
             mask |= MWRender::Mask_Actor;
         if (Settings::shadows().mPlayerShadows)
@@ -101,9 +102,9 @@ namespace
         return mask;
     }
 
-    unsigned int getOutdoorShadowCastingMask()
+    std::uint32_t getOutdoorShadowCastingMask()
     {
-        unsigned int mask = getIndoorShadowCastingMask();
+        std::uint32_t mask = getIndoorShadowCastingMask();
         if (Settings::shadows().mObjectShadows)
             mask |= (MWRender::Mask_Object | MWRender::Mask_Static);
         if (Settings::shadows().mTerrainShadows)
@@ -146,8 +147,8 @@ namespace MWRender
         globalDefines["skyBlending"] = skyBlending ? "1" : "0";
         globalDefines["particlePointLighting"] = Settings::shaders().mParticlePointLighting ? "1" : "0";
 
-        for (auto itr = lightDefines.begin(); itr != lightDefines.end(); itr++)
-            globalDefines[itr->first] = itr->second;
+        for (auto& lightDefine : lightDefines)
+            globalDefines[lightDefine.first] = lightDefine.second;
 
         // Refactor this at some point - most shaders don't care about these defines
         const float groundcoverDistance = Settings::groundcover().mRenderingDistance;
@@ -213,7 +214,7 @@ namespace MWRender
 
         if (skyBlending)
         {
-            int skyTextureUnit
+            std::int32_t skyTextureUnit
                 = scene.getShaderManager().reserveGlobalTextureUnits(Shader::ShaderManager::Slot::SkyTexture);
             mPerViewUniformStateUpdater->enableSkyRTT(skyTextureUnit, mSky->getSkyRTT());
         }
@@ -238,21 +239,6 @@ namespace MWRender
     void GlWorld::removeCell(const MWWorld::CellStore* cell)
     {
         mWater->removeCell(cell);
-    }
-
-    void GlWorld::addWaterRippleEmitter(const MWWorld::Ptr& ptr)
-    {
-        mWater->addEmitter(ptr);
-    }
-
-    void GlWorld::removeWaterRippleEmitter(const MWWorld::Ptr& ptr)
-    {
-        mWater->removeEmitter(ptr);
-    }
-
-    void GlWorld::emitWaterRipple(const osg::Vec3f& position)
-    {
-        mWater->emitRipple(position);
     }
 
     void GlWorld::clearRipples()
@@ -329,6 +315,12 @@ namespace MWRender
 
         const bool weathered = sky.mWeatherRan;
         const osg::Vec4f disc = sunDiscOf(sky, world);
+
+        // The frame's rings, which the game decided (`WaterWakes`): each on the water's own plane, where the
+        // simulation takes a strike.
+        for (const WaterRing& ring : frame.mRings)
+            mWater->emitRipple(
+                osg::Vec3f(static_cast<float>(ring.mAt.x()), static_cast<float>(ring.mAt.y()), world.mWater.mHeight));
 
         Fx::StateUpdater& state = *mPostProcessor->getStateUpdater();
         state.setSunPos(disc, weathered && sky.mNight);
@@ -489,7 +481,7 @@ namespace MWRender
     {
         Resource::SceneManager& scene = *mResources.getSceneManager();
 
-        for (Settings::CategorySettingVector::const_iterator it = changed.begin(); it != changed.end(); ++it)
+        for (auto it = changed.begin(); it != changed.end(); ++it)
         {
             if (it->first == "Shaders"
                 && (it->second == "force per pixel lighting" || it->second == "classic falloff"

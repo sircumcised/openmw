@@ -1,25 +1,27 @@
 #include "glrenderer.hpp"
 
+#include <atomic>
 #include <cassert>
 #include <cerrno>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <ios>
+#include <limits>
 #include <mutex>
-#include <sstream>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
 #include <vector>
 
 #include <MyGUI_ITexture.h>
-#include <SDL3/SDL_error.h>
 #include <osg/Array>
 #include <osg/BoundingSphere>
 #include <osg/Camera>
 #include <osg/DisplaySettings>
 #include <osg/FrameBufferObject>
+#include <osg/FrameStamp>
 #include <osg/GL>
 #include <osg/GLExtensions>
 #include <osg/Geometry>
@@ -32,6 +34,7 @@
 #include <osg/Object>
 #include <osg/PrimitiveSet>
 #include <osg/Quat>
+#include <osg/State>
 #include <osg/StateAttribute>
 #include <osg/Stats>
 #include <osg/Texture2D>
@@ -40,7 +43,6 @@
 #include <osg/Vec2f>
 #include <osg/Vec3>
 #include <osg/Vec4f>
-#include <osg/Version>
 #include <osg/Viewport>
 #include <osgGA/EventQueue>
 #include <osgGA/GUIEventAdapter>
@@ -61,6 +63,7 @@
 #include <components/myguiplatform/myguiplatform.hpp>
 #include <components/myguiplatform/myguirendermanager.hpp>
 #include <components/myguiplatform/myguitexture.hpp>
+#include <components/platform/process.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/resource/stats.hpp>
@@ -98,7 +101,7 @@
 namespace
 {
     /// What the cull and the update masks are left at while a screen covers the world.
-    constexpr unsigned int sCoveredCullMask = MWRender::Mask_GUI | MWRender::Mask_PreCompile;
+    constexpr std::uint32_t sCoveredCullMask = MWRender::Mask_GUI | MWRender::Mask_PreCompile;
 
     void initStatsHandler(Resource::Profiler& profiler)
     {
@@ -142,7 +145,7 @@ namespace
             glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &mMaxTextureImageUnits);
         }
 
-        int getMaxTextureImageUnits() const
+        std::int32_t getMaxTextureImageUnits() const
         {
             if (mMaxTextureImageUnits == 0)
                 throw std::logic_error("mMaxTextureImageUnits is not initialized");
@@ -150,14 +153,15 @@ namespace
         }
 
     private:
-        int mMaxTextureImageUnits = 0;
+        std::int32_t mMaxTextureImageUnits = 0;
     };
 }
 
 namespace MWRender
 {
     GlRenderer::GlRenderer(const RendererSpec& spec)
-        : mSelectDepthFormatOperation(new SceneUtil::SelectDepthFormatOperation())
+        : Renderer(spec)
+        , mSelectDepthFormatOperation(new SceneUtil::SelectDepthFormatOperation())
         , mSelectColorFormatOperation(new SceneUtil::Color::SelectColorFormatOperation())
     {
         mViewer = new osgViewer::Viewer;
@@ -291,13 +295,6 @@ namespace MWRender
         mViewer->realize();
         mMaxTextureUnits = identifyOp->getMaxTextureImageUnits();
 
-#if OSG_VERSION_LESS_THAN(3, 6, 6)
-        // hack fix for https://github.com/openscenegraph/OpenSceneGraph/issues/1028
-        osg::GLExtensions& exts = SceneUtil::getGLExtensions();
-        if (!osg::isGLExtensionSupported(exts.contextID, "NV_framebuffer_multisample_coverage"))
-            exts.glRenderbufferStorageMultisampleCoverageNV = nullptr;
-#endif
-
         mViewer->getEventQueue()->getCurrentEventState()->setWindowRectangle(
             0, 0, graphicsWindow.getTraits()->width, graphicsWindow.getTraits()->height);
     }
@@ -378,18 +375,20 @@ namespace MWRender
         return mWorld ? &mWorld->getPostProcessor() : nullptr;
     }
 
-    void GlRenderer::reloadShaders()
+    std::string_view GlRenderer::reloadShaders()
     {
         getResources().getSceneManager()->getShaderManager().triggerShaderReload();
         if (mWorld)
             mWorld->getPostProcessor().triggerShaderReload();
+        return {};
     }
 
-    void GlRenderer::setLiveShaderReload(const bool enabled)
+    std::string_view GlRenderer::setLiveShaderReload(const bool enabled)
     {
         getResources().getSceneManager()->getShaderManager().setHotReloadEnabled(enabled);
         if (mWorld)
             mWorld->getPostProcessor().mEnableLiveReload = enabled;
+        return {};
     }
 
     void GlRenderer::forgetScriptState()
@@ -403,7 +402,7 @@ namespace MWRender
         mViewer->setSceneData(&root);
     }
 
-    void GlRenderer::cull(unsigned int mask)
+    void GlRenderer::cull(std::uint32_t mask)
     {
         // The stereo pair goes with the one whatever the mode: both are no-ops in mono.
         mViewer->getCamera()->setCullMask(mask);
@@ -442,7 +441,7 @@ namespace MWRender
 
         // Every frame this renderer stamps, a loading screen's included, dumped once when its
         // figures have landed.
-        const unsigned frameNumber = mViewer->getFrameStamp()->getFrameNumber();
+        const std::uint32_t frameNumber = mViewer->getFrameStamp()->getFrameNumber();
         if (mStatsFile.is_open() && frameNumber >= sStatsReportDelay)
             reportStats(frameNumber - sStatsReportDelay);
     }
@@ -483,7 +482,7 @@ namespace MWRender
     // The world is already in the graph and the cull is what finds it, so nothing is left out when
     // there is none: this and `renderGui` are one traversal, and which of the two it was is a
     // question only a renderer that mirrors the graph has to answer.
-    void GlRenderer::renderFrame(const SceneFrame& frame)
+    void GlRenderer::drawFrame(const SceneFrame& frame, const AsideSpan& aside)
     {
         mViewer->renderingTraversals();
     }
@@ -501,35 +500,38 @@ namespace MWRender
         }
     }
 
+    /// Upstream's loading screen copy, which copies on the one frame asked for: the draw thread may still be
+    /// drawing an older frame when the copy is asked, so the request is a frame number.
     class CopyFramebufferToTextureCallback : public osg::Camera::DrawCallback
     {
     public:
-        CopyFramebufferToTextureCallback(osg::Texture2D* texture)
-            : mOneshot(true)
-            , mTexture(texture)
+        explicit CopyFramebufferToTextureCallback(osg::Texture2D* texture)
+            : mTexture(texture)
         {
         }
 
         void operator()(osg::RenderInfo& renderInfo) const override
         {
+            if (renderInfo.getState()->getFrameStamp()->getFrameNumber() != mFrame)
+                return;
+
             const osg::Viewport* viewPort
                 = Crash::notNull(renderInfo.getCurrentCamera(), "a draw with no camera")->getViewport();
-            int w = static_cast<int>(viewPort->width());
-            int h = static_cast<int>(viewPort->height());
+            auto w = static_cast<std::int32_t>(viewPort->width());
+            auto h = static_cast<std::int32_t>(viewPort->height());
             readFrom(*renderInfo.getState(), mSource.get());
             mTexture->copyTexImage2D(*renderInfo.getState(), 0, 0, w, h);
             readFrom(*renderInfo.getState(), nullptr);
-
-            mOneshot = false;
         }
 
-        void reset() { mOneshot = true; }
+        /// Copies at the start of frame `frame`, before it draws: the frame drawn before it.
+        void request(std::uint32_t frame) { mFrame = frame; }
 
         /// What the frame was drawn into: the frame, or the window where null.
         void setSource(osg::ref_ptr<osg::FrameBufferObject> source) { mSource = std::move(source); }
 
     private:
-        mutable bool mOneshot;
+        std::atomic<std::uint32_t> mFrame = std::numeric_limits<std::uint32_t>::max();
         osg::ref_ptr<osg::Texture2D> mTexture;
         osg::ref_ptr<osg::FrameBufferObject> mSource;
     };
@@ -548,7 +550,7 @@ namespace MWRender
         /// The next frame drawn is read off `source`, or off the window where null, `size` pixels.
         void arm(osg::ref_ptr<osg::FrameBufferObject> source, const osg::Vec2i& size)
         {
-            const std::lock_guard lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             mSource = std::move(source);
             mSize = size;
             mArmed = true;
@@ -558,7 +560,7 @@ namespace MWRender
         {
             // Under the lock throughout, because the key can be pressed again while the draw thread
             // reads the frame the last press asked for.
-            const std::lock_guard lock(mMutex);
+            const std::scoped_lock lock(mMutex);
             if (!mArmed)
                 return;
             mArmed = false;
@@ -597,7 +599,8 @@ namespace MWRender
         mFreezeFrame->setSource(mFrameFbo);
         getCamera().removeInitialDrawCallback(mFreezeFrame);
         getCamera().addInitialDrawCallback(mFreezeFrame);
-        mFreezeFrame->reset();
+        // The frame is advanced after its traversals, so the stamp names the next frame drawn.
+        mFreezeFrame->request(mViewer->getFrameStamp()->getFrameNumber());
 
         return *mFrozenFrameTexture;
     }
@@ -620,10 +623,10 @@ namespace MWRender
         const double expiryDelay = Settings::cells().mCacheExpiryDelay;
         if (distantTerrain || wantsGroundcover)
         {
-            const int compMapResolution = Settings::terrain().mCompositeMapResolution;
-            const int compMapPower = Settings::terrain().mCompositeMapLevel;
-            const float compMapLevel = static_cast<float>(std::pow(2, compMapPower));
-            const int vertexLodMod = Settings::terrain().mVertexLodMod;
+            const std::int32_t compMapResolution = Settings::terrain().mCompositeMapResolution;
+            const std::int32_t compMapPower = Settings::terrain().mCompositeMapLevel;
+            const auto compMapLevel = static_cast<float>(std::pow(2, compMapPower));
+            const std::int32_t vertexLodMod = Settings::terrain().mVertexLodMod;
             const float maxCompGeometrySize = Settings::terrain().mMaxCompositeGeometrySize;
             const bool debugChunks = Settings::terrain().mDebugChunks;
             auto quadTreeWorld = std::make_unique<Terrain::QuadTreeWorld>(sceneRoot, rootNode, resourceSystem, storage,
@@ -712,7 +715,7 @@ namespace MWRender
         }
     }
 
-    void GlRenderer::capture(osg::Image& image, int width, int height)
+    void GlRenderer::capture(osg::Image& image, std::int32_t width, std::int32_t height)
     {
         mScreenshotManager->screenshot(&image, width, height);
     }
@@ -760,6 +763,11 @@ namespace MWRender
         return glSupport();
     }
 
+    std::span<const Rtx::UpscalerChoice> GlRenderer::getUpscalers() const
+    {
+        return Rtx::offeredUpscalers(false);
+    }
+
     void GlRenderer::applyChangedSettings(const Settings::CategorySettingVector& changed)
     {
         if (!mWorld)
@@ -778,21 +786,6 @@ namespace MWRender
     void GlRenderer::removeCell(const MWWorld::CellStore* cell)
     {
         mWorld->removeCell(cell);
-    }
-
-    void GlRenderer::addWaterRippleEmitter(const MWWorld::Ptr& ptr)
-    {
-        mWorld->addWaterRippleEmitter(ptr);
-    }
-
-    void GlRenderer::removeWaterRippleEmitter(const MWWorld::Ptr& ptr)
-    {
-        mWorld->removeWaterRippleEmitter(ptr);
-    }
-
-    void GlRenderer::emitWaterRipple(const osg::Vec3f& position)
-    {
-        mWorld->emitWaterRipple(position);
     }
 
     void GlRenderer::notifyWorldspaceChanged()
@@ -912,17 +905,19 @@ namespace MWRender
         mViewer->getEventQueue()->frame(0.f);
     }
 
-    void GlRenderer::functionKey(const int index, const SDLUtil::KeyChange change)
+    std::string_view GlRenderer::functionKey(const std::int32_t index, const SDLUtil::KeyChange change)
     {
         // A repeat is a press, as upstream's wrapper handed OpenSceneGraph every key down.
-        const int key = osgGA::GUIEventAdapter::KEY_F1 + index;
+        const std::int32_t key = osgGA::GUIEventAdapter::KEY_F1 + index;
         if (change == SDLUtil::KeyChange::Released)
             mViewer->getEventQueue()->keyRelease(key);
         else
             mViewer->getEventQueue()->keyPress(key);
+        return {};
     }
 
-    void GlRenderer::windowResized(const int x, const int y, const int width, const int height)
+    void GlRenderer::windowResized(
+        const std::int32_t x, const std::int32_t y, const std::int32_t width, const std::int32_t height)
     {
         mWindow->getGraphics().resized(x, y, width, height);
         mViewer->getEventQueue()->windowResize(x, y, width, height);
@@ -1035,7 +1030,7 @@ namespace MWRender
         const float top = 1.f - 2.f * origin.y() / drawable.y();
         const float bottom = 1.f - 2.f * (origin.y() + shown.y()) / drawable.y();
 
-        osg::Vec3Array& corners = static_cast<osg::Vec3Array&>(*mPresentQuad->getVertexArray());
+        auto& corners = static_cast<osg::Vec3Array&>(*mPresentQuad->getVertexArray());
         corners[0].set(left, bottom, 0.f);
         corners[1].set(right, bottom, 0.f);
         corners[2].set(right, top, 0.f);
@@ -1049,16 +1044,7 @@ namespace MWRender
     // Upstream's, from Engine::go.
     void GlRenderer::installStatsOverlay(const VFS::Manager& vfs)
     {
-#ifdef _WIN32
-        const auto* statsFile = _wgetenv(L"OPENMW_OSG_STATS_FILE");
-#else
-        const auto* statsFile = std::getenv("OPENMW_OSG_STATS_FILE");
-#endif
-
-        std::filesystem::path path;
-        if (statsFile != nullptr)
-            path = statsFile;
-
+        const std::filesystem::path path = Platform::Process::environmentPath("OPENMW_OSG_STATS_FILE").value_or("");
         if (!path.empty())
         {
             mStatsFile.open(path, std::ios_base::out);
@@ -1081,7 +1067,7 @@ namespace MWRender
             Resource::collectStatistics(*mViewer);
     }
 
-    void GlRenderer::reportStats(unsigned frameNumber)
+    void GlRenderer::reportStats(std::uint32_t frameNumber)
     {
         mViewer->getViewerStats()->report(mStatsFile, frameNumber);
         osgViewer::Viewer::Cameras cameras;

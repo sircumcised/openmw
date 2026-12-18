@@ -1,17 +1,19 @@
-#ifndef GAME_SOUND_OPENALOUTPUT_H
-#define GAME_SOUND_OPENALOUTPUT_H
+#pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <map>
 #include <mutex>
 #include <string>
 #include <vector>
 
-#include <components/vfs/pathutil.hpp>
+#include <AL/al.h>
+#include <AL/alc.h>
+#include <AL/alext.h>
+#include <glm/vec3.hpp>
 
-#include "al.h"
-#include "alc.h"
-#include "alext.h"
+#include <components/vfs/pathutil.hpp>
 
 #include "soundoutput.hpp"
 
@@ -45,8 +47,8 @@ namespace MWSound
         typedef std::vector<Stream*> StreamVec;
         StreamVec mActiveStreams;
 
-        osg::Vec3f mListenerPos;
-        osg::Vec3f mListenerVel;
+        glm::vec3 mListenerPos;
+        glm::vec3 mListenerVel;
         Environment mListenerEnv;
 
         ALuint mWaterFilter;
@@ -64,32 +66,32 @@ namespace MWSound
         class DefaultDeviceThread;
         std::unique_ptr<DefaultDeviceThread> mDefaultDeviceThread;
 
-        void initCommon2D(ALuint source, const osg::Vec3f& pos, ALfloat gain, ALfloat pitch, bool loop, bool useenv);
-        void initCommon3D(ALuint source, const osg::Vec3f& pos, const osg::Vec3f& vel, ALfloat mindist, ALfloat maxdist,
+        void initCommon2D(ALuint source, const glm::vec3& pos, ALfloat gain, ALfloat pitch, bool loop, bool useenv);
+        void initCommon3D(ALuint source, const glm::vec3& pos, const glm::vec3& vel, ALfloat mindist, ALfloat maxdist,
             ALfloat gain, ALfloat pitch, bool loop, bool useenv);
 
-        void updateCommon(ALuint source, const osg::Vec3f& pos, const osg::Vec3f& vel, ALfloat maxdist, ALfloat gain,
+        void updateCommon(ALuint source, const glm::vec3& pos, const glm::vec3& vel, ALfloat maxdist, ALfloat gain,
             ALfloat pitch, bool useenv);
 
         float getTimeScaledPitch(SoundBase* sound);
 
-        OpenALOutput& operator=(const OpenALOutput& rhs);
-        OpenALOutput(const OpenALOutput& rhs);
-
-        static void eventCallback(
-            ALenum eventType, ALuint object, ALuint param, ALsizei length, const ALchar* message, void* userParam);
+        // `noexcept`, as OpenAL's callback type is: nothing may unwind into the library's thread.
+        static void eventCallback(ALenum eventType, ALuint object, ALuint param, ALsizei length, const ALchar* message,
+            void* userParam) noexcept;
 
         void onDisconnect();
 
     public:
+        OpenALOutput& operator=(const OpenALOutput& rhs) = delete;
+        OpenALOutput(const OpenALOutput& rhs) = delete;
         std::vector<std::string> enumerate() override;
         bool init(const std::string& devname, const std::string& hrtfname, HrtfMode hrtfmode) override;
         void deinit() override;
 
         std::vector<std::string> enumerateHrtf() override;
 
-        std::pair<Sound_Handle, size_t> loadSound(VFS::Path::NormalizedView fname) override;
-        size_t unloadSound(Sound_Handle data) override;
+        std::pair<Sound_Handle, std::size_t> loadSound(VFS::Path::NormalizedView fname) override;
+        std::size_t unloadSound(Sound_Handle data) override;
 
         bool playSound(Sound* sound, Sound_Handle data, float offset) override;
         bool playSound3D(Sound* sound, Sound_Handle data, float offset) override;
@@ -109,18 +111,16 @@ namespace MWSound
         void startUpdate() override;
         void finishUpdate() override;
 
-        void updateListener(const osg::Vec3f& pos, const osg::Vec3f& atdir, const osg::Vec3f& updir,
-            const osg::Vec3f& vel, Environment env) override;
+        void updateListener(const glm::vec3& pos, const glm::vec3& atdir, const glm::vec3& updir, const glm::vec3& vel,
+            Environment env) override;
 
-        void pauseSounds(int types) override;
-        void resumeSounds(int types) override;
+        void pauseSounds(std::int32_t types) override;
+        void resumeSounds(std::int32_t types) override;
 
         void pauseActiveDevice() override;
         void resumeActiveDevice() override;
 
-        OpenALOutput(SoundManager& mgr);
-        virtual ~OpenALOutput();
+        explicit OpenALOutput(SoundManager& mgr);
+        ~OpenALOutput() override;
     };
 }
-
-#endif

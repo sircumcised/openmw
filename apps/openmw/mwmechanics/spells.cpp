@@ -1,16 +1,13 @@
 #include "spells.hpp"
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/debug/debuglog.hpp>
+#include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadspel.hpp>
 #include <components/esm3/spellstate.hpp>
-
-#include <components/esm3/loadmgef.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
 
 #include "actorutil.hpp"
 #include "creaturestats.hpp"
@@ -38,10 +35,10 @@ namespace MWMechanics
             mSpellList->addListener(this);
     }
 
-    Spells::Spells(Spells&& spells)
+    Spells::Spells(Spells&& spells) noexcept
         : mSpellList(std::move(spells.mSpellList))
         , mSpells(std::move(spells.mSpells))
-        , mSelectedSpell(std::move(spells.mSelectedSpell))
+        , mSelectedSpell(spells.mSelectedSpell)
         , mUsedPowers(std::move(spells.mUsedPowers))
     {
         if (mSpellList)
@@ -240,19 +237,21 @@ namespace MWMechanics
                 addSpell(spell);
         }
 
-        for (auto it = state.mUsedPowers.begin(); it != state.mUsedPowers.end(); ++it)
+        for (const auto& usedPower : state.mUsedPowers)
         {
-            const ESM::Spell* spell = MWBase::Environment::get().getESMStore()->get<ESM::Spell>().search(it->first);
+            const ESM::Spell* spell
+                = MWBase::Environment::get().getESMStore()->get<ESM::Spell>().search(usedPower.first);
             if (!spell)
                 continue;
-            mUsedPowers.emplace_back(spell, MWWorld::TimeStamp(it->second));
+            mUsedPowers.emplace_back(spell, MWWorld::TimeStamp(usedPower.second));
         }
 
         // Permanent effects are used only to keep the custom magnitude of corprus spells effects (after cure too), and
         // only in old saves. Convert data to the new approach.
-        for (auto it = state.mPermanentSpellEffects.begin(); it != state.mPermanentSpellEffects.end(); ++it)
+        for (const auto& permanentSpellEffect : state.mPermanentSpellEffects)
         {
-            const ESM::Spell* spell = MWBase::Environment::get().getESMStore()->get<ESM::Spell>().search(it->first);
+            const ESM::Spell* spell
+                = MWBase::Environment::get().getESMStore()->get<ESM::Spell>().search(permanentSpellEffect.first);
             if (!spell)
                 continue;
 
@@ -262,7 +261,7 @@ namespace MWMechanics
                 return;
 
             // Note: if target actor has the Restore attribute effects, stats will be restored.
-            for (const ESM::SpellState::PermanentSpellEffectInfo& info : it->second)
+            for (const ESM::SpellState::PermanentSpellEffectInfo& info : permanentSpellEffect.second)
             {
                 // Applied corprus effects are already in loaded stats modifiers
                 if (info.mId == ESM::MagicEffect::refIdToIndex(ESM::MagicEffect::FortifyAttribute))
@@ -306,7 +305,7 @@ namespace MWMechanics
 
     bool Spells::setSpells(ESM::RefId actorId, bool autoCalc)
     {
-        bool result;
+        bool result = false;
         std::tie(mSpellList, result) = MWBase::Environment::get().getESMStore()->getSpellList(actorId, autoCalc);
         mSpellList->addListener(this);
         addAllToInstance(mSpellList->getSpells());

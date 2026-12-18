@@ -6,18 +6,15 @@
 
 #include <gtest/gtest.h>
 
+#include <osg/Vec3f>
 #include <vulkan/vulkan_core.h>
 
-#include <osg/Vec3f>
-
-#include <apps/components_tests/rtx/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/hostwritten.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/probekernel.hpp>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
-#include <components/rtxvulkan/device/memory/barriers.hpp>
 #include <components/rtxvulkan/device/memory/buffer.hpp>
-#include <components/rtxvulkan/device/memory/imageuse.hpp>
-#include <components/rtxvulkan/pipeline/computepipeline.hpp>
-#include <components/rtxvulkan/pipeline/dispatch.hpp>
 #include <components/rtxvulkan/shaders/shared/sharedexponent.h>
 
 namespace Rtx
@@ -36,39 +33,19 @@ namespace Rtx
             Packed pack(std::span<const osg::Vec3f> colours)
             {
                 const Device& device = getDevice();
-                constexpr std::array<VkDescriptorSetLayoutBinding, 3> bindings{
-                    VkDescriptorSetLayoutBinding{ Shaders::SHARED_EXPONENT_BIND_COLOURS,
-                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
-                    VkDescriptorSetLayoutBinding{ Shaders::SHARED_EXPONENT_BIND_PACKED,
-                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
-                    VkDescriptorSetLayoutBinding{ Shaders::SHARED_EXPONENT_BIND_UNPACKED,
-                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
-                };
-                const ComputePipeline<Shaders::SharedExponentConstants> pipeline(
-                    device, bindings, {}, "sharedexponent.comp.spv", "shared exponent");
                 const auto count = static_cast<std::uint32_t>(colours.size());
 
-                Buffer in = Buffer::hostWritten(
-                    device, colours.size_bytes(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "shared exponent colours");
-                in.write(colours);
+                const Buffer in = Testing::hostWritten(getPool(), colours, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
                 const Buffer words = Buffer::readBack(
                     device, count * sizeof(std::uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "shared exponent words");
                 const Buffer out = Buffer::readBack(
                     device, colours.size_bytes(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "shared exponent unpacked");
 
-                DescriptorWrites writes(pipeline);
-                const auto bind = [&](std::uint32_t binding, const Buffer& buffer) {
-                    writes.buffer(binding, VkDescriptorBufferInfo{ buffer.getHandle(), 0, VK_WHOLE_SIZE });
-                };
-                bind(Shaders::SHARED_EXPONENT_BIND_COLOURS, in);
-                bind(Shaders::SHARED_EXPONENT_BIND_PACKED, words);
-                bind(Shaders::SHARED_EXPONENT_BIND_UNPACKED, out);
-
-                getPool().submitAndWait([&](VkCommandBuffer commands) {
-                    dispatch(commands, pipeline, writes, Shaders::SharedExponentConstants{ .mCount = count },
-                        Groups::along(count, Shaders::SHARED_EXPONENT_WORKGROUP));
-                    handOver(commands, Use::sBufferComputeWrite, Use::sBufferHostRead);
-                });
+                const std::array buffers{ Testing::ProbeBuffer{ Shaders::SHARED_EXPONENT_BIND_COLOURS, &in },
+                    Testing::ProbeBuffer{ Shaders::SHARED_EXPONENT_BIND_PACKED, &words },
+                    Testing::ProbeBuffer{ Shaders::SHARED_EXPONENT_BIND_UNPACKED, &out } };
+                Testing::runProbe(getPool(), "sharedexponent.comp.spv", buffers,
+                    Shaders::SharedExponentConstants{ .mCount = count }, count, Shaders::SHARED_EXPONENT_WORKGROUP);
 
                 const auto* wordsOut = static_cast<const std::uint32_t*>(words.map());
                 const auto* coloursOut = static_cast<const osg::Vec3f*>(out.map());
@@ -80,7 +57,7 @@ namespace Rtx
         };
 
         /// A word of three nine-bit mantissas, red lowest, under a five-bit exponent biased by 15.
-        constexpr std::uint32_t wordOf(std::uint32_t r, std::uint32_t g, std::uint32_t b, int exponent)
+        constexpr std::uint32_t wordOf(std::uint32_t r, std::uint32_t g, std::uint32_t b, std::int32_t exponent)
         {
             return r | (g << 9u) | (b << 18u) | (static_cast<std::uint32_t>(exponent + 15) << 27u);
         }

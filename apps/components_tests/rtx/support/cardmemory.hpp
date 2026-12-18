@@ -30,7 +30,7 @@ namespace Rtx::Testing
     }
 
     /// A high-end NVIDIA laptop GPU, as `vulkaninfo` reports it under resizable BAR: one heap of
-    /// video memory, host-visible throughout, so the window the host writes into is the whole of it.
+    /// video memory, host-visible throughout.
     inline VkPhysicalDeviceMemoryProperties adaMemory()
     {
         VkPhysicalDeviceMemoryProperties memory{};

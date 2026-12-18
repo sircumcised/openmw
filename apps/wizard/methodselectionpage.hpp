@@ -1,5 +1,6 @@
-#ifndef METHODSELECTIONPAGE_HPP
-#define METHODSELECTIONPAGE_HPP
+#pragma once
+
+#include <cstdint>
 
 #include "ui_methodselectionpage.h"
 
@@ -11,9 +12,9 @@ namespace Wizard
     {
         Q_OBJECT
     public:
-        MethodSelectionPage(QWidget* parent);
+        explicit MethodSelectionPage(QWidget* parent);
 
-        int nextId() const override;
+        std::int32_t nextId() const override;
 
     private slots:
         void handleBuyButton();
@@ -23,5 +24,3 @@ namespace Wizard
     };
 
 }
-
-#endif // METHODSELECTIONPAGE_HPP

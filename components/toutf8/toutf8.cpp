@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <ios>
 #include <iterator>
 #include <stdexcept>
@@ -49,10 +51,10 @@ namespace
 {
     std::string_view::iterator skipAscii(std::string_view input)
     {
-        return std::find_if(input.begin(), input.end(), [](unsigned char v) { return v == 0 || v >= 128; });
+        return std::find_if(input.begin(), input.end(), [](std::uint8_t v) { return v == 0 || v >= 128; });
     }
 
-    std::span<const signed char> getTranslationArray(FromType sourceEncoding)
+    std::span<const std::int8_t> getTranslationArray(FromType sourceEncoding)
     {
         switch (sourceEncoding)
         {
@@ -120,6 +122,8 @@ std::string_view StatelessUtf8Encoder::getUtf8(
 
     // If we're pure ascii, then don't bother converting anything.
     if (ascii)
+        // The view is handed on with its size beside it.
+        // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
         return std::string_view(input.data(), outlen);
 
     // Make sure the output is large enough
@@ -128,10 +132,10 @@ std::string_view StatelessUtf8Encoder::getUtf8(
 
     // Translate
     for (auto it = input.begin(); it != input.end() && *it != 0; ++it)
-        copyFromArray(*it, out);
+        copyFromArray(static_cast<std::uint8_t>(*it), out);
 
     // Make sure that we wrote the correct number of bytes
-    assert((out - buffer.data()) == (int)outlen);
+    assert((out - buffer.data()) == (std::int32_t)outlen);
 
     // And make extra sure the output is null terminated
     assert(buffer.size() >= outlen);
@@ -158,6 +162,8 @@ std::string_view StatelessUtf8Encoder::getLegacyEnc(
 
     // If we're pure ascii, then don't bother converting anything.
     if (ascii)
+        // The view is handed on with its size beside it.
+        // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
         return std::string_view(input.data(), outlen);
 
     // Make sure the output is large enough
@@ -169,7 +175,7 @@ std::string_view StatelessUtf8Encoder::getLegacyEnc(
         copyFromArrayLegacyEnc(it, input.end(), out);
 
     // Make sure that we wrote the correct number of bytes
-    assert((out - buffer.data()) == static_cast<int>(outlen));
+    assert((out - buffer.data()) == static_cast<std::int32_t>(outlen));
 
     // And make extra sure the output is null terminated
     assert(buffer.size() >= outlen);
@@ -200,13 +206,14 @@ std::pair<std::size_t, bool> StatelessUtf8Encoder::getLength(std::string_view in
     if (it == input.end() || *it == 0)
         return { it - input.begin(), true };
 
-    std::size_t len = it - input.begin();
+    auto len = static_cast<std::size_t>(it - input.begin());
 
     do
     {
         // Find the translated length of this character in the
         // lookup table.
-        len += mTranslationArray[static_cast<unsigned char>(*it) * 6];
+        len += static_cast<std::size_t>(
+            mTranslationArray[static_cast<std::size_t>(static_cast<std::uint8_t>(*it)) * 6]);
         ++it;
     } while (it != input.end() && *it != 0);
 
@@ -215,18 +222,18 @@ std::pair<std::size_t, bool> StatelessUtf8Encoder::getLength(std::string_view in
 
 // Translate one character 'ch' using the translation array 'arr', and
 // advance the output pointer accordingly.
-void StatelessUtf8Encoder::copyFromArray(unsigned char ch, char*& out) const
+void StatelessUtf8Encoder::copyFromArray(std::uint8_t ch, char*& out) const
 {
     // Optimize for ASCII values
     if (ch < 128)
     {
-        *(out++) = ch;
+        *(out++) = static_cast<char>(ch);
         return;
     }
 
-    const signed char* in = &mTranslationArray[ch * 6];
-    int len = *(in++);
-    memcpy(out, in, len);
+    const std::int8_t* in = &mTranslationArray[static_cast<std::size_t>(ch) * 6];
+    const std::int32_t len = static_cast<std::uint8_t>(*(in++));
+    memcpy(out, in, static_cast<std::size_t>(len));
     out += len;
 }
 
@@ -242,7 +249,7 @@ std::pair<std::size_t, bool> StatelessUtf8Encoder::getLengthLegacyEnc(std::strin
     if (it == input.end() || *it == 0)
         return { it - input.begin(), true };
 
-    std::size_t len = it - input.begin();
+    auto len = static_cast<std::size_t>(it - input.begin());
     std::size_t symbolLen = 0;
 
     do
@@ -250,7 +257,7 @@ std::pair<std::size_t, bool> StatelessUtf8Encoder::getLengthLegacyEnc(std::strin
         symbolLen += 1;
         // Find the translated length of this character in the
         // lookup table.
-        switch (static_cast<unsigned char>(*it))
+        switch (static_cast<std::uint8_t>(*it))
         {
             case 0xe2:
                 symbolLen -= 2;
@@ -281,15 +288,15 @@ std::pair<std::size_t, bool> StatelessUtf8Encoder::getLengthLegacyEnc(std::strin
 void StatelessUtf8Encoder::copyFromArrayLegacyEnc(
     std::string_view::iterator& chp, std::string_view::iterator end, char*& out) const
 {
-    unsigned char ch = *(chp++);
+    auto ch = static_cast<std::uint8_t>(*(chp++));
     // Optimize for ASCII values
     if (ch < 128)
     {
-        *(out++) = ch;
+        *(out++) = static_cast<char>(ch);
         return;
     }
 
-    int len = 1;
+    std::int32_t len = 1;
     switch (ch)
     {
         case 0xe2:
@@ -306,40 +313,44 @@ void StatelessUtf8Encoder::copyFromArrayLegacyEnc(
         case 0xc5:
             len = 2;
             break;
+        default:
+            break;
     }
 
     if (len == 1) // There is no 1 length utf-8 glyph that is not 0x20 (empty space)
     {
-        *(out++) = ch;
+        *(out++) = static_cast<char>(ch);
         return;
     }
 
     if (chp == end)
         return;
 
-    unsigned char ch2 = *(chp++);
-    unsigned char ch3 = '\0';
+    auto ch2 = static_cast<std::uint8_t>(*(chp++));
+    std::uint8_t ch3 = '\0';
     if (len == 3)
     {
         if (chp == end)
             return;
-        ch3 = *(chp++);
+        ch3 = static_cast<std::uint8_t>(*(chp++));
     }
 
-    for (int i = 128; i < 256; i++)
+    for (std::int32_t i = 128; i < 256; i++)
     {
-        unsigned char b1 = mTranslationArray[i * 6 + 1], b2 = mTranslationArray[i * 6 + 2],
-                      b3 = mTranslationArray[i * 6 + 3];
+        auto b1 = static_cast<std::uint8_t>(mTranslationArray[static_cast<std::size_t>(i) * 6 + 1]),
+             b2 = static_cast<std::uint8_t>(mTranslationArray[static_cast<std::size_t>(i) * 6 + 2]),
+             b3 = static_cast<std::uint8_t>(mTranslationArray[static_cast<std::size_t>(i) * 6 + 3]);
         if (b1 == ch && b2 == ch2 && (len != 3 || b3 == ch3))
         {
-            *(out++) = (char)i;
+            *(out++) = static_cast<char>(i);
             return;
         }
     }
 
-    Log(Debug::Info) << "Could not find glyph " << std::hex << (int)ch << " " << (int)ch2 << " " << (int)ch3;
+    Log(Debug::Info) << "Could not find glyph " << std::hex << static_cast<std::int32_t>(ch) << " "
+                     << static_cast<std::int32_t>(ch2) << " " << static_cast<std::int32_t>(ch3);
 
-    *(out++) = ch; // Could not find glyph, just put whatever
+    *(out++) = static_cast<char>(ch); // Could not find glyph, just put whatever
 }
 
 Utf8Encoder::Utf8Encoder(FromType sourceEncoding)

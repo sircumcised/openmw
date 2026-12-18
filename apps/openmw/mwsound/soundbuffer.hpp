@@ -1,7 +1,8 @@
-#ifndef GAME_SOUND_SOUNDBUFFER_H
-#define GAME_SOUND_SOUNDBUFFER_H
+#pragma once
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <unordered_map>
 
@@ -29,6 +30,8 @@ namespace VFS
 namespace MWSound
 {
     class SoundBufferPool;
+
+    const ESM4::SoundReference* findSoundRefDescriptor(const ESM4::SoundReference& soundRef, std::int32_t depth = 0);
 
     class SoundBuffer
     {
@@ -66,11 +69,12 @@ namespace MWSound
     class SoundBufferPool
     {
     public:
-        SoundBufferPool(SoundOutput& output);
+        explicit SoundBufferPool(SoundOutput& output);
 
         SoundBufferPool(const SoundBufferPool&) = delete;
 
         ~SoundBufferPool();
+        SoundBufferPool& operator=(const SoundBufferPool&) = delete;
 
         /// Lookup a soundId for its sound data (resource name, local volume,
         /// minRange, and maxRange)
@@ -126,5 +130,3 @@ namespace MWSound
         inline void unloadUnused();
     };
 }
-
-#endif /* GAME_SOUND_SOUNDBUFFER_H */

@@ -1,5 +1,4 @@
-#ifndef GAME_MWWORLD_ACTIONTAKE_H
-#define GAME_MWWORLD_ACTIONTAKE_H
+#pragma once
 
 #include "action.hpp"
 
@@ -10,8 +9,6 @@ namespace MWWorld
         void executeImp(const Ptr& actor) override;
 
     public:
-        ActionTake(const MWWorld::Ptr& object);
+        explicit ActionTake(const MWWorld::Ptr& object);
     };
 }
-
-#endif

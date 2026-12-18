@@ -15,9 +15,10 @@
 namespace Rtx
 {
     SpriteBinPass::SpriteBinPass(const Device& device)
-        : mRects(device, {}, {}, "spriterects.comp.spv", "sprite rects")
-        , mStarts(device, {}, {}, "spritestarts.comp.spv", "sprite starts")
-        , mRuns(device, {}, {}, "spriteruns.comp.spv", "sprite runs")
+        : mLayout(computeLayout<Shaders::SpriteBinConstants>(device, {}))
+        , mRects(device, { .mLayout = mLayout, .mModule = "spriterects.comp.spv", .mName = "sprite rects" })
+        , mStarts(device, { .mLayout = mLayout, .mModule = "spritestarts.comp.spv", .mName = "sprite starts" })
+        , mRuns(device, { .mLayout = mLayout, .mModule = "spriteruns.comp.spv", .mName = "sprite runs" })
     {
     }
 
@@ -36,7 +37,8 @@ namespace Rtx
     void SpriteBinPass::record(VkCommandBuffer commands, const Shaders::SpriteBinConstants& bin, const Buffer& list,
         const Buffer& presence, GpuTimer* const timer) const
     {
-        assert(bin.mCamera.mWidth > 0 && bin.mCamera.mHeight > 0 && "a bin over a frame with no pixels");
+        assert(bin.mCamera.mWidth > 0 && "a bin over a frame with no pixels");
+        assert(bin.mCamera.mHeight > 0 && "a bin over a frame with no pixels");
         assert(bin.mSprites != 0 && bin.mEmitters != 0 && bin.mRects != 0 && bin.mList != 0 && bin.mReport != 0
             && bin.mPresences != 0 && bin.mPresence != 0 && "a bin over a table addressed as nothing");
 
@@ -50,12 +52,10 @@ namespace Rtx
 
         const GpuZone timed(timer, commands, FrameZone::Sprites);
 
-        // The counts start at nothing. The head is `tiles + 1` entries, and the fill is the
-        // device's rather than a memset of the host's: it is the one cost that scales with the
-        // tile count whatever the sprites do, and taking it off the host is what let the tile be
-        // chosen for the trace. Whatever the queue last did to this copy — the caller waited the
-        // fence, but a wait on the host is not a dependency on the queue — is behind the head
-        // barrier `CommandPool::begin` recorded.
+        // The counts start at nothing. The head is `tiles + 1` entries, and the fill is the device's rather than a
+        // memset of the host's: it is the one cost that scales with the tile count whatever the sprites do. Whatever
+        // the queue last did to this copy is behind the head barrier `CommandPool::begin` recorded (a host wait on the
+        // fence is no dependency on the queue).
         list.clear(commands, (VkDeviceSize{ tiles } + 1) * sizeof(std::uint32_t));
         assert(
             presence.getSize() >= VkDeviceSize{ tiles } * sizeof(std::uint32_t) && "a presence shorter than its tiles");
@@ -89,7 +89,8 @@ namespace Rtx
     }
 
     SpriteShadePass::SpriteShadePass(const Device& device)
-        : mShade(device, {}, {}, "spriteshade.comp.spv", "sprite shade")
+        : mShadeLayout(computeLayout<Shaders::SpriteShadeConstants>(device, {}))
+        , mShade(device, { .mLayout = mShadeLayout, .mModule = "spriteshade.comp.spv", .mName = "sprite shade" })
     {
     }
 
@@ -98,6 +99,8 @@ namespace Rtx
     {
         assert(shade.mSprites != 0 && shade.mEmitters != 0 && shade.mOrder != 0
             && "a shading over a table addressed as nothing");
+        assert(shade.mLights >= 1 && "a shading by no light");
+        assert(shade.mLights <= Shaders::SPRITE_SHADE_LIGHTS && "a shading by a light the kernel has none of");
 
         // A frame with no emitters has nothing to shade, and the sprites it has none of carry the
         // nought they were built with.
@@ -106,12 +109,11 @@ namespace Rtx
 
         const GpuZone timed(timer, commands, FrameZone::Shade);
 
-        // One workgroup per emitter per light, and the ones with nothing to do exit at once. The
-        // count is tens, so a workgroup that reads its emitter and returns is cheaper than a host
-        // pass that worked out which ones to launch and wrote a list of them. Whatever the queue
-        // last did to this copy — the frame before last's trace — is behind the head barrier
-        // `CommandPool::begin` recorded; the host's write of the emitters is behind the submit.
-        dispatch(commands, mShade, shade, Groups{ .mX = shade.mEmitterCount * Shaders::SPRITE_SHADE_LIGHTS });
+        // One workgroup per emitter per light the frame has, and the ones with nothing to do exit at once: the count is
+        // tens, so that is cheaper than a host pass that worked out which to launch. Whatever the queue last did to
+        // this copy is behind the head barrier `CommandPool::begin` recorded; the host's write of the emitters is
+        // behind the submit.
+        dispatch(commands, mShade, shade, Groups{ .mX = shade.mEmitterCount * shade.mLights });
 
         // The bin reads the sprites next and the trace reads them after that.
         handOver(commands, Use::sBufferComputeWrite, Use::sBufferShaderRead);

@@ -1,8 +1,9 @@
-#ifndef OPENMW_COMPONENTS_NIFOSG_PARTICLE_H
-#define OPENMW_COMPONENTS_NIFOSG_PARTICLE_H
+#pragma once
 
+#include <cstdint>
 #include <optional>
 
+#include <osgParticle/BoxPlacer>
 #include <osgParticle/Counter>
 #include <osgParticle/Emitter>
 #include <osgParticle/Operator>
@@ -11,7 +12,6 @@
 #include <osgParticle/Shooter>
 
 #include <components/nif/particle.hpp> // NiGravity::ForceType
-
 #include <components/sceneutil/nodecallback.hpp>
 
 #include "controller.hpp" // ValueInterpolator
@@ -35,12 +35,12 @@ namespace NifOsg
 
         osgParticle::Particle* createParticle(const osgParticle::Particle* ptemplate) override;
 
-        void setQuota(int quota);
+        void setQuota(std::int32_t quota);
 
         void drawImplementation(osg::RenderInfo& renderInfo) const override;
 
     private:
-        int mQuota;
+        std::int32_t mQuota;
         osg::ref_ptr<osg::Vec3Array> mNormalArray;
     };
 
@@ -48,7 +48,7 @@ namespace NifOsg
     class ParticleAgeSetter : public osgParticle::Particle
     {
     public:
-        ParticleAgeSetter(float age)
+        explicit ParticleAgeSetter(float age)
             : Particle()
         {
             _t0 = age;
@@ -82,6 +82,7 @@ namespace NifOsg
         ParticleShooter(const ParticleShooter& copy, const osg::CopyOp& copyop = osg::CopyOp::SHALLOW_COPY);
 
         ParticleShooter& operator=(const ParticleShooter&) = delete;
+        ~ParticleShooter() override = default;
 
         META_Object(NifOsg, ParticleShooter)
 
@@ -98,10 +99,27 @@ namespace NifOsg
         float mLifetimeRandom;
     };
 
+    /// `osgParticle::BoxPlacer` drawing from `Misc::Rng`, as `ParticleShooter` does, and not from the C library's
+    /// `rand`, which a graphics driver draws from too, on the frame's thread and as often as it likes: a seeded run
+    /// would place every particle elsewhere from one run to the next.
+    class BoxPlacer : public osgParticle::BoxPlacer
+    {
+    public:
+        BoxPlacer() = default;
+        BoxPlacer(const BoxPlacer& copy, const osg::CopyOp& copyop = osg::CopyOp::SHALLOW_COPY);
+
+        BoxPlacer& operator=(const BoxPlacer&) = delete;
+        ~BoxPlacer() override = default;
+
+        META_Object(NifOsg, BoxPlacer)
+
+        void place(osgParticle::Particle* particle) const override;
+    };
+
     class PlanarCollider : public osgParticle::Operator
     {
     public:
-        PlanarCollider(const Nif::NiPlanarCollider* collider);
+        explicit PlanarCollider(const Nif::NiPlanarCollider* collider);
         PlanarCollider() = default;
         PlanarCollider(const PlanarCollider& copy, const osg::CopyOp& copyop);
 
@@ -122,7 +140,7 @@ namespace NifOsg
     class SphericalCollider : public osgParticle::Operator
     {
     public:
-        SphericalCollider(const Nif::NiSphericalCollider* collider);
+        explicit SphericalCollider(const Nif::NiSphericalCollider* collider);
         SphericalCollider();
         SphericalCollider(const SphericalCollider& copy, const osg::CopyOp& copyop);
 
@@ -145,6 +163,7 @@ namespace NifOsg
         GrowFadeAffector(const GrowFadeAffector& copy, const osg::CopyOp& copyop = osg::CopyOp::SHALLOW_COPY);
 
         GrowFadeAffector& operator=(const GrowFadeAffector&) = delete;
+        ~GrowFadeAffector() override = default;
 
         META_Object(NifOsg, GrowFadeAffector)
 
@@ -158,18 +177,21 @@ namespace NifOsg
         float mCachedDefaultSize;
     };
 
-    class ParticleColorAffector : public osgParticle::Operator
+    class ParticleColorAffector : public osgParticle::Operator, public Resource::HeldBytes
     {
     public:
-        ParticleColorAffector(const Nif::NiColorData* clrdata);
+        explicit ParticleColorAffector(const Nif::NiColorData* clrdata);
         ParticleColorAffector();
         ParticleColorAffector(const ParticleColorAffector& copy, const osg::CopyOp& copyop = osg::CopyOp::SHALLOW_COPY);
 
         ParticleColorAffector& operator=(const ParticleColorAffector&) = delete;
+        ~ParticleColorAffector() override = default;
 
         META_Object(NifOsg, ParticleColorAffector)
 
         void operate(osgParticle::Particle* particle, double dt) override;
+
+        std::uint64_t getHeldBytes(Resource::SeenBlocks& seen) const override { return mData.getKeyBytes(seen); }
 
     private:
         Vec4Interpolator mData;
@@ -178,11 +200,12 @@ namespace NifOsg
     class GravityAffector : public osgParticle::Operator
     {
     public:
-        GravityAffector(const Nif::NiGravity* gravity);
+        explicit GravityAffector(const Nif::NiGravity* gravity);
         GravityAffector() = default;
         GravityAffector(const GravityAffector& copy, const osg::CopyOp& copyop = osg::CopyOp::SHALLOW_COPY);
 
         GravityAffector& operator=(const GravityAffector&) = delete;
+        ~GravityAffector() override = default;
 
         META_Object(NifOsg, GravityAffector)
 
@@ -202,11 +225,12 @@ namespace NifOsg
     class ParticleBomb : public osgParticle::Operator
     {
     public:
-        ParticleBomb(const Nif::NiParticleBomb* bomb);
+        explicit ParticleBomb(const Nif::NiParticleBomb* bomb);
         ParticleBomb() = default;
         ParticleBomb(const ParticleBomb& copy, const osg::CopyOp& copyop = osg::CopyOp::SHALLOW_COPY);
 
         ParticleBomb& operator=(const ParticleBomb&) = delete;
+        ~ParticleBomb() override = default;
 
         META_Object(NifOsg, ParticleBomb)
 
@@ -229,7 +253,7 @@ namespace NifOsg
     class FindGroupByRecordIndex : public osg::NodeVisitor
     {
     public:
-        FindGroupByRecordIndex(unsigned int recordIndex);
+        explicit FindGroupByRecordIndex(std::uint32_t recordIndex);
 
         void apply(osg::Node& node) override;
 
@@ -244,15 +268,15 @@ namespace NifOsg
         osg::NodePath mFoundPath;
 
     private:
-        unsigned int mRecordIndex;
+        std::uint32_t mRecordIndex;
     };
 
     // Subclass emitter to support randomly choosing one of the child node's transforms for the emit position of new
     // particles.
-    class Emitter : public osgParticle::Emitter
+    class Emitter : public osgParticle::Emitter, public Resource::HeldBytes
     {
     public:
-        Emitter(const std::vector<int>& targets);
+        explicit Emitter(const std::vector<std::int32_t>& targets);
         Emitter();
         Emitter(const Emitter& copy, const osg::CopyOp& copyop);
 
@@ -263,23 +287,23 @@ namespace NifOsg
         void setShooter(osgParticle::Shooter* shooter) { mShooter = shooter; }
         void setPlacer(osgParticle::Placer* placer) { mPlacer = placer; }
         void setCounter(osgParticle::Counter* counter) { mCounter = counter; }
-        void setGeometryEmitterTarget(std::optional<int> recordIndex) { mGeometryEmitterTarget = recordIndex; }
-        void setFlags(int flags) { mFlags = flags; }
+        void setGeometryEmitterTarget(std::optional<std::int32_t> recordIndex) { mGeometryEmitterTarget = recordIndex; }
+        void setFlags(std::int32_t flags) { mFlags = flags; }
+
+        std::uint64_t getHeldBytes(Resource::SeenBlocks& seen) const override;
 
     private:
         // NIF Record indices
-        std::vector<int> mTargets;
+        std::vector<std::int32_t> mTargets;
 
         osg::ref_ptr<osgParticle::Placer> mPlacer;
         osg::ref_ptr<osgParticle::Shooter> mShooter;
         osg::ref_ptr<osgParticle::Counter> mCounter;
 
-        int mFlags;
+        std::int32_t mFlags;
 
-        std::optional<int> mGeometryEmitterTarget;
+        std::optional<std::int32_t> mGeometryEmitterTarget;
         osg::observer_ptr<osg::Vec3Array> mCachedGeometryEmitter;
     };
 
 }
-
-#endif

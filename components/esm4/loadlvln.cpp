@@ -29,7 +29,7 @@
 #include <stdexcept>
 
 #include "reader.hpp"
-//#include "writer.hpp"
+// #include "writer.hpp"
 
 void ESM4::LevelledNpc::load(ESM4::Reader& reader)
 {
@@ -59,7 +59,7 @@ void ESM4::LevelledNpc::load(ESM4::Reader& reader)
                 break;
             case ESM::fourCC("LVLO"):
             {
-                LVLO lvlo;
+                LVLO lvlo{};
                 if (subHdr.dataSize != 12)
                 {
                     if (subHdr.dataSize == 8)
@@ -72,7 +72,7 @@ void ESM4::LevelledNpc::load(ESM4::Reader& reader)
                     else
                         throw std::runtime_error("ESM4::LVLN::load - " + mEditorId + " LVLO size error");
                 }
-                //              else if (format == ESM::GameFormat::FO3 || format == ESM::GameFormat::FONV
+                //              else if (format == ESM::GameFormat::FO3 || format == ESM::GameFormat::FNV
                 //              || format == ESM::GameFormat::TES5)
                 //              {
                 //                  std::uint32_t level;

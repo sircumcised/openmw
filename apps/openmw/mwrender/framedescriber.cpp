@@ -1,33 +1,17 @@
 #include "framedescriber.hpp"
 
 #include <cassert>
-#include <optional>
+#include <span>
 
-#include <apps/openmw/mwbase/environment.hpp>
-#include <apps/openmw/mwbase/world.hpp>
-#include <apps/openmw/mwmechanics/actorutil.hpp>
-#include <apps/openmw/mwworld/cellstore.hpp>
-#include <apps/openmw/mwworld/datetimemanager.hpp>
-#include <apps/openmw/mwworld/ptr.hpp>
-#include <apps/openmw/mwworld/timestamp.hpp>
 #include <components/sceneutil/lightmanager.hpp>
-#include <components/sceneutil/positionattitudetransform.hpp>
-#include <components/settings/values.hpp>
 
 #include "fogmanager.hpp"
-#include "sky.hpp"
+#include "simulationfacts.hpp"
 
 namespace MWRender
 {
-    WorldState FrameDescriber::describeWorld(const FrameSources& sources) const
+    WorldState FrameDescriber::describeWorld(const FrameSources& sources, const FramePlace& place) const
     {
-        // Not `const`: `getTimeManager` is not.
-        MWBase::World& simulation = *MWBase::Environment::get().getWorld();
-
-        // The simulation's "no transition" is -1, and `WorldState` would rather say it in the type.
-        const int next = simulation.getNextWeatherScriptId();
-        const std::optional<int> nextWeather = next < 0 ? std::nullopt : std::optional(next);
-
         // **Off the light and the toggles, and nothing recorded twice.** The sun light is the one
         // copy of what the four setters wrote, and what the weather settled is the weather
         // manager's, handed beside this.
@@ -41,50 +25,37 @@ namespace MWRender
         described.mSkyShown = mSkyShown;
         described.mMoonRed = mMoonRed;
 
-        described.mLocation = simulation.isCellExterior() ? Location::Exterior
-            : simulation.isCellQuasiExterior()            ? Location::QuasiExterior
-                                                          : Location::Interior;
-
-        // **A room's facts, read off the cell the player stands in.** The weather system stops the
-        // moment they step inside, so everything it settled for the sky is the last outdoor
-        // hour's, bar the sun `configureAmbient` pointed. The ray tracer lights a room from the
-        // record alone.
-        const MWWorld::Ptr& player = MWMechanics::getPlayer();
-        if (described.mLocation == Location::Interior && player.isInCell())
-        {
-            const auto& mood = player.getCell()->getCell()->getMood();
-            described.mRoom = ESM::Cell::AMBIstruct{
-                .mAmbient = mood.mAmbiantColor,
-                .mSunlight = mood.mDirectionalColor,
-                .mFog = mood.mFogColor,
-                .mFogDensity = mood.mFogDensity,
-            };
-        }
+        // **The place is the one the frame stands in**, handed in: the player's cell for a frame drawn, and for a wait
+        // the cell its change arrived in, whatever the scene has moved yet. The weather system stops the moment the
+        // player steps inside, so everything it settled for the sky is the last outdoor hour's, bar the sun
+        // `configureAmbient` pointed.
+        described.mLocation = place.mLocation;
+        described.mRoom = place.mRoom;
 
         described.mWater = mWater;
-        described.mUnderwater = mWater.isUnderwater(sources.mEyePosition);
+        described.mUnderwater = mWater.isUnderwater(sources.mEyePosition.z());
         described.mAir
             = { sources.mFog.getFogColor(false), sources.mFog.getFogStart(false), sources.mFog.getFogEnd(false) };
         described.mWaterFog
             = { sources.mFog.getFogColor(true), sources.mFog.getFogStart(true), sources.mFog.getFogEnd(true) };
-        described.mPlayerPosition = player.getRefData().getPosition().asVec3();
 
-        described.mGameHour = simulation.getTimeStamp().getHour();
-        if (Settings::game().mDayNightSwitches)
-            described.mNightDayMode = simulation.getNightDayMode();
-        described.mGameTime = simulation.getTimeManager()->getGameTime();
-        described.mTimeScale = simulation.getTimeManager()->getGameTimeScale();
-        described.mWeatherId = simulation.getCurrentWeatherScriptId();
-        described.mNextWeatherId = nextWeather;
-        described.mWeatherTransition = simulation.getWeatherTransition();
-        described.mWindSpeed = simulation.getWindSpeed();
+        const SimulationFacts& simulation = sources.mSimulation;
+        described.mPlayerPosition = simulation.mPlayerPosition;
+        described.mGameHour = simulation.mGameHour;
+        described.mNightDayMode = simulation.mNightDayMode;
+        described.mGameTime = simulation.mGameTime;
+        described.mTimeScale = simulation.mTimeScale;
+        described.mWeatherId = simulation.mWeatherId;
+        described.mNextWeatherId = simulation.mNextWeatherId;
+        described.mWeatherTransition = simulation.mWeatherTransition;
+        described.mWindSpeed = simulation.mWindSpeed;
 
         return described;
     }
 
-    const SceneFrame& FrameDescriber::describe(const FrameSources& sources)
+    const SceneFrame& FrameDescriber::make(const FrameSources& sources, const FramePlace& place, const Stepped& stepped)
     {
-        mWorld = describeWorld(sources);
+        mWorld = describeWorld(sources, place);
         mEye = sources.mEye;
         mEye.mProjectionMatrix = mProjection;
         mEye.mProjectionShift = mProjectionShift;
@@ -92,16 +63,24 @@ namespace MWRender
         mFrame.emplace(SceneFrame{
             .mScene = sources.mScene,
             .mWhen = sources.mWhen,
-            .mSky = MWBase::Environment::get().getWorld()->getSkyState(),
+            .mSky = sources.mSimulation.mSky,
             .mPrecipitation = sources.mPrecipitation,
             .mWorld = mWorld,
             .mEye = mEye,
             .mTerrain = sources.mTerrain,
             .mObjectStorage = sources.mObjectStorage,
-            .mDeltaTime = mDeltaTime,
-            .mPaused = mPaused,
-            .mJumped = mJumped,
+            .mDeltaTime = stepped.mDeltaTime,
+            .mPaused = stepped.mPaused,
+            .mJumped = stepped.mJumped,
+            .mRings = stepped.mRings,
         });
+        return *mFrame;
+    }
+
+    const SceneFrame& FrameDescriber::describeWith(const FrameSources& sources, const std::span<const WaterRing> rings)
+    {
+        const SceneFrame& frame = make(sources, sources.mSimulation.mPlayerPlace,
+            Stepped{ .mDeltaTime = mDeltaTime, .mPaused = mPaused, .mJumped = mJumped, .mRings = rings });
 
         // **A frame no update stepped stood still.** The engine updates the world only while a game
         // runs, and describes every frame: the main menu's kept the last step it was handed, or
@@ -111,7 +90,13 @@ namespace MWRender
         mPaused = true;
 
         mDescribed = true;
-        return *mFrame;
+        return frame;
+    }
+
+    const SceneFrame& FrameDescriber::describeStill(const FrameSources& sources, const FramePlace& destination)
+    {
+        assert(!mDescribed && "a still frame described while the frame described spans the jumps");
+        return make(sources, destination, Stepped{});
     }
 
     const SceneFrame& FrameDescriber::get() const

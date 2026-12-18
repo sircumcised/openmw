@@ -11,15 +11,15 @@
 #include <gtest/gtest.h>
 
 #include <osg/Vec3d>
-
 #include <volk.h>
 #include <vulkan/vulkan_core.h>
 
-#include <apps/components_tests/rtx/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
 #include <components/rtx/image/texturedata.hpp>
 #include <components/rtx/shaders/brdf.h>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
+#include <components/rtxvulkan/device/memory/batch.hpp>
 #include <components/rtxvulkan/device/memory/buffer.hpp>
 #include <components/rtxvulkan/device/memory/image.hpp>
 #include <components/rtxvulkan/shaders/shared/normalspread.h>
@@ -66,7 +66,6 @@ namespace Rtx
 
                 Batch upload(getPool());
                 TextureArrival arrival(device, room);
-                arrival.open(maps.size());
                 for (const SpreadMap& map : maps)
                 {
                     const std::uint32_t across = std::max(map.mWidth / 2, 1u);
@@ -86,10 +85,10 @@ namespace Rtx
                             .mUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT },
                         "normal spread test map");
                     const std::array regions{ wholeLevel(0, 0, VkExtent3D{ map.mWidth, map.mHeight, 1 }) };
-                    arrival.upload(upload, image, std::as_bytes(map.mTexels), regions);
+                    arrival.upload(upload.stage(std::as_bytes(map.mTexels), StagedFor::Image), image, regions);
                     arrival.spread(image, spread);
                 }
-                arrival.record(upload, passes);
+                arrival.record(upload, passes, nullptr);
                 upload.flush();
 
                 Spreads read;
@@ -134,7 +133,7 @@ namespace Rtx
         {
             osg::Vec3d normal;
             for (std::size_t axis = 0; axis < 3; ++axis)
-                normal[axis] = 2.0 * texels[at * 4 + axis] / 255.0 - 1.0;
+                normal[static_cast<std::int32_t>(axis)] = 2.0 * texels[at * 4 + axis] / 255.0 - 1.0;
             normal.normalize();
             return normal;
         }
@@ -144,37 +143,32 @@ namespace Rtx
         double lossOf(const osg::Vec3d (&vectors)[4], const double (&losses)[4])
         {
             double apart = 0.0;
-            for (int one = 0; one < 4; ++one)
-                for (int other = one + 1; other < 4; ++other)
+            for (std::int32_t one = 0; one < 4; ++one)
+                for (std::int32_t other = one + 1; other < 4; ++other)
                     apart += (vectors[one] - vectors[other]).length2();
             return (losses[0] + losses[1] + losses[2] + losses[3]) / 4.0 + apart / 16.0;
         }
 
         /// A lost roughness as the byte it is stored in.
-        int byteOf(double loss)
+        std::int32_t byteOf(double loss)
         {
             const float roughness = Shaders::slopeRoughness(Shaders::normalSpreadSlopes(static_cast<float>(loss)));
-            return static_cast<int>(std::lround(roughness * 255.0f));
+            return static_cast<std::int32_t>(std::lround(roughness * 255.0f));
         }
 
-        /// **What each level of a normal map lost of the normals it averages**, by hand and against
-        /// the device. A map four texels square: three quarters of it points straight out, and its
-        /// top right quarter leans forty-five degrees one way and the other, in bytes that are each
-        /// other's mirror, 218 and 37 about 127.5.
+        /// **What each level of a normal map lost of the normals it averages**, by hand and against the device. A map
+        /// four texels square: three quarters of it points straight out, and its top right quarter leans forty-five
+        /// degrees one way and the other, in bytes that are each other's mirror, 218 and 37 about 127.5.
         ///
-        /// Its second level: a flat quarter loses nothing, to the bit — normals that agree are a
-        /// mean one long only to a float's last place, and that place to the fourth root was a
-        /// byte of five. The leaning quarter's mean is half its normals' length squared, a loss of
-        /// a half, which stands for `2 · 0.5 / (0.7071 · 2.5) = 0.5657` of slopes and a roughness
-        /// of its fourth root, `0.8672`, 221. Its third: a quarter of the leaning quarter's half,
-        /// and what the four means lose to each other, the leaning one `0.2929` shorter than the
-        /// flat ones along z: `0.125 + 3 · 0.0858 / 16 = 0.1411`, a roughness of `0.6141`, 157.
+        /// Its second level: a flat quarter loses nothing, to the bit, since normals that agree are a mean one long
+        /// only to a float's last place, and that place to the fourth root was a byte of five. The leaning quarter's
+        /// mean is half its normals' length squared, a loss of a half, which stands for `2 · 0.5 / (0.7071 · 2.5) =
+        /// 0.5657` of slopes and a roughness of `0.8672`, 221. Its third: `0.125 + 3 · 0.0858 / 16 = 0.1411`, a
+        /// roughness of `0.6141`, 157.
         ///
-        /// **And an odd extent's last texel is in its level** (`axisTaps`): a line of three, two flat
-        /// and the last leaning, is one texel a third each, and loses what each pair of the three
-        /// apart does, a ninth of each: the two flat ones nothing and the leaning one, whose bytes
-        /// lean 44.77°, `2 - 2 cos 44.77° = 0.5802` from each, `2 · 0.5802 / 9 = 0.1289`. Halved as
-        /// two, the leaning texel was dropped and the line lost nothing.
+        /// **And an odd extent's last texel is in its level** (`axisTaps`): a line of three, two flat and the last
+        /// leaning, is one texel a third each, and loses a ninth of what each pair apart does, `2 · 0.5802 / 9 =
+        /// 0.1289` for the leaning one. Halved as two, the leaning texel was dropped and the line lost nothing.
         TEST_F(RtxNormalSpreadPassTest, eachLevelLosesWhatItsNormalsDisagreeBy)
         {
             constexpr std::uint8_t flat[4]{ 128, 128, 255, 255 };
@@ -210,17 +204,17 @@ namespace Rtx
                 quarterLosses[quarter] = lossOf(normals, { 0.0, 0.0, 0.0, 0.0 });
             }
 
-            EXPECT_EQ(int{ spread[0][0] }, 0) << "a quarter that agrees with itself loses nothing";
-            EXPECT_EQ(int{ spread[0][2] }, 0);
-            EXPECT_EQ(int{ spread[0][3] }, 0);
+            EXPECT_EQ(std::int32_t{ spread[0][0] }, 0) << "a quarter that agrees with itself loses nothing";
+            EXPECT_EQ(std::int32_t{ spread[0][2] }, 0);
+            EXPECT_EQ(std::int32_t{ spread[0][3] }, 0);
             EXPECT_NEAR(quarterLosses[1], 0.5, 1e-5);
             EXPECT_EQ(byteOf(quarterLosses[1]), 221);
-            EXPECT_NEAR(int{ spread[0][1] }, byteOf(quarterLosses[1]), 1) << "the leaning quarter";
+            EXPECT_NEAR(std::int32_t{ spread[0][1] }, byteOf(quarterLosses[1]), 1) << "the leaning quarter";
 
             const double whole = lossOf(quarterMeans, quarterLosses);
             EXPECT_NEAR(whole, 0.1411, 1e-4);
             EXPECT_EQ(byteOf(whole), 157);
-            EXPECT_NEAR(int{ spread[1][0] }, byteOf(whole), 1) << "the whole map";
+            EXPECT_NEAR(std::int32_t{ spread[1][0] }, byteOf(whole), 1) << "the whole map";
 
             std::vector<std::uint8_t> line;
             for (const std::uint8_t* texel : { flat, flat, right })
@@ -229,15 +223,15 @@ namespace Rtx
             EXPECT_NEAR(third, 0.1289, 1e-4);
             const std::vector<std::vector<std::uint8_t>> spreadLine = spreadOf(line, 3, 1);
             ASSERT_EQ(spreadLine.size(), 1u);
-            EXPECT_NEAR(int{ spreadLine[0][0] }, byteOf(third), 1) << "the odd line's last texel was dropped";
+            EXPECT_NEAR(std::int32_t{ spreadLine[0][0] }, byteOf(third), 1) << "the odd line's last texel was dropped";
         }
 
-        /// **The spreads of a group work in the room the group before used**, and come out as they
-        /// do where every map has room of its own. Two maps of four texels a side, the leaning one of
-        /// `eachLevelLosesWhatItsNormalsDisagreeBy` and the same mirrored, each a spread of four
-        /// texels and one, so five texels of means, eighty bytes: under a room of eighty they are two
-        /// groups over eighty bytes, under the whole room one group over a hundred and sixty, which
-        /// says the room is what splits them. The second map's spread reads the same either way.
+        /// **The spreads of a group work in the room the group before used**, and come out as they do where every map
+        /// has room of its own. Two maps of four texels a side, the leaning one of
+        /// `eachLevelLosesWhatItsNormalsDisagreeBy` and its mirror, each a spread of four texels and one, so five
+        /// texels of means, eighty bytes: under a room of eighty they are two groups over eighty bytes, under the
+        /// whole room one group over a hundred and sixty, which says the room is what splits them. The second map's
+        /// spread reads the same either way.
         TEST_F(RtxNormalSpreadPassTest, aGroupOfSpreadsWorksInTheRoomTheGroupBeforeUsed)
         {
             constexpr std::uint8_t flat[4]{ 128, 128, 255, 255 };
@@ -256,21 +250,20 @@ namespace Rtx
                 }
             const std::array maps{ SpreadMap{ .mTexels = leaning, .mWidth = 4, .mHeight = 4 },
                 SpreadMap{ .mTexels = mirrored, .mWidth = 4, .mHeight = 4 } };
-            constexpr VkDeviceSize one = 5 * Shaders::NORMAL_SPREAD_MEAN_BYTES;
+            constexpr VkDeviceSize one = VkDeviceSize{ 5 } * Shaders::NORMAL_SPREAD_MEAN_BYTES;
 
             const Spreads apart = spreadsOf(maps, one);
             const Spreads together = spreadsOf(maps);
             EXPECT_EQ(apart.mMeans.size() * sizeof(float), one) << "two groups did not share one map's room";
             EXPECT_EQ(together.mMeans.size() * sizeof(float), 2 * one) << "one group did not hold both maps";
             EXPECT_EQ(apart.mLevels, together.mLevels) << "a group in the room the one before used came out otherwise";
-            EXPECT_NE(int{ apart.mLevels[1][0][1] }, 0) << "the second map's leaning quarter lost nothing";
+            EXPECT_NE(std::int32_t{ apart.mLevels[1][0][1] }, 0) << "the second map's leaning quarter lost nothing";
         }
 
-        /// **A texel that points nowhere stands in as the flat normal**, where it was normalised to a
-        /// NaN that the chain's means carried for the texture's life. Half floats, because no byte
-        /// is a half: (0.5, 0.5, 0.5) decodes to no direction at all, beside three that point
-        /// straight out. With it read as straight out, the four agree, so their mean is (0, 0, 1) to
-        /// the bit — a quarter of one, four times — and they lose nothing.
+        /// **A texel that points nowhere stands in as the flat normal**, where it was normalised to a NaN that the
+        /// chain's means carried for the texture's life. Half floats, because no byte is a half: (0.5, 0.5, 0.5)
+        /// decodes to no direction at all, beside three that point straight out. Read as straight out, the four agree,
+        /// so their mean is (0, 0, 1) to the bit and they lose nothing.
         TEST_F(RtxNormalSpreadPassTest, aTexelThatPointsNowhereStandsInAsTheFlatNormal)
         {
             constexpr std::uint16_t half = 0x3800;
@@ -289,7 +282,7 @@ namespace Rtx
             EXPECT_EQ(means[1], 0.0f);
             EXPECT_EQ(means[2], 1.0f) << "the mean of a normal that points nowhere";
             EXPECT_TRUE(std::isfinite(means[3]));
-            EXPECT_EQ(int{ spread[0][0] }, 0) << "four that agree lost something";
+            EXPECT_EQ(std::int32_t{ spread[0][0] }, 0) << "four that agree lost something";
         }
     }
 }

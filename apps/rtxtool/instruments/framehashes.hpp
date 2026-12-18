@@ -44,28 +44,29 @@ namespace RtxTool
     /// hashes say about this one: `shot --against` for a run rather than a still, because a stale
     /// table or a history reprojected onto the wrong surface needs a second frame to show.
     ///
-    /// **Three things a frame, and the verdict is never the picture past an upscaler.** The trace's
-    /// own images and what the frame handed the reconstruction are what the tree computed, and two
-    /// runs of one build compute them the same to the bit. The picture is the same only where
-    /// nothing reconstructed it: an upscaler keeps a history, and the smallest difference in what it
-    /// was handed on one frame stays in its picture for the rest of the run, so its picture is
-    /// written for a look and compared for the record, and a run under it is the same run where
-    /// the trace and the scene are. The scene beside both, because a run that differs has either
-    /// drawn one scene two ways or been handed two scenes, and those are repaired in different
-    /// places; a column per part, because "the layout moved" names no table. A hash and not a
-    /// picture, because six hundred frames is a few hundred megabytes; a frame it names is then
-    /// rendered on its own for a look.
+    /// Three things a frame, and the verdict is never the picture past an upscaler. The trace's own images
+    /// and what the frame handed the reconstruction are what the tree computed, the same to the bit in two
+    /// runs of one build. The picture is the same only where nothing reconstructed it: an upscaler keeps a
+    /// history, and the smallest difference in what it was handed stays in its picture for the rest of the
+    /// run, so its picture is compared for the record and a run under it is the same run where the trace and
+    /// the scene are. The scene is hashed beside both, because a differing run has either drawn one scene
+    /// two ways or been handed two, repaired in different places; a column per part, because "the layout
+    /// moved" names no table. A hash and not a picture, because six hundred frames is a few hundred megabytes.
     ///
-    /// **The composed frame of a denoised run is not to the bit either**, and not because of the
-    /// tree: the card's own arithmetic under the wavelet is not (`docs/rtx/architecture.md`, the
-    /// denoiser). Every other column of such a run is, so a difference there alone is reported
-    /// beside the verdict, and `shot` holds the picture it wrote to within a level.
+    /// The composed frame of a denoised run is not to the bit either, and not because of the tree: the
+    /// card's own arithmetic under the wavelet is not (`docs/architecture.md`, the denoiser). A
+    /// difference there alone is reported beside the verdict, and `shot` holds the picture to within a level.
     class FrameHashes
     {
     public:
-        /// Reads what a previous run wrote. Throws `Rtx::InputError` where the file will not parse,
-        /// so a truncated reference is a failure and not a run that silently matches nothing.
+        /// Reads what a previous run wrote, out of `file`. Throws `Rtx::InputError` where it cannot be read
+        /// (`parse`).
         static FrameHashes read(const std::filesystem::path& file);
+
+        /// Reads a table a previous run wrote, `text`, which `source` names in what is refused. Throws
+        /// `Rtx::InputError` where it will not parse, so a truncated reference is a failure and not a run that
+        /// silently matches nothing.
+        static FrameHashes parse(std::string text, std::string_view source);
 
         /// A frame drawn: `parts` is what `SceneDigester::digest` made of the description that
         /// drew it, known as it is drawn, and `submitted` is what `Renderer::getFrameCount`
@@ -97,7 +98,7 @@ namespace RtxTool
         /// Writes every row, or says which path it could not write. Dies where a row has no
         /// picture: a file with a hash of nothing in it would compare as a frame that moved, and
         /// the ring is what was not drained.
-        Misc::Result<void, std::string> write(const std::filesystem::path& file) const;
+        Result<void, std::string> write(const std::filesystem::path& file) const;
 
         std::size_t frameCount() const { return mFrames.size(); }
 
@@ -131,8 +132,14 @@ namespace RtxTool
             /// Reported and never a verdict, since the wavelet's are the card's arithmetic too.
             std::array<std::uint32_t, Rtx::sDenoiserImageCount> mDenoiserDiffering{};
 
-            /// Frames where any part of the scene differs, in order.
+            /// Frames where the scene differs, in order: its content or what its frame was traced with
+            /// (`ScenePart::Content`, `ScenePart::Frame`).
             std::vector<std::uint32_t> mSceneDiffering{};
+
+            /// Frames where the scene is the same and its layout is not, in order: the content stands in other
+            /// slots, as it arrived in another order from the threads that prepare it. Reported and never a
+            /// verdict: the pictures and the trace say whether the layout drew anything differently.
+            std::vector<std::uint32_t> mLayoutDiffering{};
 
             /// How many frames each part differs on, indexed by `ScenePart`.
             std::array<std::uint32_t, static_cast<std::size_t>(ScenePart::Count)> mPartsDiffering{};
@@ -147,9 +154,8 @@ namespace RtxTool
 
             /// Whether nothing the tree computed moved: not the trace, not a picture it drew
             /// itself, not a part of the scene, not the configuration, not the count of frames.
-            /// The scene as well as the trace, because a run of one binary repeats every column
-            /// exactly and a trace the same over a scene that moved is a world handed over twice,
-            /// which the report names the part of.
+            /// The scene as well as the trace, because a trace the same over a scene that moved is a world
+            /// handed over twice, which the report names the part of.
             bool same() const
             {
                 return mTraceDiffering.empty() && mDiffering.empty() && mSceneDiffering.empty()
@@ -165,8 +171,9 @@ namespace RtxTool
         /// differs from that frame in its surface or its motion. Traced with the same sample, the
         /// two are one frame however the eye's soft edges and the light were drawn, so a difference
         /// is other code: the driver swapping in one that computes an operation the build leaves to
-        /// the device otherwise (`Rtx::pinFloatArithmetic`). False where `view` has no pictured frame.
-        bool probeMoved(std::string_view view, const Rtx::FrameDigest& probe) const;
+        /// the device otherwise (`Rtx::pinModule`). Nothing where `view` has no pictured frame to hold it against,
+        /// which is no answer that it stood.
+        std::optional<bool> probeMoved(std::string_view view, const Rtx::FrameDigest& probe) const;
 
     private:
         struct Frame
@@ -178,11 +185,11 @@ namespace RtxTool
             Rtx::Upscale mUpscale = Rtx::Upscale::Off;
             bool mDenoised = false;
 
-            Rtx::DigestWords mHash{};
-            std::array<Rtx::DigestWords, sTracedColumns> mTraced{};
+            Misc::DigestWords mHash{};
+            std::array<Misc::DigestWords, sTracedColumns> mTraced{};
 
             /// What the denoiser left, nothing of an image its filter did not run on this frame.
-            std::array<std::optional<Rtx::DigestWords>, Rtx::sDenoiserImageCount> mDenoiser{};
+            std::array<std::optional<Misc::DigestWords>, Rtx::sDenoiserImageCount> mDenoiser{};
             ScenePartDigests mParts{};
 
             /// The renderer's own number for the frame, for `picture` alone; not written.

@@ -1,15 +1,16 @@
-#ifndef GAME_MWBASE_SOUNDMANAGER_H
-#define GAME_MWBASE_SOUNDMANAGER_H
+#pragma once
 
+#include <cstdint>
 #include <memory>
 #include <set>
 #include <string>
 #include <string_view>
 
-#include <components/vfs/pathutil.hpp>
+#include <glm/vec3.hpp>
 
-#include "../mwsound/type.hpp"
-#include "../mwworld/ptr.hpp"
+#include <apps/openmw/mwsound/type.hpp>
+#include <apps/openmw/mwworld/ptr.hpp>
+#include <components/vfs/pathutil.hpp>
 
 namespace MWWorld
 {
@@ -65,21 +66,21 @@ namespace MWSound
     };
 
     // Used for creating a type mask for SoundManager::pauseSounds and resumeSounds
-    inline int operator~(Type a)
+    inline std::int32_t operator~(Type a)
     {
-        return ~static_cast<int>(a);
+        return ~static_cast<std::int32_t>(a);
     }
-    inline int operator&(Type a, Type b)
+    inline std::int32_t operator&(Type a, Type b)
     {
-        return static_cast<int>(a) & static_cast<int>(b);
+        return static_cast<std::int32_t>(a) & static_cast<std::int32_t>(b);
     }
-    inline int operator&(int a, Type b)
+    inline std::int32_t operator&(std::int32_t a, Type b)
     {
-        return a & static_cast<int>(b);
+        return a & static_cast<std::int32_t>(b);
     }
-    inline int operator|(Type a, Type b)
+    inline std::int32_t operator|(Type a, Type b)
     {
-        return static_cast<int>(a) | static_cast<int>(b);
+        return static_cast<std::int32_t>(a) | static_cast<std::int32_t>(b);
     }
 }
 
@@ -91,10 +92,8 @@ namespace MWBase
     /// \brief Interface for sound manager (implemented in MWSound)
     class SoundManager
     {
-        SoundManager(const SoundManager&);
         ///< not implemented
 
-        SoundManager& operator=(const SoundManager&);
         ///< not implemented
 
     protected:
@@ -104,6 +103,8 @@ namespace MWBase
         float mSimulationTimeScale = 1.0;
 
     public:
+        SoundManager(const SoundManager&) = delete;
+        SoundManager& operator=(const SoundManager&) = delete;
         SoundManager() {}
         virtual ~SoundManager() {}
 
@@ -161,34 +162,29 @@ namespace MWBase
         /// decoder's read method.
 
         virtual Sound* playSound(const ESM::RefId& soundId, float volume, float pitch, Type type = Type::Sfx,
-            PlayMode mode = PlayMode::Normal, float offset = 0)
-            = 0;
+            PlayMode mode = PlayMode::Normal, float offset = 0) = 0;
         ///< Play a sound, independently of 3D-position
         ///< @param offset Number of seconds into the sound to start playback.
 
         virtual Sound* playSound(VFS::Path::NormalizedView fileName, float volume, float pitch, Type type = Type::Sfx,
-            PlayMode mode = PlayMode::Normal, float offset = 0)
-            = 0;
+            PlayMode mode = PlayMode::Normal, float offset = 0) = 0;
         ///< Play a sound, independently of 3D-position
         ///< @param offset Number of seconds into the sound to start playback.
 
         virtual Sound* playSound3D(const MWWorld::ConstPtr& reference, const ESM::RefId& soundId, float volume,
-            float pitch, Type type = Type::Sfx, PlayMode mode = PlayMode::Normal, float offset = 0)
-            = 0;
+            float pitch, Type type = Type::Sfx, PlayMode mode = PlayMode::Normal, float offset = 0) = 0;
         ///< Play a 3D sound attached to an MWWorld::Ptr. Will be updated automatically with the Ptr's position, unless
         ///< Play_NoTrack is specified.
         ///< @param offset Number of seconds into the sound to start playback.
 
         virtual Sound* playSound3D(const MWWorld::ConstPtr& reference, VFS::Path::NormalizedView fileName, float volume,
-            float pitch, Type type = Type::Sfx, PlayMode mode = PlayMode::Normal, float offset = 0)
-            = 0;
+            float pitch, Type type = Type::Sfx, PlayMode mode = PlayMode::Normal, float offset = 0) = 0;
         ///< Play a 3D sound attached to an MWWorld::Ptr. Will be updated automatically with the Ptr's position, unless
         ///< Play_NoTrack is specified.
         ///< @param offset Number of seconds into the sound to start playback.
 
-        virtual Sound* playSound3D(const osg::Vec3f& initialPos, const ESM::RefId& soundId, float volume, float pitch,
-            Type type = Type::Sfx, PlayMode mode = PlayMode::Normal, float offset = 0)
-            = 0;
+        virtual Sound* playSound3D(const glm::vec3& initialPos, const ESM::RefId& soundId, float volume, float pitch,
+            Type type = Type::Sfx, PlayMode mode = PlayMode::Normal, float offset = 0) = 0;
         ///< Play a 3D sound at \a initialPos. If the sound should be moving, it must be updated using
         ///< Sound::setPosition.
 
@@ -213,6 +209,8 @@ namespace MWBase
         ///< @param soundId ID of the sound to fade out.
         ///< @param duration Time until volume reaches 0.
 
+        virtual bool isESM4SoundLooping(const ESM::RefId& soundId) const = 0;
+
         virtual bool getSoundPlaying(const MWWorld::ConstPtr& reference, const ESM::RefId& soundId) const = 0;
         ///< Is the given sound currently playing on the given object?
         ///  If you want to check if sound played with playSound is playing, use empty Ptr
@@ -221,7 +219,8 @@ namespace MWBase
         ///< Is the given sound currently playing on the given object?
         ///  If you want to check if sound played with playSound is playing, use empty Ptr
 
-        virtual void pauseSounds(MWSound::BlockerType blocker, int types = int(Type::Mask)) = 0;
+        virtual void pauseSounds(
+            MWSound::BlockerType blocker, std::int32_t types = static_cast<std::int32_t>(Type::Mask)) = 0;
         ///< Pauses all currently playing sounds, including music.
 
         virtual void resumeSounds(MWSound::BlockerType blocker) = 0;
@@ -230,19 +229,18 @@ namespace MWBase
         virtual void pausePlayback() = 0;
         virtual void resumePlayback() = 0;
 
-        virtual void setListenerPosDir(
-            const osg::Vec3f& pos, const osg::Vec3f& dir, const osg::Vec3f& up, bool underwater)
+        virtual void setListenerPosDir(const glm::vec3& pos, const glm::vec3& dir, const glm::vec3& up, bool underwater)
             = 0;
 
-        virtual void setListenerVel(const osg::Vec3f& vel) = 0;
+        virtual void setListenerVel(const glm::vec3& vel) = 0;
 
         virtual void updatePtr(const MWWorld::ConstPtr& old, const MWWorld::ConstPtr& updated) = 0;
 
         void setSimulationTimeScale(float scale) { mSimulationTimeScale = scale; }
         float getSimulationTimeScale() const { return mSimulationTimeScale; }
 
+        virtual void resetAcousticSpace() = 0;
+
         virtual void clear() = 0;
     };
 }
-
-#endif

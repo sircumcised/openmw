@@ -21,15 +21,16 @@
 
  */
 
-#ifndef OPENMW_COMPONENTS_BSA_BSAFILE_HPP
-#define OPENMW_COMPONENTS_BSA_BSAFILE_HPP
+#pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <iosfwd>
 #include <string>
 #include <vector>
 
+#include <components/files/constrainedfilestreambuf.hpp>
 #include <components/files/conversion.hpp>
 #include <components/files/istreamptr.hpp>
 
@@ -41,8 +42,8 @@ namespace Bsa
         Unknown = 0x0,
         Uncompressed = 0x100,
         Compressed = 0x415342, // B, S, A,
-        BA2GNRL, // used by FO4, BSA which contains files
-        BA2DX10 // used by FO4, BSA which contains textures
+        BA2GNRL = 4281155, // used by FO4, BSA which contains files
+        BA2DX10 = 4281156 // used by FO4, BSA which contains textures
     };
 
     /**
@@ -55,8 +56,8 @@ namespace Bsa
 #pragma pack(1)
         struct Hash
         {
-            uint32_t mLow;
-            uint32_t mHigh;
+            std::uint32_t mLow;
+            std::uint32_t mHigh;
         };
 #pragma pack(pop)
 
@@ -66,11 +67,11 @@ namespace Bsa
             // File size and offset in file. We store the offset from the
             // beginning of the file, not the offset into the data buffer
             // (which is what is stored in the archive.)
-            uint32_t mFileSize = 0;
-            uint64_t mOffset = 0;
+            std::uint32_t mFileSize = 0;
+            std::uint64_t mOffset = 0;
             Hash mHash{};
-            uint32_t mNameOffset = 0;
-            uint32_t mNameSize = 0;
+            std::uint32_t mNameOffset = 0;
+            std::uint32_t mNameSize = 0;
             std::vector<char>* mNamesBuffer = nullptr;
 
             std::string_view name() const { return std::string_view(mNamesBuffer->data() + mNameOffset, mNameSize); }
@@ -92,6 +93,9 @@ namespace Bsa
         /// Used for error messages
         std::filesystem::path mFilepath;
 
+        /// Opened with the archive, and read by position by every entry's stream, which keeps it open past the archive.
+        Files::SharedFile mFile;
+
         /// Error handling
         [[noreturn]] void fail(const std::string& msg) const;
 
@@ -99,16 +103,19 @@ namespace Bsa
         virtual void readHeader(std::istream& input);
         virtual void writeHeader();
 
+        /// A stream over `size` bytes of the archive from `offset`.
+        Files::IStreamPtr openRange(std::uint64_t offset, std::size_t size) const;
+
     public:
         /* -----------------------------------
          * BSA management methods
          * -----------------------------------
          */
 
-        virtual ~BSAFile()
-        {
-            close();
-        }
+        virtual ~BSAFile() { close(); }
+        BSAFile() = default;
+        BSAFile(const BSAFile&) = delete;
+        BSAFile& operator=(const BSAFile&) = delete;
 
         /// Open an archive file.
         void open(const std::filesystem::path& file);
@@ -129,24 +136,13 @@ namespace Bsa
 
         /// Get a list of all files
         /// @note Thread safe.
-        const FileList& getList() const
-        {
-            return mFiles;
-        }
+        const FileList& getList() const { return mFiles; }
 
-        std::string getFilename() const
-        {
-            return Files::pathToUnicodeString(mFilepath);
-        }
+        std::string getFilename() const { return Files::pathToUnicodeString(mFilepath); }
 
-        const std::filesystem::path& getPath() const
-        {
-            return mFilepath;
-        }
+        const std::filesystem::path& getPath() const { return mFilepath; }
 
         // checks version of BSA from file header
         static BsaVersion detectVersion(const std::filesystem::path& filePath);
     };
 }
-
-#endif

@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_TES4_H
-#define ESM4_TES4_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -50,9 +49,9 @@ namespace ESM4
 
     struct Header
     {
-        std::uint32_t mFlags; // 0x01 esm, 0x80 localised strings
+        std::uint32_t mFlags{}; // 0x01 esm, 0x80 localised strings
 
-        Data mData;
+        Data mData{};
         std::string mAuthor; // Author's name
         std::string mDesc; // File description
         std::vector<ESM::MasterData> mMaster;
@@ -67,5 +66,3 @@ namespace ESM4
         // void save (Writer& writer);
     };
 }
-
-#endif // ESM4_TES4_H

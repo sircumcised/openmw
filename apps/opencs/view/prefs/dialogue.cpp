@@ -1,7 +1,7 @@
 #include "dialogue.hpp"
 
+#include <cstdint>
 #include <exception>
-#include <map>
 #include <utility>
 
 #include <QApplication>
@@ -10,20 +10,18 @@
 #include <QSplitter>
 #include <QStackedWidget>
 
-#include <components/debug/debuglog.hpp>
-
 #include <apps/opencs/model/prefs/category.hpp>
-#include <apps/opencs/view/prefs/pagebase.hpp>
-
-#include "../../model/prefs/state.hpp"
+#include <apps/opencs/model/prefs/state.hpp>
+#include <components/debug/debuglog.hpp>
 
 #include "contextmenulist.hpp"
 #include "keybindingpage.hpp"
 #include "page.hpp"
+#include "pagebase.hpp"
 
 void CSVPrefs::Dialogue::buildCategorySelector(QSplitter* main)
 {
-    CSVPrefs::ContextMenuList* list = new CSVPrefs::ContextMenuList(main);
+    auto* list = new CSVPrefs::ContextMenuList(main);
     list->setMinimumWidth(50);
     list->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
@@ -33,11 +31,11 @@ void CSVPrefs::Dialogue::buildCategorySelector(QSplitter* main)
 
     QFontMetrics metrics(QApplication::font(list));
 
-    int maxWidth = 1;
+    std::int32_t maxWidth = 1;
 
-    for (CSMPrefs::State::Iterator iter = CSMPrefs::get().begin(); iter != CSMPrefs::get().end(); ++iter)
+    for (auto& entry : CSMPrefs::get())
     {
-        QString label = QString::fromUtf8(iter->second.getKey().c_str());
+        QString label = QString::fromUtf8(entry.second.getKey().c_str());
 
         maxWidth = std::max(maxWidth, metrics.horizontalAdvance(label));
 
@@ -76,7 +74,7 @@ CSVPrefs::Dialogue::Dialogue()
 
     resize(810, 680);
 
-    QSplitter* main = new QSplitter(this);
+    auto* main = new QSplitter(this);
 
     setCentralWidget(main);
     buildCategorySelector(main);
@@ -130,9 +128,9 @@ void CSVPrefs::Dialogue::selectionChanged(QListWidgetItem* current, QListWidgetI
     {
         std::string key = current->text().toUtf8().data();
 
-        for (int i = 0; i < mContent->count(); ++i)
+        for (std::int32_t i = 0; i < mContent->count(); ++i)
         {
-            PageBase& page = dynamic_cast<PageBase&>(*mContent->widget(i));
+            auto& page = dynamic_cast<PageBase&>(*mContent->widget(i));
 
             if (page.getCategory().getKey() == key)
             {

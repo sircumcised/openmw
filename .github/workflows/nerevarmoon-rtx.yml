@@ -5,7 +5,7 @@ name: NerevarMoon RTX Engine
 on:
   workflow_dispatch:
   push:
-    branches: [nm-rtx, nm-rtx-rain]
+    branches: [nm-rtx, nm-rtx-rain, nm-rtx-2612]
 
 permissions: {}
 
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   windows:
-    runs-on: windows-2025
+    runs-on: windows-2025-vs2026
     permissions:
       contents: read
     timeout-minutes: 180
@@ -26,11 +26,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The whole history and its tags: the build names itself from them (`cmake/GitVersion.cmake`).
+          fetch-depth: 0
 
       - uses: ./.github/actions/openmw-deps
         with:
           cache: true
-          ccache-key: nerevarmoon-rtx-windows
+          cache-key: nerevarmoon-rtx-windows
           ccache-size: 3000M
 
       - name: Package
@@ -40,7 +42,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openmw-nm-rtx-windows
-          path: dist
+          path: out/dist
           if-no-files-found: error
           compression-level: 6
 
@@ -49,7 +51,7 @@ jobs:
         uses: ./.github/actions/logs
         with:
           name: logs-nerevarmoon-rtx-${{ github.sha }}
-          build: build-package
+          build: out/release
 
   release:
     needs: windows
@@ -78,5 +80,5 @@ jobs:
           tag_name: ${{ env.RELEASE_TAG }}
           target_commitish: ${{ github.sha }}
           name: OpenMW NerevarMoon RTX ${{ env.RELEASE_TAG }}
-          body: openmw-rtx 0.4.5 (OpenMW 0.53, Vulkan ray tracer) with the NerevarMoon engine additions (NEREVARMOON.md in the repository). Unzip anywhere and run openmw.exe from that folder.
+          body: openmw-rtx 26.12.5 (Vulkan ray tracer) with the NerevarMoon engine additions (NEREVARMOON.md in the repository). Unzip anywhere and run openmw.exe from that folder.
           files: OpenMW-NerevarMoon-RTX-${{ env.RELEASE_TAG }}-win64.zip

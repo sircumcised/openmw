@@ -7,13 +7,17 @@ ConsoleWindow: "Console"
 DebugWindow: "Fenêtre de débogage"
 LogViewer: "Journal"
 LuaProfiler: "Profileur Lua"
-PhysicsProfiler: "Profileur des performances de la physique"
 
 
 # Messages
 
 BuildingNavigationMesh: "Construction du mesh de navigation"
 CompilingShaders: "Compilation des shaders"
+PreparingContent: "Préparation du contenu"
+PreparingContentNote: |-
+    Le ray tracer prépare tous les modèles et toutes les textures avant que vous jouiez, pour que le jeu ne saccade pas ensuite. Le premier démarrage prend quelques secondes, ou plusieurs minutes avec beaucoup de mods. Les démarrages suivants ne traitent que les fichiers modifiés.
+
+    Technique : les maillages sont nettoyés, les textures analysées et de nouvelles chaînes de mipmaps créées. Les résultats restent dans le dossier de cache rtx-content.
 AskLoadLastSave: "La sauvegarde la plus récente est ''{save}''. Voulez-vous la charger ?"
 InitializingData: "Initialisation des données..."
 LoadingExterior: "Chargement de la zone de jeu"
@@ -129,17 +133,16 @@ RayTracingBounceRaysValue: "Rayons de rebond ({value} par pixel)"
 RayTracingDistantLand: "Terrain distant"
 RayTracingDistantLandValue: "Terrain distant ({value} cellules)"
 RayTracingIndirectLighting: "Éclairage indirect (tracé de chemins)"
-RayTracingSpecularMaps: "Cartes spéculaires"
-RayTracingSpecularMapsClassic: "Classique (couleur du reflet et brillance)"
-RayTracingSpecularMapsHint: "Un changement prend effet au prochain démarrage d'OpenMW."
-RayTracingSpecularMapsMetalRoughness: "PBR (métallicité et rugosité)"
-RayTracingUpscale: "Mise à l'échelle"
+RayTracingUpscale: "Qualité de mise à l'échelle"
 RayTracingUpscaleBalanced: "Équilibré"
 RayTracingUpscaleNative: "Native"
-RayTracingUpscaleOff: "Inactif"
 RayTracingUpscalePerformance: "Performance"
 RayTracingUpscaleQuality: "Qualité"
 RayTracingUpscaleUltraPerformance: "Ultra performance"
+RayTracingUpscaler: "Méthode de mise à l'échelle"
+RayTracingUpscalerDlss: "NVIDIA DLSS"
+RayTracingUpscalerFsr: "AMD FSR 3.1"
+RayTracingUpscalerOff: "Inactif"
 RebindAction: "Appuyez sur une touche pour l'associer à cette action"
 ResetControls: "Réinitialiser les contrôles"
 ResolutionNative: "Native"

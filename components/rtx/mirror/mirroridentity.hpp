@@ -2,16 +2,17 @@
 
 #include <algorithm>
 #include <cassert>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <utility>
 
-#include <boost/unordered/unordered_flat_map.hpp>
 #include <osg/ref_ptr>
 
 #include <components/rtx/common/index.hpp>
 #include <components/rtx/common/maproom.hpp>
+#include <components/rtx/common/steadymap.hpp>
 
 #include "mirrorpass.hpp"
 #include "released.hpp"
@@ -49,9 +50,12 @@ namespace Rtx
     };
 
     /// An entry that names a row by its index.
+    ///
+    /// @tparam I the row's table's index (`RowIndex`).
+    template <class I>
     struct Known
     {
-        Index mIndex = sNoIndex;
+        I mIndex = sNoRow;
         Reach mReach{};
     };
 
@@ -63,21 +67,19 @@ namespace Rtx
         released.keep(key);
     }
 
-    inline void keepKey(Released&, std::size_t) {}
+    void keepKey(Released&, std::integral auto) {}
 
-    /// A map of what the mirror knows, and how much of it the walk in progress has reached. The
-    /// count is what lets a sweep be skipped rather than run over tens of thousands of entries to
-    /// find nothing: a world that stands still reaches every entry it holds. A held entry counts as
-    /// reached without being stamped, so the two counts together are the size exactly when every
-    /// unheld entry was met — `whole`. The count belongs to one epoch, because a table is not
-    /// always retired. Every write goes through this class, or a count kept beside the map is free
-    /// to fall behind it.
+    /// A map of what the mirror knows, and how much of it the walk in progress has reached. The count is what lets a
+    /// sweep be skipped rather than run over tens of thousands of entries to find nothing: a world that stands still
+    /// reaches every entry it holds. A held entry counts as reached without being stamped, so the two counts together
+    /// are the size exactly when every unheld entry was met (`whole`). The count belongs to one epoch, because a table
+    /// is not always retired. Every write goes through this class, or a count kept beside the map is free to fall
+    /// behind it.
     ///
-    /// **An entry is good until the next insert into the same map.** Every map here is an
-    /// open-addressing table, whose entries stand in its own array, so a lookup at every node and
-    /// drawable of a walk is a probe of that array rather than a cache miss for each link of a
-    /// bucket's list. A table grown past its room moves every entry: nothing keeps a reference into
-    /// one across an insert, and what must outlive one keeps the key and finds the entry again.
+    /// **An entry is good until the next insert into the same map.** Every map here is an open-addressing table, so a
+    /// lookup at every node and drawable of a walk is a probe of one array rather than a cache miss per bucket link. A
+    /// table grown past its room moves every entry: nothing keeps a reference into one across an insert, and what must
+    /// outlive one keeps the key and finds the entry again.
     template <class Map>
     class Kept
     {
@@ -103,7 +105,7 @@ namespace Rtx
 
         Entry end() { return mKnown.end(); }
 
-        /// Room for `count` entries before the table rehashes. A rehash on the frame a cell arrives
+        /// Room for `count` entries held at once (`SteadyMap::reserve`). A rehash on the frame a cell arrives
         /// is what this is called once to prevent.
         void reserve(std::size_t count) { mKnown.reserve(count); }
 
@@ -168,7 +170,7 @@ namespace Rtx
             held.mReach.mHolds = 0;
 
             const bool full = fillsRoom(mKnown);
-            const auto [entry, arrived] = mKnown.emplace(key, std::move(held));
+            const auto [entry, arrived] = mKnown.try_emplace(key, std::move(held));
             assert(arrived && "an identity the map already held, added again");
             mPastRoom += full ? 1u : 0u;
 
@@ -316,6 +318,6 @@ namespace Rtx
 
     /// What the scene knows one `osg` object as, keyed so the object cannot go while the entry
     /// stands. See `ByAddress`.
-    template <class T, class Held = Known>
-    using Identity = Kept<boost::unordered_flat_map<osg::ref_ptr<T>, Held, ByAddress<T>, ByAddress<T>>>;
+    template <class T, class Held>
+    using Identity = Kept<SteadyMap<osg::ref_ptr<T>, Held, ByAddress<T>, ByAddress<T>>>;
 }

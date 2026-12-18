@@ -60,6 +60,7 @@ namespace Rtx
 
     private:
         const Device& mDevice;
+        PipelineLayout mLayout;
         ComputePipeline<Shaders::RainLensConstants> mPipeline;
 
         /// Linear and clamped.

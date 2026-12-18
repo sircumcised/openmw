@@ -1,7 +1,6 @@
-#ifndef CSV_RENDER_INSTANCEMOVEMODE_H
-#define CSV_RENDER_INSTANCEMOVEMODE_H
+#pragma once
 
-#include "../widget/modebutton.hpp"
+#include <apps/opencs/view/widget/modebutton.hpp>
 
 namespace CSVRender
 {
@@ -10,8 +9,6 @@ namespace CSVRender
         Q_OBJECT
 
     public:
-        InstanceMoveMode(QWidget* parent = nullptr);
+        explicit InstanceMoveMode(QWidget* parent = nullptr);
     };
 }
-
-#endif

@@ -1,9 +1,10 @@
-#ifndef GAME_MWBASE_ROTATIONFLAGS_H
-#define GAME_MWBASE_ROTATIONFLAGS_H
+#pragma once
+
+#include <cstdint>
 
 namespace MWBase
 {
-    using RotationFlags = unsigned short;
+    using RotationFlags = std::uint16_t;
 
     enum RotationFlag : RotationFlags
     {
@@ -12,5 +13,3 @@ namespace MWBase
         RotationFlag_inverseOrder = 1 << 1,
     };
 }
-
-#endif

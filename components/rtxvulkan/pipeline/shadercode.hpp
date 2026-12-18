@@ -10,8 +10,9 @@
 
 #include <volk.h>
 
-#include <components/rtxvulkan/device/handles.hpp>
 #include <components/rtxvulkan/spirv/spirvinterface.hpp>
+
+#include "pipelinelayout.hpp"
 
 namespace Rtx
 {
@@ -40,7 +41,7 @@ namespace Rtx
     /// rounding of a block that ends in a 64-bit address to a multiple of eight (`hosttypes.h`).
     /// Nothing where they agree, and nothing for a module that reads no push.
     std::optional<std::string> pushDisagreement(
-        std::optional<std::uint32_t> end, const VkPushConstantRange& range, VkShaderStageFlagBits stage);
+        std::optional<std::uint32_t> end, const VkPushConstantRange& declared, VkShaderStageFlagBits stage);
 
     /// The first input of a vertex module that `attributes` — the pipeline's description of a
     /// vertex — do not feed, in words: one at a location no attribute names, or one whose
@@ -48,36 +49,35 @@ namespace Rtx
     std::optional<std::string> inputDisagreement(
         std::span<const ModuleInput> inputs, std::span<const VkVertexInputAttributeDescription> attributes);
 
-    /// SPIR-V from the device's shader directory, read once a file however many stages name it,
-    /// and handed to each stage inline: `maintenance5` takes a stage's code in its `pNext`, so no
-    /// `VkShaderModule` is made, named or destroyed. Kept by whoever makes the pipelines that share
-    /// a file, and only until they are made: the driver reads the words during the create call.
+    /// SPIR-V from the device's shaders, each module's interface read once however many stages name it,
+    /// and its words handed to each stage inline: `maintenance5` takes a stage's code in its `pNext`, so no
+    /// `VkShaderModule` is made. Kept by whoever makes the pipelines that share a module, only until
+    /// they are made: the driver reads the words during the create call.
     ///
-    /// **Every file read where this is made, with its interface**, so nothing after reads again:
-    /// the trace's variants made one of these each and read its largest module once apiece.
-    /// Read-only once made, so the hands of a parallel compile share one.
+    /// Every module is read where this is made, so nothing after reads again. Read-only once made, so
+    /// the hands of a parallel compile share one.
     class ShaderCode
     {
     public:
-        /// Reads every one of `modules`, each checked for being the one the build wrote, because a
-        /// truncated `.spv` is otherwise a driver crash with no explanation.
+        /// Reads every one of `modules`, each checked for being a whole module, because a truncated
+        /// one is otherwise a driver crash with no explanation.
         ///
-        /// @throws InputError where a file cannot be read or is not a module.
+        /// @throws InputError where the device's shaders hold no such module or it is not a module.
         ShaderCode(const Device& device, std::span<const std::string_view> modules);
 
         ShaderCode(const ShaderCode&) = delete;
         ShaderCode& operator=(const ShaderCode&) = delete;
+        ~ShaderCode() = default;
 
         /// What the `pNext` of a stage that runs `module`, one this read, points at, valid while
         /// this lives.
         ///
-        /// **And the module's interface held to what the C++ states beside the GLSL**: its bindings
+        /// And the module's interface held to what the C++ states beside the GLSL: its bindings
         /// to the layout's `sets` (`bindingDisagreement`), its specialization constants to `words`
         /// (`specializationDisagreement`), and its push block to the layout's `push` range
-        /// (`pushDisagreement`), each for `stage`, the stage the module runs as. A disagreement ends
-        /// the process as a crash naming the module and what disagrees, where the device would read a
-        /// resource as another, a constant would take its default, or a push would be read past what
-        /// was written.
+        /// (`pushDisagreement`), each for `stage`. A disagreement ends the process as a crash
+        /// naming the module and what disagrees, where the device would read a resource as another,
+        /// a constant would take its default, or a push would be read past what was written.
         const void* stage(std::string_view module, VkShaderStageFlagBits stage, const SetTables& sets,
             const VkPushConstantRange& push, std::span<const std::uint32_t> words) const;
 
@@ -85,6 +85,10 @@ namespace Rtx
         /// (`inputDisagreement`), and ends the process as a crash naming the module where one is
         /// not fed: a location the two number apart reads nothing a vertex holds.
         void feed(std::string_view module, std::span<const VkVertexInputAttributeDescription> attributes) const;
+
+        /// The specialization constants `module`, one this read, reads: what the build's optimizer left of
+        /// those it declares, so a constant it never reads is none of them.
+        std::span<const ModuleSpecConstant> specConstantsOf(std::string_view module) const;
 
     private:
         /// Reads `module` onto the end of `mRead`.
@@ -95,12 +99,16 @@ namespace Rtx
         /// What this read of `module`, which it must have.
         const Read& readOf(std::string_view module) const;
 
-        /// One file's words and the structures a stage chains, which point into the words and at
-        /// one another: a deque, so a later read moves none of them.
+        /// One module's words, the set's, and the structures a stage chains, which point into the
+        /// words and at one another: a deque, so a later read moves none of them.
         struct Read
         {
             std::string mModule;
-            std::vector<std::uint32_t> mWords;
+
+            /// The set's words, or `mRewritten`'s where the driver is handed other words than the set holds
+            /// (`DriverProfile::mReconvergesRayQueries`).
+            std::span<const std::uint32_t> mWords;
+            std::vector<std::uint32_t> mRewritten{};
             ModuleInterface mInterface;
             VkDebugUtilsObjectNameInfoEXT mNamed{};
             VkShaderModuleCreateInfo mCreate{};

@@ -1,7 +1,6 @@
-#ifndef CSV_DOC_SUBVIEWFACTORYIMP_H
-#define CSV_DOC_SUBVIEWFACTORYIMP_H
+#pragma once
 
-#include "../../model/doc/document.hpp"
+#include <apps/opencs/model/doc/document.hpp>
 
 #include "subviewfactory.hpp"
 
@@ -26,7 +25,7 @@ namespace CSVDoc
         bool mSorting;
 
     public:
-        SubViewFactoryWithCreator(bool sorting = true);
+        explicit SubViewFactoryWithCreator(bool sorting = true);
 
         CSVDoc::SubView* makeSubView(const CSMWorld::UniversalId& id, CSMDoc::Document& document) override;
     };
@@ -44,5 +43,3 @@ namespace CSVDoc
         return new SubViewT(id, document, CreatorFactoryT(), mSorting);
     }
 }
-
-#endif

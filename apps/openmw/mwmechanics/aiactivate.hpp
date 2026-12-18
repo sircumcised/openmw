@@ -1,10 +1,11 @@
-#ifndef GAME_MWMECHANICS_AIACTIVATE_H
-#define GAME_MWMECHANICS_AIACTIVATE_H
+#pragma once
 
-#include "typedaipackage.hpp"
-#include <components/esm/refid.hpp>
 #include <string>
 #include <string_view>
+
+#include <components/esm/refid.hpp>
+
+#include "typedaipackage.hpp"
 
 namespace ESM
 {
@@ -38,4 +39,3 @@ namespace MWMechanics
         const ESM::RefId mObjectId;
     };
 }
-#endif // GAME_MWMECHANICS_AIACTIVATE_H

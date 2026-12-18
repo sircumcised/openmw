@@ -1,15 +1,15 @@
 #include "weaponpriority.hpp"
 
+#include <cstdint>
+
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/inventorystore.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loadench.hpp>
 #include <components/esm3/loadgmst.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/inventorystore.hpp"
 
 #include "aicombataction.hpp"
 #include "combat.hpp"
@@ -59,7 +59,7 @@ namespace MWMechanics
             }
         }
 
-        const float chop = (weapon->mData.mChop[0] + weapon->mData.mChop[1]) / 2.f;
+        const float chop = static_cast<float>((weapon->mData.mChop[0] + weapon->mData.mChop[1])) / 2.f;
         // We need to account for the fact that thrown weapons have 2x real damage applied to the target
         // as they're both the weapon and the ammo of the hit
         if (weapclass == ESM::WeaponType::Thrown)
@@ -72,8 +72,8 @@ namespace MWMechanics
         }
         else
         {
-            const float slash = (weapon->mData.mSlash[0] + weapon->mData.mSlash[1]) / 2.f;
-            const float thrust = (weapon->mData.mThrust[0] + weapon->mData.mThrust[1]) / 2.f;
+            const float slash = static_cast<float>((weapon->mData.mSlash[0] + weapon->mData.mSlash[1])) / 2.f;
+            const float thrust = static_cast<float>((weapon->mData.mThrust[0] + weapon->mData.mThrust[1])) / 2.f;
             rating = (slash * slash + thrust * thrust + chop * chop) / (slash + thrust + chop);
         }
 
@@ -108,19 +108,19 @@ namespace MWMechanics
             const ESM::Enchantment* enchantment = world->getStore().get<ESM::Enchantment>().find(weapon->mEnchant);
             if (enchantment->mData.mType == ESM::Enchantment::WhenStrikes)
             {
-                int castCost = getEffectiveEnchantmentCastCost(*enchantment, actor);
+                std::int32_t castCost = getEffectiveEnchantmentCastCost(*enchantment, actor);
                 float charge = item.getCellRef().getEnchantmentCharge();
 
-                if (charge == -1 || charge >= castCost || weapclass == ESM::WeaponType::Thrown
+                if (charge == -1 || charge >= static_cast<float>(castCost) || weapclass == ESM::WeaponType::Thrown
                     || weapclass == ESM::WeaponType::Ammo)
                     rating += rateEffects(enchantment->mEffects, actor, enemy, false);
             }
         }
 
-        int value = 50;
+        std::int32_t value = 50;
         ESM::RefId skill = item.getClass().getEquipmentSkill(item);
         if (!skill.empty())
-            value = static_cast<int>(actor.getClass().getSkill(actor, skill));
+            value = static_cast<std::int32_t>(actor.getClass().getSkill(actor, skill));
         // Prefer hand-to-hand if our skill is 0 (presumably due to magic)
         if (value <= 0)
             return 0.f;
@@ -200,9 +200,9 @@ namespace MWMechanics
                 chopMult = 0.f;
         }
 
-        float chopRating = (esmWeap->mData.mChop[1] + bonusDamage) * skillMult * chopMult;
-        float slashRating = esmWeap->mData.mSlash[1] * skillMult * fAIMeleeWeaponMult;
-        float thrustRating = esmWeap->mData.mThrust[1] * skillMult * fAIMeleeWeaponMult;
+        float chopRating = (static_cast<float>(esmWeap->mData.mChop[1]) + bonusDamage) * skillMult * chopMult;
+        float slashRating = static_cast<float>(esmWeap->mData.mSlash[1]) * skillMult * fAIMeleeWeaponMult;
+        float thrustRating = static_cast<float>(esmWeap->mData.mThrust[1]) * skillMult * fAIMeleeWeaponMult;
 
         return actor.getClass().getArmorRating(actor) * fAIMeleeArmorMult
             + std::max(std::max(chopRating, slashRating), thrustRating);

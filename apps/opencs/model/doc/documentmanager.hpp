@@ -1,19 +1,17 @@
-#ifndef CSM_DOC_DOCUMENTMGR_H
-#define CSM_DOC_DOCUMENTMGR_H
+#pragma once
 
-#include <QObject>
-#include <QThread>
-
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
+
+#include <QObject>
+#include <QThread>
 
 #include <components/files/multidircollection.hpp>
 #include <components/toutf8/toutf8.hpp>
 
 #include "loader.hpp"
-
-Q_MOC_INCLUDE("apps/opencs/model/doc/document.hpp")
 
 namespace Files
 {
@@ -43,9 +41,9 @@ namespace CSMDoc
         DocumentManager& operator=(const DocumentManager&);
 
     public:
-        DocumentManager(const Files::ConfigurationManager& configuration);
+        explicit DocumentManager(const Files::ConfigurationManager& configuration);
 
-        ~DocumentManager();
+        ~DocumentManager() override;
 
         void addDocument(
             const std::vector<std::filesystem::path>& files, const std::filesystem::path& savePath, bool isNew);
@@ -100,14 +98,12 @@ namespace CSMDoc
 
         void loadingStopped(CSMDoc::Document* document, bool completed, const std::string& error);
 
-        void nextStage(CSMDoc::Document* document, const std::string& name, int totalRecords);
+        void nextStage(CSMDoc::Document* document, const std::string& name, std::int32_t totalRecords);
 
-        void nextRecord(CSMDoc::Document* document, int records);
+        void nextRecord(CSMDoc::Document* document, std::int32_t records);
 
         void cancelLoading(CSMDoc::Document* document);
 
         void loadMessage(CSMDoc::Document* document, const std::string& message);
     };
 }
-
-#endif

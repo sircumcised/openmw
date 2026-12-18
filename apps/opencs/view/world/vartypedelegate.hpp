@@ -1,14 +1,13 @@
-#ifndef CSV_WORLD_VARTYPEDELEGATE_H
-#define CSV_WORLD_VARTYPEDELEGATE_H
+#pragma once
 
+#include <cstdint>
 #include <utility>
 #include <vector>
-
-#include <apps/opencs/view/world/util.hpp>
 
 #include <components/esm3/variant.hpp>
 
 #include "enumdelegate.hpp"
+#include "util.hpp"
 
 namespace CSMDoc
 {
@@ -25,19 +24,19 @@ namespace CSVWorld
     class VarTypeDelegate : public EnumDelegate
     {
     private:
-        void addCommands(QAbstractItemModel* model, const QModelIndex& index, int type) const override;
+        void addCommands(QAbstractItemModel* model, const QModelIndex& index, std::int32_t type) const override;
 
     public:
-        VarTypeDelegate(const std::vector<std::pair<int, QString>>& values, CSMWorld::CommandDispatcher* dispatcher,
-            CSMDoc::Document& document, QObject* parent);
+        VarTypeDelegate(const std::vector<std::pair<std::int32_t, QString>>& values,
+            CSMWorld::CommandDispatcher* dispatcher, CSMDoc::Document& document, QObject* parent);
     };
 
     class VarTypeDelegateFactory : public CommandDelegateFactory
     {
-        std::vector<std::pair<int, QString>> mValues;
+        std::vector<std::pair<std::int32_t, QString>> mValues;
 
     public:
-        VarTypeDelegateFactory(ESM::VarType type0 = ESM::VT_Unknown, ESM::VarType type1 = ESM::VT_Unknown,
+        explicit VarTypeDelegateFactory(ESM::VarType type0 = ESM::VT_Unknown, ESM::VarType type1 = ESM::VT_Unknown,
             ESM::VarType type2 = ESM::VT_Unknown, ESM::VarType type3 = ESM::VT_Unknown);
 
         CommandDelegate* makeDelegate(
@@ -47,5 +46,3 @@ namespace CSVWorld
         void add(ESM::VarType type);
     };
 }
-
-#endif

@@ -24,17 +24,20 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef OPENMW_COMPONENTS_ESM4_CELLGRID_H
-#define OPENMW_COMPONENTS_ESM4_CELLGRID_H
+#pragma once
 
 #include <variant>
 
-#include "grid.hpp"
 #include <components/esm/formid.hpp>
+
+#include "grid.hpp"
 
 namespace ESM4
 {
-    using CellGrid = std::variant<ESM::FormId, Grid>;
-}
+    class Reader;
 
-#endif // OPENMW_COMPONENTS_ESM4_CELLGRID_H
+    using CellGrid = std::variant<ESM::FormId, Grid>;
+
+    // TES5 and FO4 navmesh location: exteriors have worldspace and grid, interiors have null worldspace and a cell
+    void readPathingCell(Reader& reader, ESM::FormId& worldSpaceId, CellGrid& cellGrid);
+}

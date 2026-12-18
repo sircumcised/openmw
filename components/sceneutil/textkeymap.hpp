@@ -1,5 +1,4 @@
-#ifndef OPENMW_COMPONENTS_SCENEUTIL_TEXTKEYMAP
-#define OPENMW_COMPONENTS_SCENEUTIL_TEXTKEYMAP
+#pragma once
 
 #include <algorithm>
 #include <map>
@@ -42,7 +41,7 @@ namespace SceneUtil
             return std::find_if(mTextKeyByTime.begin(), mTextKeyByTime.end(), IsGroupStart{ groupName });
         }
 
-        bool hasGroupStart(std::string_view groupName) const { return mGroups.count(groupName) > 0; }
+        bool hasGroupStart(std::string_view groupName) const { return mGroups.contains(groupName); }
 
         const std::set<std::string, std::less<>>& getGroups() const { return mGroups; }
 
@@ -61,5 +60,3 @@ namespace SceneUtil
         std::multimap<float, std::string> mTextKeyByTime;
     };
 }
-
-#endif

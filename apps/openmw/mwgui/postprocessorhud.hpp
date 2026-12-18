@@ -1,13 +1,15 @@
-#ifndef MYGUI_POSTPROCESSOR_HUD_H
-#define MYGUI_POSTPROCESSOR_HUD_H
+#pragma once
 
-#include "windowbase.hpp"
+#include <cstddef>
+#include <cstdint>
 
 #include <MyGUI_ListBox.h>
 
 #include <components/files/configurationmanager.hpp>
 #include <components/settings/shadermanager.hpp>
 #include <components/vfs/pathutil.hpp>
+
+#include "windowbase.hpp"
 
 namespace MyGUI
 {
@@ -33,13 +35,13 @@ namespace MWGui
         };
 
     public:
-        PostProcessorHud(Files::ConfigurationManager& cfgMgr);
+        explicit PostProcessorHud(Files::ConfigurationManager& cfgMgr);
 
         void onOpen() override;
 
         void onClose() override;
 
-        void onResChange(int width, int height) override;
+        void onResChange(std::int32_t width, std::int32_t height) override;
 
         void updateTechniques();
 
@@ -56,7 +58,7 @@ namespace MWGui
 
         void notifyResetButtonClicked(MyGUI::Widget* sender);
 
-        void notifyListChangePosition(MyGUI::ListBox* sender, size_t index);
+        void notifyListChangePosition(MyGUI::ListBox* sender, std::size_t index);
 
         void notifyKeyButtonPressed(MyGUI::Widget* sender, MyGUI::KeyCode key, MyGUI::Char ch);
 
@@ -68,7 +70,7 @@ namespace MWGui
 
         void notifyShaderDownPressed(MyGUI::Widget* sender);
 
-        void notifyMouseWheel(MyGUI::Widget* sender, int rel);
+        void notifyMouseWheel(MyGUI::Widget* sender, std::int32_t rel);
 
         enum class Direction
         {
@@ -80,31 +82,29 @@ namespace MWGui
 
         void toggleTechnique(bool enabled);
 
-        void select(ListWrapper* list, size_t index);
+        void select(ListWrapper* list, std::size_t index);
 
         void layout();
 
-        ListWrapper* mActiveList;
-        ListWrapper* mInactiveList;
+        ListWrapper* mActiveList{};
+        ListWrapper* mInactiveList{};
 
-        Gui::AutoSizedButton* mButtonActivate;
-        Gui::AutoSizedButton* mButtonDeactivate;
-        Gui::AutoSizedButton* mButtonDown;
-        Gui::AutoSizedButton* mButtonUp;
+        Gui::AutoSizedButton* mButtonActivate{};
+        Gui::AutoSizedButton* mButtonDeactivate{};
+        Gui::AutoSizedButton* mButtonDown{};
+        Gui::AutoSizedButton* mButtonUp{};
 
-        MyGUI::ScrollView* mConfigLayout;
+        MyGUI::ScrollView* mConfigLayout{};
 
         MyGUI::Widget* mConfigArea;
 
-        MyGUI::EditBox* mFilter;
+        MyGUI::EditBox* mFilter{};
         Gui::AutoSizedEditBox* mShaderInfo;
 
         std::string mOverrideHint;
 
-        int mOffset = 0;
+        std::int32_t mOffset = 0;
 
         Files::ConfigurationManager& mCfgMgr;
     };
 }
-
-#endif

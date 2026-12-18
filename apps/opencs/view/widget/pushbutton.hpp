@@ -1,5 +1,4 @@
-#ifndef CSV_WIDGET_PUSHBUTTON_H
-#define CSV_WIDGET_PUSHBUTTON_H
+#pragma once
 
 #include <QPushButton>
 
@@ -47,10 +46,10 @@ namespace CSVWidget
 
     public:
         /// \param push Do not maintain a toggle state
-        PushButton(const QIcon& icon, Type type, const QString& tooltip = "", QWidget* parent = nullptr);
+        PushButton(const QIcon& icon, Type type, QString tooltip = "", QWidget* parent = nullptr);
 
         /// \param push Do not maintain a toggle state
-        PushButton(Type type, const QString& tooltip = "", QWidget* parent = nullptr);
+        explicit PushButton(Type type, QString tooltip = "", QWidget* parent = nullptr);
 
         bool hasKeepOpen() const;
 
@@ -65,5 +64,3 @@ namespace CSVWidget
         void settingChanged(const CSMPrefs::Setting* setting);
     };
 }
-
-#endif

@@ -1,40 +1,19 @@
-set(MWINIIMPORT
-    main.cpp
-    importer.cpp
+add_executable(openmw-iniimporter)
+target_sources(
+    openmw-iniimporter
+    PRIVATE
+        importer.cpp
+        main.cpp
+    PRIVATE
+        FILE_SET HEADERS
+            BASE_DIRS
+                "${PROJECT_SOURCE_DIR}"
+            FILES
+                importer.hpp
 )
-
-set(MWINIIMPORT_HEADER
-    importer.hpp
+target_link_libraries(
+    openmw-iniimporter
+    PRIVATE
+        Boost::program_options
+        openmw-components
 )
-
-source_group(launcher FILES ${MWINIIMPORT} ${MWINIIMPORT_HEADER})
-
-openmw_add_executable(openmw-iniimporter
-    ${MWINIIMPORT}
-)
-
-target_link_libraries(openmw-iniimporter
-    Boost::program_options
-    components
-)
-
-if (WIN32)
-    target_sources(openmw-iniimporter PRIVATE ${CMAKE_SOURCE_DIR}/files/windows/other-apps.manifest)
-endif()
-
-if (NOT APPLE)
-    install(TARGETS openmw-iniimporter ${runtime_dependency_arguments})
-endif()
-
-if (MINGW)
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -municode")
-endif()
-
-if (BUILD_WITH_CODE_COVERAGE)
-    target_compile_options(openmw-iniimporter PRIVATE --coverage)
-    target_link_libraries(openmw-iniimporter gcov)
-endif()
-
-if (MSVC AND PRECOMPILE_HEADERS_WITH_MSVC)
-    target_precompile_headers(openmw-iniimporter REUSE_FROM components)
-endif()

@@ -1,5 +1,8 @@
 #include "scalableicon.hpp"
 
+#include <cstdint>
+#include <utility>
+
 #include <QApplication>
 #include <QDataStream>
 #include <QDebug>
@@ -13,12 +16,22 @@
 
 namespace Misc
 {
+    // Qt's macro declares the holder `static`, which it alone spells.
+    // NOLINTNEXTLINE(misc-use-anonymous-namespace)
     Q_GLOBAL_STATIC(QSet<ScalableIcon*>, ScalableIconInstances)
 
-    ScalableIcon::ScalableIcon(const QByteArray& svgContent)
-        : mTemplate(svgContent)
+    ScalableIcon::ScalableIcon(QByteArray svgContent)
+        : mTemplate(std::move(svgContent))
     {
         update();
+        ScalableIconInstances->insert(this);
+    }
+
+    ScalableIcon::ScalableIcon(const ScalableIcon& other)
+        : QIconEngine(other)
+        , mTemplate(other.mTemplate)
+        , mContent(other.mContent)
+    {
         ScalableIconInstances->insert(this);
     }
 
@@ -72,7 +85,19 @@ namespace Misc
         Q_UNUSED(state);
 
         QSvgRenderer renderer(mContent);
-        renderer.render(painter, rect);
+
+        // Item views may pass a rectangle with a different aspect ratio than the image has
+        QSizeF size = renderer.viewBoxF().size();
+        if (size.isEmpty())
+        {
+            renderer.render(painter, rect);
+            return;
+        }
+
+        size.scale(rect.size().toSizeF(), Qt::KeepAspectRatio);
+        QRectF target(QPointF(), size);
+        target.moveCenter(QRectF(rect).center());
+        renderer.render(painter, target);
     }
 
     QIconEngine* ScalableIcon::clone() const
@@ -95,12 +120,12 @@ namespace Misc
         // For disabled icons use grayscale icons with 50% transparency
         QImage img = pix.toImage();
 
-        for (int x = 0; x < img.width(); x++)
+        for (std::int32_t x = 0; x < img.width(); x++)
         {
-            for (int y = 0; y < img.height(); y++)
+            for (std::int32_t y = 0; y < img.height(); y++)
             {
                 QColor n = img.pixelColor(x, y);
-                int gray = qGray(n.red(), n.green(), n.blue());
+                std::int32_t gray = qGray(n.red(), n.green(), n.blue());
                 img.setPixelColor(x, y, QColor(gray, gray, gray, n.alpha() / 2));
             }
         }

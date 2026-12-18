@@ -1,11 +1,12 @@
-#ifndef CSV_WORLD_DRAGRECORDTABLE_H
-#define CSV_WORLD_DRAGRECORDTABLE_H
+#pragma once
+
+#include <cstdint>
+#include <set>
+#include <vector>
 
 #include <QTableView>
 
-#include <vector>
-
-#include "../../model/world/columnbase.hpp"
+#include <apps/opencs/model/world/columnbase.hpp>
 
 class QDragEnterEvent;
 class QDragMoveEvent;
@@ -34,12 +35,20 @@ namespace CSVWorld
         CSMDoc::Document& mDocument;
         bool mEditLock;
 
+    private:
+        std::set<std::int32_t> mUnavailableColumns;
+
     public:
-        DragRecordTable(CSMDoc::Document& document, QWidget* parent = nullptr);
+        explicit DragRecordTable(CSMDoc::Document& document, QWidget* parent = nullptr);
 
         virtual std::vector<CSMWorld::UniversalId> getDraggedRecords() const = 0;
 
         void setEditLock(bool locked);
+
+        void setColumnAvailable(std::int32_t column, bool available);
+        ///< An unavailable column is hidden and can not be shown by the user.
+
+        bool isColumnAvailable(std::int32_t column) const;
 
     protected:
         void startDragFromTable(const DragRecordTable& table, const QModelIndex& index);
@@ -50,7 +59,7 @@ namespace CSVWorld
 
         void dropEvent(QDropEvent* event) override;
 
-        int sizeHintForColumn(int column) const override;
+        std::int32_t sizeHintForColumn(std::int32_t column) const override;
 
     private:
         CSMWorld::ColumnBase::Display getIndexDisplayType(const QModelIndex& index) const;
@@ -60,5 +69,3 @@ namespace CSVWorld
         void createNewInfoRecord(const std::string& id);
     };
 }
-
-#endif

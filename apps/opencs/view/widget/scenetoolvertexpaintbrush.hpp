@@ -1,5 +1,6 @@
-#ifndef CSV_WIDGET_SCENETOOLVERTEXPAINTBRUSH_H
-#define CSV_WIDGET_SCENETOOLVERTEXPAINTBRUSH_H
+#pragma once
+
+#include <cstdint>
 
 #include <QColor>
 #include <QFrame>
@@ -10,8 +11,6 @@
 
 #include "brushshapes.hpp"
 #include "scenetool.hpp"
-
-Q_MOC_INCLUDE("apps/opencs/model/doc/document.hpp")
 
 class QComboBox;
 class QDragEnterEvent;
@@ -40,7 +39,7 @@ namespace CSVWidget
         Q_OBJECT
 
     public:
-        ColorButtonWidget(QWidget* parent = nullptr);
+        explicit ColorButtonWidget(QWidget* parent = nullptr);
 
     private:
         QColor mColor = Qt::white;
@@ -76,7 +75,7 @@ namespace CSVWidget
         Q_OBJECT
 
     public:
-        VertexPaintBrushWindow(CSMDoc::Document& document, QWidget* parent = nullptr);
+        explicit VertexPaintBrushWindow(CSMDoc::Document& document, QWidget* parent = nullptr);
         void configureButtonInitialSettings(QPushButton* button);
 
         const QString toolTipPoint = "Paint single point";
@@ -86,7 +85,7 @@ namespace CSVWidget
 
     private:
         CSVWidget::BrushShape mBrushShape = CSVWidget::BrushShape_Point;
-        int mBrushSize = 1;
+        std::int32_t mBrushSize = 1;
         CSMDoc::Document& mDocument;
         QGroupBox* mHorizontalGroupBox;
         QComboBox* mToolSelector;
@@ -101,10 +100,10 @@ namespace CSVWidget
 
     public slots:
         void setBrushShape();
-        void setBrushSize(int brushSize);
+        void setBrushSize(std::int32_t brushSize);
 
     signals:
-        void passBrushSize(int brushSize);
+        void passBrushSize(std::int32_t brushSize);
         void passBrushShape(CSVWidget::BrushShape brushShape);
     };
 
@@ -117,7 +116,7 @@ namespace CSVWidget
         VertexPaintBrushWindow* mVertexPaintBrushWindow;
 
     public:
-        SceneToolVertexPaintBrush(SceneToolbar* parent, const QString& toolTip, CSMDoc::Document& document);
+        SceneToolVertexPaintBrush(SceneToolbar* parent, QString toolTip, CSMDoc::Document& document);
 
         void showPanel(const QPoint& position) override;
 
@@ -132,5 +131,3 @@ namespace CSVWidget
         void passEvent(QDragEnterEvent* event);
     };
 }
-
-#endif

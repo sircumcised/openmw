@@ -1,10 +1,9 @@
-#ifndef OPENMW_ESM_JOURNALENTRY_H
-#define OPENMW_ESM_JOURNALENTRY_H
-
-#include <components/esm/refid.hpp>
+#pragma once
 
 #include <cstdint>
 #include <string>
+
+#include <components/esm/refid.hpp>
 
 namespace ESM
 {
@@ -22,19 +21,17 @@ namespace ESM
             Type_Quest = 2
         };
 
-        int32_t mType;
+        std::int32_t mType{};
         ESM::RefId mTopic;
         ESM::RefId mInfo;
         std::string mText;
         std::string mActorName; // Could also be Actor ID to allow switching of localisation, but since mText is
                                 // plaintext anyway...
-        int32_t mDay; // time stamp
-        int32_t mMonth;
-        int32_t mDayOfMonth;
+        std::int32_t mDay{}; // time stamp
+        std::int32_t mMonth{};
+        std::int32_t mDayOfMonth{};
 
         void load(ESMReader& esm);
         void save(ESMWriter& esm) const;
     };
 }
-
-#endif

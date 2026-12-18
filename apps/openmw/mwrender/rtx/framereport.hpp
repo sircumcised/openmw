@@ -1,17 +1,23 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 
 #include <osg/Vec3f>
 
+#include <components/contentstore/store.hpp>
 #include <components/rtx/frame/reconstruction.hpp>
-#include <components/rtx/mirror/cells/cellgrid.hpp>
+#include <components/rtx/mirror/cells/read/cellgrid.hpp>
 #include <components/rtx/mirror/extractionstats.hpp>
 #include <components/rtx/preprocess/contentstats.hpp>
+#include <components/rtx/renderer/crossinghold.hpp>
+#include <components/rtx/renderer/framereport.hpp>
 #include <components/rtx/renderer/framespend.hpp>
 #include <components/rtx/renderer/renderer.hpp>
+#include <components/rtx/renderer/residency.hpp>
 #include <components/rtx/renderer/sceneuploader.hpp>
+#include <components/rtx/renderer/worldlack.hpp>
 #include <components/rtx/shaders/visibility.h>
 #include <components/rtx/world/frameworld.hpp>
 
@@ -45,6 +51,10 @@ namespace MWRender
         /// thread and on the ring's: what loading the places visited so far has cost, where a
         /// frame's own row is only that frame's share.
         Rtx::Preprocessed mSession;
+
+        /// What the content store did since it was made, or nothing where there is none: the drops,
+        /// refusals and evictions a session's figures are read beside.
+        std::optional<ContentStore::Stats> mStore;
     };
 
     /// What one traced frame came to, handed to whoever measures it: what it spent, what the device
@@ -61,12 +71,28 @@ namespace MWRender
         /// appended what arrived, or placed what was there — and what it built and described.
         Rtx::SceneUpload mUpload{};
 
-        /// How many cells the walk left to stand, `Rtx::CellRing::getCellsToStand`.
+        /// How many cells the walk left to stand, `Rtx::CellStreamer::getCellsToStand`.
         std::uint32_t mCellsToStand = 0;
+
+        /// How many cells of the drawn reach the walk left to stand at the tier a change waits for,
+        /// `Rtx::CellStreamer::getCellsToShow`: set by a covered frame alone, whose wait it is.
+        std::uint32_t mCellsToShow = 0;
+
+        /// What a crossing since the frame before held the game for (`RtxRenderer::standWhole`), nothing where none
+        /// did.
+        std::optional<Rtx::CrossingHold> mHeldAtCrossing{};
+
+        /// What residency planned, issued and held as the world was handed over (`Rtx::Residency::getReport`): its
+        /// shown residents that stand nothing yet among it.
+        Rtx::ResidencyReport mResidency{};
 
         /// Whether the world stood paused for this frame: the game's own flag, as the frame was
         /// described with it, and not the one the game will have set by the time anybody asks.
         bool mPaused = false;
+
+        /// When this frame arrived at the renderer, on the monotonic clock: where the span `Timing::Frame` states
+        /// ends, the frame before's.
+        std::chrono::steady_clock::time_point mArrived{};
 
         /// What the device answered for a frame behind, or nothing where it had finished none
         /// when this frame asked — the first frames of a run, and any frame the card was still
@@ -88,10 +114,15 @@ namespace MWRender
 
         WalkReport mWalked{};
 
-        /// Whether this frame drew the whole world: nothing of its reach left to stand, and
-        /// nothing arrived. What a stop starts measuring after, because the frame after it draws
-        /// what this one drew.
-        bool isWhole() const { return mCellsToStand == 0 && mUpload.mKind == Rtx::SceneUpload::Kind::Placed; }
+        /// What this frame lacked of the whole world: the cells left to stand, the images and meshes
+        /// still being made, and whether anything arrived (`Rtx::WorldLack`, which holds the rules).
+        Rtx::WorldLack lack() const
+        {
+            return Rtx::WorldLack{ .mCellsToStand = mCellsToStand,
+                .mMissing = mResidency.mMissingShown,
+                .mDeferred = mResidency.mDeferredTextures,
+                .mArriving = mUpload.mKind != Rtx::SceneUpload::Kind::Placed };
+        }
     };
 
     /// What a measured stop may reach beyond the frame's own report. Borrowed and valid for one stop:
@@ -109,6 +140,9 @@ namespace MWRender
 
         /// The backend the frames and the pictures are traced into: the profile, and the reads.
         Rtx::Renderer& mBackend;
+
+        /// What residency's frames issued so far, the frames the game stood covered for among them.
+        const Rtx::ResidencyTotals& mResidencyTotals;
 
         /// The world's, because a frame is reported only while there is a world.
         Resource::ResourceSystem& mResources;

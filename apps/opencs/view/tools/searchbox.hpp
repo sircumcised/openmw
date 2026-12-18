@@ -1,5 +1,6 @@
-#ifndef CSV_TOOLS_SEARCHBOX_H
-#define CSV_TOOLS_SEARCHBOX_H
+#pragma once
+
+#include <cstdint>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -8,8 +9,6 @@
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QWidget>
-
-Q_MOC_INCLUDE("apps/opencs/model/tools/search.hpp")
 
 class QGridLayout;
 
@@ -39,18 +38,18 @@ namespace CSVTools
         QPushButton mReplace;
 
     private:
-        int mSearchResultCount = 0;
+        std::int32_t mSearchResultCount = 0;
 
         void updateSearchButtons();
 
     public:
-        SearchBox(QWidget* parent = nullptr);
+        explicit SearchBox(QWidget* parent = nullptr);
 
         void setEditLock(bool locked);
 
         void setSearchMode(bool enabled);
 
-        void setSearchResultCount(int resultCount);
+        void setSearchResultCount(std::int32_t resultCount);
 
         CSMTools::Search getSearch() const;
 
@@ -60,7 +59,7 @@ namespace CSVTools
 
     private slots:
 
-        void modeSelected(int index);
+        void modeSelected(std::int32_t index);
 
         void textChanged(const QString& text);
 
@@ -75,5 +74,3 @@ namespace CSVTools
         void replaceAll();
     };
 }
-
-#endif

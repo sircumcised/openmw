@@ -1,5 +1,12 @@
 #include "harnessfolder.hpp"
 
+#include <string>
+#include <string_view>
+
+#include <components/files/conversion.hpp>
+#include <components/rtx/common/error.hpp>
+#include <components/rtxvulkan/createrenderer.hpp>
+
 namespace RtxTool
 {
     std::filesystem::path harnessDirectory()
@@ -22,15 +29,38 @@ namespace RtxTool
         return std::filesystem::path(OPENMW_RTX_KEYS_DIR);
     }
 
-    Rtx::ShaderSet shadersFor(const std::filesystem::path& resources, const Verbs verb, const bool source)
+    std::filesystem::path expectationsFile(const std::string_view name)
     {
-        const bool census = !policyOf(verb).mMeasures;
-        if (!source && !census)
-            return Rtx::ShaderSet{ .mDirectory = Rtx::shaderDirectory(resources) };
+        return std::filesystem::path(OPENMW_RTX_EXPECTED_DIR)
+            / Files::pathFromUnicodeString(std::string(name) + ".cfg");
+    }
 
-        const char* const directory = census
-            ? (source ? OPENMW_RTX_SPIRV_CENSUS_SOURCE_DIR : OPENMW_RTX_SPIRV_CENSUS_DIR)
-            : OPENMW_RTX_SPIRV_SOURCE_DIR;
-        return Rtx::ShaderSet{ .mDirectory = std::filesystem::path(directory), .mCensus = census };
+    HarnessShaders::HarnessShaders(const Verb verb, const bool source, const std::filesystem::path& named)
+    {
+        const bool census = policyOf(verb).mShaders == VerbShaders::Counting;
+        if (!named.empty())
+        {
+            if (source)
+                throw Rtx::InputError("--shaders names a set, and --shader-source the build's own with its source");
+            if (census)
+                throw Rtx::InputError(
+                    "--shaders names a set that counts nothing, and this verb reads the census's modules");
+            mName = Files::pathToUnicodeString(named.filename());
+            mFolder.emplace(named, false);
+            return;
+        }
+
+        const std::filesystem::path folder(census
+                ? (source ? OPENMW_RTX_SPIRV_CENSUS_SOURCE_DIR : OPENMW_RTX_SPIRV_CENSUS_DIR)
+                : (source ? OPENMW_RTX_SPIRV_SOURCE_DIR : OPENMW_RTX_SPIRV_DIR));
+        mName = Files::pathToUnicodeString(folder.filename());
+        // The game's own where it is the game's set, so a measured run times the very modules it ships.
+        if (source || census)
+            mFolder.emplace(folder, census);
+    }
+
+    const Rtx::ShaderSet& HarnessShaders::getSet() const
+    {
+        return mFolder.has_value() ? mFolder->getSet() : Rtx::shippedVulkanShaders();
     }
 }

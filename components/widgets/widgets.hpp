@@ -1,7 +1,8 @@
-#ifndef OPENMW_COMPONENTS_WIDGETS_H
-#define OPENMW_COMPONENTS_WIDGETS_H
+#pragma once
 
-extern int GuiFontHeight;
+#include <cstdint>
+
+extern std::int32_t GuiFontHeight;
 
 namespace Gui
 {
@@ -9,5 +10,3 @@ namespace Gui
     void registerAllWidgets();
 
 }
-
-#endif

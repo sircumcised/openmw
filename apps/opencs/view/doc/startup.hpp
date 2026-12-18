@@ -1,5 +1,6 @@
-#ifndef CSV_DOC_STARTUP_H
-#define CSV_DOC_STARTUP_H
+#pragma once
+
+#include <cstdint>
 
 #include <QWidget>
 
@@ -16,9 +17,9 @@ namespace CSVDoc
         Q_OBJECT
 
     private:
-        int mWidth;
-        int mColumn;
-        QGridLayout* mLayout;
+        std::int32_t mWidth;
+        std::int32_t mColumn;
+        QGridLayout* mLayout{};
 
         QPushButton* addButton(const QString& label, const QString& icon);
 
@@ -40,5 +41,3 @@ namespace CSVDoc
         void editConfig();
     };
 }
-
-#endif

@@ -1,19 +1,30 @@
 #include "magiceffects.hpp"
-#include "esmstore.hpp"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <utility>
+
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwmechanics/magiceffects.hpp>
+#include <components/esm/defs.hpp>
+#include <components/esm/refid.hpp>
+#include <components/esm3/activespells.hpp>
+#include <components/esm3/creaturestats.hpp>
+#include <components/esm3/inventorystate.hpp>
 #include <components/esm3/loadarmo.hpp>
 #include <components/esm3/loadclot.hpp>
 #include <components/esm3/loadench.hpp>
 #include <components/esm3/loadmgef.hpp>
-#include <components/esm3/loadskil.hpp>
 #include <components/esm3/loadspel.hpp>
 #include <components/esm3/loadweap.hpp>
-#include <components/esm3/npcstate.hpp>
+#include <components/esm3/npcstats.hpp>
+#include <components/esm3/objectstate.hpp>
 
-#include "../mwbase/environment.hpp"
-#include "../mwworld/worldmodel.hpp"
-
-#include "../mwmechanics/magiceffects.hpp"
+#include "esmstore.hpp"
+#include "worldmodel.hpp"
 
 namespace
 {
@@ -41,14 +52,15 @@ namespace MWWorld
             if (!spell)
                 continue;
 
-            ESM::CreatureStats::CorprusStats stats;
+            ESM::CreatureStats::CorprusStats stats{};
             stats.mNextWorsening = oldStats.mNextWorsening;
             stats.mWorsenings.fill(0);
 
             for (auto& effect : spell->mEffects.mList)
             {
                 if (effect.mData.mEffectID == ESM::MagicEffect::DrainAttribute)
-                    stats.mWorsenings[ESM::Attribute::refIdToIndex(effect.mData.mAttribute)] = oldStats.mWorsenings;
+                    stats.mWorsenings[static_cast<std::size_t>(ESM::Attribute::refIdToIndex(effect.mData.mAttribute))]
+                        = oldStats.mWorsenings;
             }
             creatureStats.mCorprusSpells[id] = stats;
         }
@@ -61,7 +73,7 @@ namespace MWWorld
             ESM::ActiveSpells::ActiveSpellParams params;
             params.mSourceSpellId = id;
             params.mDisplayName = spell->mName;
-            params.mCaster.mIndex = creatureStats.mActorId;
+            params.mCaster.mIndex = static_cast<std::uint32_t>(creatureStats.mActorId);
             if (spell->mData.mType == ESM::Spell::ST_Ability)
                 params.mFlags = ESM::Compatibility::ActiveSpells::Type_Ability_Flags;
             else
@@ -70,19 +82,19 @@ namespace MWWorld
             params.mNextWorsening = ESM::TimeStamp();
             for (const auto& enam : spell->mEffects.mList)
             {
-                if (oldParams.mPurgedEffects.find(enam.mIndex) == oldParams.mPurgedEffects.end())
+                if (!oldParams.mPurgedEffects.contains(static_cast<std::int32_t>(enam.mIndex)))
                 {
                     ESM::ActiveEffect effect;
                     effect.mEffectId = enam.mData.mEffectID;
                     effect.mArg = MWMechanics::EffectKey(enam.mData).mArg;
                     effect.mDuration = -1;
                     effect.mTimeLeft = -1;
-                    effect.mEffectIndex = enam.mIndex;
-                    auto rand = oldParams.mEffectRands.find(enam.mIndex);
+                    effect.mEffectIndex = static_cast<std::int32_t>(enam.mIndex);
+                    auto rand = oldParams.mEffectRands.find(static_cast<std::int32_t>(enam.mIndex));
                     if (rand != oldParams.mEffectRands.end())
                     {
-                        float magnitude
-                            = (enam.mData.mMagnMax - enam.mData.mMagnMin) * rand->second + enam.mData.mMagnMin;
+                        float magnitude = static_cast<float>((enam.mData.mMagnMax - enam.mData.mMagnMin)) * rand->second
+                            + static_cast<float>(enam.mData.mMagnMin);
                         effect.mMagnitude = magnitude;
                         effect.mMinMagnitude = magnitude;
                         effect.mMaxMagnitude = magnitude;
@@ -106,7 +118,7 @@ namespace MWWorld
         for (std::size_t i = 0; i < inventory.mItems.size(); ++i)
         {
             ESM::ObjectState& item = inventory.mItems[i];
-            auto slot = inventory.mEquipmentSlots.find(static_cast<uint32_t>(i));
+            auto slot = inventory.mEquipmentSlots.find(static_cast<std::uint32_t>(i));
             if (slot != inventory.mEquipmentSlots.end())
             {
                 MWBase::Environment::get().getWorldModel()->assignSaveFileRefNum(item.mRef);
@@ -128,6 +140,8 @@ namespace MWWorld
                 case ESM::REC_WEAP:
                     getEnchantedItem<ESM::Weapon>(id, eId, name);
                     break;
+                default:
+                    break;
             }
             if (eId.empty())
                 continue;
@@ -137,14 +151,15 @@ namespace MWWorld
             ESM::ActiveSpells::ActiveSpellParams params;
             params.mSourceSpellId = id;
             params.mDisplayName = std::move(name);
-            params.mCaster.mIndex = creatureStats.mActorId;
+            params.mCaster.mIndex = static_cast<std::uint32_t>(creatureStats.mActorId);
             params.mFlags = ESM::Compatibility::ActiveSpells::Type_Enchantment_Flags;
             params.mWorsenings = -1;
             params.mNextWorsening = ESM::TimeStamp();
             for (const auto& enam : enchantment->mEffects.mList)
             {
                 auto [random, multiplier] = oldMagnitudes[enam.mIndex];
-                float magnitude = (enam.mData.mMagnMax - enam.mData.mMagnMin) * random + enam.mData.mMagnMin;
+                float magnitude = static_cast<float>((enam.mData.mMagnMax - enam.mData.mMagnMin)) * random
+                    + static_cast<float>(enam.mData.mMagnMin);
                 magnitude *= multiplier;
                 if (magnitude <= 0)
                     continue;
@@ -156,7 +171,7 @@ namespace MWWorld
                 effect.mArg = MWMechanics::EffectKey(enam.mData).mArg;
                 effect.mDuration = -1;
                 effect.mTimeLeft = -1;
-                effect.mEffectIndex = enam.mIndex;
+                effect.mEffectIndex = static_cast<std::int32_t>(enam.mIndex);
                 // Prevent recalculation of resistances and don't reflect or absorb the effect
                 effect.mFlags = ESM::ActiveEffect::Flag_Ignore_Resistances | ESM::ActiveEffect::Flag_Ignore_Reflect
                     | ESM::ActiveEffect::Flag_Ignore_SpellAbsorption;
@@ -177,7 +192,7 @@ namespace MWWorld
             if (it != creatureStats.mActiveSpells.mSpells.end())
             {
                 it->mNextWorsening = spell.second.mNextWorsening;
-                int worsenings = 0;
+                std::int32_t worsenings = 0;
                 for (const auto& worsening : spell.second.mWorsenings)
                     worsenings = std::max(worsening, worsenings);
                 it->mWorsenings = worsenings;
@@ -196,7 +211,8 @@ namespace MWWorld
                     {
                         if (effect.mEffectId == key.mEffectId && effect.mEffectIndex == key.mEffectIndex)
                         {
-                            effect.mArg = ESM::RefNum{ .mIndex = static_cast<uint32_t>(actorId), .mContentFile = -1 };
+                            effect.mArg
+                                = ESM::RefNum{ .mIndex = static_cast<std::uint32_t>(actorId), .mContentFile = -1 };
                             effect.mFlags |= ESM::ActiveEffect::Flag_Applied | ESM::ActiveEffect::Flag_Remove;
                             found = true;
                             break;

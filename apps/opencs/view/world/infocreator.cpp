@@ -2,34 +2,32 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 
 #include <QLabel>
 #include <QRandomGenerator>
 #include <QString>
 
+#include <apps/opencs/model/doc/document.hpp>
 #include <apps/opencs/model/world/columnbase.hpp>
+#include <apps/opencs/model/world/columns.hpp>
+#include <apps/opencs/model/world/commands.hpp>
+#include <apps/opencs/model/world/data.hpp>
 #include <apps/opencs/model/world/idcollection.hpp>
-#include <apps/opencs/view/world/genericcreator.hpp>
+#include <apps/opencs/model/world/idcompletionmanager.hpp>
+#include <apps/opencs/model/world/idtable.hpp>
+#include <apps/opencs/view/widget/droplineedit.hpp>
 
-#include <components/misc/strings/lower.hpp>
-
-#include "../../model/doc/document.hpp"
-
-#include "../../model/world/columns.hpp"
-#include "../../model/world/commands.hpp"
-#include "../../model/world/data.hpp"
-#include "../../model/world/idcompletionmanager.hpp"
-#include "../../model/world/idtable.hpp"
-
-#include "../widget/droplineedit.hpp"
+#include "genericcreator.hpp"
 
 class QUndoStack;
 
 std::string CSVWorld::InfoCreator::getId() const
 {
     std::string id = mTopic->text().toStdString();
-    size_t length = id.size();
+    std::size_t length = id.size();
     // We want generated ids to be at most 31 + \0 characters
     id.resize(length + 32);
     id[length] = '#';
@@ -47,15 +45,15 @@ std::string CSVWorld::InfoCreator::getId() const
         end = start + 20; // 2^64 is a 20 digit number
         result = std::to_chars(start, end, gen64);
     }
-    id.resize(result.ptr - id.data());
+    id.resize(static_cast<std::size_t>(result.ptr - id.data()));
     return id;
 }
 
 void CSVWorld::InfoCreator::configureCreateCommand(CSMWorld::CreateCommand& command) const
 {
-    CSMWorld::IdTable& table = dynamic_cast<CSMWorld::IdTable&>(*getData().getTableModel(getCollectionId()));
+    auto& table = getData().getTableModel<CSMWorld::IdTable>(getCollectionId());
 
-    CSMWorld::CloneCommand* cloneCommand = dynamic_cast<CSMWorld::CloneCommand*>(&command);
+    auto* cloneCommand = dynamic_cast<CSMWorld::CloneCommand*>(&command);
     if (getCollectionId() == CSMWorld::UniversalId::Type_TopicInfos)
     {
         if (!cloneCommand)
@@ -94,7 +92,7 @@ CSVWorld::InfoCreator::InfoCreator(CSMWorld::Data& worldData, QUndoStack& undoSt
         labelText = "Journal";
     }
 
-    QLabel* label = new QLabel(labelText, this);
+    auto* label = new QLabel(labelText, this);
     insertBeforeButtons(label, false);
 
     // Add topic/journal ID input with auto-completion.
@@ -111,11 +109,11 @@ CSVWorld::InfoCreator::InfoCreator(CSMWorld::Data& worldData, QUndoStack& undoSt
 
 void CSVWorld::InfoCreator::cloneMode(const std::string& originId, const CSMWorld::UniversalId::Type type)
 {
-    CSMWorld::IdTable& infoTable = dynamic_cast<CSMWorld::IdTable&>(*getData().getTableModel(getCollectionId()));
+    auto& infoTable = getData().getTableModel<CSMWorld::IdTable>(getCollectionId());
 
-    int topicColumn = infoTable.findColumnIndex(getCollectionId().getType() == CSMWorld::UniversalId::Type_TopicInfos
-            ? CSMWorld::Columns::ColumnId_Topic
-            : CSMWorld::Columns::ColumnId_Journal);
+    std::int32_t topicColumn = infoTable.findColumnIndex(
+        getCollectionId().getType() == CSMWorld::UniversalId::Type_TopicInfos ? CSMWorld::Columns::ColumnId_Topic
+                                                                              : CSMWorld::Columns::ColumnId_Journal);
 
     mTopic->setText(infoTable.data(infoTable.getModelIndex(originId, topicColumn)).toString());
 

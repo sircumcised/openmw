@@ -1,39 +1,35 @@
 #include "actoranimation.hpp"
+
+#include <cstdint>
 #include <utility>
 
 #include <osg/Group>
 #include <osg/Node>
 #include <osg/Vec4f>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwmechanics/creaturestats.hpp>
+#include <apps/openmw/mwmechanics/drawstate.hpp>
+#include <apps/openmw/mwmechanics/weapontype.hpp>
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/inventorystore.hpp>
+#include <apps/openmw/mwworld/ptr.hpp>
 #include <components/esm3/loadbody.hpp>
 #include <components/esm3/loadcell.hpp>
 #include <components/esm3/loadligh.hpp>
-
+#include <components/misc/resourcehelpers.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
-
 #include <components/sceneutil/attach.hpp>
 #include <components/sceneutil/lightcommon.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/lightutil.hpp>
 #include <components/sceneutil/visitor.hpp>
-
-#include <components/misc/resourcehelpers.hpp>
-
 #include <components/settings/values.hpp>
-
 #include <components/vfs/manager.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/creaturestats.hpp"
-#include "../mwmechanics/drawstate.hpp"
-#include "../mwmechanics/weapontype.hpp"
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/inventorystore.hpp"
-#include "../mwworld/ptr.hpp"
 
 #include "actorutil.hpp"
 #include "vismask.hpp"
@@ -48,7 +44,7 @@ namespace MWRender
         MWWorld::ContainerStore& store = mPtr.getClass().getContainerStore(mPtr);
 
         for (MWWorld::ConstContainerStoreIterator iter = store.cbegin(MWWorld::ContainerStore::Type_Light);
-             iter != store.cend(); ++iter)
+            iter != store.cend(); ++iter)
         {
             const ESM::Light* light = iter->get<ESM::Light>()->mBase;
             if (!(light->mData.mFlags & ESM::Light::Carry))
@@ -76,7 +72,7 @@ namespace MWRender
         osg::ref_ptr<osg::Node> instance = mResourceSystem->getSceneManager()->getInstance(model, parent);
 
         const NodeMap& nodeMap = getNodeMap();
-        NodeMap::const_iterator found = nodeMap.find(bonename);
+        auto found = nodeMap.find(bonename);
         if (found == nodeMap.end())
             return {};
 
@@ -102,7 +98,7 @@ namespace MWRender
                 templateNode, mObjectRoot, bonefilter, found->second, mResourceSystem->getSceneManager(), &rotation);
         }
         return SceneUtil::attach(
-            std::move(templateNode), mObjectRoot, bonefilter, found->second, mResourceSystem->getSceneManager());
+            templateNode, mObjectRoot, bonefilter, found->second, mResourceSystem->getSceneManager());
     }
 
     VFS::Path::Normalized ActorAnimation::getShieldMesh(const MWWorld::ConstPtr& shield, bool female) const
@@ -432,12 +428,12 @@ namespace MWRender
         // Special case for throwing weapons - they do not use ammo, but they stack themselves
         bool suitableAmmo = false;
         MWWorld::ConstContainerStoreIterator ammo = weapon;
-        unsigned int ammoCount = 0;
+        std::uint32_t ammoCount = 0;
         const ESM::RefId type = weapon->get<ESM::Weapon>()->mBase->mData.mType;
         const auto& weaponType = MWMechanics::getWeaponType(type);
         if (weaponType->mWeaponClass == ESM::WeaponType::Thrown)
         {
-            ammoCount = ammo->getCellRef().getCount();
+            ammoCount = static_cast<std::uint32_t>(ammo->getCellRef().getCount());
             osg::Group* throwingWeaponNode = getBoneByName(weaponType->mAttachBone);
             if (throwingWeaponNode && throwingWeaponNode->getNumChildren())
                 ammoCount--;
@@ -450,7 +446,7 @@ namespace MWRender
             if (ammo == inv.end())
                 return;
 
-            ammoCount = ammo->getCellRef().getCount();
+            ammoCount = static_cast<std::uint32_t>(ammo->getCellRef().getCount());
             bool arrowAttached = isArrowAttached();
             if (arrowAttached)
                 ammoCount--;
@@ -465,7 +461,7 @@ namespace MWRender
         ammoCount = std::min(ammoCount, ammoNode->getNumChildren());
 
         // Remove existing ammo nodes
-        for (unsigned int i = 0; i < ammoNode->getNumChildren(); ++i)
+        for (std::uint32_t i = 0; i < ammoNode->getNumChildren(); ++i)
         {
             osg::ref_ptr<osg::Group> arrowNode = ammoNode->getChild(i)->asGroup();
             if (!arrowNode->getNumChildren())
@@ -478,16 +474,16 @@ namespace MWRender
         // Add new ones
         osg::Vec4f glowColor = ammo->getClass().getEnchantmentColor(*ammo);
         const VFS::Path::Normalized model(ammo->getClass().getCorrectedModel(*ammo));
-        for (unsigned int i = 0; i < ammoCount; ++i)
+        for (std::uint32_t i = 0; i < ammoCount; ++i)
         {
             osg::ref_ptr<osg::Group> arrowNode = ammoNode->getChild(i)->asGroup();
             osg::ref_ptr<osg::Node> arrow = mResourceSystem->getSceneManager()->getInstance(model, arrowNode);
             if (!ammo->getClass().getEnchantment(*ammo).empty())
-                mGlowUpdater = SceneUtil::addEnchantedGlow(std::move(arrow), mResourceSystem, glowColor);
+                mGlowUpdater = SceneUtil::addEnchantedGlow(arrow, mResourceSystem, glowColor);
         }
     }
 
-    void ActorAnimation::itemAdded(const MWWorld::ConstPtr& item, int /*count*/)
+    void ActorAnimation::itemAdded(const MWWorld::ConstPtr& item, std::int32_t /*count*/)
     {
         if (item.getType() == ESM::Light::sRecordId)
         {
@@ -518,11 +514,11 @@ namespace MWRender
             updateQuiver();
     }
 
-    void ActorAnimation::itemRemoved(const MWWorld::ConstPtr& item, int /*count*/)
+    void ActorAnimation::itemRemoved(const MWWorld::ConstPtr& item, std::int32_t /*count*/)
     {
         if (item.getType() == ESM::Light::sRecordId)
         {
-            ItemLightMap::iterator iter = mItemLights.find(item);
+            auto iter = mItemLights.find(item);
             if (iter != mItemLights.end())
             {
                 if (!item.getCellRef().getCount())
@@ -554,7 +550,7 @@ namespace MWRender
 
     void ActorAnimation::addHiddenItemLight(const MWWorld::ConstPtr& item, const ESM::Light* esmLight)
     {
-        if (mItemLights.find(item) != mItemLights.end())
+        if (mItemLights.contains(item))
             return;
 
         bool exterior = mPtr.isInCell() && mPtr.getCell()->getCell()->isExterior();
@@ -573,14 +569,13 @@ namespace MWRender
 
     void ActorAnimation::removeHiddenItemLight(const MWWorld::ConstPtr& item)
     {
-        ItemLightMap::iterator iter = mItemLights.find(item);
+        auto iter = mItemLights.find(item);
         if (iter == mItemLights.end())
             return;
 
         if (mLightListCallback && mPtr == MWMechanics::getPlayer())
         {
-            std::set<SceneUtil::LightSource*>::iterator ignoredIter
-                = mLightListCallback->getIgnoredLightSources().find(iter->second.get());
+            auto ignoredIter = mLightListCallback->getIgnoredLightSources().find(iter->second.get());
             if (ignoredIter != mLightListCallback->getIgnoredLightSources().end())
                 mLightListCallback->getIgnoredLightSources().erase(ignoredIter);
         }

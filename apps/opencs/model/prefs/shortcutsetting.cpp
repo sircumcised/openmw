@@ -1,5 +1,7 @@
 #include "shortcutsetting.hpp"
 
+#include <cstdint>
+
 #include <QEvent>
 #include <QKeyEvent>
 #include <QLabel>
@@ -8,11 +10,8 @@
 #include <QString>
 #include <QWidget>
 
-#include <components/settings/settings.hpp>
-
-#include <apps/opencs/model/prefs/category.hpp>
-#include <apps/opencs/model/prefs/setting.hpp>
-
+#include "category.hpp"
+#include "setting.hpp"
 #include "shortcutmanager.hpp"
 #include "state.hpp"
 
@@ -25,9 +24,9 @@ namespace CSMPrefs
         , mEditorActive(false)
         , mEditorPos(0)
     {
-        for (int i = 0; i < MaxKeys; ++i)
+        for (std::int32_t& mEditorKey : mEditorKeys)
         {
-            mEditorKeys[i] = 0;
+            mEditorKey = 0;
         }
     }
 
@@ -38,8 +37,8 @@ namespace CSMPrefs
 
         QString text = QString::fromUtf8(State::get().getShortcutManager().convertToString(sequence).c_str());
 
-        QLabel* label = new QLabel(getLabel(), parent);
-        QPushButton* widget = new QPushButton(text, parent);
+        auto* label = new QLabel(getLabel(), parent);
+        auto* widget = new QPushButton(text, parent);
 
         widget->setCheckable(true);
         widget->installEventFilter(this);
@@ -71,39 +70,39 @@ namespace CSMPrefs
     {
         if (event->type() == QEvent::KeyPress)
         {
-            QKeyEvent* keyEvent = static_cast<QKeyEvent*>(event);
+            auto* keyEvent = static_cast<QKeyEvent*>(event);
             if (keyEvent->isAutoRepeat())
                 return true;
 
-            int mod = keyEvent->modifiers();
-            int key = keyEvent->key();
+            std::int32_t mod = static_cast<std::int32_t>(keyEvent->modifiers());
+            std::int32_t key = keyEvent->key();
 
             return handleEvent(target, mod, key, true);
         }
         else if (event->type() == QEvent::KeyRelease)
         {
-            QKeyEvent* keyEvent = static_cast<QKeyEvent*>(event);
+            auto* keyEvent = static_cast<QKeyEvent*>(event);
             if (keyEvent->isAutoRepeat())
                 return true;
 
-            int mod = keyEvent->modifiers();
-            int key = keyEvent->key();
+            std::int32_t mod = static_cast<std::int32_t>(keyEvent->modifiers());
+            std::int32_t key = keyEvent->key();
 
             return handleEvent(target, mod, key, false);
         }
         else if (event->type() == QEvent::MouseButtonPress)
         {
-            QMouseEvent* mouseEvent = static_cast<QMouseEvent*>(event);
-            int mod = mouseEvent->modifiers();
-            int key = mouseEvent->button();
+            auto* mouseEvent = static_cast<QMouseEvent*>(event);
+            std::int32_t mod = static_cast<std::int32_t>(mouseEvent->modifiers());
+            auto key = static_cast<std::int32_t>(mouseEvent->button());
 
             return handleEvent(target, mod, key, true);
         }
         else if (event->type() == QEvent::MouseButtonRelease)
         {
-            QMouseEvent* mouseEvent = static_cast<QMouseEvent*>(event);
-            int mod = mouseEvent->modifiers();
-            int key = mouseEvent->button();
+            auto* mouseEvent = static_cast<QMouseEvent*>(event);
+            std::int32_t mod = static_cast<std::int32_t>(mouseEvent->modifiers());
+            auto key = static_cast<std::int32_t>(mouseEvent->button());
 
             return handleEvent(target, mod, key, false);
         }
@@ -115,12 +114,10 @@ namespace CSMPrefs
         return false;
     }
 
-    bool ShortcutSetting::handleEvent(QObject* target, int mod, int value, bool active)
+    bool ShortcutSetting::handleEvent(QObject* target, std::int32_t mod, std::int32_t value, bool active)
     {
         // Modifiers are handled differently
-        const int blacklist[] = { Qt::Key_Shift, Qt::Key_Control, Qt::Key_Meta, Qt::Key_Alt, Qt::Key_AltGr };
-
-        const size_t blacklistSize = std::size(blacklist);
+        const std::int32_t blacklist[] = { Qt::Key_Shift, Qt::Key_Control, Qt::Key_Meta, Qt::Key_Alt, Qt::Key_AltGr };
 
         if (!mEditorActive)
         {
@@ -137,9 +134,9 @@ namespace CSMPrefs
         }
 
         // Handle blacklist
-        for (size_t i = 0; i < blacklistSize; ++i)
+        for (std::int32_t i : blacklist)
         {
-            if (value == blacklist[i])
+            if (value == i)
                 return true;
         }
 
@@ -180,9 +177,9 @@ namespace CSMPrefs
         mButton->setChecked(false);
         mEditorActive = false;
         mEditorPos = 0;
-        for (int i = 0; i < MaxKeys; ++i)
+        for (std::int32_t& mEditorKey : mEditorKeys)
         {
-            mEditorKeys[i] = 0;
+            mEditorKey = 0;
         }
 
         // Button text

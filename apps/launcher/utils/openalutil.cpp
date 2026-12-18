@@ -1,18 +1,15 @@
+#include "openalutil.hpp"
+
 #include <cstring>
 #include <vector>
 
-#include "apps/openmw/mwsound/alext.h"
-
-#include "openalutil.hpp"
-
-#ifndef ALC_ALL_DEVICES_SPECIFIER
-#define ALC_ALL_DEVICES_SPECIFIER 0x1013
-#endif
+#include <AL/alc.h>
+#include <AL/alext.h>
 
 std::vector<std::string> Launcher::enumerateOpenALDevices()
 {
     std::vector<std::string> devlist;
-    const ALCchar* devnames;
+    const ALCchar* devnames = nullptr;
 
     if (alcIsExtensionPresent(nullptr, "ALC_ENUMERATE_ALL_EXT"))
     {
@@ -42,10 +39,12 @@ std::vector<std::string> Launcher::enumerateOpenALDevicesHrtf()
         {
             LPALCGETSTRINGISOFT alcGetStringiSOFT = nullptr;
             void* funcPtr = alcGetProcAddress(device, "alcGetStringiSOFT");
-            memcpy(&alcGetStringiSOFT, &funcPtr, sizeof(funcPtr));
-            ALCint numHrtf;
+            // An object pointer becomes a function pointer, which no cast spells portably.
+            // NOLINTNEXTLINE(bugprone-bitwise-pointer-cast)
+            memcpy(static_cast<void*>(&alcGetStringiSOFT), static_cast<const void*>(&funcPtr), sizeof(funcPtr));
+            ALCint numHrtf = 0;
             alcGetIntegerv(device, ALC_NUM_HRTF_SPECIFIERS_SOFT, 1, &numHrtf);
-            ret.reserve(numHrtf);
+            ret.reserve(static_cast<std::size_t>(numHrtf));
             for (ALCint i = 0; i < numHrtf; ++i)
             {
                 const ALCchar* entry = alcGetStringiSOFT(device, ALC_HRTF_SPECIFIER_SOFT, i);

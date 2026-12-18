@@ -1,5 +1,6 @@
-#ifndef OPENMW_ESM_DOORSTATE_H
-#define OPENMW_ESM_DOORSTATE_H
+#pragma once
+
+#include <cstdint>
 
 #include "objectstate.hpp"
 
@@ -9,7 +10,7 @@ namespace ESM
 
     struct DoorState final : public ObjectState
     {
-        int32_t mDoorState = 0;
+        std::int32_t mDoorState = 0;
 
         void load(ESMReader& esm) override;
         void save(ESMWriter& esm, bool inInventory = false) const override;
@@ -18,5 +19,3 @@ namespace ESM
         const DoorState& asDoorState() const override { return *this; }
     };
 }
-
-#endif

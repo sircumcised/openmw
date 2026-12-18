@@ -1,6 +1,6 @@
-#ifndef CSV_WORLD_BOTTOMBOX_H
-#define CSV_WORLD_BOTTOMBOX_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -38,7 +38,7 @@ namespace CSVWorld
         bool mShowStatusBar;
         QLabel* mStatus;
         QStatusBar* mStatusBar;
-        int mStatusCount[4];
+        std::int32_t mStatusCount[4]{};
 
         EditMode mEditMode;
         Creator* mCreator;
@@ -46,8 +46,8 @@ namespace CSVWorld
 
         QStackedLayout* mLayout;
         bool mHasPosition;
-        int mRow;
-        int mColumn;
+        std::int32_t mRow;
+        std::int32_t mColumn;
         QString mStatusMessage;
 
     private:
@@ -89,23 +89,26 @@ namespace CSVWorld
         ///< Request owner of this box to focus the just created \a id. The owner may
         /// ignore this request.
 
+        void statusChanged(const QString& status);
+        ///< Emitted when the status text is updated, also while the status bar is hidden.
+
     private slots:
 
         void requestDone();
         ///< \note This slot being called does not imply success.
 
-        void currentWidgetChanged(int index);
+        void currentWidgetChanged(std::int32_t index);
 
     public slots:
 
-        void selectionSizeChanged(int size);
+        void selectionSizeChanged(std::int32_t size);
 
-        void tableSizeChanged(int size, int deleted, int modified);
+        void tableSizeChanged(std::int32_t size, std::int32_t deleted, std::int32_t modified);
         ///< \param size Number of not deleted records
         /// \param deleted Number of deleted records
         /// \param modified Number of added and modified records
 
-        void positionChanged(int row, int column);
+        void positionChanged(std::int32_t row, std::int32_t column);
 
         void noMorePosition();
 
@@ -118,5 +121,3 @@ namespace CSVWorld
         void extendedRevertConfigRequest(const std::vector<std::string>& selectedIds);
     };
 }
-
-#endif

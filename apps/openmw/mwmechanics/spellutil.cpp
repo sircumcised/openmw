@@ -1,17 +1,17 @@
 #include "spellutil.hpp"
 
+#include <cmath>
+#include <cstdint>
 #include <limits>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
 #include <components/esm3/loadalch.hpp>
 #include <components/esm3/loadench.hpp>
 #include <components/esm3/loadingr.hpp>
 #include <components/esm3/loadmgef.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
 
 #include "actorutil.hpp"
 #include "creaturestats.hpp"
@@ -31,7 +31,7 @@ namespace MWMechanics
                 // This is applied to the whole spell cost for each effect when
                 // creating spells, but is only applied on the effect itself in TES:CS.
                 if (effect.mData.mRange == ESM::RT_Target)
-                    effectCost *= 1.5f;
+                    effectCost *= static_cast<float>(1.5);
 
                 cost += effectCost;
             }
@@ -48,21 +48,21 @@ namespace MWMechanics
         bool hasMagnitude = !(magicEffect->mData.mFlags & ESM::MagicEffect::NoMagnitude);
         bool hasDuration = !(magicEffect->mData.mFlags & ESM::MagicEffect::NoDuration);
         bool appliedOnce = magicEffect->mData.mFlags & ESM::MagicEffect::AppliedOnce;
-        int minMagn = hasMagnitude ? effect.mMagnMin : 1;
-        int maxMagn = hasMagnitude ? effect.mMagnMax : 1;
+        std::int32_t minMagn = hasMagnitude ? effect.mMagnMin : 1;
+        std::int32_t maxMagn = hasMagnitude ? effect.mMagnMax : 1;
         if (method == EffectCostMethod::PlayerSpell || method == EffectCostMethod::GameSpell)
         {
             minMagn = std::max(1, minMagn);
             maxMagn = std::max(1, maxMagn);
         }
-        int duration = hasDuration ? effect.mDuration : 1;
+        std::int32_t duration = hasDuration ? effect.mDuration : 1;
         if (!appliedOnce)
             duration = std::max(1, duration);
         static const float fEffectCostMult = store.get<ESM::GameSetting>().find("fEffectCostMult")->mValue.getFloat();
         static const float iAlchemyMod = store.get<ESM::GameSetting>().find("iAlchemyMod")->mValue.getFloat();
 
-        int durationOffset = 0;
-        int minArea = 0;
+        std::int32_t durationOffset = 0;
+        std::int32_t minArea = 0;
         float costMult = fEffectCostMult;
         if (method == EffectCostMethod::PlayerSpell)
         {
@@ -75,25 +75,25 @@ namespace MWMechanics
             costMult = iAlchemyMod;
         }
 
-        float x = 0.5f * (minMagn + maxMagn);
+        float x = 0.5f * static_cast<float>((minMagn + maxMagn));
         x *= 0.1f * magicEffect->mData.mBaseCost;
-        x *= durationOffset + duration;
-        x += 0.05f * std::max(minArea, effect.mArea) * magicEffect->mData.mBaseCost;
+        x *= static_cast<float>(durationOffset + duration);
+        x += 0.05f * static_cast<float>(std::max(minArea, effect.mArea)) * magicEffect->mData.mBaseCost;
 
         return x * costMult;
     }
 
-    int calcSpellCost(const ESM::Spell& spell)
+    std::int32_t calcSpellCost(const ESM::Spell& spell)
     {
         if (!(spell.mData.mFlags & ESM::Spell::F_Autocalc))
             return spell.mData.mCost;
 
         float cost = getTotalCost(spell.mEffects);
 
-        return static_cast<int>(std::round(cost));
+        return static_cast<std::int32_t>(std::round(cost));
     }
 
-    int getEffectiveEnchantmentCastCost(float castCost, const MWWorld::Ptr& actor)
+    std::int32_t getEffectiveEnchantmentCastCost(float castCost, const MWWorld::Ptr& actor)
     {
         /*
          * Each point of enchant skill above/under 10 subtracts/adds
@@ -102,12 +102,12 @@ namespace MWMechanics
         float eSkill = actor.getClass().getSkill(actor, ESM::Skill::Enchant);
         const float result = castCost - (castCost / 100) * (eSkill - 10);
 
-        return static_cast<int>((result < 1) ? 1 : result);
+        return static_cast<std::int32_t>((result < 1) ? 1 : result);
     }
 
-    int getEffectiveEnchantmentCastCost(const ESM::Enchantment& enchantment, const MWWorld::Ptr& actor)
+    std::int32_t getEffectiveEnchantmentCastCost(const ESM::Enchantment& enchantment, const MWWorld::Ptr& actor)
     {
-        float castCost;
+        float castCost = NAN;
         if (enchantment.mData.mFlags & ESM::Enchantment::Autocalc)
             castCost = getTotalCost(enchantment.mEffects, EffectCostMethod::GameEnchantment);
         else
@@ -115,51 +115,57 @@ namespace MWMechanics
         return getEffectiveEnchantmentCastCost(castCost, actor);
     }
 
-    int getEnchantmentCharge(const ESM::Enchantment& enchantment)
+    std::int32_t getEnchantmentCharge(const ESM::Enchantment& enchantment)
     {
         if (enchantment.mData.mFlags & ESM::Enchantment::Autocalc)
         {
-            int charge
-                = static_cast<int>(std::round(getTotalCost(enchantment.mEffects, EffectCostMethod::GameEnchantment)));
+            auto charge = static_cast<std::int32_t>(
+                std::round(getTotalCost(enchantment.mEffects, EffectCostMethod::GameEnchantment)));
             const auto& store = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>();
             switch (enchantment.mData.mType)
             {
                 case ESM::Enchantment::CastOnce:
                 {
-                    static const int iMagicItemChargeOnce = store.find("iMagicItemChargeOnce")->mValue.getInteger();
+                    static const std::int32_t iMagicItemChargeOnce
+                        = store.find("iMagicItemChargeOnce")->mValue.getInteger();
                     return charge * iMagicItemChargeOnce;
                 }
                 case ESM::Enchantment::WhenStrikes:
                 {
-                    static const int iMagicItemChargeStrike = store.find("iMagicItemChargeStrike")->mValue.getInteger();
+                    static const std::int32_t iMagicItemChargeStrike
+                        = store.find("iMagicItemChargeStrike")->mValue.getInteger();
                     return charge * iMagicItemChargeStrike;
                 }
                 case ESM::Enchantment::WhenUsed:
                 {
-                    static const int iMagicItemChargeUse = store.find("iMagicItemChargeUse")->mValue.getInteger();
+                    static const std::int32_t iMagicItemChargeUse
+                        = store.find("iMagicItemChargeUse")->mValue.getInteger();
                     return charge * iMagicItemChargeUse;
                 }
                 case ESM::Enchantment::ConstantEffect:
                 {
-                    static const int iMagicItemChargeConst = store.find("iMagicItemChargeConst")->mValue.getInteger();
+                    static const std::int32_t iMagicItemChargeConst
+                        = store.find("iMagicItemChargeConst")->mValue.getInteger();
                     return charge * iMagicItemChargeConst;
                 }
+                default:
+                    break;
             }
         }
         return enchantment.mData.mCharge;
     }
 
-    int getPotionValue(const ESM::Potion& potion)
+    std::int32_t getPotionValue(const ESM::Potion& potion)
     {
         if (potion.mData.mFlags & ESM::Potion::Autocalc)
         {
             float cost = getTotalCost(potion.mEffects, EffectCostMethod::GamePotion);
-            return static_cast<int>(std::round(cost));
+            return static_cast<std::int32_t>(std::round(cost));
         }
         return potion.mData.mValue;
     }
 
-    std::optional<ESM::IndexedENAMstruct> getIngredientEffect(const ESM::Ingredient* ingredient, uint32_t index)
+    std::optional<ESM::IndexedENAMstruct> getIngredientEffect(const ESM::Ingredient* ingredient, std::uint32_t index)
     {
         if (index >= 4 || ingredient->mData.mEffectID[index].empty())
             return std::nullopt;
@@ -190,32 +196,32 @@ namespace MWMechanics
             * creatureStats.getFatigueTerm();
 
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-        int roll = Misc::Rng::roll0to99(prng);
-        if (roll > x)
+        std::int32_t roll = Misc::Rng::roll0to99(prng);
+        if (static_cast<float>(roll) > x)
         {
             return std::nullopt;
         }
 
         float magnitude = 0;
-        float y = roll / std::min(x, 100.f);
+        float y = static_cast<float>(roll) / std::min(x, 100.f);
         y *= 0.25f * x;
         if (magicEffect->mData.mFlags & ESM::MagicEffect::NoDuration)
             effect.mDuration = 1;
         else
-            effect.mDuration = static_cast<int>(y);
+            effect.mDuration = static_cast<std::int32_t>(y);
         if (!(magicEffect->mData.mFlags & ESM::MagicEffect::NoMagnitude))
         {
             if (!(magicEffect->mData.mFlags & ESM::MagicEffect::NoDuration))
-                magnitude = floor((0.05f * y) / (0.1f * magicEffect->mData.mBaseCost));
+                magnitude = std::floor((0.05f * y) / (0.1f * magicEffect->mData.mBaseCost));
             else
-                magnitude = floor(y / (0.1f * magicEffect->mData.mBaseCost));
+                magnitude = std::floor(y / (0.1f * magicEffect->mData.mBaseCost));
             magnitude = std::max(1.f, magnitude);
         }
         else
             magnitude = 1;
 
-        effect.mMagnMax = static_cast<int>(magnitude);
-        effect.mMagnMin = static_cast<int>(magnitude);
+        effect.mMagnMax = static_cast<std::int32_t>(magnitude);
+        effect.mMagnMin = static_cast<std::int32_t>(magnitude);
 
         ESM::EffectList effects;
         effects.mList.push_back(*indexedEffect);
@@ -230,7 +236,7 @@ namespace MWMechanics
 
         for (const ESM::IndexedENAMstruct& effect : spell->mEffects.mList)
         {
-            float x = static_cast<float>(effect.mData.mDuration);
+            auto x = static_cast<float>(effect.mData.mDuration);
             const auto magicEffect
                 = MWBase::Environment::get().getESMStore()->get<ESM::MagicEffect>().find(effect.mData.mEffectID);
 
@@ -238,8 +244,8 @@ namespace MWMechanics
                 x = std::max(1.f, x);
 
             x *= 0.1f * magicEffect->mData.mBaseCost;
-            x *= 0.5f * (effect.mData.mMagnMin + effect.mData.mMagnMax);
-            x += effect.mData.mArea * 0.05f * magicEffect->mData.mBaseCost;
+            x *= 0.5f * static_cast<float>((effect.mData.mMagnMin + effect.mData.mMagnMax));
+            x += static_cast<float>(effect.mData.mArea) * 0.05f * magicEffect->mData.mBaseCost;
             if (effect.mData.mRange == ESM::RT_Target)
                 x *= 1.5f;
             static const float fEffectCostMult = MWBase::Environment::get()
@@ -264,7 +270,8 @@ namespace MWMechanics
         float actorWillpower = stats.getAttribute(ESM::Attribute::Willpower).getModified();
         float actorLuck = stats.getAttribute(ESM::Attribute::Luck).getModified();
 
-        float castChance = (lowestSkill - calcSpellCost(*spell) + 0.2f * actorWillpower + 0.1f * actorLuck);
+        float castChance
+            = (lowestSkill - static_cast<float>(calcSpellCost(*spell)) + 0.2f * actorWillpower + 0.1f * actorLuck);
 
         return castChance;
     }
@@ -285,13 +292,14 @@ namespace MWMechanics
         if (godmode)
             return 100.f;
 
-        if (stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Silence).getMagnitude())
+        if (static_cast<bool>(stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Silence).getMagnitude()))
             return 0.f;
 
         if (spell->mData.mType != ESM::Spell::ST_Spell)
             return 100.f;
 
-        if (checkMagicka && calcSpellCost(*spell) > 0 && stats.getMagicka().getCurrent() < calcSpellCost(*spell))
+        if (checkMagicka && calcSpellCost(*spell) > 0
+            && stats.getMagicka().getCurrent() < static_cast<float>(calcSpellCost(*spell)))
             return 0.f;
 
         if (spell->mData.mFlags & ESM::Spell::F_Always)

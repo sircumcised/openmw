@@ -1,5 +1,4 @@
-#ifndef OPENMW_MWGUI_DEBUGWINDOW_H
-#define OPENMW_MWGUI_DEBUGWINDOW_H
+#pragma once
 
 #include "windowbase.hpp"
 
@@ -18,14 +17,10 @@ namespace MWGui
     private:
         void updateLogView();
         void updateLuaProfile();
-        void updateBulletProfile();
 
-        MyGUI::TabControl* mTabControl;
+        MyGUI::TabControl* mTabControl{};
         MyGUI::EditBox* mLogView;
         MyGUI::EditBox* mLuaProfiler;
-        MyGUI::EditBox* mBulletProfilerEdit;
     };
 
 }
-
-#endif

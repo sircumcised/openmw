@@ -1,15 +1,12 @@
 #include "keyboardmanager.hpp"
 
-#include <cctype>
-
 #include <MyGUI_InputManager.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/inputmanager.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
 #include <components/sdlutil/sdlmappings.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/inputmanager.hpp"
-#include "../mwbase/luamanager.hpp"
-#include "../mwbase/windowmanager.hpp"
 
 #include "actions.hpp"
 #include "bindingsmanager.hpp"
@@ -26,8 +23,8 @@ namespace MWInput
     {
         MyGUI::UString ustring(&arg.text[0]);
         MyGUI::UString::utf32string utf32string = ustring.asUTF32();
-        for (MyGUI::UString::utf32string::const_iterator it = utf32string.begin(); it != utf32string.end(); ++it)
-            MyGUI::InputManager::getInstance().injectKeyPress(MyGUI::KeyCode::None, *it);
+        for (char32_t it : utf32string)
+            MyGUI::InputManager::getInstance().injectKeyPress(MyGUI::KeyCode::None, it);
     }
 
     void KeyboardManager::keyPressed(const SDL_KeyboardEvent& arg)
@@ -46,11 +43,7 @@ namespace MWInput
             SDL_FlushEvent(SDL_EVENT_TEXT_INPUT);
         }
 
-        bool consumed = SDL_TextInputActive(mWindow) && // Little trick to check if key is printable
-            (!(SDLK_SCANCODE_MASK & arg.key) &&
-                // Don't trust isprint for symbols outside the extended ASCII range
-                ((kc == MyGUI::KeyCode::None && arg.key > 0xff)
-                    || (arg.key <= 255 && std::isprint(static_cast<int>(arg.key)))));
+        bool consumed = SDL_TextInputActive(mWindow) && SDLUtil::typesText(arg.key, arg.mod);
         if (kc != MyGUI::KeyCode::None && !mBindingsManager->isDetectingBindingState())
         {
             if (MWBase::Environment::get().getWindowManager()->injectKeyPress(kc, 0, arg.repeat))

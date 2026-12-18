@@ -1,8 +1,12 @@
 #include "settingswindow.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -10,45 +14,56 @@
 #include <utility>
 #include <vector>
 
-#include <unicode/locid.h>
-
 #include <MyGUI_ComboBox.h>
+#include <MyGUI_Delegate.h>
 #include <MyGUI_Gui.h>
 #include <MyGUI_LanguageManager.h>
+#include <MyGUI_Macros.h>
 #include <MyGUI_ScrollBar.h>
 #include <MyGUI_ScrollView.h>
+#include <MyGUI_StringUtility.h>
 #include <MyGUI_TabControl.h>
+#include <MyGUI_TextBox.h>
 #include <MyGUI_UString.h>
+#include <MyGUI_WidgetDefines.h>
 #include <MyGUI_Window.h>
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_gamepad.h>
+#include <unicode/fmtable.h>
+#include <unicode/locid.h>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/inputmanager.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/soundmanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/files/configurationmanager.hpp>
 #include <components/l10n/manager.hpp>
 #include <components/lua_ui/scriptsettings.hpp>
 #include <components/misc/constants.hpp>
 #include <components/misc/display.hpp>
-#include <components/misc/strings/algorithm.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/rtx/common/menu.hpp>
 #include <components/rtx/frame/upscale.hpp>
-#include <components/rtx/scene/specularlayout.hpp>
 #include <components/sdlutil/sdldisplay.hpp>
+#include <components/sdlutil/vsyncmode.hpp>
+#include <components/settings/categories.hpp>
+#include <components/settings/categories/rtx.hpp>
+#include <components/settings/settings.hpp>
 #include <components/settings/values.hpp>
+#include <components/settings/windowmode.hpp>
 #include <components/vfs/manager.hpp>
-#include <components/vfs/recursivedirectoryiterator.hpp>
+#include <components/vfs/pathutil.hpp>
+#include <components/vfs/recursivedirectoryiterator.hpp> // IWYU pragma: keep: the range whole, which a call returns by value
 #include <components/widgets/settlingscrollbar.hpp>
 #include <components/widgets/sharedstatebutton.hpp>
 
-#include "../mwbase/environment.hpp"
-#include "../mwbase/inputmanager.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/soundmanager.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-#include "../mwlua/luamanagerimp.hpp"
-
 #include "confirmationdialog.hpp"
 #include "weightedsearch.hpp"
+#include "windowbase.hpp"
 
 namespace
 {
@@ -90,7 +105,7 @@ namespace
 
     void updateAnisotropyComboBox(MyGUI::ComboBox* box)
     {
-        const int anisotropy = Settings::general().mAnisotropy;
+        const std::int32_t anisotropy = Settings::general().mAnisotropy;
         if (anisotropy <= 1)
             box->setIndexSelected(0);
         else if (anisotropy <= 2)
@@ -116,7 +131,6 @@ namespace
     }
 
     constexpr std::array<Rtx::MenuLabel<Rtx::Upscale>, Rtx::sUpscaleMenu.size()> sUpscaleLabels{ {
-        { Rtx::Upscale::Off, "#{OMWEngine:RayTracingUpscaleOff}" },
         { Rtx::Upscale::UltraPerformance, "#{OMWEngine:RayTracingUpscaleUltraPerformance}" },
         { Rtx::Upscale::Performance, "#{OMWEngine:RayTracingUpscalePerformance}" },
         { Rtx::Upscale::Balanced, "#{OMWEngine:RayTracingUpscaleBalanced}" },
@@ -125,11 +139,12 @@ namespace
     } };
     static_assert(Rtx::followsMenu(sUpscaleLabels, Rtx::sUpscaleMenu));
 
-    constexpr std::array<Rtx::MenuLabel<Rtx::SpecularLayout>, Rtx::sSpecularLayoutMenu.size()> sSpecularLayoutLabels{ {
-        { Rtx::SpecularLayout::Classic, "#{OMWEngine:RayTracingSpecularMapsClassic}" },
-        { Rtx::SpecularLayout::MetalRoughness, "#{OMWEngine:RayTracingSpecularMapsMetalRoughness}" },
+    constexpr std::array<Rtx::MenuLabel<Rtx::UpscalerChoice>, Rtx::sUpscalerMenu.size()> sUpscalerLabels{ {
+        { Rtx::UpscalerChoice::Off, "#{OMWEngine:RayTracingUpscalerOff}" },
+        { Rtx::UpscalerChoice::Fsr, "#{OMWEngine:RayTracingUpscalerFsr}" },
+        { Rtx::UpscalerChoice::Dlss, "#{OMWEngine:RayTracingUpscalerDlss}" },
     } };
-    static_assert(Rtx::followsMenu(sSpecularLayoutLabels, Rtx::sSpecularLayoutMenu));
+    static_assert(Rtx::followsMenu(sUpscalerLabels, Rtx::sUpscalerMenu));
 
     template <class Enum>
     void addMenuItems(MyGUI::ComboBox* box, std::span<const Rtx::MenuLabel<Enum>> labels)
@@ -160,16 +175,16 @@ namespace MWGui
             }
             if (type == sliderType)
             {
-                MyGUI::ScrollBar* scroll = current->castType<MyGUI::ScrollBar>();
+                auto* scroll = current->castType<MyGUI::ScrollBar>();
                 std::string_view valueType = getSettingValueType(current);
                 std::vector<icu::UnicodeString> argNames;
                 std::vector<icu::Formattable> args;
                 if (valueType == "Float" || valueType == "Cell")
                 {
                     // TODO: ScrollBar isn't meant for this. should probably use a dedicated FloatSlider widget
-                    float min, max;
+                    float min = NAN, max = NAN;
                     getSettingMinMax(scroll, min, max);
-                    float value;
+                    float value = NAN;
 
                     if (valueType == "Cell")
                     {
@@ -187,23 +202,26 @@ namespace MWGui
                     value = std::clamp(value, min, max);
                     value = (value - min) / (max - min);
 
-                    scroll->setScrollPosition(static_cast<size_t>(std::round(value * (scroll->getScrollRange() - 1))));
+                    scroll->setScrollPosition(static_cast<std::size_t>(
+                        std::round(value * static_cast<float>((scroll->getScrollRange() - 1)))));
                 }
                 else if (valueType == "Integer")
                 {
-                    int min, max;
+                    std::int32_t min = 0, max = 0;
                     getSettingMinMax(scroll, min, max);
-                    const int value = Settings::get<int>(getSettingCategory(current), getSettingName(current));
+                    const std::int32_t value
+                        = Settings::get<std::int32_t>(getSettingCategory(current), getSettingName(current));
                     argNames.emplace_back("value");
                     args.emplace_back(value);
-                    scroll->setScrollPosition(static_cast<size_t>(std::clamp(value, min, max) - min));
+                    scroll->setScrollPosition(static_cast<std::size_t>(std::clamp(value, min, max) - min));
                 }
                 else
                 {
-                    const int value = Settings::get<int>(getSettingCategory(current), getSettingName(current));
+                    const std::int32_t value
+                        = Settings::get<std::int32_t>(getSettingCategory(current), getSettingName(current));
                     argNames.emplace_back("value");
                     args.emplace_back(value);
-                    scroll->setScrollPosition(value);
+                    scroll->setScrollPosition(static_cast<std::size_t>(value));
                 }
                 if (init)
                 {
@@ -235,21 +253,23 @@ namespace MWGui
         auto labelWidgetName = scroller->getUserString("SettingLabelWidget");
         if (!labelWidgetName.empty())
         {
-            MyGUI::TextBox* textBox;
+            MyGUI::TextBox* textBox = nullptr;
             getWidget(textBox, labelWidgetName);
             return textBox;
         }
         return nullptr;
     }
 
-    SettingsWindow::SettingsWindow(Files::ConfigurationManager& cfgMgr)
+    SettingsWindow::SettingsWindow(
+        Files::ConfigurationManager& cfgMgr, const std::span<const Rtx::UpscalerChoice> upscalers)
         : WindowBase("openmw_settings_window.layout")
+        , mUpscalers(upscalers)
         , mKeyboardMode(true)
-        , mCurrentPage(static_cast<size_t>(-1))
+        , mCurrentPage(static_cast<std::size_t>(-1))
         , mCfgMgr(cfgMgr)
     {
         // One cell to a step, over the range the setting's own category states
-        MyGUI::ScrollBar* distantLand;
+        MyGUI::ScrollBar* distantLand = nullptr;
         getWidget(distantLand, "RayTracingDistantLandSlider");
         constexpr float fewestCells = Settings::RTXCategory::sMinDistantLandCellsInMenu;
         constexpr float mostCells = Settings::RTXCategory::sMaxDistantLandCells;
@@ -259,7 +279,7 @@ namespace MWGui
 
         // One ray to a step, up to the most the trace keeps a landing's list for
         getWidget(mRayTracingBounceRays, "RayTracingBounceRaysSlider");
-        constexpr int mostRays = Settings::RTXCategory::sMaxBounceRays;
+        constexpr std::int32_t mostRays = Settings::RTXCategory::sMaxBounceRays;
         mRayTracingBounceRays->setUserString("SettingMin", "1");
         mRayTracingBounceRays->setUserString("SettingMax", MyGUI::utility::toString(mostRays));
         mRayTracingBounceRays->setScrollRange(static_cast<std::size_t>(mostRays));
@@ -289,14 +309,23 @@ namespace MWGui
         getWidget(mScriptAdapter, "ScriptAdapter");
         getWidget(mScriptDisabled, "ScriptDisabled");
         getWidget(mRayTracingUpscale, "RayTracingUpscaleList");
-        getWidget(mRayTracingSpecularMaps, "RayTracingSpecularMapsList");
+        getWidget(mRayTracingUpscaler, "RayTracingUpscalerList");
 
         addMenuItems<Rtx::Upscale>(mRayTracingUpscale, sUpscaleLabels);
         mRayTracingUpscale->eventComboChangePosition
             += MyGUI::newDelegate(this, &SettingsWindow::onRayTracingUpscaleChanged);
-        addMenuItems<Rtx::SpecularLayout>(mRayTracingSpecularMaps, sSpecularLayoutLabels);
-        mRayTracingSpecularMaps->eventComboChangePosition
-            += MyGUI::newDelegate(this, &SettingsWindow::onRayTracingSpecularMapsChanged);
+
+        // Each offered choice by its own label, looked up and not read by position: the renderer offers what this
+        // machine runs, which need not be the menu's first entries.
+        for (const Rtx::UpscalerChoice offered : mUpscalers)
+        {
+            const auto label
+                = std::ranges::find(sUpscalerLabels, offered, &Rtx::MenuLabel<Rtx::UpscalerChoice>::mValue);
+            assert(label != sUpscalerLabels.end() && "an upscaler offered with no label");
+            mRayTracingUpscaler->addItem(MyGUI::LanguageManager::getInstance().replaceTags(label->mLabel));
+        }
+        mRayTracingUpscaler->eventComboChangePosition
+            += MyGUI::newDelegate(this, &SettingsWindow::onRayTracingUpscalerChanged);
 
         mMainWidget->castType<MyGUI::Window>()->eventWindowChangeCoord
             += MyGUI::newDelegate(this, &SettingsWindow::onWindowResize);
@@ -380,7 +409,7 @@ namespace MWGui
             MyGUI::LanguageManager::getInstance().replaceTags("#{Interface:None}"), std::string());
         mSecondaryLanguage->setIndexSelected(0);
 
-        size_t i = 0;
+        std::size_t i = 0;
         for (const auto& language : availableLanguages)
         {
             icu::Locale locale(language.c_str());
@@ -406,7 +435,7 @@ namespace MWGui
         mControllerButtons.mLStick = "#{Interface:Mouse}";
     }
 
-    void SettingsWindow::onTabChanged(MyGUI::TabControl* /*sender*/, size_t /*index*/)
+    void SettingsWindow::onTabChanged(MyGUI::TabControl* /*sender*/, std::size_t /*index*/)
     {
         resetScrollbars();
     }
@@ -416,7 +445,7 @@ namespace MWGui
         MWBase::Environment::get().getWindowManager()->toggleSettingsWindow();
     }
 
-    void SettingsWindow::onResolutionSelected(MyGUI::ListBox* /*sender*/, size_t index)
+    void SettingsWindow::onResolutionSelected(MyGUI::ListBox* /*sender*/, std::size_t index)
     {
         if (index == MyGUI::ITEM_NONE)
             return;
@@ -431,7 +460,8 @@ namespace MWGui
 
     void SettingsWindow::onResolutionAccept()
     {
-        auto resolution = mResolutionList->getItemDataAt<std::pair<int, int>>(mResolutionList->getIndexSelected());
+        auto resolution = mResolutionList->getItemDataAt<std::pair<std::int32_t, std::int32_t>>(
+            mResolutionList->getIndexSelected());
         if (resolution)
         {
             Settings::video().mResolutionX.set(resolution->first);
@@ -452,12 +482,12 @@ namespace MWGui
 
         // A side of nought is Native, whatever the other
         const bool native = Settings::video().mResolutionX == 0 || Settings::video().mResolutionY == 0;
-        const int currentX = native ? 0 : Settings::video().mResolutionX.get();
-        const int currentY = native ? 0 : Settings::video().mResolutionY.get();
+        const std::int32_t currentX = native ? 0 : Settings::video().mResolutionX.get();
+        const std::int32_t currentY = native ? 0 : Settings::video().mResolutionY.get();
 
-        for (size_t i = 0; i < mResolutionList->getItemCount(); ++i)
+        for (std::size_t i = 0; i < mResolutionList->getItemCount(); ++i)
         {
-            auto resolution = mResolutionList->getItemDataAt<std::pair<int, int>>(i);
+            auto resolution = mResolutionList->getItemDataAt<std::pair<std::int32_t, std::int32_t>>(i);
             if (resolution && resolution->first == currentX && resolution->second == currentY)
             {
                 mResolutionList->setIndexSelected(i);
@@ -466,7 +496,7 @@ namespace MWGui
         }
     }
 
-    void SettingsWindow::onLanguageChanged(size_t langPriority, MyGUI::ComboBox* sender, size_t pos)
+    void SettingsWindow::onLanguageChanged(std::size_t langPriority, MyGUI::ComboBox* sender, std::size_t pos)
     {
         if (pos == MyGUI::ITEM_NONE)
             return;
@@ -495,7 +525,7 @@ namespace MWGui
             "#{OMWEngine:ChangeRequiresRestart}", { "#{Interface:OK}" }, true);
     }
 
-    void SettingsWindow::onVSyncModeChanged(MyGUI::ComboBox* sender, size_t pos)
+    void SettingsWindow::onVSyncModeChanged(MyGUI::ComboBox* sender, std::size_t pos)
     {
         if (pos == MyGUI::ITEM_NONE)
             return;
@@ -504,7 +534,7 @@ namespace MWGui
         apply();
     }
 
-    void SettingsWindow::onRayTracingUpscaleChanged(MyGUI::ComboBox* sender, size_t pos)
+    void SettingsWindow::onRayTracingUpscaleChanged(MyGUI::ComboBox* sender, std::size_t pos)
     {
         const std::optional<Rtx::Upscale> chosen = Rtx::menuValue(Rtx::sUpscaleMenu, pos);
         if (!chosen.has_value())
@@ -514,22 +544,28 @@ namespace MWGui
         apply();
     }
 
-    void SettingsWindow::onRayTracingSpecularMapsChanged(MyGUI::ComboBox* sender, size_t pos)
+    void SettingsWindow::onRayTracingUpscalerChanged(MyGUI::ComboBox* sender, std::size_t pos)
     {
-        const std::optional<Rtx::SpecularLayout> chosen = Rtx::menuValue(Rtx::sSpecularLayoutMenu, pos);
-        if (!chosen.has_value())
+        if (pos >= mUpscalers.size())
             return;
 
-        Settings::rtx().mSpecularMapLayout.set(*chosen);
+        const Rtx::UpscalerChoice chosen = mUpscalers[pos];
+        if (Settings::rtx().mUpscaler.get() == chosen)
+            return;
+
+        Settings::rtx().mUpscaler.set(chosen);
+        updateUpscaleList();
         apply();
+        MWBase::Environment::get().getWindowManager()->interactiveMessageBox(
+            "#{OMWEngine:ChangeRequiresRestart}", { "#{Interface:OK}" }, true);
     }
 
-    void SettingsWindow::onWindowModeChanged(MyGUI::ComboBox* sender, size_t pos)
+    void SettingsWindow::onWindowModeChanged(MyGUI::ComboBox* sender, std::size_t pos)
     {
         if (pos == MyGUI::ITEM_NONE)
             return;
 
-        const Settings::WindowMode windowMode = static_cast<Settings::WindowMode>(sender->getIndexSelected());
+        const auto windowMode = static_cast<Settings::WindowMode>(sender->getIndexSelected());
         if (windowMode == Settings::WindowMode::Windowed)
             mWindowBorderButton->setEnabled(true);
         else
@@ -543,7 +579,7 @@ namespace MWGui
     {
         const std::string on = MWBase::Environment::get().getL10nManager()->getMessage("Interface", "On");
         const std::string off = MWBase::Environment::get().getL10nManager()->getMessage("Interface", "Off");
-        bool newState;
+        bool newState = false;
         if (sender->castType<MyGUI::Button>()->getCaption() == on)
         {
             sender->castType<MyGUI::Button>()->setCaption(MyGUI::UString(off));
@@ -564,7 +600,7 @@ namespace MWGui
         }
     }
 
-    void SettingsWindow::onAnisotropyChanged(MyGUI::ComboBox* /*sender*/, size_t pos)
+    void SettingsWindow::onAnisotropyChanged(MyGUI::ComboBox* /*sender*/, std::size_t pos)
     {
         if (pos == MyGUI::ITEM_NONE)
             return;
@@ -595,13 +631,13 @@ namespace MWGui
         apply();
     }
 
-    void SettingsWindow::onResChange(int /*width*/, int /*height*/)
+    void SettingsWindow::onResChange(std::int32_t /*width*/, std::int32_t /*height*/)
     {
         center();
         highlightCurrentResolution();
     }
 
-    void SettingsWindow::onSliderChangePosition(MyGUI::ScrollBar* scroller, size_t pos)
+    void SettingsWindow::onSliderChangePosition(MyGUI::ScrollBar* scroller, std::size_t pos)
     {
         if (getSettingType(scroller) != "Slider")
             return;
@@ -613,22 +649,22 @@ namespace MWGui
             apply();
     }
 
-    void SettingsWindow::onSliderSettled(MyGUI::ScrollBar* scroller, size_t pos)
+    void SettingsWindow::onSliderSettled(MyGUI::ScrollBar* scroller, std::size_t pos)
     {
         takeSliderPosition(scroller, pos, true);
         apply();
     }
 
-    void SettingsWindow::takeSliderPosition(MyGUI::ScrollBar* scroller, size_t pos, bool write)
+    void SettingsWindow::takeSliderPosition(MyGUI::ScrollBar* scroller, std::size_t pos, bool write)
     {
         std::vector<icu::UnicodeString> argNames;
         std::vector<icu::Formattable> args;
         std::string_view valueType = getSettingValueType(scroller);
         if (valueType == "Float" || valueType == "Cell")
         {
-            float value = pos / float(scroller->getScrollRange() - 1);
+            float value = static_cast<float>(pos) / static_cast<float>(scroller->getScrollRange() - 1);
 
-            float min, max;
+            float min = NAN, max = NAN;
             getSettingMinMax(scroller, min, max);
             value = min + (max - min) * value;
 
@@ -647,19 +683,19 @@ namespace MWGui
         }
         else if (valueType == "Integer")
         {
-            int min, max;
+            std::int32_t min = 0, max = 0;
             getSettingMinMax(scroller, min, max);
-            const int value = min + static_cast<int>(pos);
+            const std::int32_t value = min + static_cast<std::int32_t>(pos);
             if (write)
-                Settings::get<int>(getSettingCategory(scroller), getSettingName(scroller)).set(value);
+                Settings::get<std::int32_t>(getSettingCategory(scroller), getSettingName(scroller)).set(value);
             argNames.emplace_back("value");
             args.emplace_back(value);
         }
         else
         {
-            int intValue = static_cast<int>(pos);
+            auto intValue = static_cast<std::int32_t>(pos);
             if (write)
-                Settings::get<int>(getSettingCategory(scroller), getSettingName(scroller)).set(intValue);
+                Settings::get<std::int32_t>(getSettingCategory(scroller), getSettingName(scroller)).set(intValue);
             argNames.emplace_back("value");
             args.emplace_back(intValue);
         }
@@ -709,7 +745,7 @@ namespace MWGui
         const auto& actions
             = mKeyboardMode ? inputManager->getActionKeySorting() : inputManager->getActionControllerSorting();
 
-        for (const int& action : actions)
+        for (const std::int32_t& action : actions)
         {
             std::string desc{ inputManager->getActionDescription(action) };
             if (desc.empty())
@@ -721,11 +757,11 @@ namespace MWGui
             else
                 binding = inputManager->getActionControllerBindingName(action);
 
-            Gui::SharedStateButton* leftText = mControlsBox->createWidget<Gui::SharedStateButton>(
+            auto* leftText = mControlsBox->createWidget<Gui::SharedStateButton>(
                 "SandTextButton", MyGUI::IntCoord(), MyGUI::Align::Default);
             leftText->setCaptionWithReplacing(desc);
 
-            Gui::SharedStateButton* rightText = mControlsBox->createWidget<Gui::SharedStateButton>(
+            auto* rightText = mControlsBox->createWidget<Gui::SharedStateButton>(
                 "SandTextButton", MyGUI::IntCoord(), MyGUI::Align::Default);
             rightText->setCaptionWithReplacing(binding);
             rightText->setTextAlign(MyGUI::Align::Right);
@@ -751,16 +787,29 @@ namespace MWGui
 
     void SettingsWindow::updateVSyncModeSettings()
     {
-        mVSyncModeList->setIndexSelected(static_cast<size_t>(Settings::video().mVsyncMode));
+        mVSyncModeList->setIndexSelected(static_cast<std::size_t>(Settings::video().mVsyncMode));
     }
 
     void SettingsWindow::updateRayTracingSettings()
     {
         // The menu offers every mode the setting can hold
         mRayTracingUpscale->setIndexSelected(Rtx::menuIndex(Rtx::sUpscaleMenu, Settings::rtx().mUpscale.get()).value());
-        mRayTracingSpecularMaps->setIndexSelected(
-            Rtx::menuIndex(Rtx::sSpecularLayoutMenu, Settings::rtx().mSpecularMapLayout.get()).value());
+
+        // A kind the renderer does not offer shows nothing chosen rather than another kind.
+        const auto upscaler = std::ranges::find(mUpscalers, Settings::rtx().mUpscaler.get());
+        mRayTracingUpscaler->setIndexSelected(upscaler != mUpscalers.end()
+                ? static_cast<std::size_t>(std::distance(mUpscalers.begin(), upscaler))
+                : MyGUI::ITEM_NONE);
+        updateUpscaleList();
         updateBounceRaysSlider();
+    }
+
+    void SettingsWindow::updateUpscaleList()
+    {
+        // Its value stays as it is, for when an upscaler is chosen again.
+        const bool upscaled = Settings::rtx().mUpscaler.get() != Rtx::UpscalerChoice::Off;
+        mRayTracingUpscale->setEnabled(upscaled);
+        mRayTracingUpscale->setAlpha(upscaled ? 1.0f : 0.5f);
     }
 
     void SettingsWindow::updateBounceRaysSlider()
@@ -774,15 +823,15 @@ namespace MWGui
 
     void SettingsWindow::layoutControlsBox()
     {
-        const int h = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
-        const int w = mControlsBox->getWidth() - 28;
-        const int noWidgetsInRow = 2;
-        const int totalH = static_cast<int>(mControlsBox->getChildCount() / noWidgetsInRow) * h;
+        const std::int32_t h = MWBase::Environment::get().getWindowManager()->getFontSize() + 2;
+        const std::int32_t w = mControlsBox->getWidth() - 28;
+        const std::int32_t noWidgetsInRow = 2;
+        const std::int32_t totalH = static_cast<std::int32_t>(mControlsBox->getChildCount() / noWidgetsInRow) * h;
 
-        for (size_t i = 0; i < mControlsBox->getChildCount(); i++)
+        for (std::size_t i = 0; i < mControlsBox->getChildCount(); i++)
         {
             MyGUI::Widget* widget = mControlsBox->getChildAt(i);
-            widget->setCoord(0, static_cast<int>(i / noWidgetsInRow * h), w, h);
+            widget->setCoord(0, static_cast<std::int32_t>(i / noWidgetsInRow * static_cast<std::size_t>(h)), w, h);
         }
 
         // Canvas size must be expressed with VScroll disabled, otherwise MyGUI would expand the scroll area when the
@@ -801,10 +850,10 @@ namespace MWGui
 
         struct WeightedPage
         {
-            size_t mIndex;
+            std::size_t mIndex;
             std::string mName;
-            size_t mNameWeight;
-            size_t mHintWeight;
+            std::size_t mNameWeight;
+            std::size_t mHintWeight;
 
             constexpr bool operator<(const WeightedPage& rhs) const
             {
@@ -819,11 +868,11 @@ namespace MWGui
         const std::vector<std::string> patternArray = generatePatternArray(mScriptFilter->getCaption());
         std::vector<WeightedPage> weightedPages;
         weightedPages.reserve(LuaUi::scriptSettingsPageCount());
-        for (size_t i = 0; i < LuaUi::scriptSettingsPageCount(); ++i)
+        for (std::size_t i = 0; i < LuaUi::scriptSettingsPageCount(); ++i)
         {
             LuaUi::ScriptSettingsPage page = LuaUi::scriptSettingsPageAt(i);
-            size_t nameWeight = weightedSearch(page.mName, patternArray);
-            size_t hintWeight = weightedSearch(page.mSearchHints, patternArray);
+            std::size_t nameWeight = weightedSearch(page.mName, patternArray);
+            std::size_t hintWeight = weightedSearch(page.mSearchHints, patternArray);
             if ((nameWeight + hintWeight) > 0)
                 weightedPages.push_back({ i, page.mName, nameWeight, hintWeight });
         }
@@ -846,20 +895,20 @@ namespace MWGui
         renderScriptSettings();
     }
 
-    void SettingsWindow::onScriptListSelection(MyGUI::ListBox*, size_t index)
+    void SettingsWindow::onScriptListSelection(MyGUI::ListBox*, std::size_t index)
     {
         mScriptAdapter->detach();
-        mCurrentPage = static_cast<size_t>(-1);
+        mCurrentPage = static_cast<std::size_t>(-1);
         if (index < mScriptList->getItemCount())
         {
-            mCurrentPage = *mScriptList->getItemDataAt<size_t>(index);
+            mCurrentPage = *mScriptList->getItemDataAt<std::size_t>(index);
             LuaUi::attachPageAt(mCurrentPage, mScriptAdapter);
         }
     }
 
     void SettingsWindow::onRebindAction(MyGUI::Widget* sender)
     {
-        int actionId = *sender->getUserData<int>();
+        std::int32_t actionId = *sender->getUserData<std::int32_t>();
 
         sender->castType<MyGUI::Button>()->setCaptionWithReplacing("#{Interface:None}");
 
@@ -869,13 +918,14 @@ namespace MWGui
         MWBase::Environment::get().getInputManager()->enableDetectingBindingMode(actionId, mKeyboardMode);
     }
 
-    void SettingsWindow::onInputTabMouseWheel(MyGUI::Widget* /*sender*/, int rel)
+    void SettingsWindow::onInputTabMouseWheel(MyGUI::Widget* /*sender*/, std::int32_t rel)
     {
-        if (mControlsBox->getViewOffset().top + rel * 0.3f > 0)
+        if (static_cast<float>(mControlsBox->getViewOffset().top) + static_cast<float>(rel) * 0.3f > 0)
             mControlsBox->setViewOffset(MyGUI::IntPoint(0, 0));
         else
-            mControlsBox->setViewOffset(
-                MyGUI::IntPoint(0, static_cast<int>(mControlsBox->getViewOffset().top + rel * 0.3f)));
+            mControlsBox->setViewOffset(MyGUI::IntPoint(0,
+                static_cast<std::int32_t>(
+                    static_cast<float>(mControlsBox->getViewOffset().top) + static_cast<float>(rel) * 0.3f)));
     }
 
     void SettingsWindow::onResetDefaultBindings(MyGUI::Widget* /*sender*/)
@@ -927,15 +977,15 @@ namespace MWGui
         auto minSize = window->getMinSize();
 
         // Window should be at minimum wide enough to show all tabs.
-        int tabBarWidth = 0;
-        for (uint32_t i = 0; i < mSettingsTab->getItemCount(); i++)
+        std::int32_t tabBarWidth = 0;
+        for (std::uint32_t i = 0; i < mSettingsTab->getItemCount(); i++)
         {
             tabBarWidth += mSettingsTab->getButtonWidthAt(i);
         }
 
         // Need to include window margins
-        int margins = mMainWidget->getWidth() - mSettingsTab->getWidth();
-        int minimumWindowWidth = tabBarWidth + margins;
+        std::int32_t margins = mMainWidget->getWidth() - mSettingsTab->getWidth();
+        std::int32_t minimumWindowWidth = tabBarWidth + margins;
 
         if (minimumWindowWidth > minSize.width)
         {
@@ -962,7 +1012,7 @@ namespace MWGui
         }
         else if (arg.button == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)
         {
-            size_t index = mSettingsTab->getIndexSelected();
+            std::size_t index = mSettingsTab->getIndexSelected();
             index = wrap(index, mSettingsTab->getItemCount(), -1);
             mSettingsTab->setIndexSelected(index);
             MWBase::Environment::get().getWindowManager()->playSound(ESM::RefId::stringRefId("Menu Click"));
@@ -970,7 +1020,7 @@ namespace MWGui
         }
         else if (arg.button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)
         {
-            size_t index = mSettingsTab->getIndexSelected();
+            std::size_t index = mSettingsTab->getIndexSelected();
             index = wrap(index, mSettingsTab->getItemCount(), 1);
             mSettingsTab->setIndexSelected(index);
             MWBase::Environment::get().getWindowManager()->playSound(ESM::RefId::stringRefId("Menu Click"));

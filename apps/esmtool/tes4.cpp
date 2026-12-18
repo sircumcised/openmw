@@ -1,21 +1,110 @@
 #include "tes4.hpp"
-#include "arguments.hpp"
-#include "labels.hpp"
 
 #include <array>
+#include <cstdint>
+#include <exception>
 #include <fstream>
 #include <iostream>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
 
 #include <components/debug/writeflags.hpp>
+#include <components/esm/common.hpp>
 #include <components/esm/esmcommon.hpp>
-#include <components/esm/path.hpp>
-#include <components/esm/refid.hpp>
+#include <components/esm/gameformat.hpp>
 #include <components/esm/typetraits.hpp>
+#include <components/esm4/common.hpp>
+#include <components/esm4/grouptype.hpp>
+#include <components/esm4/loadachr.hpp>
+#include <components/esm4/loadacti.hpp>
+#include <components/esm4/loadalch.hpp>
+#include <components/esm4/loadaloc.hpp>
+#include <components/esm4/loadammo.hpp>
+#include <components/esm4/loadanio.hpp>
+#include <components/esm4/loadappa.hpp>
+#include <components/esm4/loadarma.hpp>
+#include <components/esm4/loadarmo.hpp>
+#include <components/esm4/loadaspc.hpp>
+#include <components/esm4/loadbook.hpp>
+#include <components/esm4/loadbptd.hpp>
+#include <components/esm4/loadcell.hpp>
+#include <components/esm4/loadclas.hpp>
+#include <components/esm4/loadclfm.hpp>
+#include <components/esm4/loadclot.hpp>
+#include <components/esm4/loadcont.hpp>
+#include <components/esm4/loadcrea.hpp>
+#include <components/esm4/loaddial.hpp>
+#include <components/esm4/loaddobj.hpp>
+#include <components/esm4/loaddoor.hpp>
+#include <components/esm4/loadeyes.hpp>
+#include <components/esm4/loadflor.hpp>
+#include <components/esm4/loadflst.hpp>
+#include <components/esm4/loadfurn.hpp>
+#include <components/esm4/loadglob.hpp>
+#include <components/esm4/loadgmst.hpp>
+#include <components/esm4/loadgras.hpp>
+#include <components/esm4/loadhair.hpp>
+#include <components/esm4/loadhdpt.hpp>
+#include <components/esm4/loadidle.hpp>
+#include <components/esm4/loadidlm.hpp>
+#include <components/esm4/loadimod.hpp>
+#include <components/esm4/loadinfo.hpp>
+#include <components/esm4/loadingr.hpp>
+#include <components/esm4/loadkeym.hpp>
+#include <components/esm4/loadland.hpp>
+#include <components/esm4/loadlgtm.hpp>
+#include <components/esm4/loadligh.hpp>
+#include <components/esm4/loadltex.hpp>
+#include <components/esm4/loadlvlc.hpp>
+#include <components/esm4/loadlvli.hpp>
+#include <components/esm4/loadlvln.hpp>
+#include <components/esm4/loadmato.hpp>
+#include <components/esm4/loadmisc.hpp>
+#include <components/esm4/loadmset.hpp>
+#include <components/esm4/loadmstt.hpp>
+#include <components/esm4/loadmusc.hpp>
+#include <components/esm4/loadnavi.hpp>
+#include <components/esm4/loadnavm.hpp>
+#include <components/esm4/loadnote.hpp>
+#include <components/esm4/loadnpc.hpp>
+#include <components/esm4/loadotft.hpp>
+#include <components/esm4/loadpack.hpp>
+#include <components/esm4/loadpgrd.hpp>
+#include <components/esm4/loadpgre.hpp>
+#include <components/esm4/loadpwat.hpp>
+#include <components/esm4/loadqust.hpp>
+#include <components/esm4/loadrace.hpp>
+#include <components/esm4/loadrefr.hpp>
+#include <components/esm4/loadregn.hpp>
+#include <components/esm4/loadroad.hpp>
+#include <components/esm4/loadsbsp.hpp>
+#include <components/esm4/loadscol.hpp>
+#include <components/esm4/loadscpt.hpp>
+#include <components/esm4/loadscrl.hpp>
+#include <components/esm4/loadsgst.hpp>
+#include <components/esm4/loadslgm.hpp>
+#include <components/esm4/loadsndr.hpp>
+#include <components/esm4/loadsopm.hpp>
+#include <components/esm4/loadsoun.hpp>
+#include <components/esm4/loadstat.hpp>
+#include <components/esm4/loadtact.hpp>
+#include <components/esm4/loadterm.hpp>
+#include <components/esm4/loadtes4.hpp>
+#include <components/esm4/loadtree.hpp>
+#include <components/esm4/loadtxst.hpp>
+#include <components/esm4/loadweap.hpp>
+#include <components/esm4/loadwrld.hpp>
 #include <components/esm4/reader.hpp>
 #include <components/esm4/readerutils.hpp>
-#include <components/esm4/records.hpp>
 #include <components/esm4/typetraits.hpp>
 #include <components/toutf8/toutf8.hpp>
+
+#include "arguments.hpp"
+#include "labels.hpp"
 
 namespace EsmTool
 {
@@ -177,7 +266,7 @@ namespace EsmTool
             if constexpr (ESM4::HasKf<T>)
                 std::cout << "\n  Kf:" << WriteArray("\n  - ", value.mKf);
             if constexpr (ESM4::HasType<T>)
-                std::cout << "\n  Type: " << value.mType;
+                std::cout << "\n  Type: " << static_cast<std::uint32_t>(value.mType);
             if constexpr (ESM4::HasValue<T>)
                 std::cout << "\n  Value: " << value.mValue;
             if constexpr (ESM4::HasData<T>)
@@ -229,7 +318,6 @@ namespace EsmTool
                     readTypedRecord<ESM4::AcousticSpace>(params, reader);
                     return true;
                 case ESM4::REC_ASTP:
-                    break;
                 case ESM4::REC_AVIF:
                     break;
                 case ESM4::REC_BOOK:
@@ -239,7 +327,6 @@ namespace EsmTool
                     readTypedRecord<ESM4::BodyPartData>(params, reader);
                     return true;
                 case ESM4::REC_CAMS:
-                    break;
                 case ESM4::REC_CCRD:
                     break;
                 case ESM4::REC_CELL:
@@ -257,9 +344,7 @@ namespace EsmTool
                     readTypedRecord<ESM4::Clothing>(params, reader);
                     return true;
                 case ESM4::REC_CMNY:
-                    break;
                 case ESM4::REC_COBJ:
-                    break;
                 case ESM4::REC_COLL:
                     break;
                 case ESM4::REC_CONT:
@@ -271,14 +356,12 @@ namespace EsmTool
                     readTypedRecord<ESM4::Creature>(params, reader);
                     return true;
                 case ESM4::REC_CSTY:
-                    break;
                 case ESM4::REC_DEBR:
                     break;
                 case ESM4::REC_DIAL:
                     readTypedRecord<ESM4::Dialogue>(params, reader);
                     return true;
                 case ESM4::REC_DLBR:
-                    break;
                 case ESM4::REC_DLVW:
                     break;
                 case ESM4::REC_DOBJ:
@@ -288,15 +371,10 @@ namespace EsmTool
                     readTypedRecord<ESM4::Door>(params, reader);
                     return true;
                 case ESM4::REC_DUAL:
-                    break;
                 case ESM4::REC_ECZN:
-                    break;
                 case ESM4::REC_EFSH:
-                    break;
                 case ESM4::REC_ENCH:
-                    break;
                 case ESM4::REC_EQUP:
-                    break;
                 case ESM4::REC_EXPL:
                     break;
                 case ESM4::REC_EYES:
@@ -311,7 +389,6 @@ namespace EsmTool
                     readTypedRecord<ESM4::FormIdList>(params, reader);
                     return true;
                 case ESM4::REC_FSTP:
-                    break;
                 case ESM4::REC_FSTS:
                     break;
                 case ESM4::REC_FURN:
@@ -344,7 +421,6 @@ namespace EsmTool
                     readTypedRecord<ESM4::IdleMarker>(params, reader);
                     return true;
                 case ESM4::REC_IMAD:
-                    break;
                 case ESM4::REC_IMGS:
                     break;
                 case ESM4::REC_IMOD:
@@ -357,7 +433,6 @@ namespace EsmTool
                     readTypedRecord<ESM4::Ingredient>(params, reader);
                     return true;
                 case ESM4::REC_IPCT:
-                    break;
                 case ESM4::REC_IPDS:
                     break;
                 case ESM4::REC_KEYM:
@@ -369,7 +444,6 @@ namespace EsmTool
                     readTypedRecord<ESM4::Land>(params, reader);
                     return true;
                 case ESM4::REC_LCRT:
-                    break;
                 case ESM4::REC_LCTN:
                     break;
                 case ESM4::REC_LGTM:
@@ -398,9 +472,7 @@ namespace EsmTool
                     readTypedRecord<ESM4::Material>(params, reader);
                     return true;
                 case ESM4::REC_MATT:
-                    break;
                 case ESM4::REC_MESG:
-                    break;
                 case ESM4::REC_MGEF:
                     break;
                 case ESM4::REC_MISC:
@@ -446,7 +518,6 @@ namespace EsmTool
                     readTypedRecord<ESM4::PlacedGrenade>(params, reader);
                     return true;
                 case ESM4::REC_PHZD:
-                    break;
                 case ESM4::REC_PROJ:
                     break;
                 case ESM4::REC_PWAT:
@@ -465,9 +536,7 @@ namespace EsmTool
                     readTypedRecord<ESM4::Region>(params, reader);
                     return true;
                 case ESM4::REC_RELA:
-                    break;
                 case ESM4::REC_REVB:
-                    break;
                 case ESM4::REC_RFCT:
                     break;
                 case ESM4::REC_ROAD:
@@ -496,23 +565,20 @@ namespace EsmTool
                     readTypedRecord<ESM4::SoulGem>(params, reader);
                     return true;
                 case ESM4::REC_SMBN:
-                    break;
                 case ESM4::REC_SMEN:
-                    break;
                 case ESM4::REC_SMQN:
-                    break;
                 case ESM4::REC_SNCT:
                     break;
                 case ESM4::REC_SNDR:
                     readTypedRecord<ESM4::SoundReference>(params, reader);
                     return true;
                 case ESM4::REC_SOPM:
-                    break;
+                    readTypedRecord<ESM4::SoundOutputModel>(params, reader);
+                    return true;
                 case ESM4::REC_SOUN:
                     readTypedRecord<ESM4::Sound>(params, reader);
                     return true;
                 case ESM4::REC_SPEL:
-                    break;
                 case ESM4::REC_SPGD:
                     break;
                 case ESM4::REC_STAT:
@@ -534,7 +600,6 @@ namespace EsmTool
                     readTypedRecord<ESM4::TextureSet>(params, reader);
                     return true;
                 case ESM4::REC_VTYP:
-                    break;
                 case ESM4::REC_WATR:
                     break;
                 case ESM4::REC_WEAP:
@@ -556,7 +621,7 @@ namespace EsmTool
 
     }
 
-    int loadTes4(const Arguments& info, std::unique_ptr<std::ifstream>&& stream)
+    std::int32_t loadTes4(const Arguments& info, std::unique_ptr<std::ifstream>&& stream)
     {
         std::cout << "Loading TES4 file: " << info.filename << '\n';
 

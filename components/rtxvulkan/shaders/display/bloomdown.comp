@@ -4,9 +4,8 @@
 
 // One halving of the bloom pyramid: the frame into its first level, or a level into the next.
 //
-// **The frame is read through a sampler and never as a storage image**, which is what lets one entry point
-// take both: a sampler carries no format qualifier, so the whole-float frame and the half-float levels
-// reach the same code.
+// The frame is read through a sampler and never as a storage image, so one entry point takes both: a
+// sampler carries no format qualifier, so the whole-float frame and the half-float levels reach the same code.
 
 #include "shared/bloom.h"
 #include "shared/sets.h"
@@ -45,5 +44,5 @@ void main()
 
     const vec2 uv = (2.0 * vec2(pixel) + 1.0) * frame.mTexel;
 
-    RTX_STORE_COUNTED(level, ivec2(pixel), vec4(bloomHalved(source, uv, frame.mTexel, KARIS ? exposure : 0.0), 1.0))
+    RTX_STORE_COUNTED(level, ivec2(pixel), vec4(bloomHalved(source, uv, frame.mTexel, KARIS, exposure), 1.0))
 }

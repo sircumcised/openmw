@@ -28,6 +28,7 @@
 #include <cfloat>
 #include <cstdint>
 
+#include <components/rtx/frame/upscale.hpp>
 #include <components/rtx/shaders/hosttypes.h>
 #include <components/rtx/shaders/scene.h>
 #include <components/rtxvulkan/pipeline/dispatch.hpp>
@@ -41,8 +42,10 @@ namespace Rtx
         mParity = 1 - mParity;
 
         Shaders::FsrConstants& at = mConstants;
-        const Shaders::ivec2 render(static_cast<int>(frame.mRender.width), static_cast<int>(frame.mRender.height));
-        const Shaders::ivec2 output(static_cast<int>(frame.mOutput.width), static_cast<int>(frame.mOutput.height));
+        const Shaders::ivec2 render(
+            static_cast<std::int32_t>(frame.mRender.width), static_cast<std::int32_t>(frame.mRender.height));
+        const Shaders::ivec2 output(
+            static_cast<std::int32_t>(frame.mOutput.width), static_cast<std::int32_t>(frame.mOutput.height));
 
         at.mPreviousJitter = -frame.mPreviousJitter;
         at.mJitter = -frame.mCamera.mJitter;
@@ -65,7 +68,7 @@ namespace Rtx
         // `setupDeviceDepthToViewSpaceDepthParams`, reversed and infinite: the SDK's `c` is
         // `0 + FLT_EPSILON` and its `e` the near plane, and the last two are one over its
         // projection's `a` and `b`, the half extents' tangents.
-        at.mDeviceToViewDepth = Shaders::vec4(-(0.0f + FLT_EPSILON), sNear, tanHalfWidth, tanHalfHeight);
+        at.mDeviceToViewDepth = Shaders::vec4(-(0.0f + FLT_EPSILON), sUpscaleNear, tanHalfWidth, tanHalfHeight);
 
         at.mDownscaleFactor = Shaders::vec2(static_cast<float>(render.x()) / static_cast<float>(output.x()),
             static_cast<float>(render.y()) / static_cast<float>(output.y()));
@@ -80,7 +83,7 @@ namespace Rtx
 
         // A change of the phase count walks the count a step a frame, as the SDK's lock logic wants.
         assert(frame.mJitterPhases > 0 && "an upscaled frame whose jitter has no period");
-        const float phases = static_cast<float>(frame.mJitterPhases);
+        const auto phases = static_cast<float>(frame.mJitterPhases);
         if (reset || at.mJitterPhases == 0.0f)
             at.mJitterPhases = phases;
         else if (phases > at.mJitterPhases)

@@ -1,5 +1,5 @@
-#include <cstddef>
-#include <stdexcept>
+#include <cstdint>
+#include <initializer_list>
 #include <utility>
 #include <vector>
 
@@ -7,24 +7,42 @@
 
 #include <boost/container/flat_set.hpp>
 
-#include <apps/components_tests/rtx/support/allocations.hpp>
 #include <apps/components_tests/rtx/support/death.hpp>
 #include <components/rtx/common/index.hpp>
-#include <components/rtx/common/scratch.hpp>
 #include <components/rtx/common/slots.hpp>
 
 namespace Rtx
 {
     namespace
     {
+        /// The rows of the tables these tests stand up, a table of their own.
+        using Row = RowIndex<struct TestRows>;
+
+        /// `at` as rows, in order: what a list of slots is held against.
+        std::vector<Row> rowsAt(std::initializer_list<std::uint32_t> at)
+        {
+            std::vector<Row> rows;
+            for (const std::uint32_t one : at)
+                rows.emplace_back(one);
+            return rows;
+        }
+
         /// A table that hands its rows' protected half to the test, as a table's own `add` and drop
         /// call it.
-        struct HeldInts : HeldRows<int>
+        struct HeldInts : HeldRows<std::int32_t, Row>
         {
             using HeldRows::dropRow;
             using HeldRows::freeRow;
             using HeldRows::holdRow;
             using HeldRows::takeRow;
+        };
+
+        struct CountedInts : CountedRows<std::int32_t, Row>
+        {
+            using CountedRows::dropRow;
+            using CountedRows::freeRow;
+            using CountedRows::holdRow;
+            using CountedRows::takeRow;
         };
 
         /// **A row lives by its holds: the last drop is where it goes, and a freed slot is taken
@@ -35,18 +53,32 @@ namespace Rtx
         TEST(RtxSlotRowsTest, aRowIsFreedByTheDropAfterWhichNothingHoldsIt)
         {
             HeldInts rows;
-            const Index first = rows.takeRow(1);
-            const Index second = rows.takeRow(2);
+            const Row first = rows.takeRow(1);
+            const Row second = rows.takeRow(2);
             ASSERT_EQ(rows.getLiveCount(), 2u);
             EXPECT_EQ(rows.getHolds(second), 0u) << "a row arrives with no holds";
 
-            rows.holdRow(second);
-            rows.holdRow(second);
+            // **A row's tier is the best any hold on it states**: kept, then shown over it, then kept again once the
+            // shown hold goes, and unheld with none.
+            EXPECT_EQ(rows.getTier(second), HoldTier::Unheld);
+            rows.holdRow(second, HoldTier::Kept);
+            EXPECT_EQ(rows.getTier(second), HoldTier::Kept);
+            rows.holdRow(second, HoldTier::Shown);
             EXPECT_EQ(rows.getHolds(second), 2u);
+            EXPECT_EQ(rows.getTier(second), HoldTier::Shown);
+
+            // **Counted a tier**: a second hold at the shown tier, and the tier stands until both went.
+            rows.holdRow(second, HoldTier::Shown);
+            EXPECT_EQ(rows.getHolds(second), 3u);
+            EXPECT_FALSE(rows.dropRow(second, HoldTier::Shown));
+            EXPECT_EQ(rows.getHolds(second), 2u);
+            EXPECT_EQ(rows.getTier(second), HoldTier::Shown);
 
             // One hold back is still held; the last is where the table frees the row.
-            EXPECT_FALSE(rows.dropRow(second));
-            EXPECT_TRUE(rows.dropRow(second));
+            EXPECT_FALSE(rows.dropRow(second, HoldTier::Shown));
+            EXPECT_EQ(rows.getTier(second), HoldTier::Kept);
+            EXPECT_TRUE(rows.dropRow(second, HoldTier::Kept));
+            EXPECT_EQ(rows.getTier(second), HoldTier::Unheld);
             EXPECT_EQ(rows.getFreedCount(), 0u) << "the table frees, not the drop";
             rows.freeRow(second);
             EXPECT_EQ(rows.getFreedCount(), 1u);
@@ -55,24 +87,38 @@ namespace Rtx
             EXPECT_TRUE(rows.isLive(first));
 
             // A freed slot is taken over with no holds, whatever its last tenant carried.
-            const Index again = rows.takeRow(4);
+            const Row again = rows.takeRow(4);
             EXPECT_EQ(again, second) << "the lowest free slot";
             EXPECT_EQ(rows.getHolds(again), 0u);
 
-            Testing::expectAssertDies([&] { rows.dropRow(first); }, "a slot given back more often than it was held");
-            rows.holdRow(first);
+            rows.holdRow(first, HoldTier::Shown);
+            Testing::expectAssertDies([&] { rows.dropRow(first, HoldTier::Kept); },
+                "a slot given back at a tier more often than it was held at it");
+            Testing::expectAssertDies([&] { rows.holdRow(first, HoldTier::Unheld); }, "a hold that states no tier");
             Testing::expectAssertDies([&] { rows.freeRow(first); }, "a slot freed while something holds it");
+
+            // **Counted with no tier**, as a rig is by the meshes on it: the last drop is where it goes.
+            CountedInts counted;
+            const Row rig = counted.takeRow(7);
+            counted.holdRow(rig);
+            counted.holdRow(rig);
+            EXPECT_EQ(counted.getHolds(rig), 2u);
+            EXPECT_FALSE(counted.dropRow(rig));
+            EXPECT_TRUE(counted.dropRow(rig));
+            Testing::expectAssertDies([&] { counted.dropRow(rig); }, "a slot given back more often than it was held");
+            counted.freeRow(rig);
+            EXPECT_EQ(counted.getLiveCount(), 0u);
         }
 
         struct Keyed
         {
-            int mKey = 0;
-            int mValue = 0;
+            std::int32_t mKey = 0;
+            std::int32_t mValue = 0;
         };
 
         struct KeyOfKeyed
         {
-            int operator()(const Keyed& row) const { return row.mKey; }
+            std::int32_t operator()(const Keyed& row) const { return row.mKey; }
         };
 
         /// **One comparator orders the rows and finds them by the key alone**, so a `flat_set` of
@@ -80,12 +126,12 @@ namespace Rtx
         /// on both sides, a key on either, and a key against a key: the four shapes a set asks.
         TEST(RtxKeyedLessTest, rowsAreOrderedAndFoundByTheKeyInsideThem)
         {
-            boost::container::flat_set<Keyed, KeyedLess<int, KeyOfKeyed>, std::vector<Keyed>> rows;
-            for (const int key : { 3, 1, 5, 4, 2 })
+            boost::container::flat_set<Keyed, KeyedLess<std::int32_t, KeyOfKeyed>, std::vector<Keyed>> rows;
+            for (const std::int32_t key : { 3, 1, 5, 4, 2 })
                 rows.insert(Keyed{ .mKey = key, .mValue = key * 10 });
 
             ASSERT_EQ(rows.size(), 5u);
-            int expected = 1;
+            std::int32_t expected = 1;
             for (const Keyed& row : rows)
                 EXPECT_EQ(row.mKey, expected++) << "the rows are not in the key's order";
 
@@ -103,150 +149,26 @@ namespace Rtx
             EXPECT_EQ(rows.find(5)->mValue, 55);
         }
 
-        /// **A buffer keeps its room within twice what it holds, and gives back the rest whole**:
-        /// eight slots kept under four held, and given back under three, which is the boundary
-        /// `dropSlack` draws; an empty buffer with no room is left as it is.
-        TEST(RtxScratchTest, aBufferKeepsItsRoomUpToTwiceWhatItHoldsAndNoMore)
-        {
-            const auto roomAfter = [](const std::size_t held) {
-                std::vector<int> buffer;
-                buffer.reserve(8);
-                EXPECT_EQ(buffer.capacity(), 8u);
-                buffer.resize(held);
-                dropSlack(buffer);
-                return buffer.capacity();
-            };
-
-            EXPECT_EQ(roomAfter(4), 8u) << "eight is twice four";
-            EXPECT_EQ(roomAfter(5), 8u);
-            EXPECT_EQ(roomAfter(3), 0u) << "eight is more than twice three";
-            EXPECT_EQ(roomAfter(0), 0u);
-
-            std::vector<int> none;
-            dropSlack(none);
-            EXPECT_EQ(none.capacity(), 0u);
-        }
-
-        struct Reading : Lent
-        {
-            int mValue = 0;
-
-            void reuse() { reuseKeeping(*this); }
-        };
-
-        /// Fills a reading with `value`, for a take.
-        auto valued(const int value)
-        {
-            return [value](Reading& reading) { reading.mValue = value; };
-        }
-
-        /// **A spare is held by whoever `lend`s it, and given back once the last of them releases
-        /// it.** The pool counts, so every lent type has one count and one assert: a cell's, a
-        /// model's and a texture's holds are the same bookkeeping.
-        TEST(RtxSparesTest, anObjectIsSpareAgainWhenItsLastHolderReleasesIt)
-        {
-            Spares<Reading> spares;
-
-            Reading& first = spares.take(valued(1));
-            EXPECT_EQ(first.mValue, 1) << "handed out filled";
-            EXPECT_EQ(first.mLent, 0u) << "taken is not yet held";
-            EXPECT_EQ(spares.size(), 1u);
-
-            spares.lend(first);
-            spares.lend(first);
-            EXPECT_EQ(first.mLent, 2u);
-
-            EXPECT_FALSE(spares.release(first)) << "one holder is left";
-            EXPECT_TRUE(spares.release(first)) << "the last holder";
-            spares.give(first);
-
-            // The next take is the object just given back, and nothing was made for it.
-            EXPECT_EQ(&spares.take(valued(2)), &first);
-            EXPECT_EQ(spares.size(), 1u);
-
-            // A second object while the first is out is made, not shared.
-            Reading& second = spares.take(valued(3));
-            EXPECT_NE(&second, &first);
-            EXPECT_EQ(spares.size(), 2u);
-        }
-
-        /// **Making a thousand objects copies the spare list a handful of times, and giving them all
-        /// back allocates nothing**: the list's room follows the list of all's, which doubles,
-        /// where one more each time copied the whole list at every object made. A thousand
-        /// takes make a thousand objects and some ten rooms for each of the two lists, nowhere near
-        /// the two thousand a reserve of one more each made. The same for a value given back to a
-        /// `Recycled` that made it.
-        TEST(RtxSparesTest, aThousandObjectsGrowTheListsByDoublingAndGoBackFree)
-        {
-            Spares<Reading> spares;
-            std::vector<Reading*> taken;
-            taken.reserve(1000);
-            const std::size_t before = Testing::getAllocationCount();
-            for (int at = 0; at < 1000; ++at)
-                taken.push_back(&spares.take(valued(at)));
-            EXPECT_LT(Testing::getAllocationCount() - before, 1000u + 40u) << "a room made for every object made";
-
-            const std::size_t made = Testing::getAllocationCount();
-            for (Reading* reading : taken)
-                spares.give(*reading);
-            EXPECT_EQ(Testing::getAllocationCount(), made) << "a give-back reached the heap";
-
-            Recycled<std::vector<int>> recycled;
-            std::vector<std::vector<int>> out;
-            out.reserve(100);
-            for (int at = 0; at < 100; ++at)
-                out.push_back(recycled.take());
-            const std::size_t recycledMade = Testing::getAllocationCount();
-            for (std::vector<int>& value : out)
-                recycled.give(std::move(value));
-            EXPECT_EQ(Testing::getAllocationCount(), recycledMade) << "a recycled value's give-back reached the heap";
-        }
-
-        /// **A fill that throws leaves nothing taken.** The pool empties the object and has it
-        /// back before the throw goes on, so the next take answers with the same object, emptied,
-        /// and the pool has made nothing for it. What `CellReader::readModel` lost one model per
-        /// cell to: a spare taken before a walk that threw, and never filed or given back.
-        TEST(RtxSparesTest, aFillThatThrowsLeavesTheObjectSpareAndEmpty)
-        {
-            Spares<Reading> spares;
-
-            Reading* attempted = nullptr;
-            EXPECT_THROW(spares.take([&](Reading& reading) {
-                attempted = &reading;
-                reading.mValue = 7;
-                throw std::runtime_error("a walk that refused the file");
-            }),
-                std::runtime_error);
-            ASSERT_NE(attempted, nullptr);
-            EXPECT_EQ(spares.size(), 1u) << "one object was made for the attempt";
-
-            Reading& taken = spares.take(valued(0));
-            EXPECT_EQ(&taken, attempted) << "the object the fill threw out of is the spare";
-            EXPECT_EQ(taken.mValue, 0) << "emptied on the way back";
-            EXPECT_EQ(taken.mLent, 0u);
-            EXPECT_EQ(spares.size(), 1u) << "nothing was made for the second take";
-        }
-
         /// **The pool knows which slots it holds.** A slot freed is on the list, a slot taken is
         /// not, and the two questions every table asks of it read the same byte.
         TEST(RtxSlotPoolTest, aSlotIsFreeFromItsFreeToItsTake)
         {
-            SlotPool pool;
-            EXPECT_FALSE(pool.isFree(3)) << "a slot nothing ever freed";
-            EXPECT_EQ(pool.take(), sNoIndex);
+            SlotPool<Row> pool;
+            EXPECT_FALSE(pool.isFree(Row(3))) << "a slot nothing ever freed";
+            EXPECT_EQ(pool.take(), sNoRow);
 
-            pool.free(3);
-            pool.free(1);
-            EXPECT_TRUE(pool.isFree(3));
-            EXPECT_TRUE(pool.isFree(1));
-            EXPECT_FALSE(pool.isFree(2));
+            pool.free(Row(3));
+            pool.free(Row(1));
+            EXPECT_TRUE(pool.isFree(Row(3)));
+            EXPECT_TRUE(pool.isFree(Row(1)));
+            EXPECT_FALSE(pool.isFree(Row(2)));
 
-            EXPECT_EQ(pool.take(), 1u) << "the lowest";
-            EXPECT_FALSE(pool.isFree(1));
-            EXPECT_TRUE(pool.isFree(3));
-            EXPECT_EQ(pool.take(), 3u);
-            EXPECT_FALSE(pool.isFree(3));
-            EXPECT_EQ(pool.take(), sNoIndex);
+            EXPECT_EQ(pool.take(), Row(1)) << "the lowest";
+            EXPECT_FALSE(pool.isFree(Row(1)));
+            EXPECT_TRUE(pool.isFree(Row(3)));
+            EXPECT_EQ(pool.take(), Row(3));
+            EXPECT_FALSE(pool.isFree(Row(3)));
+            EXPECT_EQ(pool.take(), sNoRow);
         }
 
         /// **A slot freed twice is the pool's assert**, and not two entries on the heap handing one
@@ -254,9 +176,13 @@ namespace Rtx
         /// slot already dropped.
         TEST(RtxSlotPoolTest, aSlotFreedTwiceDies)
         {
-            SlotPool pool;
-            pool.free(2);
-            Testing::expectAssertDies([&] { pool.free(2); }, "a slot freed twice");
+            SlotPool<Row> pool;
+            pool.free(Row(2));
+            Testing::expectAssertDies([&] { pool.free(Row(2)); }, "a slot freed twice");
+            Testing::expectAssertDies([&] { pool.free(Row()); }, "no slot freed");
+
+            SlotSet<Row> set;
+            Testing::expectAssertDies([&] { set.addMakingRoom(Row()); }, "no slot listed");
         }
 
         /// **A slot taken out and named again before the compact stands in the list once, where it
@@ -266,38 +192,38 @@ namespace Rtx
         /// slots still out — 7 and 5 here, with 3 put back and 9 never touched.
         TEST(RtxSlotSetTest, aSlotNamedAgainBeforeTheCompactIsListedOnceWhereItStood)
         {
-            SlotSet set;
+            SlotSet<Row> set;
             set.grow(10);
-            for (const Index slot : { 3u, 7u, 5u, 9u })
+            for (const Row slot : rowsAt({ 3, 7, 5, 9 }))
                 set.add(slot);
 
-            set.remove(3);
-            set.remove(7);
-            set.remove(7);
-            set.remove(5);
-            set.remove(2);
-            EXPECT_FALSE(set.has(3)) << "the flag is exact before the compact";
-            EXPECT_FALSE(set.has(2));
+            set.remove(Row(3));
+            set.remove(Row(7));
+            set.remove(Row(7));
+            set.remove(Row(5));
+            set.remove(Row(2));
+            EXPECT_FALSE(set.has(Row(3))) << "the flag is exact before the compact";
+            EXPECT_FALSE(set.has(Row(2)));
             Testing::expectAssertDies([&] { (void)set.getSlots(); }, "between a remove and the compact");
 
-            set.add(3);
-            set.add(3);
-            EXPECT_TRUE(set.has(3));
+            set.add(Row(3));
+            set.add(Row(3));
+            EXPECT_TRUE(set.has(Row(3)));
             set.compact();
-            EXPECT_EQ(std::vector<Index>(set.getSlots().begin(), set.getSlots().end()), (std::vector<Index>{ 3, 9 }));
-            EXPECT_FALSE(set.has(7));
+            EXPECT_EQ(std::vector<Row>(set.getSlots().begin(), set.getSlots().end()), rowsAt({ 3, 9 }));
+            EXPECT_FALSE(set.has(Row(7)));
 
             // A slot compacted away is absent, so naming it again appends it.
-            set.add(7);
-            set.remove(9);
-            set.add(9);
-            EXPECT_EQ(std::vector<Index>(set.getSlots().begin(), set.getSlots().end()), (std::vector<Index>{ 3, 9, 7 }))
+            set.add(Row(7));
+            set.remove(Row(9));
+            set.add(Row(9));
+            EXPECT_EQ(std::vector<Row>(set.getSlots().begin(), set.getSlots().end()), rowsAt({ 3, 9, 7 }))
                 << "a slot put back before the compact needs none";
 
             set.clear();
             EXPECT_TRUE(set.empty());
-            EXPECT_FALSE(set.has(3));
-            set.add(9);
+            EXPECT_FALSE(set.has(Row(3)));
+            set.add(Row(9));
             EXPECT_EQ(set.getSlots().size(), 1u) << "a cleared set kept a flag";
         }
 
@@ -306,34 +232,20 @@ namespace Rtx
         /// and was taken over is reported arrived — each once, however often it changed sides.
         TEST(RtxSlotChangesTest, theLastWordWinsAndOneCompactSettlesBothLists)
         {
-            SlotChanges changes;
+            SlotChanges<Row> changes;
             changes.grow(8);
-            changes.note(1, SlotNews::Arrived);
-            changes.note(2, SlotNews::Arrived);
-            changes.note(4, SlotNews::Freed);
-            changes.note(1, SlotNews::Freed);
-            changes.note(4, SlotNews::Arrived);
-            changes.note(4, SlotNews::Freed);
-            changes.note(4, SlotNews::Arrived);
+            changes.note(Row(1), SlotNews::Arrived);
+            changes.note(Row(2), SlotNews::Arrived);
+            changes.note(Row(4), SlotNews::Freed);
+            changes.note(Row(1), SlotNews::Freed);
+            changes.note(Row(4), SlotNews::Arrived);
+            changes.note(Row(4), SlotNews::Freed);
+            changes.note(Row(4), SlotNews::Arrived);
             changes.compact();
 
-            EXPECT_EQ(std::vector<Index>(changes.getArrived().begin(), changes.getArrived().end()),
-                (std::vector<Index>{ 2, 4 }));
-            EXPECT_EQ(
-                std::vector<Index>(changes.getFreed().begin(), changes.getFreed().end()), (std::vector<Index>{ 1 }));
+            EXPECT_EQ(std::vector<Row>(changes.getArrived().begin(), changes.getArrived().end()), rowsAt({ 2, 4 }));
+            EXPECT_EQ(std::vector<Row>(changes.getFreed().begin(), changes.getFreed().end()), rowsAt({ 1 }));
         }
 
-        /// **An object given back twice is the pool's assert**, and not two entries on the spare
-        /// list handing one object to two takers. Emptied before each give, as every give-back
-        /// empties: the flag is the pool's, and a reuse that reset it would hide the second give.
-        TEST(RtxSparesTest, anObjectGivenBackTwiceDies)
-        {
-            Spares<Reading> spares;
-            Reading& reading = spares.take(valued(1));
-            reading.reuse();
-            spares.give(reading);
-            reading.reuse();
-            Testing::expectAssertDies([&] { spares.give(reading); }, "an object given back twice");
-        }
     }
 }

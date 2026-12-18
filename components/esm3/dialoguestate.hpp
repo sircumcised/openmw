@@ -1,10 +1,11 @@
-#ifndef OPENMW_ESM_DIALOGUESTATE_H
-#define OPENMW_ESM_DIALOGUESTATE_H
+#pragma once
 
-#include <components/esm/refid.hpp>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
+
+#include <components/esm/refid.hpp>
 
 namespace ESM
 {
@@ -19,11 +20,9 @@ namespace ESM
         std::vector<ESM::RefId> mKnownTopics;
 
         // must be lower case faction IDs
-        std::map<ESM::RefId, std::map<ESM::RefId, int>> mChangedFactionReaction;
+        std::map<ESM::RefId, std::map<ESM::RefId, std::int32_t>> mChangedFactionReaction;
 
         void load(ESMReader& esm);
         void save(ESMWriter& esm) const;
     };
 }
-
-#endif

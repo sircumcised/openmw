@@ -18,7 +18,8 @@ namespace Rtx::Shaders
     /// else, so the two cannot drift apart.
     const uint HISTOGRAM_BIND_SOURCE = 0;
     const uint HISTOGRAM_BIND_BINS = 1;
-    const uint HISTOGRAM_BINDINGS = 2;
+    const uint HISTOGRAM_BIND_LIFT = 2;
+    const uint HISTOGRAM_BINDINGS = 3;
 
     /// Where `exposure.comp` binds what it reads and writes in set 0, and how many there are. The
     /// shader's layout and the pass's own layout and writes are numbered by these and by nothing
@@ -34,25 +35,21 @@ namespace Rtx::Shaders
     /// owns exactly one bin of the workgroup's own tally, which `histogram.comp` indexes by the
     /// thread.
     ///
-    /// **A histogram and not a running mean, because of what an interior looks like**: a handful of
-    /// tiny flames at a luminance of one, in a room sitting at a hundredth of that. A mean is
-    /// dragged around by whichever population has more pixels; a histogram keeps them apart and
-    /// lets the reduction decide what to expose for.
+    /// **A histogram and not a running mean, because of what an interior looks like**: a handful of tiny
+    /// flames at a luminance of one, in a room sitting at a hundredth of that. A mean is dragged around by
+    /// whichever population has more pixels; a histogram keeps them apart.
     const uint EXPOSURE_BINS = HISTOGRAM_WORKGROUP * HISTOGRAM_WORKGROUP;
 
-    /// What the binning pass needs to place a luminance.
+    /// What the binning pass needs to place a luminance: the frame's extent, and the traced one and the
+    /// frame's number, which say where `CHANNEL_LIFT` keeps the traced pixel under a pixel of it.
     struct HistogramConstants
     {
         uint mWidth;
         uint mHeight;
+        uint mTracedWidth;
+        uint mTracedHeight;
+        uint mFrame;
     };
-
-    /// What `ExposureConstants::mReset` says of the frame: it has a past, or it has none and the eye
-    /// holds a bright day (`EXPOSURE_DAY`), or it has none and the eye takes what the frame
-    /// measures outright — `Rtx::EyeStart`'s two.
-    const uint EXPOSURE_RESET_NONE = 0u;
-    const uint EXPOSURE_RESET_DAY = 1u;
-    const uint EXPOSURE_RESET_SETTLED = 2u;
 
     /// What the reduction needs to undo the binning.
     struct ExposureConstants
@@ -64,9 +61,10 @@ namespace Rtx::Shaders
         /// than a fraction per frame. Nought moves nothing: a frame with no past is `mReset`.
         float mElapsed;
 
-        /// `EXPOSURE_RESET_NONE` where the eye moves from the exposure the frame before left, and one
-        /// of the other two where there is no previous exposure to move away from — the first frame,
-        /// and any frame the renderer was told has no past: `Rtx::EyeStart` says which.
+        /// Nought where the eye moves from the exposure the frame before left, and one where there is no
+        /// previous exposure to move away from, the first frame and any frame the renderer was told has no
+        /// past: the eye takes what the frame meters outright, and a bright day's (`EXPOSURE_DAY`) where it
+        /// meters nothing.
         uint mReset;
 
         /// What to multiply the measured target by before anything approaches it. See
@@ -104,7 +102,7 @@ namespace Rtx::Shaders
     // Pinned for the reason `scene.h` gives: the side that writes these bytes and the side that
     // reads them are different compilers.
 #ifdef RTX_HOST
-    static_assert(sizeof(HistogramConstants) == 8, "HistogramConstants must be scalar-packed on every side");
+    static_assert(sizeof(HistogramConstants) == 20, "HistogramConstants must be scalar-packed on every side");
     static_assert(sizeof(ExposureConstants) == 16, "ExposureConstants must be scalar-packed on every side");
 #endif
 

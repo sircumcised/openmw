@@ -1,9 +1,8 @@
-#ifndef GAME_RENDER_MWSCENE_H
-#define GAME_RENDER_MWSCENE_H
+#pragma once
 
-#include <utility>
-
+#include <cstdint>
 #include <map>
+#include <utility>
 #include <vector>
 
 #include <osg/ref_ptr>
@@ -40,7 +39,7 @@ namespace MWRender
 
         osg::ref_ptr<osg::Group> mPathGridRoot;
 
-        typedef std::map<std::pair<int, int>, osg::ref_ptr<osg::Group>> ExteriorPathgridNodes;
+        typedef std::map<std::pair<std::int32_t, std::int32_t>, osg::ref_ptr<osg::Group>> ExteriorPathgridNodes;
         ExteriorPathgridNodes mExteriorPathgridNodes;
         osg::ref_ptr<osg::Group> mInteriorPathgridNode;
 
@@ -48,14 +47,14 @@ namespace MWRender
         void disableCellPathgrid(const MWWorld::CellStore* store);
 
     public:
-        Pathgrid(osg::ref_ptr<osg::Group> root);
+        explicit Pathgrid(osg::ref_ptr<osg::Group> root);
         ~Pathgrid();
-        bool toggleRenderMode(int mode);
+        Pathgrid(const Pathgrid&) = delete;
+        Pathgrid& operator=(const Pathgrid&) = delete;
+        bool toggleRenderMode(std::int32_t mode);
 
         void addCell(const MWWorld::CellStore* store);
         void removeCell(const MWWorld::CellStore* store);
     };
 
 }
-
-#endif

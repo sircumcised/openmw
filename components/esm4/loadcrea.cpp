@@ -26,14 +26,12 @@
 */
 #include "loadcrea.hpp"
 
-#include <cstring>
 #include <stdexcept>
-#include <string>
 
 #include <components/debug/debuglog.hpp>
 
 #include "reader.hpp"
-//#include "writer.hpp"
+// #include "writer.hpp"
 
 void ESM4::Creature::load(ESM4::Reader& reader)
 {
@@ -56,7 +54,7 @@ void ESM4::Creature::load(ESM4::Reader& reader)
                 break;
             case ESM::fourCC("CNTO"):
             {
-                InventoryItem inv; // FIXME: use unique_ptr here?
+                InventoryItem inv{}; // FIXME: use unique_ptr here?
                 reader.get(inv);
                 reader.adjustFormId(inv.item);
                 mInventory.push_back(inv);
@@ -85,7 +83,7 @@ void ESM4::Creature::load(ESM4::Reader& reader)
                     reader.get(mAIData); // 12 bytes
                 break;
             case ESM::fourCC("ACBS"):
-                // if (format == ESM::GameFormat::FO3 || format == ESM::GameFormat::FONV)
+                // if (format == ESM::GameFormat::FO3 || format == ESM::GameFormat::FNV)
                 if (subHdr.dataSize == 24)
                     reader.get(mBaseConfig);
                 else
@@ -141,7 +139,7 @@ void ESM4::Creature::load(ESM4::Reader& reader)
 
                 if (subHdr.dataSize != 4)
                     throw std::runtime_error("CREA NIFT datasize error");
-                std::uint32_t nift;
+                std::uint32_t nift = 0;
                 reader.get(nift);
                 if (nift)
                     Log(Debug::Verbose) << "CREA NIFT " << mId << ", non-zero " << nift;
@@ -154,7 +152,7 @@ void ESM4::Creature::load(ESM4::Reader& reader)
             case ESM::fourCC("TPLT"):
                 reader.getFormId(mBaseTemplate);
                 break; // FO3
-            case ESM::fourCC("PNAM"): // FO3/FONV/TES5
+            case ESM::fourCC("PNAM"): // FO3/FNV/TES5
                 reader.getFormId(mBodyParts.emplace_back());
                 break;
             case ESM::fourCC("MODT"):

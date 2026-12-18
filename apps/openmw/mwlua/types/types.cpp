@@ -1,5 +1,8 @@
 #include "types.hpp"
 
+#include <cstdint>
+#include <utility>
+
 #include <components/lua/luastate.hpp>
 #include <components/misc/resourcehelpers.hpp>
 
@@ -60,7 +63,7 @@ namespace MWLua
 
     namespace
     {
-        const static std::unordered_map<ESM::RecNameInts, std::string_view> luaObjectTypeInfo = {
+        const std::unordered_map<ESM::RecNameInts, std::string_view> luaObjectTypeInfo = {
             { ESM::REC_INTERNAL_PLAYER, ObjectTypeName::Player },
             { ESM::REC_INTERNAL_MARKER, ObjectTypeName::Marker },
             { ESM::REC_ACTI, ObjectTypeName::Activator },
@@ -107,7 +110,7 @@ namespace MWLua
         };
     }
 
-    unsigned int getLiveCellRefType(const MWWorld::LiveCellRefBase* ref)
+    std::uint32_t getLiveCellRefType(const MWWorld::LiveCellRefBase* ref)
     {
         if (ref == nullptr)
             throw std::runtime_error("Can't get type name from an empty object.");
@@ -144,6 +147,8 @@ namespace MWLua
             msg.append(ptr.toString());
             throw std::runtime_error(msg);
         }
+        // Hands back the object it checked, which its callers hold.
+        // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
         return ptr;
     }
 
@@ -186,8 +191,8 @@ namespace MWLua
                 baseMeta[sol::meta_function::index] = LuaUtil::getMutableFromReadOnly(types[*base]);
                 table[sol::metatable_key] = baseMeta;
             }
-            table["objectIsInstance"] = [types = recTypes](const Object& o) {
-                unsigned int type = getLiveCellRefType(o.ptr().mRef);
+            table["objectIsInstance"] = [types = std::move(recTypes)](const Object& o) {
+                std::uint32_t type = getLiveCellRefType(o.ptr().mRef);
                 for (ESM::RecNameInts t : types)
                     if (t == type)
                         return true;

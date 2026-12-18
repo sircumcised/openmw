@@ -1,6 +1,9 @@
 #include "loadlevlist.hpp"
 
-#include "components/esm/defs.hpp"
+#include <cstdint>
+
+#include <components/esm/defs.hpp>
+
 #include "esmreader.hpp"
 #include "esmwriter.hpp"
 
@@ -30,7 +33,7 @@ namespace ESM
                     break;
                 case fourCC("INDX"):
                 {
-                    uint32_t length = 0;
+                    std::uint32_t length = 0;
                     esm.getHT(length);
                     mList.resize(length);
 
@@ -40,9 +43,8 @@ namespace ESM
                     // will be flawed in some way. For a proper fix the ESM format would have to be changed
                     // to actually track list changes instead of including the whole list for every file
                     // that does something with that list.
-                    for (size_t i = 0; i < mList.size(); i++)
+                    for (auto& li : mList)
                     {
-                        LevelItem& li = mList[i];
                         li.mId = esm.getHNRefId(recName);
                         esm.getHNT(li.mLevel, "INTV");
                     }
@@ -87,7 +89,7 @@ namespace ESM
 
         esm.writeHNT("DATA", mFlags);
         esm.writeHNT("NNAM", mChanceNone);
-        esm.writeHNT("INDX", static_cast<uint32_t>(mList.size()));
+        esm.writeHNT("INDX", static_cast<std::uint32_t>(mList.size()));
 
         for (const auto& item : mList)
         {

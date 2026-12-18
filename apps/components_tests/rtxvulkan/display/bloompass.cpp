@@ -9,10 +9,11 @@
 
 #include <volk.h>
 
-#include <apps/components_tests/rtx/support/device/harness.hpp>
-#include <apps/components_tests/rtx/support/device/readback.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/hostwritten.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/readback.hpp>
+#include <components/rtx/renderer/framereport.hpp>
 #include <components/rtx/renderer/framezone.hpp>
-#include <components/rtx/renderer/renderer.hpp>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/gputimer.hpp>
 #include <components/rtxvulkan/device/memory/buffer.hpp>
@@ -35,7 +36,7 @@ namespace Rtx
         void paint(CommandPool& pool, const Device& device, const Image& image, std::span<const float> pixels)
         {
             const Buffer staging
-                = Buffer::hostWritten(device, pixels.size_bytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, "test");
+                = Buffer::staging(device, pixels.size_bytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, "test");
             staging.writeAt(0, pixels);
 
             pool.submitAndWait([&](VkCommandBuffer commands) {
@@ -55,11 +56,9 @@ namespace Rtx
             return values[(std::size_t{ y } * width + x) * 4];
         }
 
-        /// The pass, a frame the size it was built for, and the pool that drives both.
-        ///
-        /// Bundled because the three have to agree about the extent: a pyramid built for one frame
-        /// and run over another is what `BloomPass::record` asserts against, and a test that got it
-        /// wrong would abort rather than fail.
+        /// The pass, a frame the size it was built for, and the pool that drives both, bundled because the three have
+        /// to agree about the extent: a pyramid built for one frame and run over another is what `BloomPass::record`
+        /// asserts against.
         struct Bloomed
         {
             BloomPass mBloom;
@@ -73,10 +72,10 @@ namespace Rtx
                 : mBloom(device)
                 , mFrame(Testing::makeTestImage(
                       device, VkExtent2D{ width, height }, VK_FORMAT_R32G32B32A32_SFLOAT, "test-bloom-frame"))
-                , mExposure(Buffer::hostWritten(device, sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "test"))
+                , mExposure(Testing::hostWritten(
+                      device.getPool(), std::span<const float>(&exposure, 1), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT))
             {
                 mBloom.resize(width, height);
-                mExposure.writable<float>(0, 1).front() = exposure;
             }
 
             /// What the pyramid's finest level holds after one run, or nothing where there is no
@@ -98,10 +97,9 @@ namespace Rtx
 
         /// A frame with nothing to spread comes out of the pyramid as it went in.
         ///
-        /// **Both kernels are partitions of one**, so a flat frame halved is the same flat frame at
-        /// every level, and mixing a value with itself at any weight is that value. A weight table
-        /// that summed to anything else, a mix taken the wrong way round, or a level read before the
-        /// dispatch that filled it had finished, all move this.
+        /// **Both kernels are partitions of one**, so a flat frame halved is the same flat frame at every level, and
+        /// mixing a value with itself at any weight is that value. A weight table summing to anything else, a mix
+        /// taken the wrong way round, or a level read before its dispatch finished, all move this.
         TEST_F(RtxBloomPassTest, aFlatFrameComesBackFlat)
         {
             const Device& device = getDevice();
@@ -135,10 +133,9 @@ namespace Rtx
 
         /// A frame with one bright square in it comes out spread, and falls away with distance.
         ///
-        /// **The pyramid is an average of the frame**, so nothing in it may be brighter than the
-        /// brightest thing that went in, the square's own texels have to come out dimmer than the
-        /// square was, and a texel that was black has to come out lit. Between those the glow must
-        /// fall away, which is the whole of what six halvings and five tents are for.
+        /// **The pyramid is an average of the frame**, so nothing in it may be brighter than the brightest thing that
+        /// went in, the square's own texels have to come out dimmer than the square was, and a texel that was black
+        /// has to come out lit. Between those the glow must fall away.
         TEST_F(RtxBloomPassTest, oneBrightSquareSpreadsAndFallsAwayWithDistance)
         {
             const Device& device = getDevice();
@@ -186,20 +183,15 @@ namespace Rtx
             }
         }
 
-        /// Every level stands on its source's corners, an odd source and an odd spread included, so
-        /// a ramp comes back the ramp.
+        /// Every level stands on its source's corners, an odd source and an odd spread included, so a ramp comes back
+        /// the ramp.
         ///
-        /// **The arithmetic.** The frame is 83 by 16 and holds its column's index in red, so texel
-        /// `i` is `i`. Both kernels are symmetric partitions of one and every tap lands on a texel
-        /// corner or a quarter of the way between centres, so over a ramp each is the ramp at the
-        /// point it stands on. Level 0, 41 across, puts texel `p` on the corner between frame texels
-        /// `2p` and `2p + 1`: `2p + ½`. Level 1, 20 across from 41, puts texel `r` on the corner
-        /// between level-0 texels `2r` and `2r + 1`: `4r + 1½`, which is the frame's ramp at that
-        /// texel's centre again. The tent back up reads level 1 at `(q + ½) / 2` of its texels:
-        /// `4 (q + ½) / 2 - ½ = 2q + ½`, level 0's own value, so the mix leaves it. Exact in half
-        /// floats, being halves under 64. Only where no tap reaches a clamped edge — level-0 texels
-        /// 8 to 30 — since a clamp is no ramp. Stretched over a level of odd width as it was, a
-        /// texel stood up to half a source texel off its corner and read the ramp that far off.
+        /// **The arithmetic.** The frame is 83 by 16 and holds its column's index in red, so texel `i` is `i`. Both
+        /// kernels are symmetric partitions of one and every tap lands on a texel corner or a quarter of the way
+        /// between centres, so over a ramp each is the ramp at the point it stands on. Level 0, 41 across, puts texel
+        /// `p` on the corner between frame texels `2p` and `2p + 1`: `2p + ½`; level 1, 20 across, puts texel `r` at
+        /// `4r + 1½`; the tent back up reads level 1 at `(q + ½) / 2`: `2q + ½`, level 0's own value. Exact in half
+        /// floats, and only where no tap reaches a clamped edge (level-0 texels 8 to 30), since a clamp is no ramp.
         TEST_F(RtxBloomPassTest, everyLevelStandsOnItsSourcesCorners)
         {
             const Device& device = getDevice();
@@ -228,29 +220,27 @@ namespace Rtx
 
         /// The frame's halving is the Karis average, the device's to the host's.
         ///
-        /// **The host's reference** stands each tap on its corner, so a tap is the mean of the two
-        /// texels either side of it on each axis, held to the frame at its edges as the sampler
-        /// holds it: thirteen of them, five squares of four, each weighed by `0.5` or `0.125` and by
-        /// `1 / (1 + luminance × exposure)`, over their sum. An 8 by 8 frame halves once, to 4 by
-        /// 4, and to nothing more, so what the pass hands back is the halving itself. The frame
-        /// is a pattern under one in each channel and a firefly of fifty in red. Half floats keep
-        /// eleven bits, so the two agree to a thousandth of the value.
+        /// **The host's reference** stands each tap on its corner, so a tap is the mean of the two texels either side
+        /// of it on each axis, held to the frame at its edges as the sampler holds it: thirteen taps, five squares of
+        /// four, each weighed by `0.5` or `0.125` and by `1 / (1 + luminance × exposure)`, over their sum. An 8 by 8
+        /// frame halves once, so what the pass hands back is the halving itself. The frame is a pattern under one and
+        /// a firefly of fifty in red. Half floats keep eleven bits, so the two agree to a thousandth.
         ///
-        /// **And the exposure matters**: at nought the weights are alike and the halving is the
-        /// plain average, and at one the squares that hold the firefly weigh less than those
-        /// beside them, so less of it spreads into the texels around its own. Its own texel keeps
-        /// its value: all five of its squares hold the firefly, and alike weights divide out.
+        /// **And the exposure matters**: at nought the weights are alike and the halving is the plain average, and at
+        /// one the squares holding the firefly weigh less than those beside them, so less of it spreads into the
+        /// texels around its own. Its own texel keeps its value: all five of its squares hold the firefly, and alike
+        /// weights divide out.
         TEST_F(RtxBloomPassTest, theFramesHalvingIsTheKarisAverage)
         {
             const Device& device = getDevice();
 
-            constexpr int size = 8;
-            constexpr int half = size / 2;
+            constexpr std::int32_t size = 8;
+            constexpr std::int32_t half = size / 2;
             std::vector<float> frame(std::size_t{ size } * size * 4);
-            for (int y = 0; y < size; ++y)
-                for (int x = 0; x < size; ++x)
+            for (std::int32_t y = 0; y < size; ++y)
+                for (std::int32_t x = 0; x < size; ++x)
                 {
-                    float* const texel = &frame[(std::size_t(y) * size + std::size_t(x)) * 4];
+                    float* const texel = &frame[(static_cast<std::size_t>(y) * size + static_cast<std::size_t>(x)) * 4];
                     texel[0] = static_cast<float>((x * 5 + y * 3) % 8) / 8.0f;
                     texel[1] = static_cast<float>((x * 3 + y * 7) % 8) / 8.0f;
                     texel[2] = static_cast<float>((x + y * 5) % 8) / 8.0f;
@@ -258,22 +248,23 @@ namespace Rtx
                 }
             frame[(std::size_t{ 3 } * size + 4) * 4] = 50.0f;
 
-            const auto at = [&](int x, int y, int channel) {
+            const auto at = [&](std::int32_t x, std::int32_t y, std::int32_t channel) {
                 x = std::clamp(x, 0, size - 1);
                 y = std::clamp(y, 0, size - 1);
-                return frame[(std::size_t(y) * size + std::size_t(x)) * 4 + std::size_t(channel)];
+                return frame[(static_cast<std::size_t>(y) * size + static_cast<std::size_t>(x)) * 4
+                    + static_cast<std::size_t>(channel)];
             };
             // A tap on the corner at `(x, y)` in texels: the four texels around it.
-            const auto tap = [&](int x, int y, int channel) {
+            const auto tap = [&](std::int32_t x, std::int32_t y, std::int32_t channel) {
                 return 0.25f
                     * (at(x - 1, y - 1, channel) + at(x, y - 1, channel) + at(x - 1, y, channel) + at(x, y, channel));
             };
-            const auto halved = [&](int px, int py, int channel, float exposure) {
-                const int cx = 2 * px + 1;
-                const int cy = 2 * py + 1;
+            const auto halved = [&](std::int32_t px, std::int32_t py, std::int32_t channel, float exposure) {
+                const std::int32_t cx = 2 * px + 1;
+                const std::int32_t cy = 2 * py + 1;
                 struct Square
                 {
-                    std::array<std::array<int, 2>, 4> mTaps;
+                    std::array<std::array<std::int32_t, 2>, 4> mTaps;
                     float mShare;
                 };
                 const std::array<Square, 5> squares{ {
@@ -289,11 +280,11 @@ namespace Rtx
                 {
                     std::array<float, 3> mean{};
                     for (const auto& [dx, dy] : square.mTaps)
-                        for (int c = 0; c < 3; ++c)
-                            mean[std::size_t(c)] += 0.25f * tap(cx + dx, cy + dy, c);
+                        for (std::int32_t c = 0; c < 3; ++c)
+                            mean[static_cast<std::size_t>(c)] += 0.25f * tap(cx + dx, cy + dy, c);
                     const float luminance = 0.2126f * mean[0] + 0.7152f * mean[1] + 0.0722f * mean[2];
                     const float weight = square.mShare / (1.0f + luminance * exposure);
-                    weighed += weight * mean[std::size_t(channel)];
+                    weighed += weight * mean[static_cast<std::size_t>(channel)];
                     total += weight;
                 }
                 return weighed / total;
@@ -306,18 +297,19 @@ namespace Rtx
                 ASSERT_EQ(run.mBloom.getLevelCount(), 1u);
                 const std::vector<float> level = run.over(device, frame);
                 ASSERT_EQ(level.size(), std::size_t{ half } * half * 4);
-                for (int py = 0; py < half; ++py)
-                    for (int px = 0; px < half; ++px)
-                        for (int c = 0; c < 3; ++c)
+                for (std::int32_t py = 0; py < half; ++py)
+                    for (std::int32_t px = 0; px < half; ++px)
+                        for (std::int32_t c = 0; c < 3; ++c)
                         {
                             const float expected = halved(px, py, c, exposure);
-                            EXPECT_NEAR(level[(std::size_t(py) * half + std::size_t(px)) * 4 + std::size_t(c)],
+                            EXPECT_NEAR(level[(static_cast<std::size_t>(py) * half + static_cast<std::size_t>(px)) * 4
+                                            + static_cast<std::size_t>(c)],
                                 expected, 1.0e-3f * expected + 1.0e-4f)
                                 << "texel " << px << ", " << py << " channel " << c << " at an exposure of "
                                 << exposure;
                         }
-                for (int py = 0; py < half; ++py)
-                    for (int px = 0; px < half; ++px)
+                for (std::int32_t py = 0; py < half; ++py)
+                    for (std::int32_t px = 0; px < half; ++px)
                         if (px != 2 || py != 1)
                             beside[exposure > 0.0f ? 1 : 0] += halved(px, py, 0, exposure);
             }
@@ -328,9 +320,9 @@ namespace Rtx
 
         /// A frame too small to halve is one the pass builds no pyramid for.
         ///
-        /// The levels are counted down from `BLOOM_LEVELS` and stop at `BLOOM_NARROWEST`, so a
-        /// thumbnail gets a narrower pyramid and something smaller than one texel of it gets none —
-        /// which the display pass reads as no lens rather than as a sampled stand-in.
+        /// The levels are counted down from `BLOOM_LEVELS` and stop at `BLOOM_NARROWEST`, so a thumbnail gets a
+        /// narrower pyramid and something smaller than one texel of it gets none, which the display pass reads as no
+        /// lens.
         TEST_F(RtxBloomPassTest, aFrameTooSmallToHalveGetsNoPyramid)
         {
             const Device& device = getDevice();

@@ -1,25 +1,27 @@
-#include "apps/opencs/model/world/infocollection.hpp"
-
-#include "components/esm3/esmreader.hpp"
-#include "components/esm3/esmwriter.hpp"
-#include "components/esm3/formatversion.hpp"
-#include "components/esm3/loaddial.hpp"
-#include "components/esm3/loadinfo.hpp"
-
-#include <gmock/gmock.h>
-#include <gtest/gtest.h>
-
 #include <algorithm>
 #include <array>
 #include <sstream>
 #include <vector>
 
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
+
+#include <apps/opencs/model/world/infocollection.hpp>
+#include <components/esm3/esmreader.hpp>
+#include <components/esm3/esmwriter.hpp>
+#include <components/esm3/formatversion.hpp>
+#include <components/esm3/loaddial.hpp>
+#include <components/esm3/loadinfo.hpp>
+
 namespace CSMWorld
 {
-    inline std::ostream& operator<<(std::ostream& stream, const Record<Info>* value)
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
+    static std::ostream& operator<<(std::ostream& stream, const Record<Info>* value)
     {
         return stream << "&Record{.mState=" << value->mState << ", .mId=" << value->get().mId << "}";
     }
+    // NOLINTEND(misc-use-anonymous-namespace)
 
     namespace
     {
@@ -103,7 +105,7 @@ namespace CSMWorld
             ASSERT_TRUE(reader.hasMoreRecs());
             ASSERT_EQ(reader.getRecName().toInt(), ESM::REC_DIAL);
             reader.getRecHeader();
-            bool isDeleted;
+            bool isDeleted = false;
             ESM::Dialogue dialogue;
             dialogue.load(reader, isDeleted);
 

@@ -2,27 +2,27 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <span>
 
+#include <apps/openmw/mwrender/landmanager.hpp>
+#include <apps/openmw/mwrender/renderer.hpp>
 #include <components/debug/debuglog.hpp>
-#include <components/esm3/loadcell.hpp>
 #include <components/loadinglistener/reporter.hpp>
 #include <components/misc/constants.hpp>
 #include <components/misc/framestats.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/resourcehelpers.hpp>
-#include <components/misc/strings/algorithm.hpp>
-#include <components/misc/strings/lower.hpp>
 #include <components/resource/bulletshapemanager.hpp>
+#include <components/resource/cachebudget.hpp>
 #include <components/resource/keyframemanager.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/terrain/view.hpp>
 #include <components/terrain/world.hpp>
 #include <components/vfs/manager.hpp>
-
-#include "../mwrender/landmanager.hpp"
 
 #include "cellstore.hpp"
 #include "class.hpp"
@@ -47,126 +47,131 @@ namespace MWWorld
             const auto predicate = [&](const PositionCellGrid& v) { return contains(container, v, tolerance); };
             return std::ranges::all_of(contained, predicate);
         }
-    }
 
-    struct ListModelsVisitor
-    {
-        bool operator()(const MWWorld::ConstPtr& ptr)
+        struct ListModelsVisitor
         {
-            ptr.getClass().getModelsToPreload(ptr, mOut);
-
-            return true;
-        }
-
-        std::vector<VFS::Path::NormalizedView>& mOut;
-    };
-
-    /// Worker thread item: preload models in a cell.
-    class PreloadItem : public SceneUtil::WorkItem
-    {
-    public:
-        /// Constructor to be called from the main thread.
-        explicit PreloadItem(MWWorld::CellStore* cell, Resource::SceneManager* sceneManager,
-            Resource::BulletShapeManager* bulletShapeManager, Resource::KeyframeManager* keyframeManager,
-            Terrain::World* terrain, MWRender::LandManager* landManager, bool preloadInstances)
-            : mIsExterior(cell->getCell()->isExterior())
-            , mCellLocation(cell->getCell()->getExteriorCellLocation())
-            , mCellId(cell->getCell()->getId())
-            , mSceneManager(sceneManager)
-            , mBulletShapeManager(bulletShapeManager)
-            , mKeyframeManager(keyframeManager)
-            , mTerrain(terrain)
-            , mLandManager(landManager)
-            , mPreloadInstances(preloadInstances)
-            , mAbort(false)
-        {
-            mTerrainView = mTerrain->createView();
-
-            ListModelsVisitor visitor{ mMeshes };
-            cell->forEachConst(visitor);
-        }
-
-        void abort() override { mAbort = true; }
-
-        /// Preload work to be called from the worker thread.
-        void doWork() override
-        {
-            if (mIsExterior)
+            bool operator()(const MWWorld::ConstPtr& ptr)
             {
-                try
-                {
-                    mTerrain->cacheCell(mTerrainView.get(), mCellLocation.mX, mCellLocation.mY);
-                    mPreloadedOwnedObjects.insert(mLandManager->getLand(mCellLocation));
-                }
-                catch (const std::exception& e)
-                {
-                    Log(Debug::Warning) << "Failed to cache terrain for exterior cell " << mCellLocation << ": "
-                                        << e.what();
-                }
+                ptr.getClass().getModelsToPreload(ptr, mOut);
+
+                return true;
             }
 
-            VFS::Path::Normalized mesh;
-            VFS::Path::Normalized kfname;
-            for (VFS::Path::NormalizedView path : mMeshes)
+            std::vector<VFS::Path::NormalizedView>& mOut;
+        };
+
+        /// Worker thread item: preload models in a cell.
+        class PreloadItem : public SceneUtil::WorkItem
+        {
+        public:
+            /// Constructor to be called from the main thread.
+            explicit PreloadItem(MWWorld::CellStore* cell, Resource::SceneManager* sceneManager,
+                Resource::BulletShapeManager* bulletShapeManager, Resource::KeyframeManager* keyframeManager,
+                Terrain::World* terrain, MWRender::LandManager* landManager, MWRender::Renderer* renderer,
+                bool preloadInstances)
+                : mIsExterior(cell->getCell()->isExterior())
+                , mCellLocation(cell->getCell()->getExteriorCellLocation())
+                , mCellId(cell->getCell()->getId())
+                , mSceneManager(sceneManager)
+                , mBulletShapeManager(bulletShapeManager)
+                , mKeyframeManager(keyframeManager)
+                , mTerrain(terrain)
+                , mLandManager(landManager)
+                , mRenderer(renderer)
+                , mPreloadInstances(preloadInstances)
+                , mAbort(false)
             {
-                if (mAbort)
-                    break;
+                mTerrainView = mTerrain->createView();
 
-                try
+                ListModelsVisitor visitor{ mMeshes };
+                cell->forEachConst(visitor);
+            }
+
+            void abort() override { mAbort = true; }
+
+            /// Preload work to be called from the worker thread.
+            void doWork() override
+            {
+                if (mIsExterior)
                 {
-                    const VFS::Manager& vfs = *mSceneManager->getVFS();
-                    mesh = Misc::ResourceHelpers::correctMeshPath(path);
-                    mesh = Misc::ResourceHelpers::correctActorModelPath(mesh, &vfs);
-
-                    if (!vfs.exists(mesh))
-                        continue;
-
-                    constexpr VFS::Path::ExtensionView nif("nif");
-                    if (Misc::getFileName(mesh).starts_with('x') && mesh.extension() == nif)
+                    try
                     {
-                        kfname = mesh;
-                        constexpr VFS::Path::ExtensionView kf("kf");
-                        kfname.changeExtension(kf);
-                        if (vfs.exists(kfname))
-                            mPreloadedOwnedObjects.insert(mKeyframeManager->get(kfname));
+                        mTerrain->cacheCell(mTerrainView.get(), mCellLocation.mX, mCellLocation.mY);
+                        mPreloadedOwnedObjects.insert(mLandManager->getLand(mCellLocation));
                     }
-
-                    mPreloadedObjects.insert(mSceneManager->getTemplate(mesh));
-                    if (mPreloadInstances)
-                        mPreloadedOwnedObjects.insert(mBulletShapeManager->cacheInstance(mesh));
-                    else
-                        mPreloadedOwnedObjects.insert(mBulletShapeManager->getShape(mesh));
+                    catch (const std::exception& e)
+                    {
+                        Log(Debug::Warning)
+                            << "Failed to cache terrain for exterior cell " << mCellLocation << ": " << e.what();
+                    }
                 }
-                catch (const std::exception& e)
+
+                VFS::Path::Normalized mesh;
+                VFS::Path::Normalized kfname;
+                for (VFS::Path::NormalizedView path : mMeshes)
                 {
-                    Log(Debug::Warning) << "Failed to preload mesh \"" << path << "\" from cell " << mCellId << ": "
-                                        << e.what();
+                    if (mAbort)
+                        break;
+
+                    try
+                    {
+                        const VFS::Manager& vfs = *mSceneManager->getVFS();
+                        mesh = Misc::ResourceHelpers::correctMeshPath(path);
+                        mesh = Misc::ResourceHelpers::correctActorModelPath(mesh, &vfs);
+
+                        if (!vfs.exists(mesh))
+                            continue;
+
+                        constexpr VFS::Path::ExtensionView nif("nif");
+                        if (Misc::getFileName(mesh).starts_with('x') && mesh.extension() == nif)
+                        {
+                            kfname = mesh;
+                            constexpr VFS::Path::ExtensionView kf("kf");
+                            kfname.changeExtension(kf);
+                            if (vfs.exists(kfname))
+                                mPreloadedOwnedObjects.insert(mKeyframeManager->get(kfname));
+                        }
+
+                        const osg::ref_ptr<const osg::Node> loaded = mSceneManager->getTemplate(mesh);
+                        if (mPreloadedObjects.insert(loaded).second)
+                            mRenderer->notePreloaded(*loaded);
+                        if (mPreloadInstances)
+                            mPreloadedOwnedObjects.insert(mBulletShapeManager->cacheInstance(mesh));
+                        else
+                            mPreloadedOwnedObjects.insert(mBulletShapeManager->getShape(mesh));
+                    }
+                    catch (const std::exception& e)
+                    {
+                        Log(Debug::Warning)
+                            << "Failed to preload mesh \"" << path << "\" from cell " << mCellId << ": " << e.what();
+                    }
                 }
             }
-        }
 
-    private:
-        bool mIsExterior;
-        ESM::ExteriorCellLocation mCellLocation;
-        ESM::RefId mCellId;
-        std::vector<VFS::Path::NormalizedView> mMeshes;
-        Resource::SceneManager* mSceneManager;
-        Resource::BulletShapeManager* mBulletShapeManager;
-        Resource::KeyframeManager* mKeyframeManager;
-        Terrain::World* mTerrain;
-        MWRender::LandManager* mLandManager;
-        bool mPreloadInstances;
+        private:
+            bool mIsExterior;
+            ESM::ExteriorCellLocation mCellLocation;
+            ESM::RefId mCellId;
+            std::vector<VFS::Path::NormalizedView> mMeshes;
+            Resource::SceneManager* mSceneManager;
+            Resource::BulletShapeManager* mBulletShapeManager;
+            Resource::KeyframeManager* mKeyframeManager;
+            Terrain::World* mTerrain;
+            MWRender::LandManager* mLandManager;
+            MWRender::Renderer* mRenderer;
+            bool mPreloadInstances;
 
-        std::atomic<bool> mAbort;
+            std::atomic<bool> mAbort;
 
-        std::unique_ptr<Terrain::View> mTerrainView;
+            std::unique_ptr<Terrain::View> mTerrainView;
 
-        // Keep the loaded objects alive for as long as this cell is preloaded. Two sets
-        // because the render-owned ones are still osg::Object; they merge once those move
-        // behind the render backend.
-        std::set<osg::ref_ptr<const osg::Object>> mPreloadedObjects;
-        std::set<std::shared_ptr<const void>> mPreloadedOwnedObjects;
-    };
+            // Keep the loaded objects alive for as long as this cell is preloaded. Two sets
+            // because the render-owned ones are still osg::Object; they merge once those move
+            // behind the render backend.
+            std::set<osg::ref_ptr<const osg::Object>> mPreloadedObjects;
+            std::set<std::shared_ptr<const void>> mPreloadedOwnedObjects;
+        };
+    }
 
     class TerrainPreloadItem : public SceneUtil::WorkItem
     {
@@ -182,7 +187,7 @@ namespace MWWorld
 
         void doWork() override
         {
-            for (unsigned int i = 0; i < mTerrainViews.size() && i < mPreloadPositions.size() && !mAbort; ++i)
+            for (std::uint32_t i = 0; i < mTerrainViews.size() && i < mPreloadPositions.size() && !mAbort; ++i)
             {
                 mTerrainViews[i]->reset();
                 mWorld->preload(mTerrainViews[i].get(), mPreloadPositions[i].mPosition,
@@ -203,29 +208,34 @@ namespace MWWorld
         Loading::Reporter mLoadingReporter;
     };
 
-    /// Worker thread item: update the resource system's cache, effectively deleting unused entries.
-    class UpdateCacheItem : public SceneUtil::WorkItem
+    namespace
     {
-    public:
-        UpdateCacheItem(Resource::ResourceSystem* resourceSystem, double referenceTime)
-            : mReferenceTime(referenceTime)
-            , mResourceSystem(resourceSystem)
+        /// Worker thread item: update the resource system's cache, effectively deleting unused entries.
+        class UpdateCacheItem : public SceneUtil::WorkItem
         {
-        }
+        public:
+            UpdateCacheItem(Resource::ResourceSystem* resourceSystem, double referenceTime)
+                : mReferenceTime(referenceTime)
+                , mResourceSystem(resourceSystem)
+            {
+            }
 
-        void doWork() override { mResourceSystem->updateCache(mReferenceTime); }
+            void doWork() override { mResourceSystem->updateCache(mReferenceTime); }
 
-    private:
-        double mReferenceTime;
-        Resource::ResourceSystem* mResourceSystem;
-    };
+        private:
+            double mReferenceTime;
+            Resource::ResourceSystem* mResourceSystem;
+        };
+    }
 
     CellPreloader::CellPreloader(Resource::ResourceSystem* resourceSystem,
-        Resource::BulletShapeManager* bulletShapeManager, Terrain::World* terrain, MWRender::LandManager* landManager)
+        Resource::BulletShapeManager* bulletShapeManager, Terrain::World* terrain, MWRender::LandManager* landManager,
+        MWRender::Renderer* renderer)
         : mResourceSystem(resourceSystem)
         , mBulletShapeManager(bulletShapeManager)
         , mTerrain(terrain)
         , mLandManager(landManager)
+        , mRenderer(renderer)
         , mExpiryDelay(0.0)
         , mPreloadInstances(true)
         , mLastResourceCacheUpdate(0.0)
@@ -236,6 +246,14 @@ namespace MWWorld
     CellPreloader::~CellPreloader()
     {
         clearAllTasks();
+    }
+
+    bool CellPreloader::admitsPreload()
+    {
+        if (mResourceSystem->getCacheBudget().hasRoom())
+            return true;
+        ++mSkipped;
+        return false;
     }
 
     void CellPreloader::preload(CellStore& cell, double timestamp)
@@ -251,7 +269,7 @@ namespace MWWorld
             return;
         }
 
-        PreloadMap::iterator found = mPreloadCells.find(&cell);
+        auto found = mPreloadCells.find(&cell);
         if (found != mPreloadCells.end())
         {
             // already preloaded, nothing to do other than updating the timestamp
@@ -259,13 +277,17 @@ namespace MWWorld
             return;
         }
 
+        // The cell loads when the player arrives if the guess never fits.
+        if (!admitsPreload())
+            return;
+
         while (mPreloadCells.size() >= mMaxCacheSize)
         {
             // throw out oldest cell to make room
-            PreloadMap::iterator oldestCell = mPreloadCells.begin();
+            auto oldestCell = mPreloadCells.begin();
             double oldestTimestamp = std::numeric_limits<double>::max();
             double threshold = 1.0; // seconds
-            for (PreloadMap::iterator it = mPreloadCells.begin(); it != mPreloadCells.end(); ++it)
+            for (auto it = mPreloadCells.begin(); it != mPreloadCells.end(); ++it)
             {
                 if (it->second.mTimeStamp < oldestTimestamp)
                 {
@@ -285,7 +307,7 @@ namespace MWWorld
         }
 
         auto item = std::make_shared<PreloadItem>(&cell, mResourceSystem->getSceneManager(), mBulletShapeManager,
-            mResourceSystem->getKeyframeManager(), mTerrain, mLandManager, mPreloadInstances);
+            mResourceSystem->getKeyframeManager(), mTerrain, mLandManager, mRenderer, mPreloadInstances);
         mWorkQueue->addWorkItem(item);
 
         mPreloadCells.emplace(&cell, PreloadEntry(timestamp, item));
@@ -294,7 +316,7 @@ namespace MWWorld
 
     void CellPreloader::notifyLoaded(CellStore* cell)
     {
-        PreloadMap::iterator found = mPreloadCells.find(cell);
+        auto found = mPreloadCells.find(cell);
         if (found != mPreloadCells.end())
         {
             if (found->second.mWorkItem)
@@ -310,7 +332,7 @@ namespace MWWorld
 
     void CellPreloader::clear()
     {
-        for (PreloadMap::iterator it = mPreloadCells.begin(); it != mPreloadCells.end();)
+        for (auto it = mPreloadCells.begin(); it != mPreloadCells.end();)
         {
             if (it->second.mWorkItem)
             {
@@ -324,7 +346,7 @@ namespace MWWorld
 
     void CellPreloader::updateCache(double timestamp)
     {
-        for (PreloadMap::iterator it = mPreloadCells.begin(); it != mPreloadCells.end();)
+        for (auto it = mPreloadCells.begin(); it != mPreloadCells.end();)
         {
             if (mPreloadCells.size() >= mMinCacheSize && it->second.mTimeStamp < timestamp - mExpiryDelay)
             {
@@ -416,7 +438,7 @@ namespace MWWorld
                 mTerrainViews.resize(positions.size());
             else if (mTerrainViews.size() < positions.size())
             {
-                for (size_t i = mTerrainViews.size(); i < positions.size(); ++i)
+                for (std::size_t i = mTerrainViews.size(); i < positions.size(); ++i)
                     mTerrainViews.emplace_back(mTerrain->createView());
             }
 
@@ -431,7 +453,8 @@ namespace MWWorld
 
     bool CellPreloader::isTerrainLoaded(const PositionCellGrid& position, double referenceTime) const
     {
-        return mLoadedTerrainTimestamp + mResourceSystem->getSceneManager()->getExpiryDelay() > referenceTime
+        // The terrain's own delay, a cache that keeps the timer: the scene manager's is a budget's, and holds none.
+        return mLoadedTerrainTimestamp + mResourceSystem->getExpiryDelay() > referenceTime
             && contains(mLoadedTerrainPositions, position, Constants::CellSizeInUnits);
     }
 
@@ -459,21 +482,22 @@ namespace MWWorld
             mUpdateCacheItem = nullptr;
         }
 
-        for (PreloadMap::iterator it = mPreloadCells.begin(); it != mPreloadCells.end(); ++it)
-            it->second.mWorkItem->abort();
+        for (auto& preloadCell : mPreloadCells)
+            preloadCell.second.mWorkItem->abort();
 
-        for (PreloadMap::iterator it = mPreloadCells.begin(); it != mPreloadCells.end(); ++it)
-            it->second.mWorkItem->waitTillDone();
+        for (auto& preloadCell : mPreloadCells)
+            preloadCell.second.mWorkItem->waitTillDone();
 
         mPreloadCells.clear();
     }
 
-    void CellPreloader::reportStats(unsigned int frameNumber, Misc::FrameStats& stats) const
+    void CellPreloader::reportStats(std::uint32_t frameNumber, Misc::FrameStats& stats) const
     {
         stats.setAttribute(frameNumber, "CellPreloader Count", static_cast<double>(mPreloadCells.size()));
         stats.setAttribute(frameNumber, "CellPreloader Added", static_cast<double>(mAdded));
         stats.setAttribute(frameNumber, "CellPreloader Evicted", static_cast<double>(mEvicted));
         stats.setAttribute(frameNumber, "CellPreloader Loaded", static_cast<double>(mLoaded));
         stats.setAttribute(frameNumber, "CellPreloader Expired", static_cast<double>(mExpired));
+        stats.setAttribute(frameNumber, "CellPreloader Skipped", static_cast<double>(mSkipped));
     }
 }

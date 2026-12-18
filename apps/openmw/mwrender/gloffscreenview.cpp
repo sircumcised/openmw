@@ -1,6 +1,7 @@
 #include "gloffscreenview.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <ios>
 #include <memory>
 #include <utility>
@@ -46,7 +47,7 @@ namespace MWRender
     class DrawOnceCallback : public SceneUtil::NodeCallback<DrawOnceCallback>
     {
     public:
-        DrawOnceCallback(osg::Node* subgraph)
+        explicit DrawOnceCallback(osg::Node* subgraph)
             : mRendered(false)
             , mLastRenderedFrame(0)
             , mSubgraph(subgraph)
@@ -62,7 +63,7 @@ namespace MWRender
                 mLastRenderedFrame = nv->getTraversalNumber();
 
                 osg::ref_ptr<osg::FrameStamp> previousFramestamp = const_cast<osg::FrameStamp*>(nv->getFrameStamp());
-                osg::FrameStamp* fs = new osg::FrameStamp(*previousFramestamp);
+                auto* fs = new osg::FrameStamp(*previousFramestamp);
                 fs->setSimulationTime(0.0);
 
                 nv->setFrameStamp(fs);
@@ -83,72 +84,77 @@ namespace MWRender
 
         void redrawNextFrame() { mRendered = false; }
 
-        unsigned int getLastRenderedFrame() const { return mLastRenderedFrame; }
+        std::uint32_t getLastRenderedFrame() const { return mLastRenderedFrame; }
 
         bool isPending() const { return !mRendered; }
 
     private:
         bool mRendered;
-        unsigned int mLastRenderedFrame;
+        std::uint32_t mLastRenderedFrame;
         osg::ref_ptr<osg::Node> mSubgraph;
     };
 
-    // Upstream's, from characterpreview.cpp.
-    // Set up alpha blending mode to avoid issues caused by transparent objects writing onto the alpha value of the FBO
-    // This makes the RTT have premultiplied alpha, though, so the source blend factor must be GL_ONE when it's applied
-    class SetUpBlendVisitor : public osg::NodeVisitor
+    namespace
     {
-    public:
-        SetUpBlendVisitor()
-            : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+        // Upstream's, from characterpreview.cpp.
+        // Set up alpha blending mode to avoid issues caused by transparent objects writing onto the alpha value of the
+        // FBO This makes the RTT have premultiplied alpha, though, so the source blend factor must be GL_ONE when it's
+        // applied
+        class SetUpBlendVisitor : public osg::NodeVisitor
         {
-        }
-
-        void apply(osg::Node& node) override
-        {
-            if (osg::ref_ptr<osg::StateSet> stateset = node.getStateSet())
+        public:
+            SetUpBlendVisitor()
+                : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
             {
-                osg::ref_ptr<osg::StateSet> newStateSet;
-                if (stateset->getAttribute(osg::StateAttribute::BLENDFUNC)
-                    || stateset->getBinNumber() == osg::StateSet::TRANSPARENT_BIN)
-                {
-                    osg::BlendFunc* blendFunc
-                        = static_cast<osg::BlendFunc*>(stateset->getAttribute(osg::StateAttribute::BLENDFUNC));
-
-                    if (blendFunc)
-                    {
-                        newStateSet = new osg::StateSet(*stateset, osg::CopyOp::SHALLOW_COPY);
-                        node.setStateSet(newStateSet);
-                        osg::ref_ptr<osg::BlendFunc> newBlendFunc = new osg::BlendFunc(*blendFunc);
-                        newStateSet->setAttribute(newBlendFunc, osg::StateAttribute::ON);
-                        // I *think* (based on some by-hand maths) that the RGB and dest alpha factors are unchanged,
-                        // and only dest determines source alpha factor This has the benefit of being idempotent if we
-                        // assume nothing used glBlendFuncSeparate before we touched it
-                        if (blendFunc->getDestination() == osg::BlendFunc::ONE_MINUS_SRC_ALPHA)
-                            newBlendFunc->setSourceAlpha(osg::BlendFunc::ONE);
-                        else if (blendFunc->getDestination() == osg::BlendFunc::ONE)
-                            newBlendFunc->setSourceAlpha(osg::BlendFunc::ZERO);
-                        // Other setups barely exist in the wild and aren't worth supporting as they're not equippable
-                        // gear
-                        else
-                            Log(Debug::Info) << "Unable to adjust blend mode for character preview. Source factor 0x"
-                                             << std::hex << blendFunc->getSource() << ", destination factor 0x"
-                                             << blendFunc->getDestination() << std::dec;
-                    }
-                }
-                if (stateset->getMode(GL_BLEND) & osg::StateAttribute::ON)
-                {
-                    if (!newStateSet)
-                    {
-                        newStateSet = new osg::StateSet(*stateset, osg::CopyOp::SHALLOW_COPY);
-                        node.setStateSet(newStateSet);
-                    }
-                    newStateSet->setDefine("FORCE_OPAQUE", "0", osg::StateAttribute::ON);
-                }
             }
-            traverse(node);
-        }
-    };
+
+            void apply(osg::Node& node) override
+            {
+                if (osg::ref_ptr<osg::StateSet> stateset = node.getStateSet())
+                {
+                    osg::ref_ptr<osg::StateSet> newStateSet;
+                    if (stateset->getAttribute(osg::StateAttribute::BLENDFUNC)
+                        || stateset->getBinNumber() == osg::StateSet::TRANSPARENT_BIN)
+                    {
+                        auto* blendFunc
+                            = static_cast<osg::BlendFunc*>(stateset->getAttribute(osg::StateAttribute::BLENDFUNC));
+
+                        if (blendFunc)
+                        {
+                            newStateSet = new osg::StateSet(*stateset, osg::CopyOp::SHALLOW_COPY);
+                            node.setStateSet(newStateSet);
+                            osg::ref_ptr<osg::BlendFunc> newBlendFunc = new osg::BlendFunc(*blendFunc);
+                            newStateSet->setAttribute(newBlendFunc, osg::StateAttribute::ON);
+                            // I *think* (based on some by-hand maths) that the RGB and dest alpha factors are
+                            // unchanged, and only dest determines source alpha factor This has the benefit of being
+                            // idempotent if we assume nothing used glBlendFuncSeparate before we touched it
+                            if (blendFunc->getDestination() == osg::BlendFunc::ONE_MINUS_SRC_ALPHA)
+                                newBlendFunc->setSourceAlpha(osg::BlendFunc::ONE);
+                            else if (blendFunc->getDestination() == osg::BlendFunc::ONE)
+                                newBlendFunc->setSourceAlpha(osg::BlendFunc::ZERO);
+                            // Other setups barely exist in the wild and aren't worth supporting as they're not
+                            // equippable gear
+                            else
+                                Log(Debug::Info)
+                                    << "Unable to adjust blend mode for character preview. Source factor 0x" << std::hex
+                                    << blendFunc->getSource() << ", destination factor 0x"
+                                    << blendFunc->getDestination() << std::dec;
+                        }
+                    }
+                    if (stateset->getMode(GL_BLEND) & osg::StateAttribute::ON)
+                    {
+                        if (!newStateSet)
+                        {
+                            newStateSet = new osg::StateSet(*stateset, osg::CopyOp::SHALLOW_COPY);
+                            node.setStateSet(newStateSet);
+                        }
+                        newStateSet->setDefine("FORCE_OPAQUE", "0", osg::StateAttribute::ON);
+                    }
+                }
+                traverse(node);
+            }
+        };
+    }
 
     // Upstream's, from characterpreview.cpp. The size, the field of view, the clip planes, the cull
     // mask and the clear colour come out of the spec where upstream passed or hard-coded them; every
@@ -156,9 +162,10 @@ namespace MWRender
     class CharacterPreviewRTTNode : public SceneUtil::RTTNode
     {
     public:
-        CharacterPreviewRTTNode(const OffscreenViewSpec& spec)
-            : RTTNode(spec.mWidth, spec.mHeight, Settings::video().mAntialiasing, false, 0,
-                StereoAwareness::Unaware_MultiViewShaders, shouldAddMSAAIntermediateTarget())
+        explicit CharacterPreviewRTTNode(const OffscreenViewSpec& spec)
+            : RTTNode(static_cast<std::uint32_t>(spec.mWidth), static_cast<std::uint32_t>(spec.mHeight),
+                  static_cast<std::uint32_t>(Settings::video().mAntialiasing), false, 0,
+                  StereoAwareness::Unaware_MultiViewShaders, shouldAddMSAAIntermediateTarget())
             , mAspectRatio(static_cast<float>(spec.mWidth) / static_cast<float>(spec.mHeight))
             , fovYDegrees(std::get<SceneUtil::Perspective>(spec.mFraming.mProjection).mFieldOfView)
             , znear(spec.mFraming.mNear)
@@ -185,7 +192,7 @@ namespace MWRender
             camera->setClearColor(mClearColour);
             camera->setClearMask(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
             camera->setProjectionMatrixAsPerspective(fovYDegrees, mAspectRatio, znear, zfar);
-            camera->setViewport(0, 0, width(), height());
+            camera->setViewport(0, 0, static_cast<std::int32_t>(width()), static_cast<std::int32_t>(height()));
             camera->setRenderOrder(osg::Camera::PRE_RENDER);
             camera->setCullMask(mMask);
             camera->setComputeNearFarMode(osg::Camera::DO_NOT_COMPUTE_NEAR_FAR);
@@ -220,7 +227,7 @@ namespace MWRender
         const float fovYDegrees;
         const float znear;
         const float zfar;
-        const unsigned int mMask;
+        const std::uint32_t mMask;
         const osg::Vec4f mClearColour;
     };
 
@@ -231,7 +238,7 @@ namespace MWRender
     class LocalMapRenderToTexture : public SceneUtil::RTTNode
     {
     public:
-        LocalMapRenderToTexture(const OffscreenViewSpec& spec);
+        explicit LocalMapRenderToTexture(const OffscreenViewSpec& spec);
 
         void setDefaults(osg::Camera* camera) override;
         void apply(osg::Camera* camera) override;
@@ -242,22 +249,22 @@ namespace MWRender
         osg::Matrix mProjectionMatrix;
         osg::Matrix mViewMatrix;
         bool mActive;
-        unsigned int mLastRenderedFrame = 0;
+        std::uint32_t mLastRenderedFrame = 0;
 
-        const unsigned int mMask;
+        const std::uint32_t mMask;
         const osg::Vec4f mClearColour;
         const SceneUtil::FlatLight mSun;
     };
 
-    class CameraLocalUpdateCallback
-        : public SceneUtil::NodeCallback<CameraLocalUpdateCallback, LocalMapRenderToTexture*>
-    {
-    public:
-        void operator()(LocalMapRenderToTexture* node, osg::NodeVisitor* nv);
-    };
-
     namespace
     {
+        class CameraLocalUpdateCallback
+            : public SceneUtil::NodeCallback<CameraLocalUpdateCallback, LocalMapRenderToTexture*>
+        {
+        public:
+            void operator()(LocalMapRenderToTexture* node, osg::NodeVisitor* nv);
+        };
+
         // Upstream's, from CharacterPreview's constructor: the rig a subtree the game assembled is
         // lit by, with the sun's colour and direction out of the spec where upstream read fallbacks.
         osg::ref_ptr<SceneUtil::LightManager> buildDollLighting(
@@ -319,8 +326,8 @@ namespace MWRender
             return lightManager;
         }
 
-        // Upstream's `CharacterPreview::mTextureStateSet`: the picture is premultiplied — see
-        // SetUpBlendVisitor — so the source factor is one rather than the widget's usual source alpha.
+        // The picture is premultiplied (see SetUpBlendVisitor), so the source factor is one rather than
+        // the widget's usual source alpha.
         osg::ref_ptr<osg::StateSet> premultipliedBlend()
         {
             osg::ref_ptr<osg::StateSet> stateset = new osg::StateSet;
@@ -459,10 +466,10 @@ namespace MWRender
     }
 
     // Upstream's, from InventoryPreview::setViewport; the redraw is the caller's.
-    void GlDollView::setExtent(int width, int height)
+    void GlDollView::setExtent(std::int32_t width, std::int32_t height)
     {
-        const int sizeX = static_cast<int>(mDoll.width());
-        const int sizeY = static_cast<int>(mDoll.height());
+        const auto sizeX = static_cast<std::int32_t>(mDoll.width());
+        const auto sizeY = static_cast<std::int32_t>(mDoll.height());
 
         // NB Camera::setViewport has threading issues
         osg::ref_ptr<osg::StateSet> stateset = new osg::StateSet;
@@ -484,7 +491,7 @@ namespace MWRender
         mDrawOnce->redrawNextFrame();
     }
 
-    unsigned int GlDollView::getDrawnFrame() const
+    std::uint32_t GlDollView::getDrawnFrame() const
     {
         return mDrawOnce->getLastRenderedFrame();
     }
@@ -515,7 +522,7 @@ namespace MWRender
         mTile.redraw();
     }
 
-    unsigned int GlTileView::getDrawnFrame() const
+    std::uint32_t GlTileView::getDrawnFrame() const
     {
         return mTile.mLastRenderedFrame;
     }
@@ -526,8 +533,8 @@ namespace MWRender
     }
 
     LocalMapRenderToTexture::LocalMapRenderToTexture(const OffscreenViewSpec& spec)
-        : RTTNode(spec.mWidth, spec.mHeight, 0, false, 0, StereoAwareness::Unaware_MultiViewShaders,
-            shouldAddMSAAIntermediateTarget())
+        : RTTNode(static_cast<std::uint32_t>(spec.mWidth), static_cast<std::uint32_t>(spec.mHeight), 0, false, 0,
+              StereoAwareness::Unaware_MultiViewShaders, shouldAddMSAAIntermediateTarget())
         , mSceneRoot(&spec.mScene)
         , mActive(true)
         , mMask(spec.mMask)
@@ -536,7 +543,7 @@ namespace MWRender
     {
         setNodeMask(Mask_RenderToTexture);
 
-        const SceneUtil::Orthographic& box = std::get<SceneUtil::Orthographic>(spec.mFraming.mProjection);
+        const auto& box = std::get<SceneUtil::Orthographic>(spec.mFraming.mProjection);
         const float near = spec.mFraming.mNear;
         const float far = spec.mFraming.mFar;
 

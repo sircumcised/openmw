@@ -1,5 +1,4 @@
-#ifndef MWGUI_TEXT_INPUT_H
-#define MWGUI_TEXT_INPUT_H
+#pragma once
 
 #include "windowbase.hpp"
 
@@ -30,7 +29,6 @@ namespace MWGui
         bool onControllerButtonEvent(const SDL_GamepadButtonEvent& arg) override;
 
     private:
-        MyGUI::EditBox* mTextEdit;
+        MyGUI::EditBox* mTextEdit{};
     };
 }
-#endif

@@ -1,5 +1,7 @@
-#ifndef MWGUI_INVENTORYTABSSOVERLAY_H
-#define MWGUI_INVENTORYTABSSOVERLAY_H
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
 
 #include "windowbase.hpp"
 
@@ -15,8 +17,8 @@ namespace MWGui
     public:
         InventoryTabsOverlay();
 
-        int getHeight();
-        void setTab(size_t index);
+        std::int32_t getHeight();
+        void setTab(std::size_t index);
 
     private:
         std::vector<MyGUI::Button*> mTabs;
@@ -24,5 +26,3 @@ namespace MWGui
         void onTabClicked(MyGUI::Widget* sender);
     };
 }
-
-#endif

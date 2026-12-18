@@ -1,14 +1,12 @@
-#ifndef CSV_WORLD_SCENESUBVIEW_H
-#define CSV_WORLD_SCENESUBVIEW_H
-
-#include <QHBoxLayout>
+#pragma once
 
 #include <string>
 #include <vector>
 
-#include <apps/opencs/model/world/universalid.hpp>
+#include <QHBoxLayout>
 
-#include "../doc/subview.hpp"
+#include <apps/opencs/model/world/universalid.hpp>
+#include <apps/opencs/view/doc/subview.hpp>
 
 namespace CSMWorld
 {
@@ -86,5 +84,3 @@ namespace CSVWorld
         void requestFocus(const std::string& id);
     };
 }
-
-#endif

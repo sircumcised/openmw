@@ -32,11 +32,10 @@ namespace Rtx
         /// painted into them already. The pi is the Lambertian `1/pi` the shader divides by.
         const float sIntensity = 0.25f * Shaders::PI;
 
-        /// How much further a light reaches than its record says, and how much further again.
-        /// Morrowind's radii run 64 to 256 units in an interior, because a fixed falloff curve and
-        /// an ambient term filled the room; here the lamps have to be what lights the place.
-        /// Scaling alone widens the gap: a candle's 64 doubles to nothing while a lantern gains a
-        /// lantern's worth, so the flat term is what lets the candles leave their table.
+        /// How much further a light reaches than its record says, and how much further again. Morrowind's radii run 64
+        /// to 256 units in an interior, because a fixed falloff curve and an ambient term filled the room; here the
+        /// lamps have to be what lights the place. Scaling alone widens the gap, so the flat term is what lets the
+        /// candles leave their table.
         constexpr float sReachScale = 2.0f;
         constexpr float sReachBonus = 128.0f;
 
@@ -48,11 +47,10 @@ namespace Rtx
         /// follows the record, so a fill light tints as far as it says at a streetlight's strength.
         constexpr float sIntensityRadiusCap = 512.0f;
 
-        /// How much of a lamp's recorded radius is actually alight, which is what its shadows are
-        /// soft by. The intensity already scales with the square of the recorded radius, the law
-        /// for an emitter of fixed radiance whose area grows with its size, so reading that radius
-        /// as a size again keeps one statement rather than making a second. A sixteenth across
-        /// 64 to 256 units is four to sixteen units in radius — a candle flame and a brazier's bowl.
+        /// How much of a lamp's recorded radius is actually alight, which is what its shadows are soft by. The
+        /// intensity already scales with the square of the recorded radius, the law for an emitter of fixed radiance
+        /// whose area grows with its size, so reading that radius as a size again keeps one statement rather than
+        /// making a second. A sixteenth of 64 to 256 units is a candle flame to a brazier's bowl.
         constexpr float sSourceFraction = 1.0f / 16.0f;
 
         /// How high over the actor's feet, where the game hangs a Light spell's glow, its lamp
@@ -60,17 +58,15 @@ namespace Rtx
         /// and lights everything round it but the body itself, which faces away from it.
         constexpr float sSpellLightLift = 64.0f;
 
-        /// How much brighter a burst's lamp is than the shell and the discs it is derived from,
-        /// and how far it reaches, in radii of its ball.
+        /// How much brighter a burst's lamp is than the shell and the discs it is derived from, and how far it reaches,
+        /// in radii of its ball.
         ///
-        /// **Derived is the shape and by eye is the level**, like `sIntensity`: the derivation
-        /// says how one burst stands to another and to its own size, and nothing in it says how
-        /// a burst stands to the lamps of a room, because the room's lamps were set by eye too. At
-        /// one and four radii a burst was judged too dim and too short, and at four and eight
-        /// still too short: `falloff` windows a lamp to nought at its reach, so a reach is where
-        /// the pool is cut and not where it fades, and sixteen radii puts the cut where an
-        /// inverse square at four times the intensity has fallen to a quarter of the level the
-        /// four-radius pool was cut at: `4 / 16^2` against `1 / 4^2`.
+        /// **Derived is the shape and by eye is the level**, like `sIntensity`: nothing in the derivation says how a
+        /// burst stands to the lamps of a room, which were set by eye too. At one and four radii a burst was judged too
+        /// dim and too short, and at four and eight still too short: `falloffAt` windows a lamp to nought at its reach,
+        /// so a reach is where the pool is cut and not where it fades, and sixteen radii puts the cut where an inverse
+        /// square at four times the intensity has fallen to a quarter of the level the four-radius pool was cut at: `4
+        /// / 16^2` against `1 / 4^2`.
         constexpr float sGlowGain = 4.0f;
         constexpr float sGlowReachScale = 16.0f;
 
@@ -86,7 +82,7 @@ namespace Rtx
 
         /// How many bands a flame is the sum of. Four spans a factor of eighteen in rate, which is the
         /// whole of what a flame does: the puffing at the top, and a draught wandering under it.
-        constexpr int sFlameBands = 4;
+        constexpr std::int32_t sFlameBands = 4;
 
         /// `SceneUtil::LightController`'s own numbers, which it spells as literals: the band an
         /// animated light's brightness walks within, as a share of its recorded colour; how far it
@@ -118,14 +114,14 @@ namespace Rtx
         /// once and never kept: a phase rolled at random would put the harness's lamp somewhere
         /// else on every run. Ids are handed out in sequence, so they are scattered by an odd
         /// constant near the golden ratio's share of the word.
-        float lightPhase(int id)
+        float lightPhase(std::int32_t id)
         {
             const std::uint32_t scattered = static_cast<std::uint32_t>(id) * 2654435761u;
             return static_cast<float>(scattered >> 8) * 0x1p-24f;
         }
 
         /// One sine of the ladder: `index` steps this light's phase along, `frequency` is in hertz.
-        float band(double simulationTime, float frequency, float phase, int index)
+        float band(double simulationTime, float frequency, float phase, std::int32_t index)
         {
             // Reduced to one turn in double, before it is narrowed. A session's clock reaches tens
             // of thousands of seconds, and a float holding that many turns at nine hertz has nothing
@@ -149,7 +145,7 @@ namespace Rtx
             float sum = 0.0f;
             float frequency = top;
 
-            for (int i = 0; i < sFlameBands; ++i)
+            for (std::int32_t i = 0; i < sFlameBands; ++i)
             {
                 sum += band(simulationTime, frequency, phase, i);
                 frequency /= sBandRatio;
@@ -177,17 +173,17 @@ namespace Rtx
         /// off a graph something else built, so a number that is not finite is data and the lamp is
         /// refused: the grid sized around it would double its cell for ever, and the light would
         /// shade every surface it reached to NaN.
-        Misc::Result<std::optional<Light>, std::string_view> finiteOnly(const Light& lamp)
+        Result<std::optional<Light>, std::string_view> finiteOnly(const Light& lamp)
         {
             if (!isFinite(lamp.mPosition) || !isFinite(lamp.mIntensity) || !std::isfinite(lamp.mReach)
                 || !std::isfinite(lamp.mSourceRadius) || !std::isfinite(lamp.mClearance))
-                return Misc::Err{ "a number it is made of is not finite" };
+                return Err{ "a number it is made of is not finite" };
 
             return lamp;
         }
     }
 
-    Misc::Result<std::optional<Light>, std::string_view> makeLight(
+    Result<std::optional<Light>, std::string_view> makeLight(
         const osg::Vec3f& colour, float radius, const osg::Vec3f& position)
     {
         // A light of no size lights nothing in the game either. One that is not a number at all
@@ -201,7 +197,7 @@ namespace Rtx
         // one. A colour that gives in one channel and takes in another is no record's.
         const bool takes = colour.x() < 0.0f || colour.y() < 0.0f || colour.z() < 0.0f;
         if (takes && (colour.x() > 0.0f || colour.y() > 0.0f || colour.z() > 0.0f))
-            return Misc::Err{ "it gives light in one colour and takes it away in another" };
+            return Err{ "it gives light in one colour and takes it away in another" };
 
         return finiteOnly(Light{
             .mPosition = position,
@@ -213,17 +209,15 @@ namespace Rtx
             // intensity, because a 3000 record's 187-unit ball made every shadow ray a wide-cone draw.
             .mSourceRadius = std::min(radius, sIntensityRadiusCap) * sSourceFraction,
 
-            // **No clearance: a lamp's shadow ray runs to the flame.** A quarter of the radius was
-            // kept clear once, so a ray would not end among a lantern's own cage, and it cost every
-            // shadow a lamp stands on: `light_com_lantern_01` on a crate in Arkngthand's Hall of
-            // Centrifuge hangs its flame ten units over the crate's top, and the crate threw no
-            // shadow at all, at a quarter or at an eighth. Run to the flame, the room looked right
-            // and no cage speckled it.
+            // **No clearance: a lamp's shadow ray runs to the flame.** A quarter of the radius kept clear, so a ray
+            // would not end among a lantern's own cage, cost every shadow a lamp stands on: `light_com_lantern_01` on a
+            // crate hangs its flame ten units over the crate's top, and the crate threw no shadow at all, at a quarter
+            // or at an eighth.
             .mClearance = 0.0f,
         });
     }
 
-    Misc::Result<std::optional<Light>, std::string_view> makeSpellLight(
+    Result<std::optional<Light>, std::string_view> makeSpellLight(
         const osg::Vec3f& colour, const float radius, const osg::Vec3f& position)
     {
         const osg::Vec3f clamped(std::min(colour.x(), 1.0f), std::min(colour.y(), 1.0f), std::min(colour.z(), 1.0f));
@@ -244,10 +238,12 @@ namespace Rtx
         const osg::Vec4f ambient = light.getAmbient();
         bool gives = false;
         bool takes = false;
-        for (int channel = 0; channel < 3; ++channel)
+        for (std::int32_t channel = 0; channel < 3; ++channel)
         {
-            gives = gives || diffuse[channel] > 0.0f || ambient[channel] > 0.0f;
-            takes = takes || diffuse[channel] < 0.0f || ambient[channel] < 0.0f;
+            gives = gives || diffuse[static_cast<std::uint32_t>(channel)] > 0.0f
+                || ambient[static_cast<std::uint32_t>(channel)] > 0.0f;
+            takes = takes || diffuse[static_cast<std::uint32_t>(channel)] < 0.0f
+                || ambient[static_cast<std::uint32_t>(channel)] < 0.0f;
         }
         return gives && !takes;
     }
@@ -268,7 +264,7 @@ namespace Rtx
             && (ambient.x() > 0.0f || ambient.y() > 0.0f || ambient.z() > 0.0f);
     }
 
-    float lightBrightness(SceneUtil::LightController::LightType type, int id, double simulationTime)
+    float lightBrightness(SceneUtil::LightController::LightType type, std::int32_t id, double simulationTime)
     {
         const float phase = lightPhase(id);
 
@@ -328,7 +324,7 @@ namespace Rtx
         mBall.expandBy(osg::BoundingSpheref(emitter.mCentre, emitter.mReach));
     }
 
-    Misc::Result<std::optional<Light>, std::string_view> Glow::makeLight() const
+    Result<std::optional<Light>, std::string_view> Glow::makeLight() const
     {
         // An effect of nothing, or of a point, glows nothing; a ball that is not a number is not
         // `valid` either, and goes on to be refused with the rest of what is not finite.
@@ -352,7 +348,7 @@ namespace Rtx
             .mReach = radius * sGlowReachScale,
             .mSourceRadius = radius,
             .mClearance = radius,
-            .mTraits = Shaders::lightTraits(true, mClasses),
+            .mTraits = Shaders::lightTraits(Shaders::LIGHT_FILL, mClasses),
         });
     }
 
@@ -396,8 +392,8 @@ namespace Rtx
         return type;
     }
 
-    Misc::Result<std::optional<Light>, std::string_view> makeLight(
-        const SceneUtil::LightCommon& record, const osg::Vec3f& position, const double simulationTime, const int id)
+    Result<std::optional<Light>, std::string_view> makeLight(const SceneUtil::LightCommon& record,
+        const osg::Vec3f& position, const double simulationTime, const std::int32_t id)
     {
         if (!castsWherePlaced(record))
             return std::nullopt;

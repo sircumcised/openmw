@@ -1,49 +1,43 @@
 #include "actors.hpp"
 
+#include <algorithm>
 #include <array>
-#include <optional>
+#include <cstdint>
 
+#include <apps/openmw/mwbase/dialoguemanager.hpp>
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/soundmanager.hpp>
+#include <apps/openmw/mwbase/statemanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwrender/vismask.hpp>
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/datetimemanager.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/inventorystore.hpp>
+#include <apps/openmw/mwworld/player.hpp>
+#include <apps/openmw/mwworld/scene.hpp>
+#include <apps/openmw/mwworld/worldmodel.hpp>
+#include <components/debug/debuglog.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
-
-#include <components/debug/debuglog.hpp>
+#include <components/esm3/loadcrea.hpp>
+#include <components/esm3/loadgmst.hpp>
+#include <components/esm3/loadmgef.hpp>
+#include <components/esm3/loadstat.hpp>
+#include <components/misc/convert.hpp>
 #include <components/misc/mathutil.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/settings/values.hpp>
 
-#include <components/esm3/loadcrea.hpp>
-#include <components/esm3/loadgmst.hpp>
-#include <components/esm3/loadmgef.hpp>
-#include <components/esm3/loadstat.hpp>
-
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/class.hpp"
-#include "../mwworld/datetimemanager.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/inventorystore.hpp"
-#include "../mwworld/player.hpp"
-#include "../mwworld/scene.hpp"
-#include "../mwworld/worldmodel.hpp"
-
-#include "../mwbase/dialoguemanager.hpp"
-#include "../mwbase/environment.hpp"
-#include "../mwbase/luamanager.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/soundmanager.hpp"
-#include "../mwbase/statemanager.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwmechanics/aibreathe.hpp"
-
-#include "../mwrender/vismask.hpp"
-
-#include "../mwsound/constants.hpp"
-
 #include "actor.hpp"
 #include "actorutil.hpp"
+#include "aibreathe.hpp"
 #include "aicombataction.hpp"
 #include "aifollow.hpp"
 #include "aipursue.hpp"
@@ -60,7 +54,6 @@
 
 namespace
 {
-
     bool isConscious(const MWWorld::Ptr& ptr)
     {
         const MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
@@ -79,7 +72,7 @@ namespace
             {
                 if (((effect.mEffectId == ESM::MagicEffect::CommandHumanoid && isActorNpc)
                         || (effect.mEffectId == ESM::MagicEffect::CommandCreature && !isActorNpc))
-                    && effect.mMagnitude >= level)
+                    && effect.mMagnitude >= static_cast<float>(level))
                     return true;
             }
         }
@@ -166,9 +159,9 @@ namespace
     void soulTrap(const MWWorld::Ptr& creature)
     {
         const auto& stats = creature.getClass().getCreatureStats(creature);
-        if (!stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Soultrap).getMagnitude())
+        if (!static_cast<bool>(stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Soultrap).getMagnitude()))
             return;
-        const int creatureSoulValue = creature.get<ESM::Creature>()->mBase->mData.mSoul;
+        const std::int32_t creatureSoulValue = creature.get<ESM::Creature>()->mBase->mData.mSoul;
         if (creatureSoulValue <= 0)
             return;
         MWBase::World* const world = MWBase::Environment::get().getWorld();
@@ -189,12 +182,13 @@ namespace
                 MWWorld::ContainerStoreIterator gem = container.end();
                 float gemCapacity = std::numeric_limits<float>::max();
                 for (auto it = container.begin(MWWorld::ContainerStore::Type_Miscellaneous); it != container.end();
-                     ++it)
+                    ++it)
                 {
                     if (it->getClass().isSoulGem(*it))
                     {
-                        float thisGemCapacity = it->get<ESM::Miscellaneous>()->mBase->mData.mValue * fSoulgemMult;
-                        if (thisGemCapacity >= creatureSoulValue && thisGemCapacity < gemCapacity
+                        float thisGemCapacity
+                            = static_cast<float>(it->get<ESM::Miscellaneous>()->mBase->mData.mValue) * fSoulgemMult;
+                        if (thisGemCapacity >= static_cast<float>(creatureSoulValue) && thisGemCapacity < gemCapacity
                             && it->getCellRef().getSoul().empty())
                         {
                             gem = it;
@@ -223,7 +217,8 @@ namespace
                         creature.getRefData().getPosition().asVec3());
 
                 MWBase::Environment::get().getSoundManager()->playSound3D(
-                    creature.getRefData().getPosition().asVec3(), ESM::RefId::stringRefId("conjuration hit"), 1.f, 1.f);
+                    Misc::Convert::toGlm(creature.getRefData().getPosition().asVec3()),
+                    ESM::RefId::stringRefId("conjuration hit"), 1.f, 1.f);
                 return; // remove to get vanilla behaviour
             }
         }
@@ -233,7 +228,6 @@ namespace
     {
         ptr.getClass().getCreatureStats(ptr).getActiveSpells().unloadActor(ptr);
     }
-
 }
 
 namespace MWMechanics
@@ -256,7 +250,8 @@ namespace MWMechanics
                 case AttackType::Thrust:
                     return "thrust";
             }
-            throw std::logic_error("Invalid attack type value: " + std::to_string(static_cast<int>(attackType)));
+            throw std::logic_error(
+                "Invalid attack type value: " + std::to_string(static_cast<std::int32_t>(attackType)));
         }
 
         float getTimeToDestination(const AiPackage& package, const osg::Vec3f& position, float speed, float duration,
@@ -410,6 +405,25 @@ namespace MWMechanics
             controls.mPitchChange = rotationX;
             controls.mYawChange = rotationZ;
         }
+
+        // The target of a living actor's first Follow or Escort package,
+        // unless a Travel or Activate package precedes it
+        MWWorld::Ptr getSideWithTarget(const MWWorld::Ptr& actor)
+        {
+            if (actor.getRefData().getCustomData() == nullptr)
+                return {};
+            const CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+            if (stats.isDead())
+                return {};
+            for (const auto& package : stats.getAiSequence())
+            {
+                if (package->sideWithTarget())
+                    return package->getTarget();
+                if (package->getTypeId() > AiPackageTypeId::Wander && package->getTypeId() <= AiPackageTypeId::Activate)
+                    break;
+            }
+            return {};
+        }
     }
 
     void Actors::updateActor(const MWWorld::Ptr& ptr, float duration) const
@@ -520,8 +534,8 @@ namespace MWMechanics
 
         // Play a random voice greeting if the player gets too close
         const auto& gmst = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>();
-        static const int iGreetDistanceMultiplier = gmst.find("iGreetDistanceMultiplier")->mValue.getInteger();
-        static const int iGreetDuration = gmst.find("iGreetDuration")->mValue.getInteger();
+        static const std::int32_t iGreetDistanceMultiplier = gmst.find("iGreetDistanceMultiplier")->mValue.getInteger();
+        static const std::int32_t iGreetDuration = gmst.find("iGreetDuration")->mValue.getInteger();
         static const float fGreetDistanceReset = gmst.find("fGreetDistanceReset")->mValue.getFloat();
 
         const float helloDistance
@@ -533,7 +547,7 @@ namespace MWMechanics
         const osg::Vec3f dir = playerPos - actorPos;
         const float distSquared = dir.length2();
 
-        int greetingTimer = actorState.getGreetingTimer();
+        std::int32_t greetingTimer = actorState.getGreetingTimer();
         if (greetingState == GreetingState::None)
         {
             const CreatureStats& playerStats = player.getClass().getCreatureStats(player);
@@ -542,7 +556,7 @@ namespace MWMechanics
                 && MWBase::Environment::get().getMechanicsManager()->awarenessCheck(player, actor))
                 greetingTimer++;
 
-            constexpr int initialDelay = 2;
+            constexpr std::int32_t initialDelay = 2;
             if (greetingTimer >= initialDelay)
             {
                 greetingState = GreetingState::InProgress;
@@ -556,7 +570,8 @@ namespace MWMechanics
         {
             greetingTimer++;
 
-            static const int greetDuration = static_cast<int>(iGreetDuration / sUpdateHelloInterval);
+            static const auto greetDuration
+                = static_cast<std::int32_t>(static_cast<float>(iGreetDuration) / sUpdateHelloInterval);
             if (greetingTimer <= greetDuration)
                 turnActorToFacePlayer(actor, actorState, dir);
             else
@@ -629,9 +644,9 @@ namespace MWMechanics
         const osg::Vec3f actor1Pos(actor1.getRefData().getPosition().asVec3());
         const osg::Vec3f actor2Pos(actor2.getRefData().getPosition().asVec3());
         const float sqrDist = (actor1Pos - actor2Pos).length2();
-        const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
+        const std::int32_t actorsProcessingRange = Settings::game().mActorsProcessingRange;
 
-        if (sqrDist > actorsProcessingRange * actorsProcessingRange)
+        if (sqrDist > static_cast<float>(actorsProcessingRange * actorsProcessingRange))
             return;
 
         // If this is set to true, actor1 will start combat with actor2 if the awareness check at the end of the method
@@ -677,7 +692,7 @@ namespace MWMechanics
         MWWorld::Ptr player = MWMechanics::getPlayer();
         const std::set<MWWorld::Ptr>& playerAllies = cachedAllies.getActorsSidingWith(player);
 
-        bool isPlayerFollowerOrEscorter = playerAllies.find(actor1) != playerAllies.end();
+        bool isPlayerFollowerOrEscorter = playerAllies.contains(actor1);
 
         // If actor2 and at least one actor2 are in combat with actor1, actor1 and its allies start combat with them
         // Doesn't apply for player followers/escorters
@@ -698,7 +713,7 @@ namespace MWMechanics
                         mechanicsManager->startCombat(actor1, actor2, &allies2);
                         // Also have actor1's allies start combat
                         for (const MWWorld::Ptr& ally1 : allies1)
-                            if (ally1 != player)
+                            if (ally1 != player && isActive(ally1))
                                 mechanicsManager->startCombat(ally1, actor2, &allies2);
                         return;
                     }
@@ -735,7 +750,7 @@ namespace MWMechanics
         // Do aggression check if actor2 is the player or a player follower or escorter
         if (!aggressive)
         {
-            if (againstPlayer || playerAllies.find(actor2) != playerAllies.end())
+            if (againstPlayer || playerAllies.contains(actor2))
             {
                 // Player followers and escorters with high fight should not initiate combat with the player or with
                 // other player followers or escorters
@@ -843,7 +858,7 @@ namespace MWMechanics
                     {
                         if (caster.getClass().isNpc() && caster.getClass().getNpcStats(caster).isWerewolf())
                             caster.getClass().getNpcStats(caster).addWerewolfKill();
-                        if (caster == player || playerFollowers.find(caster) != playerFollowers.end())
+                        if (caster == player || playerFollowers.contains(caster))
                         {
                             MWBase::Environment::get().getMechanicsManager()->actorKilled(creature, player);
                             actorKilled = true;
@@ -880,8 +895,7 @@ namespace MWMechanics
             const auto [health, magicka] = getRestorationPerHourOfSleep(ptr);
 
             DynamicStat<float> stat = stats.getHealth();
-            stat.setCurrent(
-                static_cast<float>(static_cast<double>(stat.getCurrent()) + static_cast<double>(health) * hours));
+            stat.setCurrent(static_cast<float>(stat.getCurrent() + health * hours));
             stats.setHealth(stat);
 
             double restoreHours = hours;
@@ -899,7 +913,7 @@ namespace MWMechanics
                     if (timeScale == 0.0)
                         timeScale = 1;
 
-                    restoreHours = std::max(0.0, hours - static_cast<double>(remainingTime) * timeScale / 3600.0);
+                    restoreHours = std::max(0.0, hours - remainingTime * timeScale / 3600.f);
                 }
                 else if (remainingTime == -1)
                     restoreHours = 0;
@@ -908,8 +922,7 @@ namespace MWMechanics
             if (restoreHours > 0)
             {
                 stat = stats.getMagicka();
-                stat.setCurrent(static_cast<float>(
-                    static_cast<double>(stat.getCurrent()) + static_cast<double>(magicka) * restoreHours));
+                stat.setCurrent(static_cast<float>(stat.getCurrent() + magicka * restoreHours));
                 stats.setMagicka(stat);
             }
         }
@@ -928,14 +941,12 @@ namespace MWMechanics
         const float endurance = stats.getAttribute(ESM::Attribute::Endurance).getModified();
 
         float normalizedEncumbrance = ptr.getClass().getNormalizedEncumbrance(ptr);
-        if (normalizedEncumbrance > 1)
-            normalizedEncumbrance = 1;
+        normalizedEncumbrance = std::min<float>(normalizedEncumbrance, 1);
 
         const float x
             = (fFatigueReturnBase + fFatigueReturnMult * (1 - normalizedEncumbrance)) * (fEndFatigueMult * endurance);
 
-        fatigue.setCurrent(
-            static_cast<float>(static_cast<double>(fatigue.getCurrent()) + static_cast<double>(3600 * x) * hours));
+        fatigue.setCurrent(static_cast<float>(fatigue.getCurrent() + 3600 * x * hours));
         stats.setFatigue(fatigue);
     }
 
@@ -989,163 +1000,177 @@ namespace MWMechanics
         return it->second->getCharacterController().isSneaking();
     }
 
-    static void updateDrowning(const MWWorld::Ptr& ptr, float duration, bool isKnockedOut, bool isPlayer)
+    bool Actors::isActive(const MWWorld::Ptr& ptr) const
     {
-        const auto& actorClass = ptr.getClass();
-        NpcStats& stats = actorClass.getNpcStats(ptr);
-
-        // When npc stats are just initialized, mTimeToStartDrowning == -1 and we should get value from GMST
-        static const float fHoldBreathTime = MWBase::Environment::get()
-                                                 .getESMStore()
-                                                 ->get<ESM::GameSetting>()
-                                                 .find("fHoldBreathTime")
-                                                 ->mValue.getFloat();
-        if (stats.getTimeToStartDrowning() == -1.f)
-            stats.setTimeToStartDrowning(fHoldBreathTime);
-
-        if (!isPlayer && stats.getTimeToStartDrowning() < fHoldBreathTime / 2)
-        {
-            AiSequence& seq = actorClass.getCreatureStats(ptr).getAiSequence();
-            if (seq.getTypeId() != AiPackageTypeId::Breathe) // Only add it once
-                seq.stack(AiBreathe(), ptr);
-        }
-
-        const MWBase::World* const world = MWBase::Environment::get().getWorld();
-        const bool isUnderwater = world->isUnderwater(ptr.getCell(), ptr.getRefData().getPosition().asVec3());
-        const bool walkingOnWater = world->isWalkingOnWater(ptr);
-        const bool knockedOutUnderwater = isKnockedOut && (isUnderwater || walkingOnWater);
-        if ((world->isSubmerged(ptr) || knockedOutUnderwater)
-            && stats.getMagicEffects().getOrDefault(ESM::MagicEffect::WaterBreathing).getMagnitude() == 0)
-        {
-            float timeLeft = 0.0f;
-            if (knockedOutUnderwater)
-                stats.setTimeToStartDrowning(0);
-            else
-            {
-                timeLeft = stats.getTimeToStartDrowning() - duration;
-                if (timeLeft < 0.0f)
-                    timeLeft = 0.0f;
-                stats.setTimeToStartDrowning(timeLeft);
-            }
-
-            const bool godmode = isPlayer && world->getGodModeState();
-
-            if (timeLeft == 0.0f && !godmode)
-            {
-                // If drowning, apply 3 points of damage per second
-                static const float fSuffocationDamage
-                    = world->getStore().get<ESM::GameSetting>().find("fSuffocationDamage")->mValue.getFloat();
-                DynamicStat<float> health = stats.getHealth();
-                health.setCurrent(health.getCurrent() - fSuffocationDamage * duration);
-                stats.setHealth(health);
-
-                // Play a drowning sound
-                MWBase::SoundManager* sndmgr = MWBase::Environment::get().getSoundManager();
-                auto soundDrown = ESM::RefId::stringRefId("drown");
-                if (!sndmgr->getSoundPlaying(ptr, soundDrown))
-                    sndmgr->playSound3D(ptr, soundDrown, 1.0f, 1.0f);
-
-                if (isPlayer)
-                    MWBase::Environment::get().getWindowManager()->activateHitOverlay(false);
-            }
-        }
-        else
-            stats.setTimeToStartDrowning(fHoldBreathTime);
+        return mIndex.contains(ptr.mRef);
     }
 
-    static void updateEquippedLight(const MWWorld::Ptr& ptr, float duration, bool mayEquip)
+    namespace
     {
-        const bool isPlayer = (ptr == getPlayer());
-
-        const auto& actorClass = ptr.getClass();
-        auto& inventoryStore = actorClass.getInventoryStore(ptr);
-
-        auto heldIter = inventoryStore.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
-
-        /**
-         * Automatically equip NPCs torches at night and unequip them at day
-         */
-        if (!isPlayer)
+        void updateDrowning(const MWWorld::Ptr& ptr, float duration, bool isKnockedOut, bool isPlayer)
         {
-            auto torchIter = std::find_if(std::begin(inventoryStore), std::end(inventoryStore), [&](auto entry) {
-                return entry.getType() == ESM::Light::sRecordId && entry.getClass().canBeEquipped(entry, ptr).first;
-            });
-            if (mayEquip)
+            const auto& actorClass = ptr.getClass();
+            NpcStats& stats = actorClass.getNpcStats(ptr);
+
+            // When npc stats are just initialized, mTimeToStartDrowning == -1 and we should get value from GMST
+            static const float fHoldBreathTime = MWBase::Environment::get()
+                                                     .getESMStore()
+                                                     ->get<ESM::GameSetting>()
+                                                     .find("fHoldBreathTime")
+                                                     ->mValue.getFloat();
+            if (stats.getTimeToStartDrowning() == -1.f)
+                stats.setTimeToStartDrowning(fHoldBreathTime);
+
+            if (!isPlayer && stats.getTimeToStartDrowning() < fHoldBreathTime / 2)
             {
-                if (torchIter != inventoryStore.end())
+                AiSequence& seq = actorClass.getCreatureStats(ptr).getAiSequence();
+                if (seq.getTypeId() != AiPackageTypeId::Breathe) // Only add it once
+                    seq.stack(AiBreathe(), ptr);
+            }
+
+            const MWBase::World* const world = MWBase::Environment::get().getWorld();
+            const bool isUnderwater = world->isUnderwater(ptr.getCell(), ptr.getRefData().getPosition().asVec3());
+            const bool walkingOnWater = world->isWalkingOnWater(ptr);
+            const bool knockedOutUnderwater = isKnockedOut && (isUnderwater || walkingOnWater);
+            if ((world->isSubmerged(ptr) || knockedOutUnderwater)
+                && stats.getMagicEffects().getOrDefault(ESM::MagicEffect::WaterBreathing).getMagnitude() == 0)
+            {
+                float timeLeft = 0.0f;
+                if (knockedOutUnderwater)
+                    stats.setTimeToStartDrowning(0);
+                else
                 {
-                    if (!actorClass.getCreatureStats(ptr).getAiSequence().isInCombat())
+                    timeLeft = stats.getTimeToStartDrowning() - duration;
+                    timeLeft = std::max(timeLeft, 0.0f);
+                    stats.setTimeToStartDrowning(timeLeft);
+                }
+
+                const bool godmode = isPlayer && world->getGodModeState();
+
+                if (timeLeft == 0.0f && !godmode)
+                {
+                    // If drowning, apply 3 points of damage per second
+                    static const float fSuffocationDamage
+                        = world->getStore().get<ESM::GameSetting>().find("fSuffocationDamage")->mValue.getFloat();
+                    DynamicStat<float> health = stats.getHealth();
+                    health.setCurrent(health.getCurrent() - fSuffocationDamage * duration);
+                    stats.setHealth(health);
+
+                    // Play a drowning sound
+                    MWBase::SoundManager* sndmgr = MWBase::Environment::get().getSoundManager();
+                    auto soundDrown = ESM::RefId::stringRefId("drown");
+                    if (!sndmgr->getSoundPlaying(ptr, soundDrown))
+                        sndmgr->playSound3D(ptr, soundDrown, 1.0f, 1.0f);
+
+                    if (isPlayer)
+                        MWBase::Environment::get().getWindowManager()->activateHitOverlay(false);
+                }
+            }
+            else
+                stats.setTimeToStartDrowning(fHoldBreathTime);
+        }
+
+        void updateEquippedLight(const MWWorld::Ptr& ptr, float duration, bool mayEquip)
+        {
+            const bool isPlayer = (ptr == getPlayer());
+
+            const auto& actorClass = ptr.getClass();
+            auto& inventoryStore = actorClass.getInventoryStore(ptr);
+
+            auto heldIter = inventoryStore.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
+
+            /**
+             * Automatically equip NPCs torches at night and unequip them at day
+             */
+            if (!isPlayer)
+            {
+                // A loop of its own, since libstdc++ 15's `std::find_if` asks for its loop unrolled, which Clang cannot
+                // do where the step may throw and warns of at the release link, the one place no switch names the
+                // warning (`docs/build.md`, "A loop the release link warns of is written by hand").
+                auto torchIter = inventoryStore.begin();
+                for (; torchIter != inventoryStore.end(); ++torchIter)
+                {
+                    const MWWorld::Ptr entry = *torchIter;
+                    if (entry.getType() == ESM::Light::sRecordId && entry.getClass().canBeEquipped(entry, ptr).first)
+                        break;
+                }
+                if (mayEquip)
+                {
+                    if (torchIter != inventoryStore.end())
                     {
-                        // For non-hostile NPCs, unequip whatever is in the left slot in favor of a light.
-                        if (heldIter != inventoryStore.end() && heldIter->getType() != ESM::Light::sRecordId)
-                            inventoryStore.unequipItem(*heldIter);
+                        if (!actorClass.getCreatureStats(ptr).getAiSequence().isInCombat())
+                        {
+                            // For non-hostile NPCs, unequip whatever is in the left slot in favor of a light.
+                            if (heldIter != inventoryStore.end() && heldIter->getType() != ESM::Light::sRecordId)
+                                inventoryStore.unequipItem(*heldIter);
+                        }
+                        else if (heldIter == inventoryStore.end() || heldIter->getType() == ESM::Light::sRecordId)
+                        {
+                            // For hostile NPCs, see if they have anything better to equip first
+                            auto shield = inventoryStore.getPreferredShield();
+                            if (shield != inventoryStore.end())
+                                inventoryStore.equip(MWWorld::InventoryStore::Slot_CarriedLeft, shield);
+                        }
+
+                        heldIter = inventoryStore.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
+
+                        // If we have a torch and can equip it, then equip it now.
+                        if (heldIter == inventoryStore.end())
+                        {
+                            inventoryStore.equip(MWWorld::InventoryStore::Slot_CarriedLeft, torchIter);
+                        }
                     }
-                    else if (heldIter == inventoryStore.end() || heldIter->getType() == ESM::Light::sRecordId)
+                }
+                else
+                {
+                    if (heldIter != inventoryStore.end() && heldIter->getType() == ESM::Light::sRecordId)
                     {
-                        // For hostile NPCs, see if they have anything better to equip first
+                        // At day, unequip lights and auto equip shields
                         auto shield = inventoryStore.getPreferredShield();
                         if (shield != inventoryStore.end())
                             inventoryStore.equip(MWWorld::InventoryStore::Slot_CarriedLeft, shield);
-                    }
-
-                    heldIter = inventoryStore.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
-
-                    // If we have a torch and can equip it, then equip it now.
-                    if (heldIter == inventoryStore.end())
-                    {
-                        inventoryStore.equip(MWWorld::InventoryStore::Slot_CarriedLeft, torchIter);
+                        else
+                            inventoryStore.unequipSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
                     }
                 }
             }
-            else
+
+            heldIter = inventoryStore.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
+
+            // If holding a light...
+            const auto world = MWBase::Environment::get().getWorld();
+            MWRender::Animation* anim = world->getAnimation(ptr);
+            if (heldIter.getType() == MWWorld::ContainerStore::Type_Light && anim && anim->getCarriedLeftShown())
             {
-                if (heldIter != inventoryStore.end() && heldIter->getType() == ESM::Light::sRecordId)
-                {
-                    // At day, unequip lights and auto equip shields
-                    auto shield = inventoryStore.getPreferredShield();
-                    if (shield != inventoryStore.end())
-                        inventoryStore.equip(MWWorld::InventoryStore::Slot_CarriedLeft, shield);
-                    else
-                        inventoryStore.unequipSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
-                }
-            }
-        }
-
-        heldIter = inventoryStore.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
-
-        // If holding a light...
-        const auto world = MWBase::Environment::get().getWorld();
-        MWRender::Animation* anim = world->getAnimation(ptr);
-        if (heldIter.getType() == MWWorld::ContainerStore::Type_Light && anim && anim->getCarriedLeftShown())
-        {
-            // Use time from the player's light
-            if (isPlayer)
-            {
-                float timeRemaining = heldIter->getClass().getRemainingUsageTime(*heldIter);
-
-                // -1 is infinite light source. Other negative values are treated as 0.
-                if (timeRemaining != -1.0f)
-                {
-                    timeRemaining -= duration;
-                    if (timeRemaining <= 0.f)
-                    {
-                        inventoryStore.remove(*heldIter, 1); // remove it
-                        return;
-                    }
-
-                    heldIter->getClass().setRemainingUsageTime(*heldIter, timeRemaining);
-                }
-            }
-
-            // Both NPC and player lights extinguish in water.
-            if (world->isSwimming(ptr))
-            {
-                inventoryStore.remove(*heldIter, 1); // remove it
-
-                // ...But, only the player makes a sound.
+                // Use time from the player's light
                 if (isPlayer)
-                    MWBase::Environment::get().getSoundManager()->playSound(
-                        ESM::RefId::stringRefId("torch out"), 1.0, 1.0, MWSound::Type::Sfx, MWSound::PlayMode::NoEnv);
+                {
+                    float timeRemaining = heldIter->getClass().getRemainingUsageTime(*heldIter);
+
+                    // -1 is infinite light source. Other negative values are treated as 0.
+                    if (timeRemaining != -1.0f)
+                    {
+                        timeRemaining -= duration;
+                        if (timeRemaining <= 0.f)
+                        {
+                            inventoryStore.remove(*heldIter, 1); // remove it
+                            return;
+                        }
+
+                        heldIter->getClass().setRemainingUsageTime(*heldIter, timeRemaining);
+                    }
+                }
+
+                // Both NPC and player lights extinguish in water.
+                if (world->isSwimming(ptr))
+                {
+                    inventoryStore.remove(*heldIter, 1); // remove it
+
+                    // ...But, only the player makes a sound.
+                    if (isPlayer)
+                        MWBase::Environment::get().getSoundManager()->playSound(ESM::RefId::stringRefId("torch out"),
+                            1.0, 1.0, MWSound::Type::Sfx, MWSound::PlayMode::NoEnv);
+                }
             }
         }
     }
@@ -1177,7 +1202,8 @@ namespace MWMechanics
             && creatureStats.getMagicEffects().getOrDefault(ESM::MagicEffect::CalmHumanoid).getMagnitude() == 0)
         {
             const MWWorld::ESMStore& esmStore = world->getStore();
-            static const int cutoff = esmStore.get<ESM::GameSetting>().find("iCrimeThreshold")->mValue.getInteger();
+            static const std::int32_t cutoff
+                = esmStore.get<ESM::GameSetting>().find("iCrimeThreshold")->mValue.getInteger();
             // Force dialogue on sight if bounty is greater than the cutoff
             // In vanilla morrowind, the greeting dialogue is scripted to either arrest the player (< 5000 bounty) or
             // attack (>= 5000 bounty)
@@ -1186,7 +1212,7 @@ namespace MWMechanics
                 // or so?
                 && world->getLOS(ptr, player) && mechanicsManager->awarenessCheck(player, ptr))
             {
-                static const int iCrimeThresholdMultiplier
+                static const std::int32_t iCrimeThresholdMultiplier
                     = esmStore.get<ESM::GameSetting>().find("iCrimeThresholdMultiplier")->mValue.getInteger();
                 if (playerStats.getBounty() >= cutoff * iCrimeThresholdMultiplier)
                 {
@@ -1257,8 +1283,8 @@ namespace MWMechanics
 
         const float dist
             = (player.getRefData().getPosition().asVec3() - ptr.getRefData().getPosition().asVec3()).length();
-        const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
-        if (dist > actorsProcessingRange)
+        const std::int32_t actorsProcessingRange = Settings::game().mActorsProcessingRange;
+        if (dist > static_cast<float>(actorsProcessingRange))
         {
             ptr.getRefData().getBaseNode()->setNodeMask(0);
             return;
@@ -1268,8 +1294,8 @@ namespace MWMechanics
 
         // Fade away actors on large distance (>90% of actor's processing distance)
         float visibilityRatio = 1.0;
-        const float fadeStartDistance = actorsProcessingRange * 0.9f;
-        const float fadeEndDistance = static_cast<float>(actorsProcessingRange);
+        const float fadeStartDistance = static_cast<float>(actorsProcessingRange) * 0.9f;
+        const auto fadeEndDistance = static_cast<float>(actorsProcessingRange);
         const float fadeRatio = (dist - fadeStartDistance) / (fadeEndDistance - fadeStartDistance);
         if (fadeRatio > 0)
             visibilityRatio -= std::max(0.f, fadeRatio);
@@ -1390,12 +1416,12 @@ namespace MWMechanics
                 continue; // Don't interfere with player controls.
 
             const float maxSpeed = cached.mMaxSpeed;
-            if (maxSpeed == 0.0f)
+            if (maxSpeed == 0.0)
                 continue; // Can't move, so there is no sense to predict collisions.
 
             Movement& movement = cached.mMovement;
             const osg::Vec2f origMovement(movement.mPosition[0], movement.mPosition[1]);
-            const bool isMoving = static_cast<double>(origMovement.length2()) > 0.01;
+            const bool isMoving = origMovement.length2() > 0.01;
             if (movement.mPosition[1] < 0)
                 continue; // Actors can not see others when move backward.
 
@@ -1562,7 +1588,7 @@ namespace MWMechanics
                 if (!playerHitAttemptActor.isInCell())
                     player.getClass().getCreatureStats(player).setHitAttemptActor({});
             }
-            const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
+            const std::int32_t actorsProcessingRange = Settings::game().mActorsProcessingRange;
 
             // AI and magic effects update
             for (Actor& actor : mActors)
@@ -1576,7 +1602,8 @@ namespace MWMechanics
 
                 const float distSqr = (playerPos - actor.getPtr().getRefData().getPosition().asVec3()).length2();
                 // AI processing is only done within given distance to the player.
-                const bool inProcessingRange = distSqr <= actorsProcessingRange * actorsProcessingRange;
+                const bool inProcessingRange
+                    = distSqr <= static_cast<float>(actorsProcessingRange * actorsProcessingRange);
 
                 // If dead or no longer in combat, no longer store any actors who attempted to hit us. Also remove for
                 // the player.
@@ -1701,10 +1728,11 @@ namespace MWMechanics
                     MWMechanics::AiSequence& seq = stats.getAiSequence();
                     alwaysActive = !seq.isEmpty() && seq.getActivePackage().alwaysActive();
                 }
-                const bool inRange = isPlayer || dist <= actorsProcessingRange || alwaysActive;
-                const int activeFlag = isPlayer ? 2 : 1; // Can be changed back to '2' to keep updating bounding boxes
-                                                         // off screen (more accurate, but slower)
-                const int active = inRange ? activeFlag : 0;
+                const bool inRange = isPlayer || dist <= static_cast<float>(actorsProcessingRange) || alwaysActive;
+                const std::int32_t activeFlag
+                    = isPlayer ? 2 : 1; // Can be changed back to '2' to keep updating bounding boxes
+                                        // off screen (more accurate, but slower)
+                const std::int32_t active = inRange ? activeFlag : 0;
 
                 CharacterController& ctrl = actor.getCharacterController();
                 ctrl.setActive(active);
@@ -1907,14 +1935,14 @@ namespace MWMechanics
 
     void Actors::rest(double hours, bool sleep) const
     {
-        float duration = static_cast<float>(hours * 3600);
+        auto duration = static_cast<float>(hours * 3600);
         const float timeScale = MWBase::Environment::get().getWorld()->getTimeManager()->getGameTimeScale();
         if (timeScale != 0.f)
             duration /= timeScale;
 
         const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
         const osg::Vec3f playerPos = player.getRefData().getPosition().asVec3();
-        const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
+        const std::int32_t actorsProcessingRange = Settings::game().mActorsProcessingRange;
 
         for (const Actor& actor : mActors)
         {
@@ -1931,7 +1959,7 @@ namespace MWMechanics
 
             if ((!actor.getPtr().getRefData().getBaseNode())
                 || (playerPos - actor.getPtr().getRefData().getPosition().asVec3()).length2()
-                    > actorsProcessingRange * actorsProcessingRange)
+                    > static_cast<float>(actorsProcessingRange * actorsProcessingRange))
                 continue;
 
             // Get rid of effects pending removal so they are not applied when resting
@@ -2023,7 +2051,7 @@ namespace MWMechanics
         mSneakTimer += duration;
     }
 
-    int Actors::getHoursToRest(const MWWorld::Ptr& ptr) const
+    std::int32_t Actors::getHoursToRest(const MWWorld::Ptr& ptr) const
     {
         const auto [healthPerHour, magickaPerHour] = getRestorationPerHourOfSleep(ptr);
 
@@ -2037,10 +2065,10 @@ namespace MWMechanics
             ? (stats.getMagicka().getModified() - stats.getMagicka().getCurrent()) / magickaPerHour
             : 1.0f;
 
-        return static_cast<int>(std::ceil(std::max(1.f, std::max(healthHours, magickaHours))));
+        return static_cast<std::int32_t>(std::ceil(std::max(1.f, std::max(healthHours, magickaHours))));
     }
 
-    int Actors::countDeaths(const ESM::RefId& id) const
+    std::int32_t Actors::countDeaths(const ESM::RefId& id) const
     {
         const auto iter = mDeathCount.find(id);
         if (iter != mDeathCount.end())
@@ -2055,8 +2083,8 @@ namespace MWMechanics
             iter->second->getCharacterController().forceStateUpdate();
     }
 
-    bool Actors::playAnimationGroup(
-        const MWWorld::Ptr& ptr, std::string_view groupName, int mode, uint32_t number, bool scripted) const
+    bool Actors::playAnimationGroup(const MWWorld::Ptr& ptr, std::string_view groupName, std::int32_t mode,
+        std::uint32_t number, bool scripted) const
     {
         const auto iter = mIndex.find(ptr.mRef);
         if (iter != mIndex.end())
@@ -2071,8 +2099,8 @@ namespace MWMechanics
         }
     }
 
-    bool Actors::playAnimationGroupLua(const MWWorld::Ptr& ptr, std::string_view groupName, uint32_t loops, float speed,
-        std::string_view startKey, std::string_view stopKey, bool forceLoop)
+    bool Actors::playAnimationGroupLua(const MWWorld::Ptr& ptr, std::string_view groupName, std::uint32_t loops,
+        float speed, std::string_view startKey, std::string_view stopKey, bool forceLoop)
     {
         const auto iter = mIndex.find(ptr.mRef);
         if (iter != mIndex.end())
@@ -2199,12 +2227,39 @@ namespace MWMechanics
                     {
                         list.push_back(iteratedActor);
                     }
+                    else
+                    {
+                        // Inactive actors aren't in mActors. An inactive one following this actor is found by going up
+                        // the chain of inactive targets from here
+                        MWWorld::Ptr follower = package->getTarget();
+                        std::vector<MWWorld::Ptr> visited;
+                        while (!follower.isEmpty() && !isActive(follower)
+                            && std::find(visited.begin(), visited.end(), follower) == visited.end())
+                        {
+                            const MWWorld::Ptr target = getSideWithTarget(follower);
+                            if (target == actorPtr)
+                            {
+                                list.push_back(follower);
+                                break;
+                            }
+                            visited.push_back(follower);
+                            follower = target;
+                        }
+                    }
                     break;
                 }
                 else if (package->getTypeId() > AiPackageTypeId::Wander
                     && package->getTypeId() <= AiPackageTypeId::Activate) // Don't count "fake" package types
                     break;
             }
+        }
+
+        // An inactive actor isn't in mActors, but still sides with its own Follow or Escort target
+        if (!actorPtr.isEmpty() && !isActive(actorPtr))
+        {
+            const MWWorld::Ptr target = getSideWithTarget(actorPtr);
+            if (!target.isEmpty())
+                list.push_back(target);
         }
         return list;
     }
@@ -2241,9 +2296,9 @@ namespace MWMechanics
                 getActorsSidingWith(follower, out, excludeInfighting);
     }
 
-    std::vector<int> Actors::getActorsFollowingIndices(const MWWorld::Ptr& actor) const
+    std::vector<std::int32_t> Actors::getActorsFollowingIndices(const MWWorld::Ptr& actor) const
     {
-        std::vector<int> list;
+        std::vector<std::int32_t> list;
         forEachFollowingPackage(
             mActors, actor, getPlayer(), [&](const Actor&, const std::shared_ptr<AiPackage>& package) {
                 if (package->followTargetThroughDoors() && package->targetIs(actor))
@@ -2259,14 +2314,14 @@ namespace MWMechanics
         return list;
     }
 
-    std::map<int, MWWorld::Ptr> Actors::getActorsFollowingByIndex(const MWWorld::Ptr& actor) const
+    std::map<std::int32_t, MWWorld::Ptr> Actors::getActorsFollowingByIndex(const MWWorld::Ptr& actor) const
     {
-        std::map<int, MWWorld::Ptr> map;
+        std::map<std::int32_t, MWWorld::Ptr> map;
         forEachFollowingPackage(
             mActors, actor, getPlayer(), [&](const Actor& otherActor, const std::shared_ptr<AiPackage>& package) {
                 if (package->followTargetThroughDoors() && package->targetIs(actor))
                 {
-                    const int index = static_cast<const AiFollow*>(package.get())->getFollowIndex();
+                    const std::int32_t index = static_cast<const AiFollow*>(package.get())->getFollowIndex();
                     map[index] = otherActor.getPtr();
                     return false;
                 }
@@ -2314,7 +2369,7 @@ namespace MWMechanics
             if (stats.isDead() || neighbor == actor || neighbor.getClass().isPureWaterCreature(neighbor))
                 continue;
 
-            const bool isFollower = followers.find(neighbor) != followers.end();
+            const bool isFollower = followers.contains(neighbor);
 
             if (stats.getAiSequence().isInCombat(actor) || (MWMechanics::isAggressive(neighbor, actor) && !isFollower))
                 list.push_back(neighbor);
@@ -2333,14 +2388,14 @@ namespace MWMechanics
         writer.endRecord(ESM::REC_DCOU);
     }
 
-    void Actors::readRecord(ESM::ESMReader& reader, uint32_t type)
+    void Actors::readRecord(ESM::ESMReader& reader, std::uint32_t type)
     {
         if (type == ESM::REC_DCOU)
         {
             while (reader.isNextSub("ID__"))
             {
                 ESM::RefId id = reader.getRefId();
-                int count;
+                std::int32_t count = 0;
                 reader.getHNT(count, "COUN");
                 if (MWBase::Environment::get().getESMStore()->find(id))
                     mDeathCount[id] = count;
@@ -2396,7 +2451,7 @@ namespace MWMechanics
         return it->second->getCharacterController().isAttackingOrSpell();
     }
 
-    int Actors::getGreetingTimer(const MWWorld::Ptr& ptr) const
+    std::int32_t Actors::getGreetingTimer(const MWWorld::Ptr& ptr) const
     {
         const auto it = mIndex.find(ptr.mRef);
         if (it == mIndex.end())

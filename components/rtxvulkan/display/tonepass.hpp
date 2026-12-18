@@ -7,6 +7,7 @@
 #include <components/rtxvulkan/device/memory/formats.hpp>
 #include <components/rtxvulkan/device/memory/image.hpp>
 #include <components/rtxvulkan/pipeline/computepipeline.hpp>
+#include <components/rtxvulkan/present/presenttarget.hpp>
 #include <components/rtxvulkan/shaders/shared/tone.h>
 
 namespace Rtx
@@ -16,8 +17,8 @@ namespace Rtx
 
     /// What one run of the curve is over. A frame's and a picture's inside the interface differ
     /// in the pyramid and the sun's share and in nothing else, so the two are one record and not
-    /// two argument lists — five of the fields below are an `Image`, and a list of them takes any
-    /// two of the five in either order.
+    /// two argument lists — four of the fields below are an `Image`, and a list of them takes any
+    /// two of the four in either order.
     struct Tone
     {
         /// The finished frame in linear radiance, in `VK_IMAGE_LAYOUT_GENERAL`.
@@ -40,10 +41,6 @@ namespace Rtx
         /// reads — `packSurfaceDistance`.
         const Image& mSurface;
 
-        /// What Night-Eye's lift is multiplied by at the same extent, `CHANNEL_LIFT`, which the pass
-        /// samples bilinearly.
-        const Image& mLift;
-
         /// The pyramid's finest level, in `VK_IMAGE_LAYOUT_GENERAL`, or null where nothing built
         /// one — a doll, a map tile, a frame too small to halve.
         const Image* mBloom = nullptr;
@@ -51,7 +48,8 @@ namespace Rtx
         /// The scene's texture descriptor set, bound at `SET_TEXTURES`.
         VkDescriptorSet mTextures = VK_NULL_HANDLE;
 
-        /// The displayable image, in `VK_IMAGE_LAYOUT_GENERAL`: `sTargetFormat`, or `sDeepFormat`.
+        /// The displayable image, in `VK_IMAGE_LAYOUT_GENERAL`: `PresentTarget::sShownFormat`, or
+        /// `PresentTarget::sDeepFormat`.
         const Image& mTarget;
 
         /// How much of the target to encode from its top-left corner — a corner of it for a
@@ -69,14 +67,6 @@ namespace Rtx
     class TonePass
     {
     public:
-        /// What the curve writes the finished picture in, and so what every pass drawn over it —
-        /// the lines, the interface — is compiled against, and what the targets are made in. Not
-        /// display-encoded by the hardware, because the curve encoded it already.
-        static constexpr VkFormat sTargetFormat = toVulkanFormat(TONE_TARGET_FORMAT);
-
-        /// What a summed frame's picture is written in beside it, `TONE_DEEP_FORMAT`.
-        static constexpr VkFormat sDeepFormat = toVulkanFormat(TONE_DEEP_FORMAT);
-
         /// @param textureLayout the scene's bindless textures, which this samples the star sheet
         ///        out of — `ToneConstants::mStars` says why the field is drawn here.
         TonePass(const Device& device, const SetLayout& textureLayout);
@@ -84,6 +74,7 @@ namespace Rtx
         void record(VkCommandBuffer commands, const Tone& what, GpuTimer* timer) const;
 
     private:
+        PipelineLayout mLayout;
         ComputePipeline<Shaders::ToneConstants> mPipeline;
 
         /// Linear and clamped, which is what the tent the pyramid is spread with is counted in.

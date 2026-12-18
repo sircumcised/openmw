@@ -1,8 +1,9 @@
-#ifndef GAME_MWMECHANICS_AIPACKAGE_H
-#define GAME_MWMECHANICS_AIPACKAGE_H
+#pragma once
 
+#include <cstdint>
 #include <memory>
 
+#include <apps/openmw/mwworld/ptr.hpp>
 #include <components/detournavigator/areatype.hpp>
 
 #include "aipackagetypeid.hpp"
@@ -10,8 +11,6 @@
 #include "aitimer.hpp"
 #include "obstacle.hpp"
 #include "pathfinding.hpp"
-
-#include "../mwworld/ptr.hpp"
 
 namespace ESM
 {
@@ -36,7 +35,7 @@ namespace MWMechanics
     public:
         struct Options
         {
-            unsigned int mPriority = 0;
+            std::uint32_t mPriority = 0;
             bool mUseVariableSpeed = false;
             bool mSideWithTarget = false;
             bool mFollowTargetThroughDoors = false;
@@ -70,15 +69,14 @@ namespace MWMechanics
         /// Updates and runs the package (Should run every frame)
         /// \return Package completed?
         virtual bool execute(
-            const MWWorld::Ptr& actor, CharacterController& characterController, AiState& state, float duration)
-            = 0;
+            const MWWorld::Ptr& actor, CharacterController& characterController, AiState& state, float duration) = 0;
 
         /// Returns the TypeID of the AiPackage
         /// \see enum TypeId
         AiPackageTypeId getTypeId() const { return mTypeId; }
 
         /// Higher number is higher priority (0 being the lowest)
-        unsigned int getPriority() const { return mOptions.mPriority; }
+        std::uint32_t getPriority() const { return mOptions.mPriority; }
 
         /// Check if package use movement with variable speed
         bool useVariableSpeed() const { return mOptions.mUseVariableSpeed; }
@@ -113,7 +111,7 @@ namespace MWMechanics
 
         virtual osg::Vec3f getDestination() const { return osg::Vec3f(0, 0, 0); }
 
-        virtual std::optional<int> getDistance() const { return std::nullopt; }
+        virtual std::optional<std::int32_t> getDistance() const { return std::nullopt; }
 
         virtual std::optional<float> getDuration() const { return std::nullopt; }
 
@@ -175,7 +173,7 @@ namespace MWMechanics
         mutable ESM::RefNum mTargetActor;
         osg::Vec3f mShortcutFailPos; // position of last shortcut fail
         float mLastDestinationTolerance = 0;
-        short mRotateOnTheRunChecks = 0; // attempts to check rotation to the pathpoint on the run possibility
+        std::int16_t mRotateOnTheRunChecks = 0; // attempts to check rotation to the pathpoint on the run possibility
         mutable bool mTargetNotFound = false;
         bool mIsShortcutting = false; // if shortcutting at the moment
         bool mShortcutProhibited = false; // shortcutting may be prohibited after unsuccessful attempt
@@ -186,5 +184,3 @@ namespace MWMechanics
         bool isNearInactiveCell(osg::Vec3f position);
     };
 }
-
-#endif

@@ -5,7 +5,15 @@
 #include <components/files/conversion.hpp>
 #include <components/misc/strings/conversion.hpp>
 
-static std::mutex sLock;
+namespace
+{
+    std::mutex sLock;
+}
+
+std::unique_lock<std::mutex> Debug::lockLog()
+{
+    return std::unique_lock(sLock);
+}
 
 Debug::Level Log::sMinDebugLevel = Debug::All;
 bool Log::sWriteLevel = false;
@@ -23,7 +31,7 @@ Log::Log(Debug::Level level)
     if (!sWriteLevel)
         return;
 
-    std::cout << static_cast<unsigned char>(level);
+    std::cout << static_cast<char>(level);
 }
 
 Log::~Log()

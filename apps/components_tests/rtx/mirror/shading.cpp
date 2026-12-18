@@ -4,10 +4,12 @@
 
 #include <gtest/gtest.h>
 
+#include <osg/PolygonMode>
 #include <osg/StateSet>
 #include <osg/Uniform>
 #include <osg/ref_ptr>
 
+#include <components/rtx/common/runs.hpp>
 #include <components/rtx/mirror/chainkeys.hpp>
 #include <components/rtx/mirror/released.hpp>
 #include <components/rtx/mirror/shading.hpp>
@@ -35,19 +37,79 @@ namespace Rtx
             // and the fade of the link above carried down.
             MirrorPass pass;
             ChainKeys keys(pass);
-            const Shading first = Shading::under({}, *bare, false, &keys);
+            const Shading first = Shading::under({}, *bare, {}, &keys);
             EXPECT_EQ(first.mStateSet, bare.get());
             EXPECT_EQ(first.mFade.mPlacement, 1.0f);
+            EXPECT_FALSE(first.mAnimated);
             EXPECT_FALSE(first.mAnimatedThrough);
+            EXPECT_TRUE(first.mFlipbooks.empty());
+
+            // A controller's copy is animated whether or not a flipbook turns it, and carries the run of those
+            // that do.
+            const Rtx::Run flipbooks{ .mOffset = 3, .mCount = 2 };
+            const Shading turned
+                = Shading::under({}, *bare, Shading::Controlled{ .mRewritten = true, .mFlipbooks = flipbooks }, &keys);
+            EXPECT_TRUE(turned.mAnimated);
+            EXPECT_TRUE(turned.mAnimatedThrough);
+            EXPECT_EQ(turned.mFlipbooks, flipbooks);
+            const Shading written = Shading::under({}, *bare, Shading::Controlled{ .mRewritten = true }, &keys);
+            EXPECT_TRUE(written.mAnimated);
+            EXPECT_TRUE(written.mFlipbooks.empty());
+
+            // A template's link carries its flipbooks and is nobody's to rewrite.
+            const Shading rested = Shading::under({}, *bare, Shading::Controlled{ .mFlipbooks = flipbooks }, &keys);
+            EXPECT_FALSE(rested.mAnimated);
+            EXPECT_FALSE(rested.mAnimatedThrough);
+            EXPECT_EQ(rested.mFlipbooks, flipbooks);
 
             const Shading controller{ .mStateSet = bare.get(),
                 .mFade = Fade{ .mPlacement = 0.25f, .mActor = 0.5f },
                 .mAnimated = true,
                 .mAnimatedThrough = true };
-            const Shading below = Shading::under(std::span(&controller, 1), *bare, false, &keys);
+            const Shading below = Shading::under(std::span(&controller, 1), *bare, {}, &keys);
             EXPECT_FALSE(below.mAnimated) << "a link was animated for its controller above";
             EXPECT_TRUE(below.mAnimatedThrough) << "what stands under a controller is not animated by it";
             EXPECT_EQ(below.mFade.mPlacement, 0.25f) << "the fade above was not carried down";
+        }
+
+        /// **A wireframe's faces are lines all the way down the chain**, as OpenGL resolves the nearest
+        /// `osg::PolygonMode` (`linesThrough`): a parent's lines reach a child that states nothing, a child that
+        /// fills again is faces, a parent's `OVERRIDE` holds against that child, and a `PROTECTED` child fills
+        /// through it. Points are no faces either; a back drawn as lines leaves the front a face.
+        TEST(RtxShadingTest, aWireframeIsLinesDownTheChainAsOpenGLResolvesIt)
+        {
+            const auto stating = [](osg::PolygonMode::Mode front, osg::StateAttribute::OverrideValue flags) {
+                osg::ref_ptr<osg::StateSet> state = new osg::StateSet;
+                osg::ref_ptr<osg::PolygonMode> mode = new osg::PolygonMode;
+                mode->setMode(osg::PolygonMode::FRONT, front);
+                state->setAttribute(mode, flags);
+                return state;
+            };
+            const auto through = [](std::initializer_list<const osg::StateSet*> chain) {
+                std::vector<Shading> links;
+                for (const osg::StateSet* state : chain)
+                    links.push_back(Shading::under(links, *state, {}, nullptr));
+                return linesThrough(links);
+            };
+            const osg::ref_ptr<osg::StateSet> bare = new osg::StateSet;
+            const osg::ref_ptr<osg::StateSet> lines = stating(osg::PolygonMode::LINE, osg::StateAttribute::ON);
+            const osg::ref_ptr<osg::StateSet> points = stating(osg::PolygonMode::POINT, osg::StateAttribute::ON);
+            const osg::ref_ptr<osg::StateSet> fill = stating(osg::PolygonMode::FILL, osg::StateAttribute::ON);
+            const osg::ref_ptr<osg::StateSet> forced = stating(osg::PolygonMode::LINE, osg::StateAttribute::OVERRIDE);
+            const osg::ref_ptr<osg::StateSet> kept = stating(osg::PolygonMode::FILL, osg::StateAttribute::PROTECTED);
+
+            EXPECT_FALSE(through({ bare.get() }));
+            EXPECT_FALSE(linesThrough({}));
+            EXPECT_TRUE(through({ lines.get() }));
+            EXPECT_TRUE(through({ points.get() }));
+            EXPECT_TRUE(through({ lines.get(), bare.get() })) << "a child stating nothing";
+            EXPECT_FALSE(through({ lines.get(), fill.get() })) << "a child that fills again";
+            EXPECT_TRUE(through({ forced.get(), fill.get() })) << "an override above";
+            EXPECT_FALSE(through({ forced.get(), kept.get() })) << "a protected child under an override";
+
+            osg::ref_ptr<osg::StateSet> backLines = new osg::StateSet;
+            backLines->setAttribute(new osg::PolygonMode(osg::PolygonMode::BACK, osg::PolygonMode::LINE));
+            EXPECT_FALSE(through({ backLines.get() })) << "the back drawn as lines";
         }
 
         /// **A chain is keyed by every link that states anything** (`ChainKeys`). Two parents that
@@ -73,7 +135,7 @@ namespace Rtx
                 std::vector<Shading> chain;
                 const osg::StateSet* key = nullptr;
                 for (const osg::StateSet* link : links)
-                    key = chain.emplace_back(Shading::under(chain, *link, false, &keys)).materialKey();
+                    key = chain.emplace_back(Shading::under(chain, *link, {}, &keys)).materialKey();
                 return key;
             };
 
@@ -100,10 +162,10 @@ namespace Rtx
             EXPECT_EQ(keys.size(), 2u) << "the pair under the second parent is held by nothing";
             EXPECT_EQ(keyOf({ first.get(), shared.get(), second.get() }), deeper) << "a held key is found again";
 
-            // **Let go of into the sink, as a material's sweep lets go of its key**: what the sink
-            // holds is no hold on a key. Each pair that goes puts what it held in the sink: its key,
-            // the key above it and its own link, three references. One pair went at the first sweep
-            // and two go at this one, beside the key the sink was handed: 3 + 1 + 2 · 3 = 10.
+            // **Let go of into the sink, as a material's sweep lets go of its key**: what the sink holds is no hold on
+            // a key. Each pair that goes puts its key, the key above it and its own link in the sink, three references;
+            // one pair went at the first sweep and two go at this one, beside the key the sink was handed:
+            // 3 + 1 + 2 · 3 = 10.
             released.keep(held);
             held = nullptr;
 
@@ -133,15 +195,13 @@ namespace Rtx
 
         /// The fade the game writes is read, and the alpha beside it is multiplied into it.
         ///
-        /// `MWRender::TransparencyUpdater` writes `actorFade`, and Invisibility and Chameleon ride
-        /// `alpha` on the same state set. Three quarters of a half is three eighths, and the
-        /// inherited fade is replaced rather than multiplied — the nearest state set that carries
-        /// the pair is the whole answer.
+        /// `MWRender::TransparencyUpdater` writes `actorFade`, and Invisibility and Chameleon ride `alpha` on the same
+        /// state set. Three quarters of a half is three eighths, and the inherited fade is replaced rather than
+        /// multiplied: the nearest state set carrying the pair is the whole answer.
         ///
-        /// **And a nearer `alpha` replaces the actor's and keeps its fade**, as the rasterizer's
-        /// state stack resolves the two uniforms apart: a cast effect's root on an invisible caster
-        /// states an `alpha` of one, so the placement under it is faded by the actor's three
-        /// quarters alone, and the material reads its own `alpha`.
+        /// **And a nearer `alpha` replaces the actor's and keeps its fade**, as the rasterizer's state stack resolves
+        /// the two uniforms apart: a cast effect's root on an invisible caster states an `alpha` of one, so the
+        /// placement under it is faded by the actor's three quarters alone, and the material reads its own `alpha`.
         TEST(RtxShadingTest, theFadeAndTheAlphaAreMultipliedAndANearerAlphaReplacesTheActors)
         {
             const osg::ref_ptr<osg::StateSet> fading = new osg::StateSet;

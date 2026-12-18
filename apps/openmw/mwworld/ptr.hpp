@@ -1,7 +1,8 @@
-#ifndef GAME_MWWORLD_PTR_H
-#define GAME_MWWORLD_PTR_H
+#pragma once
 
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -35,7 +36,7 @@ namespace MWWorld
         // Note 1: ids are not sequential. E.g. for a creature `getType` returns 0x41455243.
         // Note 2: Life is not easy and full of surprises. For example
         //         prison marker reuses ESM::Door record. Player is ESM::NPC.
-        unsigned int getType() const
+        std::uint32_t getType() const
         {
             if (mRef != nullptr)
                 return mRef->getType();
@@ -108,7 +109,7 @@ namespace MWWorld
             result += mRef->getTypeDescription();
             result += ", ";
             result += mRef->mRef.getRefId().toDebugString();
-            result += ")";
+            result += ')';
             return result;
         }
 
@@ -138,6 +139,8 @@ namespace MWWorld
     class Ptr : public PtrBase<std::remove_const_t>
     {
     public:
+        // Default-constructs the empty Ptr, and converts from a reference.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         Ptr(LiveCellRefBase* liveCellRef = nullptr, CellStoreType* cell = nullptr)
             : PtrBase(liveCellRef, cell, nullptr)
         {
@@ -149,10 +152,13 @@ namespace MWWorld
     class ConstPtr : public PtrBase<std::add_const_t>
     {
     public:
+        // A Ptr converts to the ConstPtr of the same object, as a pointer does to a pointer to const.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         ConstPtr(const Ptr& ptr)
             : PtrBase(ptr.mRef, ptr.mCell, ptr.mContainerStore)
         {
         }
+        // NOLINTNEXTLINE(google-explicit-constructor)
         ConstPtr(const LiveCellRefBase* liveCellRef = nullptr, const CellStoreType* cell = nullptr)
             : PtrBase(liveCellRef, cell, nullptr)
         {
@@ -188,10 +194,8 @@ namespace MWWorld
         Id mId;
 
         mutable Ptr mPtr;
-        mutable size_t mLastUpdate = 0;
+        mutable std::size_t mLastUpdate = 0;
 
         void update() const;
     };
 }
-
-#endif

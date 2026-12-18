@@ -26,11 +26,15 @@
 */
 #include "loadpgrd.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <stdexcept>
+#include <utility>
+
+#include <components/esm/refid.hpp> // FIXME: for mEditorId workaround
 
 #include "reader.hpp"
-#include <components/esm/refid.hpp> // FIXME: for mEditorId workaround
-//#include "writer.hpp"
+// #include "writer.hpp"
 
 void ESM4::Pathgrid::load(ESM4::Reader& reader)
 {
@@ -50,7 +54,7 @@ void ESM4::Pathgrid::load(ESM4::Reader& reader)
             case ESM::fourCC("PGRP"):
             {
                 std::size_t numNodes = subHdr.dataSize / sizeof(PGRP);
-                if (numNodes != std::size_t(mData)) // keep gcc quiet
+                if (std::cmp_not_equal(numNodes, mData)) // keep gcc quiet
                     throw std::runtime_error("ESM4::PGRD::load numNodes mismatch");
 
                 mNodes.resize(numNodes);
@@ -58,7 +62,7 @@ void ESM4::Pathgrid::load(ESM4::Reader& reader)
                 {
                     reader.get(mNodes.at(i));
 
-                    if (int(mNodes.at(i).z) % 2 == 0)
+                    if (static_cast<std::int32_t>(mNodes.at(i).z) % 2 == 0)
                         mNodes.at(i).priority = 0;
                     else
                         mNodes.at(i).priority = 1;
@@ -68,13 +72,13 @@ void ESM4::Pathgrid::load(ESM4::Reader& reader)
             }
             case ESM::fourCC("PGRR"):
             {
-                PGRR link;
+                PGRR link{};
 
-                for (std::size_t i = 0; i < std::size_t(mData); ++i) // keep gcc quiet
+                for (std::size_t i = 0; std::cmp_less(i, mData); ++i) // keep gcc quiet
                 {
                     for (std::size_t j = 0; j < mNodes[i].numLinks; ++j)
                     {
-                        link.startNode = std::int16_t(i);
+                        link.startNode = static_cast<std::int16_t>(i);
 
                         reader.get(link.endNode);
                         if (link.endNode == -1)
@@ -108,7 +112,7 @@ void ESM4::Pathgrid::load(ESM4::Reader& reader)
                 PGRL objLink;
                 reader.getFormId(objLink.object);
                 //                                        object             linkedNode
-                std::size_t numNodes = (subHdr.dataSize - sizeof(int32_t)) / sizeof(int32_t);
+                std::size_t numNodes = (subHdr.dataSize - sizeof(std::int32_t)) / sizeof(std::int32_t);
 
                 objLink.linkedNodes.resize(numNodes);
                 for (std::size_t i = 0; i < numNodes; ++i)
@@ -120,27 +124,7 @@ void ESM4::Pathgrid::load(ESM4::Reader& reader)
             }
             case ESM::fourCC("PGAG"):
             {
-#if 0
-                std::vector<unsigned char> mDataBuf(subHdr.dataSize);
-                reader.get(mDataBuf.data(), subHdr.dataSize);
-
-                std::ostringstream ss;
-                ss << mEditorId << " " << ESM::printName(subHdr.typeId) << ":size " << subHdr.dataSize << "\n";
-                for (std::size_t i = 0; i < subHdr.dataSize; ++i)
-                {
-                    //if (mDataBuf[i] > 64 && mDataBuf[i] < 91) // looks like printable ascii char
-                        //ss << (char)(mDataBuf[i]) << " ";
-                    //else
-                        ss << std::setfill('0') << std::setw(2) << std::hex << (int)(mDataBuf[i]);
-                    if ((i & 0x000f) == 0xf) // wrap around
-                        ss << "\n";
-                    else if (i < subHdr.dataSize-1)
-                        ss << " ";
-                }
-                std::cout << ss.str() << std::endl;
-#else
                 reader.skipSubRecordData();
-#endif
                 break;
             }
             default:

@@ -13,11 +13,12 @@
 
 #include <vulkan/vulkan_core.h>
 
-#include <apps/components_tests/rtx/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/hostwritten.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/probekernel.hpp>
 #include <components/rtx/shaders/storageformat.h>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
-#include <components/rtxvulkan/device/memory/barriers.hpp>
 #include <components/rtxvulkan/device/memory/buffer.hpp>
 #include <components/rtxvulkan/device/memory/formats.hpp>
 #include <components/rtxvulkan/device/memory/image.hpp>
@@ -85,21 +86,6 @@ namespace Rtx
             return moments;
         }
 
-        constexpr std::array<VkDescriptorSetLayoutBinding, 6> sRoundBindings{
-            VkDescriptorSetLayoutBinding{ Shaders::UNORM_ROUND_BIND_VALUES, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
-                VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
-            VkDescriptorSetLayoutBinding{ Shaders::UNORM_ROUND_BIND_WORDS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
-                VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
-            VkDescriptorSetLayoutBinding{ Shaders::UNORM_ROUND_BIND_ROUNDED, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
-                VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
-            VkDescriptorSetLayoutBinding{ Shaders::UNORM_ROUND_BIND_MEANS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
-                VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
-            VkDescriptorSetLayoutBinding{ Shaders::UNORM_ROUND_BIND_VARIANCES, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
-                VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
-            VkDescriptorSetLayoutBinding{ Shaders::UNORM_ROUND_BIND_NEAREST, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
-                VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
-        };
-
         /// What the rounding probe made of each float and word.
         struct Rounded
         {
@@ -114,17 +100,13 @@ namespace Rtx
             Rounded round(const std::vector<float>& values, const std::vector<std::uint32_t>& words)
             {
                 const Device& device = getDevice();
-                const ComputePipeline<Shaders::UnormRoundConstants> pipeline(
-                    device, sRoundBindings, {}, "unormround.comp.spv", "unorm round");
                 const auto count = static_cast<std::uint32_t>(values.size());
                 const VkDeviceSize bytes = count * sizeof(std::uint32_t);
 
-                Buffer valuesIn
-                    = Buffer::hostWritten(device, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "unorm round values");
-                valuesIn.write(std::span<const float>(values));
-                Buffer wordsIn
-                    = Buffer::hostWritten(device, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "unorm round words");
-                wordsIn.write(std::span<const std::uint32_t>(words));
+                const Buffer valuesIn = Testing::hostWritten(
+                    getPool(), std::span<const float>(values), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+                const Buffer wordsIn = Testing::hostWritten(
+                    getPool(), std::span<const std::uint32_t>(words), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
                 const Buffer rounded
                     = Buffer::readBack(device, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "unorm round rounded");
                 const Buffer means
@@ -134,22 +116,14 @@ namespace Rtx
                 const Buffer nearest
                     = Buffer::readBack(device, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "unorm round nearest");
 
-                DescriptorWrites writes(pipeline);
-                const auto bind = [&](std::uint32_t binding, const Buffer& buffer) {
-                    writes.buffer(binding, VkDescriptorBufferInfo{ buffer.getHandle(), 0, VK_WHOLE_SIZE });
-                };
-                bind(Shaders::UNORM_ROUND_BIND_VALUES, valuesIn);
-                bind(Shaders::UNORM_ROUND_BIND_WORDS, wordsIn);
-                bind(Shaders::UNORM_ROUND_BIND_ROUNDED, rounded);
-                bind(Shaders::UNORM_ROUND_BIND_MEANS, means);
-                bind(Shaders::UNORM_ROUND_BIND_VARIANCES, variances);
-                bind(Shaders::UNORM_ROUND_BIND_NEAREST, nearest);
-
-                getPool().submitAndWait([&](VkCommandBuffer commands) {
-                    dispatch(commands, pipeline, writes, Shaders::UnormRoundConstants{ .mCount = count },
-                        Groups::along(count, Shaders::UNORM_ROUND_WORKGROUP));
-                    handOver(commands, Use::sBufferComputeWrite, Use::sBufferHostRead);
-                });
+                const std::array buffers{ Testing::ProbeBuffer{ Shaders::UNORM_ROUND_BIND_VALUES, &valuesIn },
+                    Testing::ProbeBuffer{ Shaders::UNORM_ROUND_BIND_WORDS, &wordsIn },
+                    Testing::ProbeBuffer{ Shaders::UNORM_ROUND_BIND_ROUNDED, &rounded },
+                    Testing::ProbeBuffer{ Shaders::UNORM_ROUND_BIND_MEANS, &means },
+                    Testing::ProbeBuffer{ Shaders::UNORM_ROUND_BIND_VARIANCES, &variances },
+                    Testing::ProbeBuffer{ Shaders::UNORM_ROUND_BIND_NEAREST, &nearest } };
+                Testing::runProbe(getPool(), "unormround.comp.spv", buffers,
+                    Shaders::UnormRoundConstants{ .mCount = count }, count, Shaders::UNORM_ROUND_WORKGROUP);
 
                 const auto* roundedOut = static_cast<const std::uint32_t*>(rounded.map());
                 const auto* meansOut = static_cast<const float*>(means.map());
@@ -169,45 +143,24 @@ namespace Rtx
                 std::uint32_t lanes, bool packed)
             {
                 const Device& device = getDevice();
-                constexpr std::array<VkDescriptorSetLayoutBinding, 3> bindings{
-                    VkDescriptorSetLayoutBinding{ Shaders::SHADOW_MOMENTS_PROBE_BIND_BITS,
-                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
-                    VkDescriptorSetLayoutBinding{ Shaders::SHADOW_MOMENTS_PROBE_BIND_DAMPING,
-                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
-                    VkDescriptorSetLayoutBinding{ Shaders::SHADOW_MOMENTS_PROBE_BIND_MOMENTS,
-                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr },
-                };
-                const ComputePipeline<Shaders::ShadowMomentsProbeConstants> pipeline(
-                    device, bindings, {}, "shadowmoments.comp.spv", "shadow moments");
+                const Buffer bitsIn = Testing::hostWritten(
+                    getPool(), std::span<const std::uint32_t>(bits), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+                const Buffer dampingIn = Testing::hostWritten(
+                    getPool(), std::span<const float>(damping), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+                const Buffer out = Buffer::readBack(device, static_cast<std::size_t>(lanes) * 4 * sizeof(float),
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "shadow moments");
 
-                Buffer bitsIn = Buffer::hostWritten(device, bits.size() * sizeof(std::uint32_t),
-                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "shadow moments bits");
-                bitsIn.write(std::span<const std::uint32_t>(bits));
-                Buffer dampingIn = Buffer::hostWritten(device, damping.size() * sizeof(float),
-                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "shadow moments damping");
-                dampingIn.write(std::span<const float>(damping));
-                const Buffer out = Buffer::readBack(
-                    device, lanes * 4 * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "shadow moments");
-
-                DescriptorWrites writes(pipeline);
-                writes.buffer(Shaders::SHADOW_MOMENTS_PROBE_BIND_BITS,
-                    VkDescriptorBufferInfo{ bitsIn.getHandle(), 0, VK_WHOLE_SIZE });
-                writes.buffer(Shaders::SHADOW_MOMENTS_PROBE_BIND_DAMPING,
-                    VkDescriptorBufferInfo{ dampingIn.getHandle(), 0, VK_WHOLE_SIZE });
-                writes.buffer(Shaders::SHADOW_MOMENTS_PROBE_BIND_MOMENTS,
-                    VkDescriptorBufferInfo{ out.getHandle(), 0, VK_WHOLE_SIZE });
-
-                getPool().submitAndWait([&](VkCommandBuffer commands) {
-                    dispatch(commands, pipeline, writes,
-                        Shaders::ShadowMomentsProbeConstants{ .mLanes = lanes,
-                            .mFrames = static_cast<std::uint32_t>(damping.size()),
-                            .mPacked = packed ? 1u : 0u },
-                        Groups::along(lanes, Shaders::SHADOW_MOMENTS_PROBE_WORKGROUP));
-                    handOver(commands, Use::sBufferComputeWrite, Use::sBufferHostRead);
-                });
+                const std::array buffers{ Testing::ProbeBuffer{ Shaders::SHADOW_MOMENTS_PROBE_BIND_BITS, &bitsIn },
+                    Testing::ProbeBuffer{ Shaders::SHADOW_MOMENTS_PROBE_BIND_DAMPING, &dampingIn },
+                    Testing::ProbeBuffer{ Shaders::SHADOW_MOMENTS_PROBE_BIND_MOMENTS, &out } };
+                Testing::runProbe(getPool(), "shadowmoments.comp.spv", buffers,
+                    Shaders::ShadowMomentsProbeConstants{ .mLanes = lanes,
+                        .mFrames = static_cast<std::uint32_t>(damping.size()),
+                        .mPacked = packed ? 1u : 0u },
+                    lanes, Shaders::SHADOW_MOMENTS_PROBE_WORKGROUP);
 
                 const auto* values = static_cast<const float*>(out.map());
-                return std::vector<float>(values, values + lanes * 4);
+                return std::vector<float>(values, values + static_cast<std::size_t>(lanes * 4));
             }
 
             /// The words of `count` running means kept as a shadow field's are, each blended toward
@@ -220,8 +173,9 @@ namespace Rtx
                 constexpr std::array<VkDescriptorSetLayoutBinding, 1> bindings{ VkDescriptorSetLayoutBinding{
                     Shaders::UNORM_MEAN_BIND_HISTORY, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT,
                     nullptr } };
+                const PipelineLayout layout = computeLayout<Shaders::UnormMeanConstants>(device, bindings);
                 const ComputePipeline<Shaders::UnormMeanConstants> pipeline(
-                    device, bindings, {}, "unormmean.comp.spv", "unorm mean");
+                    device, { .mLayout = layout, .mModule = "unormmean.comp.spv", .mName = "unorm mean" });
 
                 const Image history(MemoryUse::Essential, device,
                     ImageDescription{ .mWidth = count,
@@ -258,18 +212,17 @@ namespace Rtx
             }
         };
 
-        /// **A shadow word's mean is rounded exactly, and read back exactly**, on every device: the
-        /// shader rounds in integers on the float's bits, and reads a step back by one pinned multiply.
+        /// **A shadow word's mean is rounded exactly, and read back exactly**, on every device: the shader rounds in
+        /// integers on the float's bits, and reads a step back by one pinned multiply.
         ///
-        /// - **Rounded by its word**, each float stands as `unorm16Of` computes it exactly: up from the
-        ///   step under it where the share of a step it stands above it, in 2^-24ths, passes the word.
-        ///   Each at the words either side of its own share, nought, the nearest's and the largest:
-        ///   nought and one, a half, the least step, 2^-40 and the float under it, where the share
-        ///   leaves the word's reach, values past either end, every float whose product with 65535
-        ///   rounds up onto 1, 2, 255, 32768 or 60001, and 4096 drawn in `[0, 1]`.
-        /// - **Read back**, each of the 65536 steps is the float of its index times
-        ///   `2^-16 + 2^-32`, within an ulp of the step's exact value, and the ends are nought and
-        ///   one: `65535 × (2^-16 + 2^-32) = 1 - 2^-32`, which rounds to one.
+        /// - **Rounded by its word**, each float stands as `unorm16Of` computes it exactly: up from the step under it
+        ///   where the share of a step it stands above it, in 2^-24ths, passes the word. Checked at the words either
+        ///   side of each share and at the edges: nought, one, a half, the least step, 2^-40, values past either end,
+        ///   every float whose product with 65535 rounds up onto 1, 2, 255, 32768 or 60001, and 4096 drawn in `[0,
+        ///   1]`.
+        /// - **Read back**, each of the 65536 steps is the float of its index times `2^-16 + 2^-32`, within an ulp of
+        ///   the step's exact value, and the ends are nought and one: `65535 × (2^-16 + 2^-32) = 1 - 2^-32`, which
+        ///   rounds to one.
         /// - **Its variance is the nearest half**, `SHADOW_NO_RECEIVER` among them, exactly.
         TEST_F(RtxShadowWordTest, aShadowWordRoundsItsMeanExactlyAndReadsItBackExactly)
         {
@@ -303,9 +256,11 @@ namespace Rtx
                 }
             }
             ASSERT_EQ(hairs, 5u) << "a step lost the float whose product rounds up onto it";
+            // The same sequence each run, on purpose.
+            // NOLINTNEXTLINE(bugprone-random-generator-seed)
             std::mt19937 draws(20261009u);
             std::uniform_real_distribution<float> inUnit(0.0f, 1.0f);
-            for (int i = 0; i < 4096; ++i)
+            for (std::int32_t i = 0; i < 4096; ++i)
                 add(inUnit(draws));
 
             std::uniform_int_distribution<std::uint32_t> anyWord(0u, 0xffffffu);
@@ -337,20 +292,17 @@ namespace Rtx
             EXPECT_EQ(rounded.mMeans[65535], 1.0f);
         }
 
-        /// **A running mean kept in a shadow word keeps its target where the shader rounds it at
-        /// random, and stalls under it where it rounds to the nearest step.** 4096 means, each
-        /// blended toward 0.4 of a step past step 32767 at the temporal pass's weight, keeping 0.95,
-        /// 512 times from nought: 0.95^512 is 4 × 10^-12, so the start is long gone.
+        /// **A running mean kept in a shadow word keeps its target where the shader rounds it at random, and stalls
+        /// under it where it rounds to the nearest step.** 4096 means, each blended toward 0.4 of a step past step
+        /// 32767 at the temporal pass's weight (keeping 0.95), 512 times from nought: 0.95^512 is 4 × 10^-12, so the
+        /// start is long gone.
         ///
-        /// - **To the nearest**, a blend moves the mean by a twentieth of what it lacks, and the
-        ///   rounding drops that once it is under half a step: every mean stops where it lacks under
-        ///   ten steps. Exactly where is the host's to say, through the same pinned blend
-        ///   (`target × (1 - kept) + mean × kept`) and the same rounding: at step 32758, 9.4 steps
-        ///   and 1.4 × 10^-4 under.
-        /// - **At random**, the stored value's mean is the value, so the mean of the means is the
-        ///   target. Each store adds noise of half a step at most, 2^-17, so a mean's deviation stands
-        ///   under `2^-17 / sqrt(1 - 0.95²)`, 2.4 × 10^-5, and the mean of 4096 under 3.8 × 10^-7:
-        ///   within 2 × 10^-6 by more than five deviations.
+        /// - **To the nearest**, a blend moves the mean by a twentieth of what it lacks, and the rounding drops that
+        ///   once it is under half a step: every mean stops where it lacks under ten steps. Exactly where is the
+        ///   host's to say, through the same pinned blend and rounding: step 32758, 9.4 steps under.
+        /// - **At random**, the stored value's mean is the value, so the mean of the means is the target. Each store
+        ///   adds noise of half a step at most, 2^-17, so a mean's deviation stands under `2^-17 / sqrt(1 - 0.95²)`,
+        ///   2.4 × 10^-5, and the mean of 4096 under 3.8 × 10^-7: within 2 × 10^-6 by more than five deviations.
         TEST_F(RtxShadowWordTest, aRunningMeanInAShadowWordKeepsItsTargetWhereRoundedAtRandom)
         {
             constexpr std::uint32_t count = 4096;
@@ -372,23 +324,19 @@ namespace Rtx
             EXPECT_NEAR(sum / count, static_cast<double>(target), 2e-6) << "a mean rounded at random settled elsewhere";
         }
 
-        /// **A field's moments are Welford's under the cap and running means past it, and their
-        /// packed store moves neither.** 4096 lanes, each drawing bits at a chance of its own from
-        /// 0.05 to 0.95, 400 frames, the count damped to 0.3 of itself at frame 200 as a history that
-        /// stood off is (`shadowtiles.comp`).
+        /// **A field's moments are Welford's under the cap and running means past it, and their packed store moves
+        /// neither.** 4096 lanes, each drawing bits at a chance of its own from 0.05 to 0.95, 400 frames, the count
+        /// damped to 0.3 of itself at frame 200 as a history that stood off is (`shadowtiles.comp`).
         ///
-        /// - **Kept as they are**, each lane's moments are the rule worked in doubles
-        ///   (`momentsAfter`), to the float's rounding, and its count stands at the cap, 128: the
-        ///   damping took it to 38.4, and the 199 frames after count it back past the cap. **Without
-        ///   the cap the sum holds every frame's**: about 400 × 0.1825 a lane, the mean of `p(1 - p)`
-        ///   over the chances, where the capped one settles toward 128 × 0.1825 and stands near 30
-        ///   after the damping, so the lanes' sums stand 2.4 times apart.
-        /// - **Packed and read back each frame**, every store rounded at random, the lanes' means of
-        ///   the mean, the sum and the variance stand where the unpacked ones do: a mean's store adds
-        ///   noise of half a unorm step, 7.6 × 10^-6, and the sum's half of a half's step, 2^-12 of
-        ///   it, each held over about 128 frames of the running mean; averaged over 4096 lanes, the
-        ///   bounds below are more than five deviations wide. Each count is 128 either way, which a
-        ///   half holds exactly.
+        /// - **Kept as they are**, each lane's moments are the rule worked in doubles (`momentsAfter`), to the float's
+        ///   rounding, and its count stands at the cap, 128: the damping took it to 38.4, and the 199 frames after
+        ///   count it back past the cap. **Without the cap the sum holds every frame's**: about 400 × 0.1825 a lane,
+        ///   where the capped one settles near 30 after the damping, so the lanes' sums stand 2.4 times apart.
+        /// - **Packed and read back each frame**, every store rounded at random, the lanes' means of the mean, the sum
+        ///   and the variance stand where the unpacked ones do: a mean's store adds noise of half a unorm step, 7.6 ×
+        ///   10^-6, and the sum's half of a half's step, each held over about 128 frames of the running mean; averaged
+        ///   over 4096 lanes, the bounds below are more than five deviations wide. Each count is 128 either way, which
+        ///   a half holds exactly.
         TEST_F(RtxShadowWordTest, aFieldsMomentsAreWelfordsUnderTheCapAndRunningMeansPastIt)
         {
             constexpr std::uint32_t lanes = 4096;
@@ -398,6 +346,8 @@ namespace Rtx
             std::vector<float> damping(frames, 1.0f);
             damping[200] = 0.3f;
             std::vector<std::uint32_t> bits(static_cast<std::size_t>(lanes) * frames);
+            // The same sequence each run, on purpose.
+            // NOLINTNEXTLINE(bugprone-random-generator-seed)
             std::mt19937 draws(20261010u);
             std::uniform_real_distribution<double> inUnit(0.0, 1.0);
             std::vector<double> chances(lanes);
@@ -418,7 +368,7 @@ namespace Rtx
             for (std::uint32_t lane = 0; lane < lanes; ++lane)
             {
                 const Moments expected = momentsAfter(bits, damping, lanes, lane, Shaders::SHADOW_MOMENT_FRAMES);
-                const float* kept = &unpacked[lane * 4];
+                const float* kept = &unpacked[static_cast<std::size_t>(lane) * 4];
                 EXPECT_NEAR(kept[0], expected.mMean, 1e-5) << "lane " << lane;
                 EXPECT_NEAR(kept[1], expected.mDeviations, 1e-4 * std::max(1.0, expected.mDeviations))
                     << "lane " << lane;
@@ -429,7 +379,8 @@ namespace Rtx
                 cappedSum += expected.mDeviations;
                 uncappedSum
                     += momentsAfter(bits, damping, lanes, lane, std::numeric_limits<double>::infinity()).mDeviations;
-                meanApart += static_cast<double>(packed[lane * 4]) - static_cast<double>(kept[0]);
+                meanApart
+                    += static_cast<double>(packed[static_cast<std::size_t>(lane) * 4]) - static_cast<double>(kept[0]);
                 sumApart += static_cast<double>(packed[lane * 4 + 1]) - static_cast<double>(kept[1]);
                 varianceApart += static_cast<double>(packed[lane * 4 + 3]) - static_cast<double>(kept[3]);
             }

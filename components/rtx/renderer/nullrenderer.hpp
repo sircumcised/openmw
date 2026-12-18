@@ -11,40 +11,61 @@
 #include <components/rtx/common/cardaddress.hpp>
 #include <components/rtx/common/index.hpp>
 #include <components/rtx/common/jobprogress.hpp>
+#include <components/rtx/common/slots.hpp>
 #include <components/rtx/frame/frameextents.hpp>
 #include <components/rtx/frame/reconstruction.hpp>
+#include <components/rtx/frame/renderprofile.hpp>
 #include <components/rtx/frame/upscale.hpp>
 #include <components/rtx/image/texturedata.hpp>
-#include <components/rtx/renderer/verticalsync.hpp>
 #include <components/rtx/scene/refusal.hpp>
 
+#include "framedescriber.hpp"
+#include "framereport.hpp"
 #include "framesinflight.hpp"
 #include "guirenderer.hpp"
 #include "memoryreport.hpp"
+#include "nulldevice.hpp"
 #include "picturerenderer.hpp"
 #include "renderer.hpp"
+#include "rendereroptions.hpp"
 #include "sceneholder.hpp"
+#include "scenestats.hpp"
 #include "slot.hpp"
+#include "verticalsync.hpp"
 
 namespace Rtx
 {
     /// **A renderer that keeps every promise and draws nothing**, with no graphics API under it: the
     /// game's ray tracer, its mirror, its ring, its interface and its pictures run whole above it,
-    /// on a machine with no device — CI's runners, where upstream's integration tests drive the
-    /// game. The null RHI of Unreal (`-nullrhi`) and Godot's headless display server, at the one
-    /// seam this tree has for it. What a picture comes to is black: `readPixels` and `readDeepPixels`
-    /// answer a frame of noughts, and `takeGuiCopy` a copy of noughts once a trace left one.
-    class NullRenderer final : public Renderer
+    /// on a machine with no device — CI's runners. What a picture comes to is black: `readPixels`
+    /// and `readDeepPixels` answer a frame of noughts, and `takeGuiCopy` a copy of noughts once a
+    /// trace left one. Not final: a test's double records what it is handed over it, and keeps every
+    /// other promise by it (`Rtx::Testing::CountingRenderer`).
+    class NullRenderer : public Renderer
     {
     public:
         explicit NullRenderer(const RendererOptions& options);
 
-        void setScene(SceneSlot slot, const SceneDesc& scene, std::span<const TextureData> textures) override;
-        void extendScene(SceneSlot slot, const SceneDesc& scene, std::span<const TextureData> arrived) override;
+        ArenaIndex arenaOf(SlotKind kind) const override { return mDevice.arenaOf(kind); }
+        std::optional<ContentPrice> priceImage(const ImageShape& shape) const override
+        {
+            return mDevice.priceImage(shape);
+        }
+        ContentPrice priceStructure(const StructureShape& shape) const override
+        {
+            return mDevice.priceStructure(shape);
+        }
+        ContentBudget openFrame(DeviceEvents& events) override { return mDevice.openFrame(events); }
+        DeviceEpoch handOver(SceneSlot slot, const SceneDesc& scene, std::span<const ResidencyOp> ops) override;
+        DeviceEpoch retireEpoch() const override { return mDevice.retireEpoch(); }
+        void acquireBlock(BlockIndex block, ArenaIndex arena, std::uint64_t bytes) override
+        {
+            mDevice.acquireBlock(block, arena, bytes);
+        }
+        void releaseBlock(BlockIndex block) override { mDevice.releaseBlock(block); }
+        void awaitBlocks() override { mDevice.awaitBlocks(); }
+        void standScene(SceneSlot slot, const SceneDesc& scene) override;
         SceneHeld describeHeld(SceneSlot slot) const override;
-        std::span<const Refusal> getRefusals(SceneSlot) const override { return {}; }
-        void dropTextures(SceneSlot, std::span<const Index>) override {}
-        void placeScene(SceneSlot slot, const SceneDesc& scene) override;
         SceneSlot addViewScene() override;
         void dropViewScene(SceneSlot slot) override;
 
@@ -66,12 +87,12 @@ namespace Rtx
         void setUpscale(Upscale upscale) override;
         void setVerticalSync(VerticalSync) override {}
         void setAnisotropy(std::uint32_t anisotropy) override { mProfile.mAnisotropy = anisotropy; }
-        void setGamma(float gamma) override { mProfile.mGamma = gamma; }
+        void setGamma(float gamma) override;
         void setIndirectLighting(bool traced) override;
         void setBounceRays(std::uint32_t rays) override;
         JobProgress awaitKernels(KernelSet, std::chrono::milliseconds) override { return {}; }
         FrameTraced renderFrame(const FrameRequest& request) override;
-        void holdAir(const AirClock&) override {}
+        void holdAir(const AirClock& air) override { mDescriber.holdAir(air); }
         void skipFrame() override;
         std::uint64_t getFrameCount() const override { return mFrames; }
         std::optional<FrameResult> finishFrame() override;
@@ -81,20 +102,36 @@ namespace Rtx
         std::string describeDevice() const override;
         CardAddress getCardAddress() const override { return {}; }
         const RenderProfile& getProfile() const override { return mProfile; }
+        std::span<const UpscalerChoice> getUpscalers() const override { return offeredUpscalers(false); }
+        UpscalerInput getUpscalerInput() const override { return UpscalerInput::Filtered; }
         bool isValidating() const override { return false; }
         MemoryReport getMemoryReport() const override { return {}; }
-        const SceneStats& getSceneStats() const override { return mStats; }
+        DeviceTraffic getTraffic() const override { return {}; }
+        MemoryPrices priceMemory() const override;
+        std::vector<CopyRate> measureCopies() override { return {}; }
+        std::optional<std::uint64_t> getSystemHeld() const override { return std::nullopt; }
+        void setSystemBound(std::optional<std::uint64_t>) override {}
+        SceneStats getSceneStats() const override { return mStats; }
         void readPixels(std::vector<std::uint8_t>& pixels) override;
         void readDeepPixels(std::vector<std::uint16_t>& samples) override;
+        std::optional<NotFiniteFrame> takeNotFiniteFrame() override { return std::nullopt; }
 
     private:
+        /// **What residency's operations land on**: a device of no card, which asserts what a card would corrupt
+        /// (`NullDevice`). Its cap is the budget the run names (`RunProfile::mMemoryBudget`), so a plan is lowered
+        /// under it as under a card's, and past any content where the run names none.
+        static constexpr std::uint64_t sCapBytes = std::uint64_t{ 1 } << 40;
+        NullDevice mDevice;
+
+        /// What a frame is described with, as a device's renderer describes it: the core's, which needs no API.
+        FrameDescriber mDescriber;
+
         /// What a GUI slot holds: whether it is handed out, and whether a trace into it left a copy,
         /// which stands, as a device's does, until the slot is dropped.
         struct GuiTexture
         {
             std::uint32_t mWidth = 0;
             std::uint32_t mHeight = 0;
-            bool mHeld = false;
             bool mCopied = false;
         };
 
@@ -122,12 +159,12 @@ namespace Rtx
 
         SceneHeld mWorld;
 
-        /// Every view scene's, by its index, and the indices given back for the next to take.
-        std::vector<std::optional<SceneHeld>> mViews;
-        std::vector<std::uint32_t> mFreeViews;
+        /// Every view scene's, by its index.
+        using ViewRow = RowIndex<struct ViewSceneRows>;
+        SlotRows<SceneHeld, ViewRow> mViews;
 
-        std::vector<GuiTexture> mGuiTextures;
-        std::vector<std::uint32_t> mFreeGuiTextures;
+        using GuiTextureRow = RowIndex<struct GuiTextureRows>;
+        SlotRows<GuiTexture, GuiTextureRow> mGuiTextures;
 
         /// What `lendGuiTexture` hands out, grown to the largest rectangle lent and never shrunk.
         std::vector<std::uint8_t> mLending;

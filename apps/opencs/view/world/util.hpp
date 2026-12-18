@@ -1,14 +1,12 @@
-#ifndef CSV_WORLD_UTIL_H
-#define CSV_WORLD_UTIL_H
+#pragma once
 
+#include <cstdint>
 #include <map>
 
 #include <QAbstractTableModel>
 #include <QStyledItemDelegate>
 
-#ifndef Q_MOC_RUN
-#include "../../model/world/columnbase.hpp"
-#endif
+#include <apps/opencs/model/world/columnbase.hpp>
 
 class QUndoStack;
 class QWidget;
@@ -39,15 +37,15 @@ namespace CSVWorld
         QVariant mData;
 
     public:
-        NastyTableModelHack(QAbstractItemModel& model);
+        explicit NastyTableModelHack(QAbstractItemModel& model);
 
-        int rowCount(const QModelIndex& parent = QModelIndex()) const override;
+        std::int32_t rowCount(const QModelIndex& parent = QModelIndex()) const override;
 
-        int columnCount(const QModelIndex& parent = QModelIndex()) const override;
+        std::int32_t columnCount(const QModelIndex& parent = QModelIndex()) const override;
 
-        QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
+        QVariant data(const QModelIndex& index, std::int32_t role = Qt::DisplayRole) const override;
 
-        bool setData(const QModelIndex& index, const QVariant& value, int role = Qt::EditRole) override;
+        bool setData(const QModelIndex& index, const QVariant& value, std::int32_t role = Qt::EditRole) override;
 
         QVariant getData() const;
     };
@@ -71,10 +69,10 @@ namespace CSVWorld
 
     private:
         // not implemented
-        CommandDelegateFactoryCollection(const CommandDelegateFactoryCollection&);
-        CommandDelegateFactoryCollection& operator=(const CommandDelegateFactoryCollection&);
 
     public:
+        CommandDelegateFactoryCollection(const CommandDelegateFactoryCollection&) = delete;
+        CommandDelegateFactoryCollection& operator=(const CommandDelegateFactoryCollection&) = delete;
         CommandDelegateFactoryCollection();
 
         ~CommandDelegateFactoryCollection();
@@ -139,5 +137,3 @@ namespace CSVWorld
         virtual void settingChanged(const CSMPrefs::Setting* setting);
     };
 }
-
-#endif

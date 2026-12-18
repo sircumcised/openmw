@@ -1,5 +1,4 @@
-#ifndef CSM_PREFS_CATEGORY_H
-#define CSM_PREFS_CATEGORY_H
+#pragma once
 
 #include <algorithm>
 #include <string>
@@ -25,7 +24,7 @@ namespace CSMPrefs
         std::unordered_map<std::string, Setting*> mIndex;
 
     public:
-        Category(State* parent, const std::string& key);
+        Category(State* parent, std::string key);
 
         const std::string& getKey() const;
 
@@ -44,5 +43,3 @@ namespace CSMPrefs
         void update();
     };
 }
-
-#endif

@@ -26,10 +26,12 @@
 */
 #include "loadregn.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 
 #include "reader.hpp"
-//#include "writer.hpp"
+// #include "writer.hpp"
 
 void ESM4::Region::load(ESM4::Reader& reader)
 {
@@ -59,14 +61,9 @@ void ESM4::Region::load(ESM4::Reader& reader)
             case ESM::fourCC("RPLD"):
             {
                 mRPLD.resize(subHdr.dataSize / sizeof(std::uint32_t));
-                for (std::vector<std::uint32_t>::iterator it = mRPLD.begin(); it != mRPLD.end(); ++it)
+                for (std::uint32_t& it : mRPLD)
                 {
-                    reader.get(*it);
-#if 0
-                    std::string padding;
-                    padding.insert(0, reader.stackSize()*2, ' ');
-                    std::cout << padding  << "RPLD: 0x" << std::hex << *it << std::endl;
-#endif
+                    reader.get(it);
                 }
 
                 break;
@@ -82,25 +79,22 @@ void ESM4::Region::load(ESM4::Reader& reader)
                 break;
             }
             // FO3 only 2: DemoMegatonSound and DC01 (both 0 RDMD)
-            // FONV none
+            // FNV none
+            // Each branch states its own case, kept apart to be read and changed as its own.
+            // NOLINTBEGIN(bugprone-branch-clone)
             case ESM::fourCC("RDMD"): // music type; 0 default, 1 public, 2 dungeon
             {
-#if 0
-                int dummy;
-                reader.get(dummy);
-                std::cout << "REGN " << mEditorId << " " << dummy << std::endl;
-#else
                 reader.skipSubRecordData();
-#endif
                 break;
             }
-            case ESM::fourCC("RDMO"): // not seen in FO3/FONV?
+            case ESM::fourCC("RDMO"): // not seen in FO3/FNV?
             {
                 // std::cout << "REGN " << ESM::printName(subHdr.typeId) << " skipping..."
                 // << subHdr.dataSize << std::endl;
                 reader.skipSubRecordData();
                 break;
             }
+            // NOLINTEND(bugprone-branch-clone)
             case ESM::fourCC("RDSD"): // Possibly the same as RDSA
             {
                 if (mData.type != RDAT_Sound)
@@ -118,9 +112,9 @@ void ESM4::Region::load(ESM4::Reader& reader)
             case ESM::fourCC("RDSA"):
             case ESM::fourCC("RDWT"): // formId
             case ESM::fourCC("RDOT"): // formId
-            case ESM::fourCC("RDID"): // FONV
-            case ESM::fourCC("RDSB"): // FONV
-            case ESM::fourCC("RDSI"): // FONV
+            case ESM::fourCC("RDID"): // FNV
+            case ESM::fourCC("RDSB"): // FNV
+            case ESM::fourCC("RDSI"): // FNV
             case ESM::fourCC("NVMI"): // TES5
             case ESM::fourCC("ANAM"): // FO4
             case ESM::fourCC("RLDM"): // FO4

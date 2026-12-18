@@ -7,8 +7,6 @@
 #include <components/rtx/shaders/portable.h>
 #include <components/rtx/shaders/storageformat.h>
 
-#include "accumulate.h"
-
 // What the shadow denoiser needs: a port of AMD's FidelityFX Shadow Denoiser (SDK v1.1.4), over the
 // one bit a field's channel holds per pixel, `CHANNEL_SHADOWED`'s or `CHANNEL_LAMPED`'s. Included verbatim by both
 // sides, for the reason `visibility.h` is. `shadowtiles.comp` and `shadowfilter.comp` each say what their half of the
@@ -16,31 +14,34 @@
 
 // What the passes keep, said once for both sides that have to agree.
 //
-// **A mean and its variance in one word, which the shader rounds** (`lib/shadowword.glsl`). The
-// temporal pass's answer and the filter's levels are a mean and a variance, which the SDK stores in
-// two halves: here the mean is a sixteen-bit unorm and the variance a half. The first level's
-// answer is the history the next frame's temporal pass blends into, and the temporal pass's own is
-// what the first level filters, so both are in the history's loop and their means are rounded at
-// random: a mean rounded to the nearest step stalls (`RtxShadowWordTest`), and one the store rounds
-// falls, as halves did, which round toward nought on this card (`RtxHalfStoreTest`) and stood a
-// penumbra 0.68% dark after 256 frames (`RtxPenumbraDenoiseTest`). The second level writes the
-// scratch again once the first has read it, and only the third reads that, so it rounds to the
-// nearest. The SDK keeps its moments — a mean, a running sum of squared deviations and a count — in
-// `R11G11B10_FLOAT`, whose count stops climbing near 128 where its six bits of mantissa no longer
-// take a step of one; here the mean is a unorm, the sum and the count halves, all rounded at random
-// since the next frame's update reads them back, and the count stops at `SHADOW_MOMENT_FRAMES` by
-// rule (`updatedShadowMoments`).
+// **A mean and its variance in one word, which the shader rounds** (`lib/shadowword.glsl`). The temporal
+// pass's answer and the filter's levels are a mean and a variance, which the SDK stores in two halves: here
+// the mean is a sixteen-bit unorm and the variance a half. The first level's answer is the history the next
+// frame's temporal pass blends into, and the temporal pass's own is what the first level filters, so both
+// are in the history's loop and their means are rounded at random: a mean rounded to the nearest step stalls
+// (`RtxShadowWordTest`), and one the store rounds falls, as halves do, which round toward nought on this card
+// (`RtxHalfStoreTest`) and stood a penumbra 0.68% dark after 256 frames (`RtxPenumbraDenoiseTest`). The
+// second level writes the scratch again once the first has read it, and only the third reads that, so it
+// rounds to the nearest. The SDK keeps its moments (a mean, a running sum of squared deviations and a count)
+// in `R11G11B10_FLOAT`, whose count stops climbing near 128 where its six bits of mantissa no longer take a
+// step of one; here the mean is a unorm, the sum and the count halves, all rounded at random since the next
+// frame's update reads them back, and the count stops at `SHADOW_MOMENT_FRAMES` by rule
+// (`updatedShadowMoments`).
 //
 // **The rays' bits, packed**: two words an 8×4 tile of pixels, bit `(y % 4) * 8 + x % 8` of each
 // for that pixel — the SDK's layout. The first is one where the pixel receives and its rays got
 // through, and the second one where it receives at all (`receivesShadowed`). The classification
 // reads the eighteen texels around its tile rather than the 576 pixels they stand for.
 //
-// **The second word is not the SDK's**, which has the first alone. A pixel the shadowed sources do
-// not light keeps a bit of one, since nothing was split off it, and the classification's local
-// mean counted it as lit: a receiver in a hard shadow beside a face turned from the lamp was held
-// up to that mean, and showed a seam of lamp light the shadow should have hidden. At the mages'
-// guild's planter one such pixel stood at 76 of 255 where 256 raw frames hold 3.
+// **The second word is not the SDK's**, which has the first alone: a pixel the shadowed sources do not light
+// keeps a bit of one, since nothing was split off it, and the classification's local mean counted it as lit,
+// so a receiver in a hard shadow beside a face turned from the lamp was held up to that mean and showed a
+// seam of lamp light (at the mages' guild's planter one such pixel stood at 76 of 255 where 256 raw frames
+// hold 3).
+//
+// **A third where all of a receiver's light got through**: the first again for a field of bits, and where the
+// lamps' share is one for theirs (`CHANNEL_LAMPED_SHARE`), so a tile every receiver of which is whole is cleared
+// off the words, and only a tile the filter runs over reads its pixels' shares.
 //
 // **Two halves a tile for the classification**: one where the tile was cleared — every receiver in
 // it and around it lit alike, so its value is exact and nothing filters it — and nought where the
@@ -55,7 +56,7 @@
 // as its bits in a word, where the variance beside it has no reader. The levels write through one
 // declaration of words with no format, so the one pipeline stores either.
 
-#define SHADOW_MASK STORAGE_RG32UI
+#define SHADOW_MASK STORAGE_RGBA32UI
 #define SHADOW_REPROJECTED STORAGE_R32UI
 #define SHADOW_VISIBILITY STORAGE_R32UI
 #define SHADOW_MOMENTS STORAGE_RG32UI
@@ -87,7 +88,8 @@ namespace Rtx::Shaders
     const uint SHADOW_MASK_BIND_SURFACE = 1;
     const uint SHADOW_MASK_BIND_MASK = 2;
     const uint SHADOW_MASK_BIND_PENUMBRA_TILES = 3;
-    const uint SHADOW_MASK_BINDINGS = 4;
+    const uint SHADOW_MASK_BIND_SHARE = 4;
+    const uint SHADOW_MASK_BINDINGS = 5;
 
     /// The three levels the spatial filter runs at: the level is the filter module's one
     /// specialization constant, and its taps stand `1 << level` pixels apart.
@@ -101,18 +103,23 @@ namespace Rtx::Shaders
     const uint SHADOW_SPEC_COUNT = 2u;
 
     /// Where `shadowtiles.comp` binds what it reads and writes in set 0, and how many there are.
-    const uint SHADOW_TILES_BIND_SURFACE = 0;
-    const uint SHADOW_TILES_BIND_MOTION = 1;
-    const uint SHADOW_TILES_BIND_HELD_SURFACE = 2;
-    const uint SHADOW_TILES_BIND_HISTORY = 3;
-    const uint SHADOW_TILES_BIND_MOMENTS_BEFORE = 4;
-    const uint SHADOW_TILES_BIND_MOMENTS = 5;
-    const uint SHADOW_TILES_BIND_REPROJECTED = 6;
-    const uint SHADOW_TILES_BIND_TILES = 7;
-    const uint SHADOW_TILES_BIND_MASK = 8;
-    const uint SHADOW_TILES_BIND_PENUMBRA_TILES = 9;
-    const uint SHADOW_TILES_BIND_MATCH = 10;
-    const uint SHADOW_TILES_BINDINGS = 11;
+    const uint SHADOW_TILES_BIND_MOTION = 0;
+    const uint SHADOW_TILES_BIND_HISTORY = 1;
+    const uint SHADOW_TILES_BIND_MOMENTS_BEFORE = 2;
+    const uint SHADOW_TILES_BIND_MOMENTS = 3;
+    const uint SHADOW_TILES_BIND_REPROJECTED = 4;
+    const uint SHADOW_TILES_BIND_TILES = 5;
+    const uint SHADOW_TILES_BIND_MASK = 6;
+    const uint SHADOW_TILES_BIND_PENUMBRA_TILES = 7;
+    const uint SHADOW_TILES_BIND_MATCH = 8;
+    const uint SHADOW_TILES_BIND_SHARE = 9;
+    const uint SHADOW_TILES_BINDINGS = 10;
+
+    /// The temporal module's specialization constant, by `constant_id`: whether its field's value at a pixel
+    /// is a fraction (`CHANNEL_LAMPED_SHARE`, the lamps') and not its rays' bit (the sky's), which the
+    /// neighbourhood's moments and the tiles' clearing are then taken of.
+    const uint SHADOW_TILES_SPEC_FRACTION = 0u;
+    const uint SHADOW_TILES_SPEC_COUNT = 1u;
 
     /// Where `shadowfilter.comp` binds what it reads and writes in set 0, and how many there are:
     /// the surface, and each field's tiles, source and target, the sky's at the binding named and
@@ -134,12 +141,14 @@ namespace Rtx::Shaders
     const float SHADOW_MOMENT_FRAMES = 128.0f;
 
     /// What the mask pass reads that is not an image: the frame's extent, past which a bit is nought,
-    /// and its number, which says how its fields lie (`fieldSwapOf`).
+    /// its number, which says how its fields lie (`fieldSwapOf`), and one where the field's value is a
+    /// fraction (`CHANNEL_LAMPED_SHARE`), which says where all of a receiver's light got through.
     struct ShadowMaskConstants
     {
         uint mWidth;
         uint mHeight;
         uint mFrame;
+        uint mFraction;
     };
 
     /// Which field a pass runs over, which its rounding is seeded by: one draw shared by the two
@@ -148,12 +157,19 @@ namespace Rtx::Shaders
     const uint SHADOW_FIELD_LAMPS = 1u;
     const uint SHADOW_FIELD_COUNT = 2u;
 
-    /// What the temporal pass reads that is not an image: the accumulator's record, whose reset is
-    /// the SDK's `IsFirstFrame`, and the field, `SHADOW_FIELD_SKY` or `SHADOW_FIELD_LAMPS`.
+    /// What the temporal pass reads that is not an image: the frame's extent; its number and the number of the
+    /// frame the histories were written in, which say how each's fields lie (`HistoryConstants::mFrame`,
+    /// `mPreviousFrame`); and one where the field has no history to reuse, the SDK's `IsFirstFrame`. **No eye**:
+    /// which of a pixel's history taps are its surface is the accumulator's match (`ACCUMULATE_MATCH`), and this
+    /// pass rebuilds no plane to ask it again. **And no field**: the module is the field's
+    /// (`SHADOW_TILES_SPEC_FRACTION`), the sky's or the lamps'.
     struct ShadowTilesConstants
     {
-        HistoryConstants mHistory;
-        uint mField;
+        uint mWidth;
+        uint mHeight;
+        uint mFrame;
+        uint mPreviousFrame;
+        uint mReset;
     };
 
     /// What a filter level reads that is not an image: the two eyes a pixel's ray can have left, so
@@ -222,8 +238,8 @@ namespace Rtx::Shaders
     // Pinned for the reason `scene.h` gives: the side that writes these bytes and the side that
     // reads them are different compilers.
 #ifdef RTX_HOST
-    static_assert(sizeof(ShadowMaskConstants) == 12, "ShadowMaskConstants must be scalar-packed on every side");
-    static_assert(sizeof(ShadowTilesConstants) == 228, "ShadowTilesConstants must be scalar-packed on every side");
+    static_assert(sizeof(ShadowMaskConstants) == 16, "ShadowMaskConstants must be scalar-packed on every side");
+    static_assert(sizeof(ShadowTilesConstants) == 20, "ShadowTilesConstants must be scalar-packed on every side");
     static_assert(sizeof(ShadowFilterConstants) == 156, "ShadowFilterConstants must be scalar-packed on every side");
 #endif
 

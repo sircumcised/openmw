@@ -1,22 +1,24 @@
-#ifndef OPENMW_COMPONENTS_SCENEUTIL_OSGACONTROLLER_HPP
-#define OPENMW_COMPONENTS_SCENEUTIL_OSGACONTROLLER_HPP
+#pragma once
+
+#include <cstdint>
 
 #include <osg/Node>
 #include <osg/NodeVisitor>
 #include <osg/ref_ptr>
 #include <osgAnimation/UpdateMatrixTransform>
 
+#include <components/resource/animation.hpp>
+#include <components/resource/heldbytes.hpp>
+
 #include "keyframe.hpp"
 #include "nodecallback.hpp"
-
-#include <components/resource/animation.hpp>
 
 namespace SceneUtil
 {
     struct EmulatedAnimation
     {
-        float mStartTime;
-        float mStopTime;
+        float mStartTime{};
+        float mStopTime{};
         std::string mName;
     };
 
@@ -29,7 +31,7 @@ namespace SceneUtil
 
         virtual void setAnimation(Resource::Animation* animation);
 
-        virtual void apply(osg::Node& node) override;
+        void apply(osg::Node& node) override;
 
     protected:
         Resource::Animation* mAnimation;
@@ -44,7 +46,8 @@ namespace SceneUtil
 #pragma warning(disable : 4250)
 #endif
     class OsgAnimationController : public SceneUtil::KeyframeController,
-                                   public SceneUtil::NodeCallback<OsgAnimationController>
+                                   public SceneUtil::NodeCallback<OsgAnimationController>,
+                                   public Resource::HeldBytes
     {
     public:
         /// @brief Handles the animation for osgAnimation formats
@@ -72,7 +75,10 @@ namespace SceneUtil
         void setEmulatedAnimations(const std::vector<EmulatedAnimation>& emulatedAnimations);
 
         /// @brief Adds an animation track to a model
-        void addMergedAnimationTrack(osg::ref_ptr<Resource::Animation> animationTrack);
+        void addMergedAnimationTrack(const osg::ref_ptr<Resource::Animation>& animationTrack);
+
+        /// Its tracks without their keyframes, which its channels share with the animations of the model's template.
+        std::uint64_t getHeldBytes(Resource::SeenBlocks& seen) const override;
 
     private:
         bool mNeedToLink = true;
@@ -85,5 +91,3 @@ namespace SceneUtil
 #pragma warning(pop)
 #endif
 }
-
-#endif

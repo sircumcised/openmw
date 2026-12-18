@@ -1,14 +1,12 @@
 #include "compare.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <format>
 #include <optional>
-#include <ostream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,16 +23,11 @@ namespace RtxTool
 {
     namespace
     {
-        std::ostream& out()
-        {
-            return Debug::getRawStdout();
-        }
-
         /// Whether the two have a picture each, of one size, so there is something to subtract.
         bool comparable(const PngImage& one, const PngImage& other)
         {
-            return !one.mSamples.empty() && !other.mSamples.empty() && one.mWidth == other.mWidth
-                && one.mHeight == other.mHeight;
+            return !one.getSamples().empty() && one.getWidth() == other.getWidth()
+                && one.getHeight() == other.getHeight();
         }
 
         /// The light of the pixel whose first sample is `at`: the luminance of its channels decoded,
@@ -43,7 +36,7 @@ namespace RtxTool
         double lightOf(const PngImage& image, const std::size_t at)
         {
             const auto decoded = [&](const std::size_t channel) {
-                return Rtx::Shaders::decodeSrgb(static_cast<float>(image.mSamples[at + channel]) / 65535.0f);
+                return Rtx::Shaders::decodeSrgb(static_cast<float>(image.getSamples()[at + channel]) / 65535.0f);
             };
             return static_cast<double>(
                 osg::Vec3f(decoded(0), decoded(1), decoded(2)) * Rtx::Shaders::LUMINANCE_WEIGHTS);
@@ -56,8 +49,8 @@ namespace RtxTool
             std::uint32_t worst = 0;
             for (std::size_t channel = 0; channel < 3; ++channel)
             {
-                const auto a = static_cast<std::int32_t>(one.mSamples[at + channel]);
-                const auto b = static_cast<std::int32_t>(other.mSamples[at + channel]);
+                const auto a = static_cast<std::int32_t>(one.getSamples()[at + channel]);
+                const auto b = static_cast<std::int32_t>(other.getSamples()[at + channel]);
                 worst = std::max(worst, static_cast<std::uint32_t>(std::abs(a - b)));
             }
 
@@ -89,9 +82,9 @@ namespace RtxTool
             return FrameDifference{ .mMismatched = true };
 
         FrameDifference difference;
-        difference.mTotal = std::uint64_t{ before.mWidth } * before.mHeight;
+        difference.mTotal = std::uint64_t{ before.getWidth() } * before.getHeight();
 
-        for (std::size_t at = 0; at + 3 < before.mSamples.size(); at += 4)
+        for (std::size_t at = 0; at + 3 < before.getSamples().size(); at += 4)
         {
             const std::uint32_t worst = worstChannel(before, after, at);
             if (worst > 0)
@@ -115,7 +108,7 @@ namespace RtxTool
         if (difference.same())
             return PictureVerdict::Same;
 
-        if (rule == PictureRule::Denoised && difference.mWorst <= sDenoiserNoiseLevels)
+        if (difference.mWorst <= sDenoiserNoiseLevels)
             return PictureVerdict::WithinDenoiserNoise;
 
         return PictureVerdict::Moved;
@@ -129,14 +122,14 @@ namespace RtxTool
         // On the sixteen-bit scale, so a mean's fraction of a level is counted and not rounded away.
         std::vector<std::uint64_t> counts(65536);
         std::uint64_t sum = 0;
-        for (std::size_t at = 0; at + 3 < picture.mSamples.size(); at += 4)
+        for (std::size_t at = 0; at + 3 < picture.getSamples().size(); at += 4)
         {
             const std::uint32_t worst = worstChannel(picture, reference, at);
             ++counts[worst];
             sum += worst;
         }
 
-        const std::uint64_t pixels = std::uint64_t{ picture.mWidth } * picture.mHeight;
+        const std::uint64_t pixels = std::uint64_t{ picture.getWidth() } * picture.getHeight();
 
         // Counted in whole pixels, rounded up: at least ninety-nine in a hundred are within it.
         const std::uint64_t needed = (pixels * 99 + 99) / 100;
@@ -152,13 +145,60 @@ namespace RtxTool
         };
     }
 
+    std::optional<TileNoise> worstTile(
+        const PngImage& frame, const PngImage& frameMean, const PngImage& bar, const PngImage& barLimit)
+    {
+        if (!comparable(frame, frameMean) || !comparable(frame, bar) || !comparable(frame, barLimit))
+            return std::nullopt;
+
+        const std::uint32_t side = (frame.getHeight() + sNoiseTileRows - 1) / sNoiseTileRows;
+        const std::uint32_t columns = (frame.getWidth() + side - 1) / side;
+        const std::uint32_t rows = (frame.getHeight() + side - 1) / side;
+
+        // Each tile's two sums on the sixteen-bit scale, a tile a row of them.
+        struct Sums
+        {
+            std::uint64_t mNoise = 0;
+            std::uint64_t mBar = 0;
+            std::uint64_t mPixels = 0;
+        };
+        std::vector<Sums> tiles(std::size_t{ columns } * rows);
+        for (std::uint32_t y = 0; y < frame.getHeight(); ++y)
+            for (std::uint32_t x = 0; x < frame.getWidth(); ++x)
+            {
+                const std::size_t at = (std::size_t{ y } * frame.getWidth() + x) * 4;
+                Sums& tile = tiles[std::size_t{ y / side } * columns + x / side];
+                tile.mNoise += worstChannel(frame, frameMean, at);
+                tile.mBar += worstChannel(bar, barLimit, at);
+                ++tile.mPixels;
+            }
+
+        constexpr auto perLevel = static_cast<double>(sSamplesPerLevel);
+        std::optional<TileNoise> worst;
+        for (std::uint32_t row = 0; row < rows; ++row)
+            for (std::uint32_t column = 0; column < columns; ++column)
+            {
+                const Sums& tile = tiles[std::size_t{ row } * columns + column];
+                const double pixels = static_cast<double>(tile.mPixels) * perLevel;
+                const TileNoise here{ .mX = column * side,
+                    .mY = row * side,
+                    .mSide = side,
+                    .mNoise = static_cast<double>(tile.mNoise) / pixels,
+                    .mBarNoise = static_cast<double>(tile.mBar) / pixels };
+                if (!worst.has_value() || here.mNoise > worst->mNoise)
+                    worst = here;
+            }
+
+        return worst;
+    }
+
     std::optional<double> fireflyShare(const PngImage& picture, const PngImage& reference)
     {
         if (!comparable(picture, reference))
             return std::nullopt;
 
-        const double floor = static_cast<double>(Rtx::toLinear(sNoiseFireflyFloor));
-        const std::size_t pixels = std::size_t{ picture.mWidth } * picture.mHeight;
+        const auto floor = static_cast<double>(Rtx::toLinear(sNoiseFireflyFloor));
+        const std::size_t pixels = std::size_t{ picture.getWidth() } * picture.getHeight();
         std::size_t fireflies = 0;
         for (std::size_t at = 0; at < pixels * 4; at += 4)
         {
@@ -181,25 +221,27 @@ namespace RtxTool
         for (std::int32_t at = -radius; at <= radius; ++at)
         {
             const float weight = std::exp(-0.5f * static_cast<float>(at * at) / (sigma * sigma));
+            // An index from signed steps, whole and in range before it is widened.
+            // NOLINTNEXTLINE(bugprone-misplaced-widening-cast)
             kernel[static_cast<std::size_t>(at + radius)] = weight;
             total += weight;
         }
         for (float& weight : kernel)
             weight /= total;
 
-        const auto width = static_cast<std::int32_t>(picture.mWidth);
-        const auto height = static_cast<std::int32_t>(picture.mHeight);
+        const auto width = static_cast<std::int32_t>(picture.getWidth());
+        const auto height = static_cast<std::int32_t>(picture.getHeight());
         const auto index = [&](std::int32_t x, std::int32_t y) {
-            return (static_cast<std::size_t>(std::clamp(y, 0, height - 1)) * picture.mWidth
+            return (static_cast<std::size_t>(std::clamp(y, 0, height - 1)) * picture.getWidth()
                        + static_cast<std::size_t>(std::clamp(x, 0, width - 1)))
                 * 3;
         };
 
-        std::vector<float> difference(std::size_t{ picture.mWidth } * picture.mHeight * 3);
-        for (std::size_t pixel = 0; pixel < std::size_t{ picture.mWidth } * picture.mHeight; ++pixel)
+        std::vector<float> difference(std::size_t{ picture.getWidth() } * picture.getHeight() * 3);
+        for (std::size_t pixel = 0; pixel < std::size_t{ picture.getWidth() } * picture.getHeight(); ++pixel)
             for (std::size_t channel = 0; channel < 3; ++channel)
-                difference[pixel * 3 + channel] = (static_cast<float>(picture.mSamples[pixel * 4 + channel])
-                                                      - static_cast<float>(reference.mSamples[pixel * 4 + channel]))
+                difference[pixel * 3 + channel] = (static_cast<float>(picture.getSamples()[pixel * 4 + channel])
+                                                      - static_cast<float>(reference.getSamples()[pixel * 4 + channel]))
                     / static_cast<float>(sSamplesPerLevel);
 
         std::vector<float> across(difference.size());
@@ -209,6 +251,8 @@ namespace RtxTool
                 {
                     float sum = 0.0f;
                     for (std::int32_t at = -radius; at <= radius; ++at)
+                        // An index from signed steps, whole and in range before it is widened.
+                        // NOLINTNEXTLINE(bugprone-misplaced-widening-cast)
                         sum += kernel[static_cast<std::size_t>(at + radius)] * difference[index(x + at, y) + channel];
                     across[index(x, y) + channel] = sum;
                 }
@@ -222,39 +266,50 @@ namespace RtxTool
                 {
                     float sum = 0.0f;
                     for (std::int32_t at = -radius; at <= radius; ++at)
+                        // An index from signed steps, whole and in range before it is widened.
+                        // NOLINTNEXTLINE(bugprone-misplaced-widening-cast)
                         sum += kernel[static_cast<std::size_t>(at + radius)] * across[index(x, y + at) + channel];
                     pixelWorst = std::max(pixelWorst, std::abs(sum));
                 }
                 worst += static_cast<double>(pixelWorst);
             }
 
-        return worst / static_cast<double>(std::size_t{ picture.mWidth } * picture.mHeight);
+        return worst / static_cast<double>(std::size_t{ picture.getWidth() } * picture.getHeight());
     }
 
-    Misc::Result<void, std::string> checkAgainst(const std::filesystem::path& out, const std::filesystem::path& against)
+    Result<void, std::string> checkAgainst(const std::filesystem::path& out, const std::filesystem::path& against)
     {
-        if (against.empty() || !std::filesystem::exists(against) || !std::filesystem::exists(out)
-            || !std::filesystem::equivalent(out, against))
+        if (against.empty())
             return {};
 
-        return Misc::Err{ std::format(
+        // **By what stands there where both do, and by the path each comes to otherwise**: the folder a run writes
+        // into is made where the run is hosted, after this is asked, and one not made yet is still where it writes.
+        std::error_code ignored;
+        const bool both = std::filesystem::exists(out, ignored) && std::filesystem::exists(against, ignored);
+        const bool same = both
+            ? std::filesystem::equivalent(out, against, ignored)
+            : std::filesystem::weakly_canonical(out, ignored) == std::filesystem::weakly_canonical(against, ignored);
+        if (!same)
+            return {};
+
+        return Err{ std::format(
             "--against={} is where this run writes; name another --out", Files::pathToUnicodeString(against)) };
     }
 
-    int compareRuns(const PictureShelf& drawn, const std::filesystem::path& wrote, const std::filesystem::path& against,
-        const std::span<const WrittenPicture> pictures)
+    ExitStatus compareRuns(const PictureShelf& drawn, const std::filesystem::path& wrote,
+        const std::filesystem::path& against, const std::span<const WrittenPicture> pictures)
     {
         if (against.empty())
-            return 0;
+            return ExitStatus::Passed;
 
-        out() << std::format("{} {} against {}\n", pictures.size(), pictures.size() == 1 ? "picture" : "pictures",
-            Files::pathToUnicodeString(against));
+        Debug::getRawStdout() << std::format("{} {} against {}\n", pictures.size(),
+            pictures.size() == 1 ? "picture" : "pictures", Files::pathToUnicodeString(against));
 
         // Asked to compare and given nothing: "nothing moved" would be a pass that compared nothing.
         if (pictures.empty())
         {
-            out() << "  this run drew no picture to compare\n";
-            return 1;
+            Debug::getRawStdout() << "  this run drew no picture to compare\n";
+            return ExitStatus::Failed;
         }
 
         std::uint32_t moved = 0;
@@ -265,7 +320,7 @@ namespace RtxTool
         for (const WrittenPicture& picture : pictures)
         {
             const PngImage* const kept = drawn.find(wrote / picture.mFile);
-            const Misc::Result<PngImage, std::string> reference = readPng(against / picture.mFile);
+            const Result<PngImage, std::string> reference = readPng(against / picture.mFile);
             const FrameDifference difference = kept != nullptr && reference.isOk()
                 ? compareFrames(reference.value(), *kept)
                 : FrameDifference{ .mMismatched = true };
@@ -280,7 +335,7 @@ namespace RtxTool
             const std::string said = !reference.isOk() ? "no reference: " + reference.error()
                 : kept == nullptr                      ? std::string("not written")
                                                        : describe(difference);
-            out() << std::format("  {:<36} {}{}\n", picture.mFile, said, note);
+            Debug::getRawStdout() << std::format("  {:<36} {}{}\n", picture.mFile, said, note);
 
             hashed += picture.mRule == PictureRule::Hashed ? 1 : 0;
             moved += verdict == PictureVerdict::Moved ? 1 : 0;
@@ -295,15 +350,15 @@ namespace RtxTool
 
         if (moved == 0 && unmatched == 0)
         {
-            out() << std::format("  {}{}{}\n",
+            Debug::getRawStdout() << std::format("  {}{}{}\n",
                 noisy == 0 ? "every picture judged here is the same" : "no picture judged here moved", noiseNote,
                 hashNote);
-            return 0;
+            return ExitStatus::Passed;
         }
 
-        out() << std::format("  {} of {} pictures moved, {} had nothing to compare against{}{}\n", moved, judged,
-            unmatched, noiseNote, hashNote);
+        Debug::getRawStdout() << std::format("  {} of {} pictures moved, {} had nothing to compare against{}{}\n",
+            moved, judged, unmatched, noiseNote, hashNote);
 
-        return 1;
+        return unmatched > 0 ? ExitStatus::Failed : ExitStatus::Differed;
     }
 }

@@ -1,8 +1,10 @@
-#include "operators.hpp"
-#include <memory>
 
-#include <components/detournavigator/recastmesh.hpp>
-#include <components/detournavigator/recastmeshbuilder.hpp>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
 
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
 #include <BulletCollision/CollisionShapes/btBoxShape.h>
@@ -11,37 +13,38 @@
 #include <BulletCollision/CollisionShapes/btHeightfieldTerrainShape.h>
 #include <BulletCollision/CollisionShapes/btTriangleMesh.h>
 
-#include <DetourCommon.h>
+#include <components/detournavigator/recastmesh.hpp>
+#include <components/detournavigator/recastmeshbuilder.hpp>
 
-#include <gmock/gmock.h>
-#include <gtest/gtest.h>
-
-#include <array>
+#include "operators.hpp" // IWYU pragma: keep: the operators a test's matchers and messages call
 
 namespace DetourNavigator
 {
-    static inline bool operator==(const Water& lhs, const Water& rhs)
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
+    static bool operator==(const Water& lhs, const Water& rhs)
     {
         const auto tie = [](const Water& v) { return std::tie(v.mCellSize, v.mLevel); };
         return tie(lhs) == tie(rhs);
     }
 
-    static inline bool operator==(const CellWater& lhs, const CellWater& rhs)
+    static bool operator==(const CellWater& lhs, const CellWater& rhs)
     {
         const auto tie = [](const CellWater& v) { return std::tie(v.mCellPosition, v.mWater); };
         return tie(lhs) == tie(rhs);
     }
 
-    static inline bool operator==(const Heightfield& lhs, const Heightfield& rhs)
+    static bool operator==(const Heightfield& lhs, const Heightfield& rhs)
     {
         return makeTuple(lhs) == makeTuple(rhs);
     }
 
-    static inline bool operator==(const FlatHeightfield& lhs, const FlatHeightfield& rhs)
+    static bool operator==(const FlatHeightfield& lhs, const FlatHeightfield& rhs)
     {
         const auto tie = [](const FlatHeightfield& v) { return std::tie(v.mCellPosition, v.mCellSize, v.mHeight); };
         return tie(lhs) == tie(rhs);
     }
+    // NOLINTEND(misc-use-anonymous-namespace)
 }
 
 namespace
@@ -53,8 +56,6 @@ namespace
     {
         TileBounds mBounds;
         const Version mVersion{ 0, 0 };
-        const std::shared_ptr<const Resource::BulletShape> mSource{ nullptr };
-        const ObjectTransform mObjectTransform{ ESM::Position{ { 0, 0, 0 }, { 0, 0, 0 } }, 0.0f };
 
         DetourNavigatorRecastMeshBuilderTest()
         {
@@ -70,7 +71,7 @@ namespace
         RecastMeshBuilder builder(mBounds);
         const auto recastMesh = std::move(builder).create(mVersion);
         EXPECT_EQ(recastMesh->getMesh().getVertices(), std::vector<float>());
-        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<int>());
+        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<std::int32_t>());
         EXPECT_EQ(recastMesh->getMesh().getAreaTypes(), std::vector<AreaType>());
     }
 
@@ -81,17 +82,16 @@ namespace
         btBvhTriangleMeshShape shape(&mesh, true);
 
         RecastMeshBuilder builder(mBounds);
-        builder.addObject(static_cast<const btCollisionShape&>(shape), btTransform::getIdentity(), AreaType_ground,
-            mSource, mObjectTransform);
+        builder.addObject(static_cast<const btCollisionShape&>(shape), btTransform::getIdentity(), AreaType_ground);
         const auto recastMesh = std::move(builder).create(mVersion);
         EXPECT_EQ(recastMesh->getMesh().getVertices(),
             std::vector<float>({
                 -1, -1, 0, // vertex 0
                 -1, 1, 0, // vertex 1
-                1, -1, 0, // vertex 2
+                1, -1, 0 // vertex 2
             }))
             << recastMesh->getMesh().getVertices();
-        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<int>({ 2, 1, 0 }));
+        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<std::int32_t>({ 2, 1, 0 }));
         EXPECT_EQ(recastMesh->getMesh().getAreaTypes(), std::vector<AreaType>({ AreaType_ground }));
     }
 
@@ -102,17 +102,16 @@ namespace
         btBvhTriangleMeshShape shape(&mesh, true);
         RecastMeshBuilder builder(mBounds);
         builder.addObject(static_cast<const btCollisionShape&>(shape),
-            btTransform(btMatrix3x3::getIdentity().scaled(btVector3(1, 2, 3)), btVector3(1, 2, 3)), AreaType_ground,
-            mSource, mObjectTransform);
+            btTransform(btMatrix3x3::getIdentity().scaled(btVector3(1, 2, 3)), btVector3(1, 2, 3)), AreaType_ground);
         const auto recastMesh = std::move(builder).create(mVersion);
         EXPECT_EQ(recastMesh->getMesh().getVertices(),
             std::vector<float>({
                 0, 0, 3, // vertex 0
                 0, 4, 3, // vertex 1
-                2, 0, 3, // vertex 2
+                2, 0, 3 // vertex 2
             }))
             << recastMesh->getMesh().getVertices();
-        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<int>({ 2, 1, 0 }));
+        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<std::int32_t>({ 2, 1, 0 }));
         EXPECT_EQ(recastMesh->getMesh().getAreaTypes(), std::vector<AreaType>({ AreaType_ground }));
     }
 
@@ -121,18 +120,17 @@ namespace
         const std::array<btScalar, 4> heightfieldData{ { 0, 0, 0, 0 } };
         btHeightfieldTerrainShape shape(2, 2, heightfieldData.data(), 1, 0, 0, 2, PHY_FLOAT, false);
         RecastMeshBuilder builder(mBounds);
-        builder.addObject(static_cast<const btCollisionShape&>(shape), btTransform::getIdentity(), AreaType_ground,
-            mSource, mObjectTransform);
+        builder.addObject(static_cast<const btCollisionShape&>(shape), btTransform::getIdentity(), AreaType_ground);
         const auto recastMesh = std::move(builder).create(mVersion);
         EXPECT_EQ(recastMesh->getMesh().getVertices(),
             std::vector<float>({
                 -0.5, -0.5, 0, // vertex 0
                 -0.5, 0.5, 0, // vertex 1
                 0.5, -0.5, 0, // vertex 2
-                0.5, 0.5, 0, // vertex 3
+                0.5, 0.5, 0 // vertex 3
             }))
             << recastMesh->getMesh().getVertices();
-        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<int>({ 0, 1, 2, 2, 1, 3 }));
+        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<std::int32_t>({ 0, 1, 2, 2, 1, 3 }));
         EXPECT_EQ(recastMesh->getMesh().getAreaTypes(), std::vector<AreaType>({ AreaType_ground, AreaType_ground }));
     }
 
@@ -140,8 +138,7 @@ namespace
     {
         btBoxShape shape(btVector3(1, 1, 2));
         RecastMeshBuilder builder(mBounds);
-        builder.addObject(static_cast<const btCollisionShape&>(shape), btTransform::getIdentity(), AreaType_ground,
-            mSource, mObjectTransform);
+        builder.addObject(static_cast<const btCollisionShape&>(shape), btTransform::getIdentity(), AreaType_ground);
         const auto recastMesh = std::move(builder).create(mVersion);
         EXPECT_EQ(recastMesh->getMesh().getVertices(),
             std::vector<float>({
@@ -152,11 +149,11 @@ namespace
                 1, -1, -2, // vertex 4
                 1, -1, 2, // vertex 5
                 1, 1, -2, // vertex 6
-                1, 1, 2, // vertex 7
+                1, 1, 2 // vertex 7
             }))
             << recastMesh->getMesh().getVertices();
         EXPECT_EQ(recastMesh->getMesh().getIndices(),
-            std::vector<int>({
+            std::vector<std::int32_t>({
                 0, 1, 5, // triangle 0
                 0, 2, 3, // triangle 1
                 0, 4, 6, // triangle 2
@@ -168,7 +165,7 @@ namespace
                 6, 2, 0, // triangle 8
                 7, 3, 2, // triangle 9
                 7, 5, 1, // triangle 10
-                7, 6, 4, // triangle 11
+                7, 6, 4 // triangle 11
             }))
             << recastMesh->getMesh().getIndices();
         EXPECT_EQ(recastMesh->getMesh().getAreaTypes(), std::vector<AreaType>(12, AreaType_ground));
@@ -188,8 +185,7 @@ namespace
         shape.addChildShape(btTransform::getIdentity(), &box);
         shape.addChildShape(btTransform::getIdentity(), &triangle2);
         RecastMeshBuilder builder(mBounds);
-        builder.addObject(static_cast<const btCollisionShape&>(shape), btTransform::getIdentity(), AreaType_ground,
-            mSource, mObjectTransform);
+        builder.addObject(static_cast<const btCollisionShape&>(shape), btTransform::getIdentity(), AreaType_ground);
         const auto recastMesh = std::move(builder).create(mVersion);
         EXPECT_EQ(recastMesh->getMesh().getVertices(),
             std::vector<float>({
@@ -204,11 +200,11 @@ namespace
                 1, -1, 2, // vertex 8
                 1, 1, -2, // vertex 9
                 1, 1, 0, // vertex 10
-                1, 1, 2, // vertex 11
+                1, 1, 2 // vertex 11
             }))
             << recastMesh->getMesh().getVertices();
         EXPECT_EQ(recastMesh->getMesh().getIndices(),
-            std::vector<int>({
+            std::vector<std::int32_t>({
                 0, 2, 8, // triangle 0
                 0, 3, 5, // triangle 1
                 0, 6, 9, // triangle 2
@@ -222,7 +218,7 @@ namespace
                 9, 3, 0, // triangle 10
                 11, 5, 3, // triangle 11
                 11, 8, 2, // triangle 12
-                11, 9, 6, // triangle 13
+                11, 9, 6 // triangle 13
             }))
             << recastMesh->getMesh().getIndices();
         EXPECT_EQ(recastMesh->getMesh().getAreaTypes(), std::vector<AreaType>(14, AreaType_ground));
@@ -237,17 +233,16 @@ namespace
         shape.addChildShape(btTransform::getIdentity(), &triangle);
         RecastMeshBuilder builder(mBounds);
         builder.addObject(static_cast<const btCollisionShape&>(shape),
-            btTransform(btMatrix3x3::getIdentity().scaled(btVector3(1, 2, 3)), btVector3(1, 2, 3)), AreaType_ground,
-            mSource, mObjectTransform);
+            btTransform(btMatrix3x3::getIdentity().scaled(btVector3(1, 2, 3)), btVector3(1, 2, 3)), AreaType_ground);
         const auto recastMesh = std::move(builder).create(mVersion);
         EXPECT_EQ(recastMesh->getMesh().getVertices(),
             std::vector<float>({
                 0, 0, 3, // vertex 0
                 0, 4, 3, // vertex 1
-                2, 0, 3, // vertex 2
+                2, 0, 3 // vertex 2
             }))
             << recastMesh->getMesh().getVertices();
-        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<int>({ 2, 1, 0 }));
+        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<std::int32_t>({ 2, 1, 0 }));
         EXPECT_EQ(recastMesh->getMesh().getAreaTypes(), std::vector<AreaType>({ AreaType_ground }));
     }
 
@@ -261,17 +256,16 @@ namespace
             btTransform(btMatrix3x3::getIdentity().scaled(btVector3(1, 2, 3)), btVector3(1, 2, 3)), &triangle);
         RecastMeshBuilder builder(mBounds);
         builder.addObject(static_cast<const btCollisionShape&>(shape),
-            btTransform(btMatrix3x3::getIdentity().scaled(btVector3(1, 2, 3)), btVector3(1, 2, 3)), AreaType_ground,
-            mSource, mObjectTransform);
+            btTransform(btMatrix3x3::getIdentity().scaled(btVector3(1, 2, 3)), btVector3(1, 2, 3)), AreaType_ground);
         const auto recastMesh = std::move(builder).create(mVersion);
         EXPECT_EQ(recastMesh->getMesh().getVertices(),
             std::vector<float>({
                 1, 2, 12, // vertex 0
                 1, 10, 12, // vertex 1
-                3, 2, 12, // vertex 2
+                3, 2, 12 // vertex 2
             }))
             << recastMesh->getMesh().getVertices();
-        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<int>({ 2, 1, 0 }));
+        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<std::int32_t>({ 2, 1, 0 }));
         EXPECT_EQ(recastMesh->getMesh().getAreaTypes(), std::vector<AreaType>({ AreaType_ground }));
     }
 
@@ -282,8 +276,7 @@ namespace
         mesh.addTriangle(btVector3(-3, -3, 0), btVector3(-3, -2, 0), btVector3(-2, -3, 0));
         btBvhTriangleMeshShape shape(&mesh, true);
         RecastMeshBuilder builder(mBounds);
-        builder.addObject(static_cast<const btCollisionShape&>(shape), btTransform::getIdentity(), AreaType_ground,
-            mSource, mObjectTransform);
+        builder.addObject(static_cast<const btCollisionShape&>(shape), btTransform::getIdentity(), AreaType_ground);
         const auto recastMesh = std::move(builder).create(mVersion);
         EXPECT_EQ(recastMesh->getMesh().getVertices(),
             std::vector<float>({
@@ -292,10 +285,10 @@ namespace
                 -2, -3, 0, // vertex 2
                 -1, -1, 0, // vertex 3
                 -1, 1, 0, // vertex 4
-                1, -1, 0, // vertex 5
+                1, -1, 0 // vertex 5
             }))
             << recastMesh->getMesh().getVertices();
-        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<int>({ 2, 1, 0, 5, 4, 3 }));
+        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<std::int32_t>({ 2, 1, 0, 5, 4, 3 }));
         EXPECT_EQ(recastMesh->getMesh().getAreaTypes(), std::vector<AreaType>(2, AreaType_ground));
     }
 
@@ -308,17 +301,16 @@ namespace
         mesh.addTriangle(btVector3(-3, -3, 0), btVector3(-3, -2, 0), btVector3(-2, -3, 0));
         btBvhTriangleMeshShape shape(&mesh, true);
         RecastMeshBuilder builder(mBounds);
-        builder.addObject(static_cast<const btCollisionShape&>(shape), btTransform::getIdentity(), AreaType_ground,
-            mSource, mObjectTransform);
+        builder.addObject(static_cast<const btCollisionShape&>(shape), btTransform::getIdentity(), AreaType_ground);
         const auto recastMesh = std::move(builder).create(mVersion);
         EXPECT_EQ(recastMesh->getMesh().getVertices(),
             std::vector<float>({
                 -3, -3, 0, // vertex 0
                 -3, -2, 0, // vertex 1
-                -2, -3, 0, // vertex 2
+                -2, -3, 0 // vertex 2
             }))
             << recastMesh->getMesh().getVertices();
-        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<int>({ 2, 1, 0 }));
+        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<std::int32_t>({ 2, 1, 0 }));
         EXPECT_EQ(recastMesh->getMesh().getAreaTypes(), std::vector<AreaType>({ AreaType_ground }));
     }
 
@@ -333,18 +325,17 @@ namespace
         btBvhTriangleMeshShape shape(&mesh, true);
         RecastMeshBuilder builder(mBounds);
         builder.addObject(static_cast<const btCollisionShape&>(shape),
-            btTransform(btQuaternion(btVector3(1, 0, 0), static_cast<btScalar>(-osg::PI_4))), AreaType_ground, mSource,
-            mObjectTransform);
+            btTransform(btQuaternion(btVector3(1, 0, 0), static_cast<btScalar>(-osg::PI_4))), AreaType_ground);
         const auto recastMesh = std::move(builder).create(mVersion);
         EXPECT_THAT(recastMesh->getMesh().getVertices(),
             Pointwise(FloatNear(1e-5f),
                 std::vector<float>({
                     0, -4.24264049530029296875f, 4.44089209850062616169452667236328125e-16f, // vertex 0
                     0, -3.535533905029296875f, -0.707106769084930419921875f, // vertex 1
-                    0, -3.535533905029296875f, 0.707106769084930419921875f, // vertex 2
+                    0, -3.535533905029296875f, 0.707106769084930419921875f // vertex 2
                 })))
             << recastMesh->getMesh().getVertices();
-        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<int>({ 1, 2, 0 }));
+        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<std::int32_t>({ 1, 2, 0 }));
         EXPECT_EQ(recastMesh->getMesh().getAreaTypes(), std::vector<AreaType>({ AreaType_ground }));
     }
 
@@ -359,18 +350,17 @@ namespace
         btBvhTriangleMeshShape shape(&mesh, true);
         RecastMeshBuilder builder(mBounds);
         builder.addObject(static_cast<const btCollisionShape&>(shape),
-            btTransform(btQuaternion(btVector3(0, 1, 0), static_cast<btScalar>(osg::PI_4))), AreaType_ground, mSource,
-            mObjectTransform);
+            btTransform(btQuaternion(btVector3(0, 1, 0), static_cast<btScalar>(osg::PI_4))), AreaType_ground);
         const auto recastMesh = std::move(builder).create(mVersion);
         EXPECT_THAT(recastMesh->getMesh().getVertices(),
             Pointwise(FloatNear(1e-5f),
                 std::vector<float>({
                     -4.24264049530029296875f, 0, 4.44089209850062616169452667236328125e-16f, // vertex 0
                     -3.535533905029296875f, 0, -0.707106769084930419921875f, // vertex 1
-                    -3.535533905029296875f, 0, 0.707106769084930419921875f, // vertex 2
+                    -3.535533905029296875f, 0, 0.707106769084930419921875f // vertex 2
                 })))
             << recastMesh->getMesh().getVertices();
-        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<int>({ 1, 2, 0 }));
+        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<std::int32_t>({ 1, 2, 0 }));
         EXPECT_EQ(recastMesh->getMesh().getAreaTypes(), std::vector<AreaType>({ AreaType_ground }));
     }
 
@@ -385,18 +375,17 @@ namespace
         btBvhTriangleMeshShape shape(&mesh, true);
         RecastMeshBuilder builder(mBounds);
         builder.addObject(static_cast<const btCollisionShape&>(shape),
-            btTransform(btQuaternion(btVector3(0, 0, 1), static_cast<btScalar>(osg::PI_4))), AreaType_ground, mSource,
-            mObjectTransform);
+            btTransform(btQuaternion(btVector3(0, 0, 1), static_cast<btScalar>(osg::PI_4))), AreaType_ground);
         const auto recastMesh = std::move(builder).create(mVersion);
         EXPECT_THAT(recastMesh->getMesh().getVertices(),
             Pointwise(FloatNear(1e-5f),
                 std::vector<float>({
                     -1.41421353816986083984375f, -1.1102230246251565404236316680908203125e-16f, 0, // vertex 0
                     1.1102230246251565404236316680908203125e-16f, -1.41421353816986083984375f, 0, // vertex 1
-                    1.41421353816986083984375f, 1.1102230246251565404236316680908203125e-16f, 0, // vertex 2
+                    1.41421353816986083984375f, 1.1102230246251565404236316680908203125e-16f, 0 // vertex 2
                 })))
             << recastMesh->getMesh().getVertices();
-        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<int>({ 2, 0, 1 }));
+        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<std::int32_t>({ 2, 0, 1 }));
         EXPECT_EQ(recastMesh->getMesh().getAreaTypes(), std::vector<AreaType>({ AreaType_ground }));
     }
 
@@ -409,10 +398,8 @@ namespace
         mesh2.addTriangle(btVector3(-3, -3, 0), btVector3(-3, -2, 0), btVector3(-2, -3, 0));
         btBvhTriangleMeshShape shape2(&mesh2, true);
         RecastMeshBuilder builder(mBounds);
-        builder.addObject(static_cast<const btCollisionShape&>(shape1), btTransform::getIdentity(), AreaType_ground,
-            mSource, mObjectTransform);
-        builder.addObject(static_cast<const btCollisionShape&>(shape2), btTransform::getIdentity(), AreaType_null,
-            mSource, mObjectTransform);
+        builder.addObject(static_cast<const btCollisionShape&>(shape1), btTransform::getIdentity(), AreaType_ground);
+        builder.addObject(static_cast<const btCollisionShape&>(shape2), btTransform::getIdentity(), AreaType_null);
         const auto recastMesh = std::move(builder).create(mVersion);
         EXPECT_EQ(recastMesh->getMesh().getVertices(),
             std::vector<float>({
@@ -421,10 +408,10 @@ namespace
                 -2, -3, 0, // vertex 2
                 -1, -1, 0, // vertex 3
                 -1, 1, 0, // vertex 4
-                1, -1, 0, // vertex 5
+                1, -1, 0 // vertex 5
             }))
             << recastMesh->getMesh().getVertices();
-        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<int>({ 2, 1, 0, 5, 4, 3 }));
+        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<std::int32_t>({ 2, 1, 0, 5, 4, 3 }));
         EXPECT_EQ(recastMesh->getMesh().getAreaTypes(), std::vector<AreaType>({ AreaType_null, AreaType_ground }));
     }
 
@@ -445,25 +432,24 @@ namespace
         btBvhTriangleMeshShape shape(&mesh, true);
 
         RecastMeshBuilder builder(mBounds);
-        builder.addObject(static_cast<const btCollisionShape&>(shape), btTransform::getIdentity(), AreaType_ground,
-            mSource, mObjectTransform);
+        builder.addObject(static_cast<const btCollisionShape&>(shape), btTransform::getIdentity(), AreaType_ground);
         const auto recastMesh = std::move(builder).create(mVersion);
         EXPECT_EQ(recastMesh->getMesh().getVertices(),
             std::vector<float>({
                 -1, -1, 0, // vertex 0
                 -1, 1, 0, // vertex 1
                 1, -1, 0, // vertex 2
-                1, 1, 0, // vertex 3
+                1, 1, 0 // vertex 3
             }))
             << recastMesh->getMesh().getVertices();
-        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<int>({ 2, 1, 0, 2, 1, 3 }));
+        EXPECT_EQ(recastMesh->getMesh().getIndices(), std::vector<std::int32_t>({ 2, 1, 0, 2, 1, 3 }));
         EXPECT_EQ(recastMesh->getMesh().getAreaTypes(), std::vector<AreaType>({ AreaType_ground, AreaType_ground }));
     }
 
     TEST_F(DetourNavigatorRecastMeshBuilderTest, add_flat_heightfield_should_add_intersection)
     {
         const osg::Vec2i cellPosition(0, 0);
-        const int cellSize = 1000;
+        const std::int32_t cellSize = 1000;
         const float height = 10;
         mBounds.mMin = osg::Vec2f(100, 100);
         RecastMeshBuilder builder(mBounds);
@@ -481,10 +467,10 @@ namespace
         constexpr std::array<float, size * size> heights{ {
             0, 1, 2, // row 0
             3, 4, 5, // row 1
-            6, 7, 8, // row 2
+            6, 7, 8 // row 2
         } };
         const osg::Vec2i cellPosition(0, 0);
-        const int cellSize = 1000;
+        const std::int32_t cellSize = 1000;
         const float minHeight = 0;
         const float maxHeight = 8;
         RecastMeshBuilder builder(mBounds);
@@ -509,10 +495,10 @@ namespace
         constexpr std::array<float, size * size> heights{ {
             0, 1, 2, // row 0
             3, 4, 5, // row 1
-            6, 7, 8, // row 2
+            6, 7, 8 // row 2
         } };
         const osg::Vec2i cellPosition(1, 2);
-        const int cellSize = 1000;
+        const std::int32_t cellSize = 1000;
         const float minHeight = 0;
         const float maxHeight = 8;
         RecastMeshBuilder builder(maxCellTileBounds(cellPosition, cellSize));
@@ -537,10 +523,10 @@ namespace
         constexpr std::array<float, 3 * 3> heights{ {
             0, 1, 2, // row 0
             3, 4, 5, // row 1
-            6, 7, 8, // row 2
+            6, 7, 8 // row 2
         } };
         const osg::Vec2i cellPosition(0, 0);
-        const int cellSize = 1000;
+        const std::int32_t cellSize = 1000;
         const float minHeight = 0;
         const float maxHeight = 8;
         mBounds.mMin = osg::Vec2f(750, 750);
@@ -555,7 +541,7 @@ namespace
         expected.mMaxHeight = 8;
         expected.mHeights = {
             4, 5, // row 0
-            7, 8, // row 1
+            7, 8 // row 1
         };
         expected.mOriginalSize = 3;
         expected.mMinX = 1;

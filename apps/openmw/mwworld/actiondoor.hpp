@@ -1,5 +1,4 @@
-#ifndef GAME_MWWORLD_ACTIONDOOR_H
-#define GAME_MWWORLD_ACTIONDOOR_H
+#pragma once
 
 #include "action.hpp"
 #include "ptr.hpp"
@@ -11,8 +10,6 @@ namespace MWWorld
         void executeImp(const MWWorld::Ptr& actor) override;
 
     public:
-        ActionDoor(const Ptr& object);
+        explicit ActionDoor(const Ptr& object);
     };
 }
-
-#endif

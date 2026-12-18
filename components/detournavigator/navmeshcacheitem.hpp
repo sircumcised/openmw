@@ -1,17 +1,18 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_NAVMESHCACHEITEM_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_NAVMESHCACHEITEM_H
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <iosfwd>
+#include <map>
+#include <set>
+
+#include <DetourNavMesh.h>
+#include <DetourNavMeshQuery.h>
 
 #include "navmeshdata.hpp"
 #include "navmeshtilescache.hpp"
 #include "tileposition.hpp"
 #include "version.hpp"
-
-#include <DetourNavMesh.h>
-#include <DetourNavMeshQuery.h>
-
-#include <iosfwd>
-#include <map>
-#include <set>
 
 struct dtMeshTile;
 
@@ -19,7 +20,7 @@ namespace DetourNavigator
 {
     struct Settings;
 
-    enum class UpdateNavMeshStatus : unsigned
+    enum class UpdateNavMeshStatus : std::uint32_t
     {
         ignored = 0,
         removed = 1 << 0,
@@ -34,7 +35,7 @@ namespace DetourNavigator
 
     inline bool isSuccess(UpdateNavMeshStatus value)
     {
-        return (static_cast<unsigned>(value) & static_cast<unsigned>(UpdateNavMeshStatus::failed)) == 0;
+        return (static_cast<std::uint32_t>(value) & static_cast<std::uint32_t>(UpdateNavMeshStatus::failed)) == 0;
     }
 
     std::ostream& operator<<(std::ostream& stream, UpdateNavMeshStatus value);
@@ -92,12 +93,14 @@ namespace DetourNavigator
 
         void set(UpdateNavMeshStatus value)
         {
-            mResult = static_cast<UpdateNavMeshStatus>(static_cast<unsigned>(mResult) | static_cast<unsigned>(value));
+            mResult = static_cast<UpdateNavMeshStatus>(
+                static_cast<std::uint32_t>(mResult) | static_cast<std::uint32_t>(value));
         }
 
         void unset(UpdateNavMeshStatus value)
         {
-            mResult = static_cast<UpdateNavMeshStatus>(static_cast<unsigned>(mResult) & ~static_cast<unsigned>(value));
+            mResult = static_cast<UpdateNavMeshStatus>(
+                static_cast<std::uint32_t>(mResult) & ~static_cast<std::uint32_t>(value));
         }
     };
 
@@ -155,5 +158,3 @@ namespace DetourNavigator
         std::set<TilePosition> mEmptyTiles;
     };
 }
-
-#endif

@@ -1,6 +1,6 @@
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <numbers>
 #include <utility>
 #include <vector>
@@ -9,8 +9,10 @@
 
 #include <osg/BoundingSphere>
 #include <osg/FrameStamp>
+#include <osg/GL>
 #include <osg/Geometry>
 #include <osg/Group>
+#include <osg/Image>
 #include <osg/Matrix>
 #include <osg/MatrixTransform>
 #include <osg/Node>
@@ -22,14 +24,18 @@
 #include <osg/ref_ptr>
 
 #include <apps/components_tests/rtx/support/countingrenderer.hpp>
+#include <apps/components_tests/rtx/support/firsttexel.hpp>
 #include <apps/components_tests/rtx/support/graph.hpp>
+#include <apps/components_tests/rtx/support/nullfeed.hpp>
 #include <components/rtx/mirror/released.hpp>
 #include <components/rtx/mirror/walkcontext.hpp>
 #include <components/rtx/preprocess/contentpass.hpp>
+#include <components/rtx/preprocess/texturehands.hpp>
+#include <components/rtx/renderer/residency.hpp>
 #include <components/rtx/renderer/slot.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
+#include <components/rtx/scene/sceneidentities.hpp>
 #include <components/rtx/shaders/scene.h>
-#include <components/rtx/shaders/visibility.h>
 #include <components/rtx/view/offscreentrace.hpp>
 #include <components/rtx/view/viewscene.hpp>
 #include <components/sceneutil/offscreenframing.hpp>
@@ -46,7 +52,7 @@ namespace Rtx
 
         /// The clock a redraw runs on, which has to read differently every time: everything skinned
         /// refuses to move for a traversal number it has already seen.
-        osg::ref_ptr<osg::FrameStamp> stampAt(unsigned int frame)
+        osg::ref_ptr<osg::FrameStamp> stampAt(std::uint32_t frame)
         {
             osg::ref_ptr<osg::FrameStamp> stamp = new osg::FrameStamp;
             stamp->setFrameNumber(frame);
@@ -55,20 +61,27 @@ namespace Rtx
             return stamp;
         }
 
-        /// **Two kinds, and the constructor is which.** A picture of the world owns no scene, which
-        /// is also the answer to what its traversal mask does: nothing, because there is no walk of
-        /// its own to mask. The rasterizer's camera cull mask is the only reader of that number,
-        /// which is why `MWRender::LocalMap`'s inclusion mask is not the weather bug again. Either
+        /// **Two kinds, and the constructor is which.** A picture of the world owns no scene, so its
+        /// traversal mask does nothing: the rasterizer's camera cull mask is the only reader of that
+        /// number, which is why `MWRender::LocalMap`'s inclusion mask is not the weather bug again. Either
         /// kind reserves room for its picture as it is made (`PictureRenderer::reservePicture`).
         TEST(RtxOffscreenTraceTest, aPictureOfTheWorldOwnsNoSceneAndOneOfASubjectDoes)
         {
-            WalkContext context{ .mSpecular = SpecularLayout::Classic };
+            SceneIdentities identities;
             Testing::CountingRenderer renderer;
+            Testing::NullFeed feed;
+            Residency residency(renderer, SlotLayout{});
+            WalkContext context;
+            const PictureHost host{ .mRenderer = renderer,
+                .mResidency = residency,
+                .mFeed = feed,
+                .mIdentities = identities,
+                .mWalks = context };
             osg::ref_ptr<osg::Group> subject = new osg::Group;
             subject->addChild(Testing::makeQuad());
 
             const OffscreenTrace world(
-                renderer, ViewRequest{ .mWidth = 64, .mHeight = 64, .mRayMask = Shaders::MASK_EVERY_CLASS }, context);
+                host, ViewRequest{ .mWidth = 64, .mHeight = 64, .mRayMask = Shaders::MASK_EVERY_CLASS });
             EXPECT_TRUE(world.isOfWorld());
             EXPECT_EQ(world.getScene(), nullptr);
             EXPECT_EQ(renderer.mViewScenes, 0u);
@@ -76,13 +89,12 @@ namespace Rtx
             EXPECT_EQ(renderer.mPictureHeight, 64u);
 
             {
-                const OffscreenTrace doll(renderer,
+                const OffscreenTrace doll(host,
                     ViewRequest{ .mWidth = 32,
                         .mHeight = 128,
                         .mRayMask = Shaders::MASK_EVERY_CLASS,
                         .mSubject = subject.get(),
-                        .mSubjectMask = sEveryNode },
-                    context);
+                        .mSubjectMask = sEveryNode });
                 EXPECT_FALSE(doll.isOfWorld());
                 ASSERT_NE(doll.getScene(), nullptr);
                 EXPECT_EQ(renderer.mPictureWidth, 64u) << "a narrower view shrank the room";
@@ -101,9 +113,17 @@ namespace Rtx
         /// white diffuse is pi, and a black ambient nought.
         TEST(RtxOffscreenTraceTest, aPictureHandsItsLightWhatItDrawsAndItsBackdrop)
         {
-            WalkContext context{ .mSpecular = SpecularLayout::Classic };
+            SceneIdentities identities;
             Testing::CountingRenderer renderer;
-            OffscreenTrace world(renderer,
+            Testing::NullFeed feed;
+            Residency residency(renderer, SlotLayout{});
+            WalkContext context;
+            const PictureHost host{ .mRenderer = renderer,
+                .mResidency = residency,
+                .mFeed = feed,
+                .mIdentities = identities,
+                .mWalks = context };
+            OffscreenTrace world(host,
                 ViewRequest{ .mWidth = 64,
                     .mHeight = 64,
                     .mRayMask = Shaders::MASK_STATIC,
@@ -112,9 +132,9 @@ namespace Rtx
                     .mLight = { .mDirection = osg::Vec3f(0.f, 0.f, 2.f),
                         .mDiffuse = osg::Vec4f(1.f, 1.f, 1.f, 1.f),
                         .mAmbient = osg::Vec4f(0.f, 0.f, 0.f, 1.f) },
-                    .mClear = osg::Vec4f(0.f, 0.f, 0.f, 0.5f) },
-                context);
-            EXPECT_TRUE(world.traceInto(GuiSlot::at(0), false)) << "a picture traced said it recorded nothing";
+                    .mClear = osg::Vec4f(0.f, 0.f, 0.f, 0.5f) });
+            EXPECT_TRUE(world.traceInto(GuiSlot(0), OffscreenTrace::Copy::None))
+                << "a picture traced said it recorded nothing";
 
             ASSERT_TRUE(renderer.mTraced.has_value());
             EXPECT_EQ(renderer.mTraced->mScene, SceneSlot::world()) << "a picture of the world traced another scene";
@@ -130,41 +150,46 @@ namespace Rtx
 
             // A field of view of nought is no camera, and nothing is traced or said to be.
             renderer.mTraced.reset();
-            OffscreenTrace blind(renderer,
+            OffscreenTrace blind(host,
                 ViewRequest{ .mWidth = 64,
                     .mHeight = 64,
                     .mRayMask = Shaders::MASK_STATIC,
-                    .mFraming = { .mProjection = SceneUtil::Perspective{ .mFieldOfView = 0.f } } },
-                context);
-            EXPECT_FALSE(blind.traceInto(GuiSlot::at(0), true)) << "a camera refused said it recorded";
+                    .mFraming = { .mProjection = SceneUtil::Perspective{ .mFieldOfView = 0.f } } });
+            EXPECT_FALSE(blind.traceInto(GuiSlot(0), OffscreenTrace::Copy::Kept))
+                << "a camera refused said it recorded";
             EXPECT_FALSE(renderer.mTraced.has_value());
         }
 
-        /// **The slot is the handle's, and one handle gives it back.** Moved, the slot goes with the
-        /// move and the emptied handle drops nothing; the one that holds it at the end drops it
-        /// once. What `OffscreenTrace` paired by hand across a constructor and a destructor.
+        /// **The slot is the handle's, and one handle gives it back.** Moved, the slot goes with the move
+        /// and the emptied handle drops nothing; the one that holds it at the end drops it once.
         TEST(RtxOffscreenTraceTest, aViewSceneGivesItsSlotBackOnceHoweverItIsMoved)
         {
             Testing::CountingRenderer renderer;
+            Testing::NullFeed feed;
+            Residency residency(renderer, SlotLayout{});
             {
-                ViewScene taken(renderer);
+                ViewScene taken(renderer, residency, feed);
                 EXPECT_TRUE(taken.holds());
                 EXPECT_EQ(taken.get(), SceneSlot::view(0));
                 EXPECT_EQ(renderer.mViewScenes, 1u);
 
                 ViewScene moved(std::move(taken));
+                // The test reads the moved-from object, whose state is what it checks.
+                // NOLINTNEXTLINE(bugprone-use-after-move)
                 EXPECT_FALSE(taken.holds()) << "a moved-from handle still holds the slot";
                 EXPECT_EQ(moved.get(), SceneSlot::view(0));
 
                 ViewScene assigned;
                 EXPECT_FALSE(assigned.holds());
                 assigned = std::move(moved);
+                // The test reads the moved-from object, whose state is what it checks.
+                // NOLINTNEXTLINE(bugprone-use-after-move)
                 EXPECT_FALSE(moved.holds());
                 EXPECT_EQ(assigned.get(), SceneSlot::view(0));
                 EXPECT_TRUE(renderer.mViewDropped.empty()) << "a move dropped the slot";
 
                 // Assigned over, the slot a handle held goes back before it takes the next.
-                assigned = ViewScene(renderer);
+                assigned = ViewScene(renderer, residency, feed);
                 EXPECT_EQ(renderer.mViewDropped, (std::vector<std::uint32_t>{ 0 }));
                 EXPECT_EQ(assigned.get(), SceneSlot::view(1));
             }
@@ -173,31 +198,37 @@ namespace Rtx
 
         /// A subject taken apart and put back together places what is there now and lets the rest go.
         ///
-        /// **The property `NpcAnimation::updateParts` needs and nothing covered.** Between one
-        /// redraw and the next the game frees the body parts that changed and builds their
-        /// replacements, so a mirror that kept what it met last time draws the clothes the character
-        /// took off — and one that swept by renumbering would rebuild every acceleration structure
-        /// in the doll on every frame of a slider drag.
+        /// **The property `NpcAnimation::updateParts` needs.** Between redraws the game frees the body
+        /// parts that changed and builds their replacements, so a mirror that kept what it met last time
+        /// draws clothes the character took off, and one that swept by renumbering would rebuild every
+        /// acceleration structure in the doll on every frame of a slider drag.
         TEST(RtxOffscreenTraceTest, aRebuiltSubjectPlacesWhatArrivedAndHandsTheRoomToWhatComesNext)
         {
-            WalkContext context{ .mSpecular = SpecularLayout::Classic };
+            SceneIdentities identities;
             Testing::CountingRenderer renderer;
+            Testing::NullFeed feed;
+            Residency residency(renderer, SlotLayout{});
+            WalkContext context;
+            const PictureHost host{ .mRenderer = renderer,
+                .mResidency = residency,
+                .mFeed = feed,
+                .mIdentities = identities,
+                .mWalks = context };
             Released releasing;
 
             osg::ref_ptr<osg::Geometry> body = Testing::makeQuad();
-            osg::ref_ptr<osg::Geometry> shirt = Testing::makeQuad();
+            osg::ref_ptr<osg::Geometry> shirt = Testing::makeQuad(1.0f);
 
             osg::ref_ptr<osg::Group> subject = new osg::Group;
             subject->addChild(body);
             subject->addChild(shirt);
 
-            OffscreenTrace trace(renderer,
+            OffscreenTrace trace(host,
                 ViewRequest{ .mWidth = 64,
                     .mHeight = 64,
                     .mRayMask = Shaders::MASK_EVERY_CLASS,
                     .mSubject = subject.get(),
-                    .mSubjectMask = sEveryNode },
-                context);
+                    .mSubjectMask = sEveryNode });
             const SceneDesc& scene = *trace.getScene();
 
             ASSERT_TRUE(trace.rebuildSubject(*stampAt(1), releasing));
@@ -205,11 +236,11 @@ namespace Rtx
             // Two quads of two triangles each: what a scene holding both looks like.
             EXPECT_EQ(scene.placements().getCounts().mPlaced, 2u);
             EXPECT_EQ(scene.meshes().getTriangleCount(), 4u);
-            const std::size_t twoQuads = scene.meshes().getGeometryBytes();
+            const std::uint32_t twoQuads = scene.meshes().getVertexRuns().getEnd();
 
             // The shirt comes off and a hat goes on — one part replaced, not moved.
             subject->removeChild(shirt);
-            osg::ref_ptr<osg::Geometry> hat = Testing::makeQuad();
+            osg::ref_ptr<osg::Geometry> hat = Testing::makeQuad(2.0f);
             subject->addChild(hat);
 
             ASSERT_TRUE(trace.rebuildSubject(*stampAt(2), releasing));
@@ -235,33 +266,31 @@ namespace Rtx
             // buffers while its triangles are no longer counted. Two quads' room here would mean
             // the sweep closed the gap and renumbered every mesh above it.
             EXPECT_EQ(scene.meshes().getTriangleCount(), 4u);
-            EXPECT_EQ(2 * scene.meshes().getGeometryBytes(), 3 * twoQuads);
+            EXPECT_EQ(2 * scene.meshes().getVertexRuns().getEnd(), 3 * twoQuads);
 
             // The hat comes off in turn, and what replaces it takes the room the sweep is holding.
             subject->removeChild(hat);
-            osg::ref_ptr<osg::Geometry> boots = Testing::makeQuad();
+            osg::ref_ptr<osg::Geometry> boots = Testing::makeQuad(3.0f);
             subject->addChild(boots);
 
             ASSERT_TRUE(trace.rebuildSubject(*stampAt(3), releasing));
 
             EXPECT_EQ(scene.placements().getCounts().mPlaced, 2u);
 
-            // **Three quads' room again and not four**, which is what a freed slot is for: the boots
-            // fit where the hat was and the buffers did not grow. Four would be a doll that leaks a
-            // mesh per change of clothes.
+            // **Two quads' room again and not four**, which is what a freed slot is for: the boots fit
+            // the hole the shirt left, and the hat's room at the end goes back as it goes. Four would be
+            // a doll that leaks a mesh per change of clothes.
             EXPECT_EQ(scene.meshes().getTriangleCount(), 4u);
-            EXPECT_EQ(2 * scene.meshes().getGeometryBytes(), 3 * twoQuads);
+            EXPECT_EQ(scene.meshes().getVertexRuns().getEnd(), twoQuads);
 
-            // **Built from nothing exactly once**, across three redraws that each replaced a part.
-            // This is what the sweep freeing rather than compacting buys: a race-creation slider
-            // drag redraws the same subject sixty times a second, and every one of those after the
-            // first appends to what is already on the device.
+            // **Built from nothing exactly once**, across three redraws that each replaced a part: the
+            // sweep frees rather than compacts, so a slider drag redrawing the same subject sixty times a
+            // second appends to what is already on the device.
             EXPECT_EQ(renderer.mRebuilt, 1u);
 
-            // **And every redraw ends its placement**, so the change lists hold nothing after a
-            // hand-over however often the subject changes. A picture's scene that never advanced
-            // kept every add and drop it ever had, and rewrote each one on every redraw.
-            for (unsigned int redraw = 4; redraw < 104; ++redraw)
+            // **And every redraw ends its placement**, so the change lists hold nothing after a hand-over
+            // however often the subject changes.
+            for (std::uint32_t redraw = 4; redraw < 104; ++redraw)
             {
                 subject->removeChild(boots);
                 boots = Testing::makeQuad();
@@ -286,15 +315,22 @@ namespace Rtx
             double mAt = -1.0;
         };
 
-        /// **A subject's walk is the frame thread's walk.** What it computes from the content goes
-        /// into the thread's content, so the doll's first frame counts into the frame's figures and
-        /// its shapes are the world's cache's; and what hangs on it runs at the world's clock, the
-        /// one the posing stamp carries. A walk with a content and a clock of its own left the
-        /// doll's preprocessing out of every figure and ran its glow at nought.
+        /// **A subject's walk is the frame thread's walk.** What it computes from the content goes into
+        /// the thread's content, so the doll's first frame counts into the frame's figures and its shapes
+        /// are the world's cache's; what hangs on it runs at the world's clock, the one the posing stamp
+        /// carries.
         TEST(RtxOffscreenTraceTest, aSubjectsWalkSharesTheThreadsContentAndRunsAtTheWorldsClock)
         {
-            WalkContext context{ .mSpecular = SpecularLayout::Classic };
+            SceneIdentities identities;
             Testing::CountingRenderer renderer;
+            Testing::NullFeed feed;
+            Residency residency(renderer, SlotLayout{});
+            WalkContext context;
+            const PictureHost host{ .mRenderer = renderer,
+                .mResidency = residency,
+                .mFeed = feed,
+                .mIdentities = identities,
+                .mWalks = context };
             Released releasing;
 
             const osg::ref_ptr<ClockedController> glow = new ClockedController;
@@ -302,18 +338,71 @@ namespace Rtx
             subject->setCullCallback(glow);
             subject->addChild(Testing::makeQuad());
 
-            OffscreenTrace trace(renderer,
+            OffscreenTrace trace(host,
                 ViewRequest{ .mWidth = 64,
                     .mHeight = 64,
                     .mRayMask = Shaders::MASK_EVERY_CLASS,
                     .mSubject = subject.get(),
-                    .mSubjectMask = sEveryNode },
-                context);
+                    .mSubjectMask = sEveryNode });
             ASSERT_TRUE(trace.rebuildSubject(*stampAt(7), releasing));
 
             EXPECT_EQ(context.mContent.mPreprocessor.takeStats().at(ContentPassId::Shape).mAsked, 1u)
                 << "the doll's one shape was folded somewhere nobody counts";
             EXPECT_EQ(glow->mAt, 7.0) << "the doll's glow ran at a clock of its own";
+        }
+
+        /// **A picture whose texels are on their way awaits them**: a quad of a 2x2 colour of one level, its one solid
+        /// texel white beside three holes, is asked of the feed at its first rebuild and awaits; once the feed made its
+        /// chain and residency took it, the next rebuild stands the slot with the chain, its second level white under a
+        /// quarter's alpha, and awaits nothing.
+        TEST(RtxOffscreenTraceTest, aPictureAwaitsTheTexelsOnTheirWay)
+        {
+            SceneIdentities identities;
+            Released releasing;
+
+            const std::uint8_t bytes[] = { 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+            osg::ref_ptr<osg::Image> file = new osg::Image;
+            auto* data = new std::uint8_t[sizeof(bytes)];
+            std::memcpy(data, bytes, sizeof(bytes));
+            file->setImage(2, 2, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, data, osg::Image::USE_NEW_DELETE);
+            file->setFileName("textures/tx_rain.dds");
+            osg::ref_ptr<osg::Geometry> subject = Testing::makeQuad();
+            Testing::paint(*subject->getOrCreateStateSet(), *file);
+
+            constexpr Testing::Texel box{ 255, 255, 255, 64 };
+            const ViewRequest request{ .mWidth = 64,
+                .mHeight = 64,
+                .mRayMask = Shaders::MASK_EVERY_CLASS,
+                .mSubject = subject.get(),
+                .mSubjectMask = sEveryNode };
+            const auto holdsChain = [&](const Testing::CountingRenderer& renderer) {
+                return std::ranges::any_of(renderer.mDescribedSecondTexels,
+                    [&](const Testing::Texel& texel) { return static_cast<bool>(Testing::isNear(texel, box, 2)); });
+            };
+
+            Testing::CountingRenderer renderer;
+            BufferPool pool(TextureHands::sPoolBytes);
+            TextureHands hands(nullptr, pool, 1, nullptr);
+            Residency residency(renderer, SlotLayout{});
+            WalkContext context;
+            const PictureHost host{ .mRenderer = renderer,
+                .mResidency = residency,
+                .mFeed = hands,
+                .mIdentities = identities,
+                .mWalks = context };
+            OffscreenTrace trace(host, request);
+            residency.openFrame(renderer, hands, {});
+            ASSERT_TRUE(trace.rebuildSubject(*stampAt(1), releasing));
+            residency.closeFrame(renderer);
+            EXPECT_FALSE(holdsChain(renderer)) << "stood before its texels came";
+            EXPECT_TRUE(trace.awaitsImages());
+
+            hands.flush();
+            residency.openFrame(renderer, hands, {});
+            ASSERT_TRUE(trace.rebuildSubject(*stampAt(2), releasing));
+            residency.closeFrame(renderer);
+            EXPECT_TRUE(holdsChain(renderer)) << "the made chain was not stood";
+            EXPECT_FALSE(trace.awaitsImages());
         }
 
         /// A subject with nothing in it is a picture nobody should trace.
@@ -323,19 +412,26 @@ namespace Rtx
         /// acceleration structure in it.
         TEST(RtxOffscreenTraceTest, anEmptySubjectSaysThereIsNothingToTrace)
         {
-            WalkContext context{ .mSpecular = SpecularLayout::Classic };
+            SceneIdentities identities;
             Testing::CountingRenderer renderer;
+            Testing::NullFeed feed;
+            Residency residency(renderer, SlotLayout{});
+            WalkContext context;
+            const PictureHost host{ .mRenderer = renderer,
+                .mResidency = residency,
+                .mFeed = feed,
+                .mIdentities = identities,
+                .mWalks = context };
             Released releasing;
 
             osg::ref_ptr<osg::Group> subject = new osg::Group;
 
-            OffscreenTrace trace(renderer,
+            OffscreenTrace trace(host,
                 ViewRequest{ .mWidth = 64,
                     .mHeight = 64,
                     .mRayMask = Shaders::MASK_EVERY_CLASS,
                     .mSubject = subject.get(),
-                    .mSubjectMask = sEveryNode },
-                context);
+                    .mSubjectMask = sEveryNode });
             EXPECT_FALSE(trace.rebuildSubject(*stampAt(1), releasing));
             EXPECT_EQ(trace.getScene()->placements().getCounts().mPlaced, 0u);
         }
@@ -344,8 +440,16 @@ namespace Rtx
         /// dropped wherever it appears below.
         TEST(RtxOffscreenTraceTest, theSubjectMaskKeepsTheWalkOutOfWhatItDoesNotName)
         {
-            WalkContext context{ .mSpecular = SpecularLayout::Classic };
+            SceneIdentities identities;
             Testing::CountingRenderer renderer;
+            Testing::NullFeed feed;
+            Residency residency(renderer, SlotLayout{});
+            WalkContext context;
+            const PictureHost host{ .mRenderer = renderer,
+                .mResidency = residency,
+                .mFeed = feed,
+                .mIdentities = identities,
+                .mWalks = context };
             Released releasing;
 
             constexpr osg::Node::NodeMask wanted = 1u << 3;
@@ -363,26 +467,24 @@ namespace Rtx
             subject->addChild(kept);
             subject->addChild(skipped);
 
-            OffscreenTrace trace(renderer,
+            OffscreenTrace trace(host,
                 ViewRequest{ .mWidth = 64,
                     .mHeight = 64,
                     .mRayMask = Shaders::MASK_EVERY_CLASS,
                     .mSubject = subject.get(),
-                    .mSubjectMask = wanted },
-                context);
+                    .mSubjectMask = wanted });
             ASSERT_TRUE(trace.rebuildSubject(*stampAt(1), releasing));
 
             // One of the two, and the same fixture with `wanted | other` would take both — which is
             // what says the mask is doing the choosing rather than the fixture.
             EXPECT_EQ(trace.getScene()->placements().getCounts().mPlaced, 1u);
 
-            OffscreenTrace both(renderer,
+            OffscreenTrace both(host,
                 ViewRequest{ .mWidth = 64,
                     .mHeight = 64,
                     .mRayMask = Shaders::MASK_EVERY_CLASS,
                     .mSubject = subject.get(),
-                    .mSubjectMask = wanted | other },
-                context);
+                    .mSubjectMask = wanted | other });
             ASSERT_TRUE(both.rebuildSubject(*stampAt(1), releasing));
             EXPECT_EQ(both.getScene()->placements().getCounts().mPlaced, 2u);
         }
@@ -400,15 +502,22 @@ namespace Rtx
             return rig;
         }
 
-        /// **A pick meets a part the doll put on since its last redraw, and logs nothing.** The
-        /// inventory's preview attaches the new parts in `NpcAnimation::updateParts` and redraws on
-        /// the next frame, and a click before then culled a part no update had bound to its
-        /// skeleton: it found none and logged so. Updated first, at the picture's clock, the part is
-        /// posed as every other. Before the first redraw there is no picture to pick from.
+        /// **A pick meets a part the doll put on since its last redraw, and logs nothing.** The inventory's
+        /// preview attaches new parts in `NpcAnimation::updateParts` and redraws on the next frame; a click
+        /// before then would cull a part no update had bound to its skeleton. Updated first, at the
+        /// picture's clock, the part is posed as every other. Before the first redraw there is no picture.
         TEST(RtxOffscreenTraceTest, aPickMeetsAPartPutOnSinceTheLastRedrawAndLogsNothing)
         {
-            WalkContext context{ .mSpecular = SpecularLayout::Classic };
+            SceneIdentities identities;
             Testing::CountingRenderer renderer;
+            Testing::NullFeed feed;
+            Residency residency(renderer, SlotLayout{});
+            WalkContext context;
+            const PictureHost host{ .mRenderer = renderer,
+                .mResidency = residency,
+                .mFeed = feed,
+                .mIdentities = identities,
+                .mWalks = context };
             Released releasing;
 
             osg::ref_ptr<SceneUtil::Skeleton> skeleton = new SceneUtil::Skeleton;
@@ -422,7 +531,7 @@ namespace Rtx
             worn->addChild(makePart());
             skeleton->addChild(worn);
 
-            OffscreenTrace trace(renderer,
+            OffscreenTrace trace(host,
                 ViewRequest{ .mWidth = 64,
                     .mHeight = 64,
                     .mRayMask = Shaders::MASK_EVERY_CLASS,
@@ -430,8 +539,7 @@ namespace Rtx
                         .mNear = 1.0f,
                         .mFar = 100.0f },
                     .mSubject = skeleton.get(),
-                    .mSubjectMask = sEveryNode },
-                context);
+                    .mSubjectMask = sEveryNode });
             trace.setView(
                 osg::Matrixd::lookAt(osg::Vec3d(0.5, 0.5, 10.0), osg::Vec3d(0.5, 0.5, 0.0), osg::Vec3d(0.0, 1.0, 0.0)));
 

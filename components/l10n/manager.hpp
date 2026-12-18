@@ -1,9 +1,8 @@
-#ifndef COMPONENTS_L10N_MANAGER_H
-#define COMPONENTS_L10N_MANAGER_H
+#pragma once
 
 #include <memory>
 
-#include <components/l10n/messagebundles.hpp>
+#include "messagebundles.hpp"
 
 namespace VFS
 {
@@ -16,13 +15,13 @@ namespace L10n
     class Manager
     {
     public:
-        Manager(const VFS::Manager* vfs)
+        explicit Manager(const VFS::Manager* vfs)
             : mVFS(vfs)
         {
         }
 
         void dropCache() { mCache.clear(); }
-        void setPreferredLocales(const std::vector<std::string>& locales, bool gmstHasPriority = true);
+        void setPreferredLocales(const std::vector<std::string>& langs, bool gmstHasPriority = true);
         const std::vector<icu::Locale>& getPreferredLocales() const { return mPreferredLocales; }
         void setGmstLoader(GmstLoader fn) { mGmstLoader = std::move(fn); }
 
@@ -45,5 +44,3 @@ namespace L10n
     };
 
 }
-
-#endif // COMPONENTS_L10N_MANAGER_H

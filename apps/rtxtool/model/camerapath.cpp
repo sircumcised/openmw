@@ -1,10 +1,11 @@
 #include "camerapath.hpp"
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 
 #include <components/crashcatcher/crash.hpp>
-
-#include "cameratrack.hpp"
+#include <components/misc/worldposition.hpp>
 
 namespace RtxTool
 {
@@ -21,7 +22,7 @@ namespace RtxTool
 
         /// How deep the halving goes before it takes what it has: two to the thirtieth pieces, far
         /// past where a cubic's speed stops changing between two of them.
-        constexpr int sMaximumDepth = 30;
+        constexpr std::int32_t sMaximumDepth = 30;
 
         /// How close a point found by length stands to the length asked for, in world units.
         constexpr double sPointTolerance = 1e-6;
@@ -38,7 +39,8 @@ namespace RtxTool
         }
 
         template <class Speed>
-        double integrate(const Speed& speed, const double from, const double to, const double whole, const int depth)
+        double integrate(
+            const Speed& speed, const double from, const double to, const double whole, const std::int32_t depth)
         {
             const double middle = 0.5 * (from + to);
             const double left = gaussLegendre(speed, from, middle);
@@ -56,20 +58,20 @@ namespace RtxTool
 
         /// The eye beyond `edge` as seen from `inner`, mirrored: what a curve that ends at `edge`
         /// takes its tangent from, so the tangent there is the chord.
-        osg::Vec3d mirrored(const osg::Vec3d& edge, const osg::Vec3d& inner)
+        Misc::WorldPosition mirrored(const Misc::WorldPosition& edge, const Misc::WorldPosition& inner)
         {
-            return edge * 2.0 - inner;
+            return edge + (edge - inner);
         }
     }
 
-    osg::Vec3d CameraPath::Segment::pointAt(const double u) const
+    Misc::WorldPosition CameraPath::Segment::pointAt(const double u) const
     {
-        return mCoefficients[0] + (mCoefficients[1] + (mCoefficients[2] + mCoefficients[3] * u) * u) * u;
+        return mFrom + (mPowers[0] + (mPowers[1] + mPowers[2] * u) * u) * u;
     }
 
     double CameraPath::Segment::speedAt(const double u) const
     {
-        return (mCoefficients[1] + (mCoefficients[2] * 2.0 + mCoefficients[3] * (3.0 * u)) * u).length();
+        return (mPowers[0] + (mPowers[1] * 2.0 + mPowers[2] * (3.0 * u)) * u).length();
     }
 
     double CameraPath::Segment::lengthTo(const double to) const
@@ -77,36 +79,32 @@ namespace RtxTool
         return to <= 0.0 ? 0.0 : lengthOver([this](const double u) { return speedAt(u); }, 0.0, to);
     }
 
-    CameraPath::CameraPath(const std::span<const TrackKey> keys)
+    CameraPath::CameraPath(const std::span<const PathPoint> points)
     {
-        Crash::contract(!keys.empty(), "a camera path needs a key");
+        Crash::contract(!points.empty(), "a camera path needs a point");
 
-        const std::size_t count = keys.size();
-        mEyes.reserve(count);
-        for (const TrackKey& key : keys)
-            mEyes.emplace_back(key.mEye);
+        const std::size_t count = points.size();
+        mPoints.assign(points.begin(), points.end());
 
-        const auto eye = [&](const std::size_t at) { return mEyes[at]; };
-        const auto goes = [&](const std::size_t segment) { return mEyes[segment] != mEyes[segment + 1]; };
+        const auto eye = [&](const std::size_t at) { return mPoints[at].mEye; };
+        const auto goes = [&](const std::size_t segment) { return eye(segment) != eye(segment + 1); };
 
         mRests.resize(count);
         for (std::size_t at = 0; at < count; ++at)
-            mRests[at] = at == 0 || at + 1 == count || keys[at].mRests || !goes(at - 1) || !goes(at);
+            mRests[at] = at == 0 || at + 1 == count || points[at].mRests || !goes(at - 1) || !goes(at);
 
         mSegments.resize(count - 1);
         for (std::size_t at = 0; at + 1 < count; ++at)
         {
             Segment& segment = mSegments[at];
-            const osg::Vec3d p1 = eye(at);
-            const osg::Vec3d p2 = eye(at + 1);
+            const Misc::WorldPosition p1 = eye(at);
+            const Misc::WorldPosition p2 = eye(at + 1);
+            segment.mFrom = p1;
             if (!goes(at))
-            {
-                segment.mCoefficients = { p1, osg::Vec3d(), osg::Vec3d(), osg::Vec3d() };
                 continue;
-            }
 
-            const osg::Vec3d p0 = restsAt(at) ? mirrored(p1, p2) : eye(at - 1);
-            const osg::Vec3d p3 = restsAt(at + 1) ? mirrored(p2, p1) : eye(at + 2);
+            const Misc::WorldPosition p0 = restsAt(at) ? mirrored(p1, p2) : eye(at - 1);
+            const Misc::WorldPosition p3 = restsAt(at + 1) ? mirrored(p2, p1) : eye(at + 2);
 
             // Centripetal knot intervals, and the tangents Barry and Goldman's pyramid gives at the
             // two inner knots, times the segment's own interval so they are per unit of `u`.
@@ -116,25 +114,27 @@ namespace RtxTool
             const osg::Vec3d m1 = ((p1 - p0) / d01 - (p2 - p0) / (d01 + d12) + (p2 - p1) / d12) * d12;
             const osg::Vec3d m2 = ((p2 - p1) / d12 - (p3 - p1) / (d12 + d23) + (p3 - p2) / d23) * d12;
 
-            segment.mCoefficients = { p1, m1, (p2 - p1) * 3.0 - m1 * 2.0 - m2, (p1 - p2) * 2.0 + m1 + m2 };
+            segment.mPowers = { m1, (p2 - p1) * 3.0 - m1 * 2.0 - m2, (p1 - p2) * 2.0 + m1 + m2 };
             segment.mLength = segment.lengthTo(1.0);
         }
     }
 
-    osg::Vec3d CameraPath::at(const std::size_t segment, const double along) const
+    Misc::WorldPosition CameraPath::at(const std::size_t segment, const double along) const
     {
+        // A segment's ends are its keys' eyes themselves: the cubic summed at 1 comes to the next eye only to
+        // within its rounding, which one compiler lands on the bit and another an ulp off.
         const Segment& piece = mSegments[segment];
         if (piece.mLength <= 0.0 || along <= 0.0)
-            return piece.pointAt(0.0);
+            return mPoints[segment].mEye;
         if (along >= piece.mLength)
-            return piece.pointAt(1.0);
+            return mPoints[segment + 1].mEye;
 
         // Newton on the length, from where an even pace would put it, and bisection wherever a step
         // would leave the bracket the steps before have narrowed.
         double low = 0.0;
         double high = 1.0;
         double u = along / piece.mLength;
-        for (int step = 0; step < 64; ++step)
+        for (std::int32_t step = 0; step < 64; ++step)
         {
             const double error = piece.lengthTo(u) - along;
             if (std::abs(error) <= sPointTolerance)

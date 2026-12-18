@@ -1,10 +1,11 @@
 #include "riggeometryosgaextension.hpp"
 
-#include <osgAnimation/RigGeometry>
+#include <cstddef>
+#include <cstdint>
 
 #include <osg/Drawable>
 #include <osg/NodeVisitor>
-
+#include <osgAnimation/RigGeometry>
 #include <osgUtil/CullVisitor>
 
 #include <components/crashcatcher/crash.hpp>
@@ -69,7 +70,7 @@ namespace SceneUtil
         }
 
         osg::ref_ptr<OsgaRigGeometry> rigGeometry = new OsgaRigGeometry(*copy.getSourceRigGeometry(), copyop);
-        setSourceRigGeometry(std::move(rigGeometry));
+        setSourceRigGeometry(rigGeometry);
     }
 
     RigGeometryHolder::RigGeometryHolder(const osgAnimation::RigGeometry& copy, const osg::CopyOp& copyop)
@@ -80,12 +81,12 @@ namespace SceneUtil
         setUseVertexBufferObjects(true);
 
         osg::ref_ptr<OsgaRigGeometry> rigGeometry = new OsgaRigGeometry(copy, copyop);
-        setSourceRigGeometry(std::move(rigGeometry));
+        setSourceRigGeometry(rigGeometry);
     }
 
-    void RigGeometryHolder::setSourceRigGeometry(osg::ref_ptr<OsgaRigGeometry> sourceRigGeometry)
+    void RigGeometryHolder::setSourceRigGeometry(const osg::ref_ptr<OsgaRigGeometry>& sourceRigGeometry)
     {
-        for (unsigned int i = 0; i < 2; ++i)
+        for (std::uint32_t i = 0; i < 2; ++i)
             mGeometry.at(i) = nullptr;
 
         mSourceRigGeometry = sourceRigGeometry;
@@ -93,7 +94,7 @@ namespace SceneUtil
         _boundingBox = mSourceRigGeometry->getComputeBoundingBoxCallback()->computeBound(*mSourceRigGeometry);
         _boundingSphere = osg::BoundingSphere(_boundingBox);
 
-        for (unsigned int i = 0; i < 2; ++i)
+        for (std::uint32_t i = 0; i < 2; ++i)
         {
             const OsgaRigGeometry& from = *sourceRigGeometry;
 
@@ -139,7 +140,7 @@ namespace SceneUtil
                 }
             }
 
-            if (const osg::Vec4Array* tangents = dynamic_cast<const osg::Vec4Array*>(from.getTexCoordArray(7)))
+            if (const auto* tangents = dynamic_cast<const osg::Vec4Array*>(from.getTexCoordArray(7)))
             {
                 osg::ref_ptr<osg::Array> tangentArray
                     = static_cast<osg::Array*>(tangents->clone(osg::CopyOp::DEEP_COPY_ALL));
@@ -199,8 +200,7 @@ namespace SceneUtil
 
         if (geom->getSourceGeometry())
         {
-            osg::Drawable::UpdateCallback* up
-                = dynamic_cast<osg::Drawable::UpdateCallback*>(geom->getSourceGeometry()->getUpdateCallback());
+            auto* up = dynamic_cast<osg::Drawable::UpdateCallback*>(geom->getSourceGeometry()->getUpdateCallback());
             if (up)
             {
                 up->update(nv, geom->getSourceGeometry());
@@ -210,9 +210,9 @@ namespace SceneUtil
         geom->update();
     }
 
-    OsgaRigGeometry* RigGeometryHolder::getGeometry(int geometry)
+    OsgaRigGeometry* RigGeometryHolder::getGeometry(std::int32_t geometry)
     {
-        return mGeometry.at(geometry).get();
+        return mGeometry.at(static_cast<std::size_t>(geometry)).get();
     }
 
     void RigGeometryHolder::updateBackToOriginTransform(OsgaRigGeometry* geometry)
@@ -240,11 +240,11 @@ namespace SceneUtil
             // The cull visitor won't be applied to the node itself,
             // but we want to use its state to render the child geometry.
             osg::StateSet* stateset = getStateSet();
-            osgUtil::CullVisitor* cv = static_cast<osgUtil::CullVisitor*>(&nv);
+            auto* cv = static_cast<osgUtil::CullVisitor*>(&nv);
             if (stateset)
                 cv->pushStateSet(stateset);
 
-            unsigned int traversalNumber = nv.getTraversalNumber();
+            std::uint32_t traversalNumber = nv.getTraversalNumber();
             if (mLastFrameNumber == traversalNumber)
             {
                 OsgaRigGeometry& geom = *getRigGeometryPerFrame(mLastFrameNumber);
@@ -300,7 +300,7 @@ namespace SceneUtil
         getRigGeometryPerFrame(mLastFrameNumber)->accept(func);
     }
 
-    OsgaRigGeometry* RigGeometryHolder::getRigGeometryPerFrame(unsigned int frame) const
+    OsgaRigGeometry* RigGeometryHolder::getRigGeometryPerFrame(std::uint32_t frame) const
     {
         return mGeometry.at(frame % 2).get();
     }

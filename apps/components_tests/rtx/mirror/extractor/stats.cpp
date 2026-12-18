@@ -8,16 +8,15 @@
 #include <osg/Geometry>
 #include <osg/Group>
 #include <osg/StateAttribute>
-#include <osg/Texture> // The S3TC and RGTC formats, which Windows's and Apple's gl.h lack.
+#include <osg/Texture> // IWYU pragma: keep: the S3TC and RGTC formats, which Windows's gl.h lacks
 #include <osg/ref_ptr>
 
 #include <apps/components_tests/rtx/support/graph.hpp>
+#include <apps/components_tests/rtx/support/image.hpp>
 #include <components/rtx/common/index.hpp>
 #include <components/rtx/image/formatcensus.hpp>
-#include <components/rtx/image/texturedata.hpp>
 #include <components/rtx/image/textureformat.hpp>
 #include <components/rtx/mirror/extractionstats.hpp>
-#include <components/rtx/preprocess/contentcache.hpp>
 #include <components/rtx/preprocess/contentpass.hpp>
 #include <components/rtx/preprocess/contentstats.hpp>
 #include <components/rtx/scene/texturetable.hpp>
@@ -30,9 +29,8 @@ namespace Rtx::Testing
     {
         /// A surface nothing described is a canary rather than a guess.
         ///
-        /// Every state set the content pipeline produces carries a description; one that does not
-        /// was built somewhere else, or was rebuilt by something that copied the pipeline state and
-        /// dropped the description with it. The extractor says so and does not try to recover it.
+        /// Every state set the content pipeline produces carries a description; one that does not was built
+        /// elsewhere, or rebuilt by something that dropped it. The extractor says so and does not try to recover.
         TEST_F(RtxSceneExtractorTest, anUndescribedSurfaceIsCountedRatherThanGuessedAt)
         {
             osg::ref_ptr<osg::Geometry> quad = makeQuad();
@@ -44,14 +42,12 @@ namespace Rtx::Testing
             EXPECT_EQ(stats.mUndescribedSurfaces, 1u);
             EXPECT_EQ(stats.mInstances, 1u) << "the geometry is still placed; only its shading is unknown";
             ASSERT_EQ(mScene.materials().getRows().size(), 1u);
-            EXPECT_EQ(mScene.materials().getRows()[0].mDiffuse, Rtx::sNoIndex);
+            EXPECT_EQ(mScene.materials().getRows()[MaterialIndex(0)].mDiffuse, Rtx::sNoRow);
         }
 
         /// A walk computes from the content through the extractor's own preprocessor: a quad met
-        /// the first time is shaped once — keyed, where the cache holds anything, on its four
-        /// positions, no normals, six indices and the split's flag, 48 + 0 + 24 + 1 = 73 bytes, and
-        /// on nothing otherwise; met again it is the mesh already uploaded, and the second walk
-        /// shapes nothing.
+        /// the first time is shaped once, and keyed on nothing, since the store keeps no shape;
+        /// met again it is the mesh already uploaded, and the second walk shapes nothing.
         /// The counts wait in the preprocessor for the frame's owner, and a walk takes none of them.
         TEST_F(RtxSceneExtractorTest, aWalkPreprocessesThroughTheExtractorsOwnAndAMeshMetAgainCostsNothing)
         {
@@ -60,34 +56,29 @@ namespace Rtx::Testing
             const ExtractionStats first = walk(*quad, 0, 1);
             EXPECT_EQ(first.mPreprocessed.mOnFrame.at(ContentPassId::Shape).mAsked, 0u) << "a walk took the count";
 
-            const ContentStats counted = mExtractor.getContext().mContent.mPreprocessor.takeStats();
+            const ContentStats counted = mContext.mContent.mPreprocessor.takeStats();
             EXPECT_EQ(counted.at(ContentPassId::Shape).mAsked, 1u);
-            EXPECT_EQ(counted.at(ContentPassId::Shape).mKeyBytes, ContentCache::sHolds ? 73u : 0u);
+            EXPECT_EQ(counted.at(ContentPassId::Shape).mKeyBytes, 0u);
 
             walk(*quad, 0, 2);
-            EXPECT_EQ(mExtractor.getContext().mContent.mPreprocessor.takeStats().at(ContentPassId::Shape).mAsked, 0u);
+            EXPECT_EQ(mContext.mContent.mPreprocessor.takeStats().at(ContentPassId::Shape).mAsked, 0u);
         }
 
-        /// A texture arrives under the format it was decoded in, which its row keeps, and its mip
-        /// chain is counted beside it — and leaves with its slot.
-        ///
-        /// The count is what says whether the content is what the uploader was written for, so a
-        /// scene that stands a format nobody expected reports it rather than leaving it to a throw.
-        /// **Kept by the table and not by the walk**, so a second walk over the same graph reads
-        /// the same census and a region walked away from is counted out of it.
+        /// A texture arrives under the format it was decoded in, which its row keeps, and its mip chain is counted
+        /// beside it and leaves with its slot. The count says whether the content is what the uploader was written
+        /// for, so a scene standing a format nobody expected reports it rather than throwing. **Kept by the table and
+        /// not by the walk**, so a second walk reads the same census and a region walked away from is counted out.
         TEST_F(RtxSceneExtractorTest, texturesAreCountedByFormatAndByWhetherTheyBroughtMips)
         {
-            osg::ref_ptr<osg::Image> chained = new osg::Image;
-            chained->setFileName("textures/tx_chained.dds");
-            chained->allocateImage(4, 4, 1, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, GL_UNSIGNED_BYTE);
+            osg::ref_ptr<osg::Image> chained = Testing::makeImage(
+                "textures/tx_chained.dds", 4, 4, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, GL_UNSIGNED_BYTE);
 
             // One offset is one level past the first, and eight bytes is where a second BC1 block
             // would begin. `getNumMipmapLevels` counts the offsets and reads no further.
             chained->setMipmapLevels(osg::Image::MipmapDataType{ 8 });
 
-            osg::ref_ptr<osg::Image> flat = new osg::Image;
-            flat->setFileName("textures/tx_flat.dds");
-            flat->allocateImage(4, 4, 1, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, GL_UNSIGNED_BYTE);
+            osg::ref_ptr<osg::Image> flat
+                = Testing::makeImage("textures/tx_flat.dds", 4, 4, GL_COMPRESSED_RGB_S3TC_DXT1_EXT, GL_UNSIGNED_BYTE);
 
             osg::ref_ptr<osg::Group> root = new osg::Group;
             for (const osg::ref_ptr<osg::Image>& image : { chained, flat })
@@ -106,7 +97,8 @@ namespace Rtx::Testing
             EXPECT_EQ(blocks.mMipped, 1u) << "one of the two brought a chain";
             EXPECT_EQ(census.mMet[static_cast<std::size_t>(TextureFormat::Unnamed)].mMet, 0u);
             for (const TextureRow& row : mScene.textures().getRows())
-                EXPECT_EQ(row.mFormat, TextureFormat::Bc1RgbaSrgb) << row.mPath << ": the row and the census disagree";
+                EXPECT_EQ(std::get<FileTexture>(row.mSource).mFormat, TextureFormat::Bc1RgbaSrgb)
+                    << pathOf(row) << ": the row and the census disagree";
 
             mScene.clearPlacement();
             walk(*root, 0, 1);
@@ -142,18 +134,18 @@ namespace Rtx::Testing
             stats.mUnskinned = from + 17;
             stats.mGroundCells = from + 18;
             stats.mGroundcover = from + 19;
+            stats.mCellsAdoptedInReach = from + 20;
             stats.mWornBeyondKept = from + 21;
             stats.mRestood = from + 22;
             stats.mPreprocessed.mOnFrame.at(ContentPassId::Shape).mAsked = from + 23;
-            stats.mPreprocessed.mOffFrame.at(ContentPassId::TexelMean).mAsked = from + 24;
+            stats.mPreprocessed.mOffFrame.at(ContentPassId::FileFacts).mAsked = from + 24;
             return stats;
         }
 
         /// Two walks add up count by count, and the report adds the settled walk to the staged one.
         ///
-        /// **A count the sum passes over is a number that is quietly short**, which is what a report
-        /// of an incremental mirror is least able to survive: it dropped the sheets and the
-        /// composites once, and both read as zero however much of either a cell held.
+        /// **A count the sum passes over is a number that is quietly short**, which a report of an incremental
+        /// mirror is least able to survive: the sheets and the composites once read as zero however many a cell held.
         TEST_F(RtxSceneExtractorTest, twoWalksAddUpCountByCount)
         {
             ExtractionStats sum = counted(0);
@@ -175,10 +167,11 @@ namespace Rtx::Testing
             EXPECT_EQ(sum.mUnskinned, 134u);
             EXPECT_EQ(sum.mGroundCells, 136u);
             EXPECT_EQ(sum.mGroundcover, 138u);
+            EXPECT_EQ(sum.mCellsAdoptedInReach, 140u);
             EXPECT_EQ(sum.mWornBeyondKept, 142u);
             EXPECT_EQ(sum.mRestood, 144u);
             EXPECT_EQ(sum.mPreprocessed.mOnFrame.at(ContentPassId::Shape).mAsked, 146u);
-            EXPECT_EQ(sum.mPreprocessed.mOffFrame.at(ContentPassId::TexelMean).mAsked, 148u);
+            EXPECT_EQ(sum.mPreprocessed.mOffFrame.at(ContentPassId::FileFacts).mAsked, 148u);
         }
     }
 }

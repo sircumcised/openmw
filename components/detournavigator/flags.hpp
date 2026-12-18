@@ -1,9 +1,10 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_FLAGS_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_FLAGS_H
+#pragma once
+
+#include <cstdint>
 
 namespace DetourNavigator
 {
-    using Flags = unsigned short;
+    using Flags = std::uint16_t;
 
     enum Flag : Flags
     {
@@ -14,5 +15,3 @@ namespace DetourNavigator
         Flag_usePathgrid = 1 << 3,
     };
 }
-
-#endif

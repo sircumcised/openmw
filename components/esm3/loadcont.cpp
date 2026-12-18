@@ -1,9 +1,9 @@
 #include "loadcont.hpp"
 
+#include <components/esm/defs.hpp>
+
 #include "esmreader.hpp"
 #include "esmwriter.hpp"
-
-#include <components/esm/defs.hpp>
 
 namespace ESM
 {
@@ -19,11 +19,11 @@ namespace ESM
 
     void InventoryList::save(ESMWriter& esm) const
     {
-        for (std::vector<ContItem>::const_iterator it = mList.begin(); it != mList.end(); ++it)
+        for (const auto& entry : mList)
         {
             esm.startSubRecord("NPCO");
-            esm.writeT(it->mCount);
-            esm.writeMaybeFixedSizeRefId(it->mItem, 32);
+            esm.writeT(entry.mCount);
+            esm.writeMaybeFixedSizeRefId(entry.mItem, 32);
             esm.endRecord("NPCO");
         }
     }

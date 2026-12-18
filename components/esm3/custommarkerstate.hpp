@@ -1,5 +1,4 @@
-#ifndef OPENMW_ESM_CUSTOMMARKERSTATE_H
-#define OPENMW_ESM_CUSTOMMARKERSTATE_H
+#pragma once
 
 #include <components/esm/refid.hpp>
 
@@ -11,8 +10,8 @@ namespace ESM
     // format 0, saved games only
     struct CustomMarker
     {
-        float mWorldX;
-        float mWorldY;
+        float mWorldX{};
+        float mWorldY{};
 
         RefId mCell;
 
@@ -23,10 +22,8 @@ namespace ESM
             return mNote == other.mNote && mCell == other.mCell && mWorldX == other.mWorldX && mWorldY == other.mWorldY;
         }
 
-        void load(ESMReader& reader);
-        void save(ESMWriter& writer) const;
+        void load(ESMReader& esm);
+        void save(ESMWriter& esm) const;
     };
 
 }
-
-#endif

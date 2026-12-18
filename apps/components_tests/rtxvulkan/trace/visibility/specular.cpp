@@ -24,6 +24,8 @@
 #include <components/rtx/scene/material.hpp>
 #include <components/rtx/scene/mesh.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
+#include <components/rtx/scene/sceneidentities.hpp>
+#include <components/rtx/shaders/brdf.h>
 #include <components/rtx/shaders/visibility.h>
 #include <components/vfs/pathutil.hpp>
 
@@ -40,23 +42,25 @@ namespace Rtx::Testing
 
         /// A glossy floor under four lamps of four colours and a black sky: the lamps' one draw a
         /// pixel, weighed by its luminance, is the whole of the noise. Its specular map's texel is a
-        /// metalness of `metal / 255` at a roughness of `roughness / 255`: a metal returns its lobe
-        /// and nothing else, so all of the noise is in the lobe, and a dielectric has both halves.
+        /// metalness of `metal / 255` at a roughness of `roughness / 255`, open to the light by `open / 255`, all
+        /// of it unless a test says: a metal returns its lobe and nothing else, so all of the noise is in the lobe,
+        /// and a dielectric has both halves.
         struct GlossyFloor
         {
             std::array<std::uint8_t, 4> mMapTexel;
             std::array<TextureData, 2> mTextures;
-            SceneDesc mScene;
+            SceneIdentities mIdentities;
+            SceneDesc mScene{ mIdentities };
 
-            explicit GlossyFloor(std::uint8_t roughness, std::uint8_t metal = 255)
-                : mMapTexel{ metal, roughness, 0, 255 }
-                , mTextures{ describeTexel(sBaseTexel, 0), describeTexel(mMapTexel, 1) }
+            explicit GlossyFloor(std::uint8_t roughness, std::uint8_t metal = 255, std::uint8_t open = 255)
+                : mMapTexel{ metal, roughness, open, 255 }
+                , mTextures{ describeTexel(sBaseTexel, TextureIndex(0)), describeTexel(mMapTexel, TextureIndex(1)) }
             {
                 const std::array positions = sheetAt(4000.0f, 0.0f);
-                const Index mesh = mScene.addMesh(
-                    MeshArrays{ .mPositions = positions, .mTexCoords = sQuadUv, .mIndices = sQuadIndices });
-                const Index diffuse = mScene.textures().add(VFS::Path::NormalizedView("base.dds"));
-                const Index map = mScene.textures().add(
+                const MeshIndex mesh = Testing::addMesh(
+                    mScene, MeshArrays{ .mPositions = positions, .mTexCoords = sQuadUv, .mIndices = sQuadIndices });
+                const TextureIndex diffuse = mScene.textures().add(VFS::Path::NormalizedView("base.dds"));
+                const TextureIndex map = mScene.textures().add(
                     VFS::Path::NormalizedView("base_spec.dds"), TextureWrap::Repeat, TextureEncoding::Data);
                 mScene.addInstance(MeshInstance{ .mMesh = mesh,
                     .mMaterial = mScene.addMaterial(Material{ .mDiffuse = diffuse, .mSpecular = map }) });
@@ -85,16 +89,13 @@ namespace Rtx::Testing
             return camera;
         }
 
-        /// **Over a still eye the glossy filter is the mean of its frames.** The floor at half
-        /// roughness: sixteen frames filtered from an empty history, against the same sixteen
-        /// averaged unfiltered. Under sixteen frames the blend's weight is one over the count, so the
-        /// history is the running mean exactly, to the rounding of its halves (`halfRoundedMeanError`);
-        /// and since a half is rounded at random with no bias, the frame's light stands within four
-        /// deviations of that error's mean over the frame's 4096 pixels, which are drawn apart.
-        /// Measured, 0.28 to 0.45 of the first bound and 0.08 to 0.11 of the second, where the raw
-        /// frame stands at 53 to 460 times the first. The metal has no diffuse half, so the
-        /// wavelet filters nought and the whole of the difference from the last raw frame is the
-        /// glossy filter's.
+        /// Over a still eye the glossy filter is the mean of its frames. The floor at half roughness: sixteen
+        /// frames filtered from an empty history against the same sixteen averaged unfiltered. Under sixteen
+        /// frames the blend's weight is one over the count, so the history is the running mean exactly, to the
+        /// rounding of its halves (`halfRoundedMeanError`); a half is rounded at random with no bias, so the
+        /// frame's light stands within four deviations of that error's mean over the 4096 pixels, which are
+        /// drawn apart. The metal has no diffuse half, so the wavelet filters nought and the whole of the
+        /// difference from the last raw frame is the glossy filter's.
         TEST_F(RtxVisibilityTest, overAStillEyeTheGlossyFilterIsTheMeanOfItsFrames)
         {
             const GlossyFloor floor(128);
@@ -121,12 +122,11 @@ namespace Rtx::Testing
             }
         }
 
-        /// **The lamps' split light on a glossy floor is the same in every frame.** A dielectric at
-        /// half roughness, under the four lamps, where nothing stands between a lamp and the floor:
-        /// the lamps' channel, `CHANNEL_LAMPED`, holds every lamp's light, each less the share its own lobe
-        /// took, and the held lamp's bit, which is one. A lobe's share taken off the whole sum by the
-        /// held lamp's Fresnel term, or the sum scaled by the held lamp's own estimate, would change
-        /// with the lamp each pixel holds, in a light nothing filters.
+        /// The lamps' split light on a glossy floor is the same in every frame. A dielectric at half roughness
+        /// under the four lamps, nothing between lamp and floor: `CHANNEL_LAMPED` holds every lamp's light less
+        /// the share its own lobe took, and the held lamp's bit, which is one. A lobe's share taken off the
+        /// whole sum by the held lamp's Fresnel term, or the sum scaled by the held lamp's own estimate, would
+        /// change with the lamp each pixel holds, in a light nothing filters.
         TEST_F(RtxVisibilityTest, theLampsSplitLightOnAGlossyFloorIsTheSameInEveryFrame)
         {
             const GlossyFloor floor(128, 0);
@@ -158,17 +158,15 @@ namespace Rtx::Testing
             ASSERT_GT(brightest, 0.0f) << "a floor the lamps leave dark proves nothing";
         }
 
-        /// **A lobe keeps its history over a turn of the view as wide as the lobe, and no wider.**
-        /// Sixteen filtered frames from one eye, then one from an eye 150 units to the side, which
-        /// turns the direction the middle of the floor is seen from by
-        /// `acos(130000 / (360.56 · 390.51)) = 0.395` radians, at a cosine to the new eye of
-        /// `300 / 390.51 = 0.768`. What the lobe allows is `atan(3 r²)` times that cosine:
+        /// A lobe keeps its history over a turn of the view as wide as the lobe, and no wider. Sixteen
+        /// filtered frames from one eye, then one from an eye 150 units aside, which turns the direction the
+        /// middle of the floor is seen from by `acos(130000 / (360.56 · 390.51)) = 0.395` radians, at a cosine
+        /// to the new eye of `300 / 390.51 = 0.768`. The lobe allows `atan(3 r²)` times that cosine:
         ///
-        /// - at a roughness of 77/255 = 0.302, `atan(0.273) · 0.768 = 0.205` — the turn is past it,
-        ///   the history is dropped and the frame is the raw frame, but for the half its channels are
-        ///   read back in;
-        /// - at one, `atan(3) · 0.768 = 0.959` — the history is kept at `1 - 0.395 / 0.959`, before
-        ///   the two smoothsteps, and the frame stands apart from the raw one.
+        /// - at a roughness of 77/255 = 0.302, `atan(0.273) · 0.768 = 0.205`: the turn is past it, the history
+        ///   is dropped and the frame is the raw frame, but for the half its channels are read back in;
+        /// - at one, `atan(3) · 0.768 = 0.959`: the history is kept at `1 - 0.395 / 0.959`, before the two
+        ///   smoothsteps, and the frame stands apart from the raw one.
         TEST_F(RtxVisibilityTest, aLobeKeepsItsHistoryOverATurnOfTheViewAsWideAsTheLobe)
         {
             const GlossyFloor smooth(77);
@@ -178,9 +176,12 @@ namespace Rtx::Testing
                 Shaders::VisibilityConstants after = darkCameraAt(osg::Vec3f(150.0f, -200.0f, 300.0f));
                 after.mFrame = 5000;
 
+                // The raw frame behind the same sixteen frames, so it reads the lamp lists the turned one read
+                // and draws its lamps alike (`weighLampStrata`).
                 shoot(floor.mScene, floor.mTextures, before, sSize, filteredRun(16, 3000, false));
                 Frame turned = shoot(floor.mScene, floor.mTextures, after, sSize,
                     { .mFilter = true, .mAntilag = false, .mSetScene = false });
+                shoot(floor.mScene, floor.mTextures, before, sSize, filteredRun(16, 3000, false));
                 Frame raw = shoot(floor.mScene, floor.mTextures, after, sSize, { .mSetScene = false });
                 return std::pair{ std::move(turned), std::move(raw) };
             };
@@ -215,14 +216,12 @@ namespace Rtx::Testing
                     << "channel " << channel << ": what the rough lobe kept is no worse than a raw frame";
         }
 
-        /// **A sharp lobe's reflection follows a light that goes, before a still eye** (ReBLUR's
-        /// responsive accumulation, `SPECULAR_RESPONSIVE_ROUGHNESS`). The metal floor under its four
-        /// lamps for forty filtered frames, then the lamps go and nothing is left to light it: each
-        /// frame keeps `1 - 1 / n` of the last, `n` the frames the history holds, and four frames on
-        /// the floor holds `(1 - 1 / n)⁴` of its light. At a roughness of 5/255 = 0.0196 the cap is
-        /// `32 · lerp(0.0194, 1, smoothstep(0.0784)) = 1.17`, held at three, so `(2/3)⁴ = 0.1975`
-        /// is left; at one, thirty-two frames, `(31/32)⁴ = 0.8807`. Without the cap the sharp floor
-        /// kept the rough one's.
+        /// A sharp lobe's reflection follows a light that goes, before a still eye (ReBLUR's responsive
+        /// accumulation, `SPECULAR_RESPONSIVE_ROUGHNESS`). The metal floor under its four lamps for forty
+        /// filtered frames, then the lamps go: each frame keeps `1 - 1 / n` of the last, `n` the frames the
+        /// history holds, so four frames on the floor holds `(1 - 1 / n)⁴` of its light. At a roughness of
+        /// 5/255 the cap is `32 · lerp(0.0194, 1, smoothstep(0.0784)) = 1.17`, held at three, leaving
+        /// `(2/3)⁴ = 0.1975`; at one, thirty-two frames, `(31/32)⁴ = 0.8807`.
         TEST_F(RtxVisibilityTest, aSharpLobesReflectionFollowsALightThatGoesBeforeAStillEye)
         {
             const auto left = [&](std::uint8_t roughness) {
@@ -246,11 +245,9 @@ namespace Rtx::Testing
             EXPECT_NEAR(left(255), std::pow(31.0f / 32.0f, 4.0f), 1e-3f) << "the rough floor lost its history";
         }
 
-        /// **A glossy floor follows a sky whose light halves** (`historyclamp.comp`). The metal floor
-        /// at half roughness under a grey sky and no lamp, filtered for 64 still frames, then 30 more
-        /// under the sky at half its light: the lobe reflects the sky alone, so the new level is half
-        /// the old one exactly. Measured, the clamp's 30th frame stood at 1.046 of it, and without
-        /// the clamp at 1.386, where the history fades by `1 / 32` a frame.
+        /// A glossy floor follows a sky whose light halves (`historyclamp.comp`). The metal floor at half
+        /// roughness under a grey sky and no lamp, filtered for 64 still frames, then 30 more under the sky at
+        /// half its light: the lobe reflects the sky alone, so the new level is exactly half the old one.
         TEST_F(RtxVisibilityTest, aGlossyFloorFollowsASkyWhoseLightHalves)
         {
             for (const bool antilag : { true, false })
@@ -282,17 +279,82 @@ namespace Rtx::Testing
             }
         }
 
-        /// **A replacer's speckled reflectance stays sharp under the glossy filter's history**, which
-        /// holds the lobe's light per unit of its specular albedo. A metal floor whose base
-        /// colour, and so its F0, is a checker of single texels — 230 and 30, three pixels a square —
-        /// at one roughness under a grey sky: the light its lobe reflects is the sky's, alike on both
-        /// squares, and the checker is the albedo alone. Sixteen still frames filtered, then eight
-        /// steps of 2.5 units sideways, three eighths of a pixel each, each one more filtered frame:
-        /// every step resamples the history bilinearly. Against 64 unfiltered frames at the last
-        /// place, the filtered frame's error was 0.0052, a tenth of the raw frame's 0.053; with the
-        /// history kept whole, the checker blurred into it and the error was 0.025, nearly half.
+        /// **A specular map's blue occludes the sky the lobe brings back**, by Lagarde's specular occlusion through
+        /// Jimenez's bounce at the lobe's own reflectance (`occludedLobe`). The rough metal floor under a grey sky and
+        /// no lamp, one raw frame open and one at a blue of 64: the lobe's channel holds the bounce's light alone, and
+        /// the occluded floor draws the paths the open one drew, since the lobe's chance is the open lobe's, so every
+        /// pixel's light falls by one factor. At a roughness of one Lagarde's exponent is `2^-17`, which keeps the
+        /// visibility within 1.1e-5 of the map's 64/255 at every cosine, so the factor stands between its values at a
+        /// grazing eye and a straight one, `indirectVisibility` of each at the grey metal's F0, its base colour's
+        /// 128/255 (`describeTexel` lays a texel undecoded): 0.42010. 1e-5 of it for the float steps the two frames'
+        /// light took apart.
+        ///
+        /// **And not the lamps it reflects**, which are direct light: the same floor under its four lamps and a black
+        /// sky, where the bounce brings nothing back and the lobe's channel holds the lamps' alone, to the bit.
+        TEST_F(RtxVisibilityTest, aSpecularMapsBlueOccludesTheSkyItsLobeReflectsAndNotItsLamps)
+        {
+            Shaders::VisibilityConstants camera = darkCameraAt(osg::Vec3f(0.0f, -200.0f, 300.0f));
+            camera.mSkyHorizon = osg::Vec3f(0.6f, 0.6f, 0.6f);
+            camera.mSkyZenith = camera.mSkyHorizon;
+            camera.mAmbientFromSky = 1.0f;
+
+            const auto lobeOf = [&](std::uint8_t open) {
+                GlossyFloor floor(255, 255, open);
+                floor.mScene.clearPlacement();
+                EXPECT_GT(shoot(floor.mScene, floor.mTextures, camera, sSize).mHits, 0u);
+                std::vector<float> lobe;
+                mProbe.readChannel(Channel::Specular, lobe);
+                return lobe;
+            };
+            const std::vector<float> open = lobeOf(255);
+            const std::vector<float> occluded = lobeOf(64);
+            ASSERT_EQ(open.size(), occluded.size());
+
+            const float visibility = 64.0f / 255.0f;
+            const float reflectance = 128.0f / 255.0f;
+            const float least
+                = Shaders::indirectVisibility(Shaders::specularOcclusion(0.0f, visibility, 1.0f), reflectance);
+            const float most
+                = Shaders::indirectVisibility(Shaders::specularOcclusion(1.0f, visibility, 1.0f), reflectance);
+            EXPECT_LT(most, 0.5f) << "an occlusion this weak would hide a factor taken twice";
+
+            std::size_t lit = 0;
+            for (std::size_t value = 0; value < open.size(); value += 4)
+                for (std::size_t channel = 0; channel < 3; ++channel)
+                {
+                    if (!(open[value + channel] > 0.0f))
+                        continue;
+                    ++lit;
+                    const float factor = occluded[value + channel] / open[value + channel];
+                    EXPECT_GE(factor, least * (1.0f - 1e-5f)) << "value " << value + channel;
+                    EXPECT_LE(factor, most * (1.0f + 1e-5f)) << "value " << value + channel;
+                }
+            EXPECT_GT(lit, open.size() / 2) << "a floor that reflects nothing proves nothing";
+
+            const auto lampsOf = [&](std::uint8_t open) {
+                const GlossyFloor floor(255, 255, open);
+                EXPECT_GT(
+                    shoot(floor.mScene, floor.mTextures, darkCameraAt(osg::Vec3f(0.0f, -200.0f, 300.0f)), sSize).mHits,
+                    0u);
+                std::vector<float> lobe;
+                mProbe.readChannel(Channel::Specular, lobe);
+                return lobe;
+            };
+            const std::vector<float> lamps = lampsOf(255);
+            EXPECT_GT(std::ranges::max(lamps), 0.0f) << "a floor the lamps leave dark proves nothing";
+            EXPECT_EQ(lampsOf(64), lamps);
+        }
+
+        /// A replacer's speckled reflectance stays sharp under the glossy filter's history, which holds the
+        /// lobe's light per unit of its specular albedo. A metal floor whose base colour, and so its F0, is a
+        /// checker of single texels (230 and 30, three pixels a square) at one roughness under a grey sky: the
+        /// light its lobe reflects is the sky's, alike on both squares, so the checker is the albedo alone.
+        /// Sixteen still frames filtered, then eight steps of 2.5 units sideways (three eighths of a pixel), each
+        /// one more filtered frame, every step resampling the history bilinearly, against 64 unfiltered frames
+        /// at the last place. With the history kept whole the checker blurs into it.
         TEST_F(RtxVisibilityTest, aSpeckledReflectanceStaysSharpUnderTheGlossyHistory)
         {
+            SceneIdentities identities;
             constexpr std::uint32_t extent = 256;
             std::vector<std::uint8_t> checker(std::size_t{ extent } * extent * 4, 255);
             for (std::uint32_t y = 0; y < extent; ++y)
@@ -301,16 +363,16 @@ namespace Rtx::Testing
                         checker[(std::size_t{ y } * extent + x) * 4 + channel] = (x + y) % 2 == 0 ? 230 : 30;
             TestTexture base;
             paintFlat(base, extent, checker, "checker");
-            base.mData.mSlot = 0;
-            constexpr std::array<std::uint8_t, 4> sMetalTexel{ 255, 128, 0, 255 };
-            const std::array<TextureData, 2> textures{ base.mData, describeTexel(sMetalTexel, 1) };
+            base.mData.mSlot = TextureIndex(0);
+            constexpr std::array<std::uint8_t, 4> sMetalTexel{ 255, 128, 255, 255 };
+            const std::array<TextureData, 2> textures{ base.mData, describeTexel(sMetalTexel, TextureIndex(1)) };
 
-            SceneDesc scene;
+            SceneDesc scene(identities);
             const std::array positions = sheetAt(4000.0f, 0.0f);
-            const Index mesh
-                = scene.addMesh(MeshArrays{ .mPositions = positions, .mTexCoords = sQuadUv, .mIndices = sQuadIndices });
-            const Index diffuse = scene.textures().add(VFS::Path::NormalizedView("checker.dds"));
-            const Index map = scene.textures().add(
+            const MeshIndex mesh = Testing::addMesh(
+                scene, MeshArrays{ .mPositions = positions, .mTexCoords = sQuadUv, .mIndices = sQuadIndices });
+            const TextureIndex diffuse = scene.textures().add(VFS::Path::NormalizedView("checker.dds"));
+            const TextureIndex map = scene.textures().add(
                 VFS::Path::NormalizedView("checker_spec.dds"), TextureWrap::Repeat, TextureEncoding::Data);
             scene.addInstance(MeshInstance{
                 .mMesh = mesh, .mMaterial = scene.addMaterial(Material{ .mDiffuse = diffuse, .mSpecular = map }) });

@@ -1,10 +1,11 @@
 #include "navigatorutils.hpp"
+
+#include <components/debug/debuglog.hpp>
+
 #include "debug.hpp"
 #include "findrandompointaroundcircle.hpp"
 #include "navigator.hpp"
 #include "raycast.hpp"
-
-#include <components/debug/debuglog.hpp>
 
 namespace DetourNavigator
 {
@@ -67,7 +68,7 @@ namespace DetourNavigator
 
         osg::Vec3f nearestNavMeshPos;
         const osg::Vec3f endPolyHalfExtents = toNavMeshCoordinates(settings.mRecast, searchAreaHalfExtents);
-        dtPolyRef polyRef;
+        dtPolyRef polyRef = 0;
         if (const dtStatus status = navMeshQuery.findNearestPoly(
                 navMeshPosition.ptr(), endPolyHalfExtents.ptr(), &queryFilter, &polyRef, nearestNavMeshPos.ptr());
             dtStatusFailed(status) || polyRef == 0)

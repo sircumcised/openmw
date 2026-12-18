@@ -1,20 +1,18 @@
-#ifndef VFS_BSAARCHIVE_HPP_
-#define VFS_BSAARCHIVE_HPP_
+#pragma once
 
-#include "archive.hpp"
-#include "file.hpp"
-#include "pathutil.hpp"
+#include <algorithm>
+#include <memory>
+#include <stdexcept>
 
 #include <components/bsa/ba2dx10file.hpp>
 #include <components/bsa/ba2gnrlfile.hpp>
 #include <components/bsa/bsafile.hpp>
 #include <components/bsa/compressedbsafile.hpp>
-
 #include <components/toutf8/toutf8.hpp>
 
-#include <algorithm>
-#include <memory>
-#include <stdexcept>
+#include "archive.hpp"
+#include "file.hpp"
+#include "pathutil.hpp"
 
 namespace VFS
 {
@@ -36,6 +34,14 @@ namespace VFS
         std::filesystem::file_time_type getLastModified() const override
         {
             return std::filesystem::last_write_time(mFile->getFile()->getPath());
+        }
+
+        Result<FileStat, std::error_code> getStat() const override
+        {
+            const Result<Platform::FileStat, std::error_code> archive = Platform::statOf(mFile->getFile()->getPath());
+            if (!archive.isOk())
+                return Err{ archive.error() };
+            return FileStat{ .mFile = archive.value(), .mEntryOffset = mInfo->mOffset, .mEntrySize = mInfo->mFileSize };
         }
 
         std::string getStem() const override
@@ -134,5 +140,3 @@ namespace VFS
         throw std::runtime_error("Unknown archive type '" + Files::pathToUnicodeString(path) + "'");
     }
 }
-
-#endif

@@ -1,18 +1,16 @@
 #include "enumsetting.hpp"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+
 #include <QComboBox>
 #include <QLabel>
 #include <QMutexLocker>
 #include <QString>
 
-#include <algorithm>
-#include <memory>
-
-#include <apps/opencs/model/prefs/setting.hpp>
-
-#include <components/settings/settings.hpp>
-
 #include "category.hpp"
+#include "setting.hpp"
 #include "state.hpp"
 
 CSMPrefs::EnumSetting::EnumSetting(Category* parent, QMutex* mutex, std::string_view key, const QString& label,
@@ -31,7 +29,7 @@ CSMPrefs::EnumSetting& CSMPrefs::EnumSetting::setTooltip(const std::string& tool
 
 CSMPrefs::SettingWidgets CSMPrefs::EnumSetting::makeWidgets(QWidget* parent)
 {
-    QLabel* label = new QLabel(getLabel(), parent);
+    auto* label = new QLabel(getLabel(), parent);
 
     mWidget = new QComboBox(parent);
 
@@ -39,19 +37,19 @@ CSMPrefs::SettingWidgets CSMPrefs::EnumSetting::makeWidgets(QWidget* parent)
     {
         const EnumValueView& v = mValues[i];
 
-        mWidget->addItem(QString::fromUtf8(v.mValue.data(), static_cast<int>(v.mValue.size())));
+        mWidget->addItem(QString::fromUtf8(v.mValue.data(), static_cast<std::int32_t>(v.mValue.size())));
 
         if (!v.mTooltip.empty())
-            mWidget->setItemData(static_cast<int>(i),
-                QString::fromUtf8(v.mTooltip.data(), static_cast<int>(v.mTooltip.size())), Qt::ToolTipRole);
+            mWidget->setItemData(static_cast<std::int32_t>(i),
+                QString::fromUtf8(v.mTooltip.data(), static_cast<std::int32_t>(v.mTooltip.size())), Qt::ToolTipRole);
     }
 
     const std::string value = getValue();
-    const std::size_t index = std::find_if(mValues.begin(), mValues.end(), [&](const EnumValueView& v) {
-        return v.mValue == value;
-    }) - mValues.begin();
+    const std::size_t index = static_cast<std::size_t>(
+        std::find_if(mValues.begin(), mValues.end(), [&](const EnumValueView& v) { return v.mValue == value; })
+        - mValues.begin());
 
-    mWidget->setCurrentIndex(static_cast<int>(index));
+    mWidget->setCurrentIndex(static_cast<std::int32_t>(index));
 
     if (!mTooltip.empty())
     {
@@ -59,7 +57,7 @@ CSMPrefs::SettingWidgets CSMPrefs::EnumSetting::makeWidgets(QWidget* parent)
         label->setToolTip(tooltip);
     }
 
-    connect(mWidget, qOverload<int>(&QComboBox::currentIndexChanged), this, &EnumSetting::valueChanged);
+    connect(mWidget, qOverload<std::int32_t>(&QComboBox::currentIndexChanged), this, &EnumSetting::valueChanged);
 
     return SettingWidgets{ .mLabel = label, .mInput = mWidget };
 }
@@ -70,11 +68,11 @@ void CSMPrefs::EnumSetting::updateWidget()
         mWidget->setCurrentIndex(mWidget->findText(QString::fromStdString(getValue())));
 }
 
-void CSMPrefs::EnumSetting::valueChanged(int value)
+void CSMPrefs::EnumSetting::valueChanged(std::int32_t value)
 {
     if (value < 0 || static_cast<std::size_t>(value) >= mValues.size())
         throw std::logic_error("Invalid enum setting \"" + getKey() + "\" value index: " + std::to_string(value));
 
-    setValue(std::string(mValues[value].mValue));
+    setValue(std::string(mValues[static_cast<std::size_t>(value)].mValue));
     getParent()->getState()->update(*this);
 }

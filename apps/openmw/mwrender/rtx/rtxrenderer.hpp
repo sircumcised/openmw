@@ -1,44 +1,49 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <SDL3/SDL_video.h>
 #include <osg/Matrixd>
-#include <osg/Node>
 #include <osg/Timer>
 #include <osg/Vec3f>
 #include <osg/ref_ptr>
 
 #include <apps/openmw/mwrender/ground.hpp>
 #include <apps/openmw/mwrender/renderer.hpp>
-#include <components/esm3/refnum.hpp>
+#include <components/esm/refid.hpp>
 #include <components/rtx/common/cardaddress.hpp>
 #include <components/rtx/common/stepped.hpp>
+#include <components/rtx/frame/frameextents.hpp>
 #include <components/rtx/frame/framepast.hpp>
-#include <components/rtx/frame/reconstruction.hpp>
 #include <components/rtx/frame/upscale.hpp>
-#include <components/rtx/mirror/cells/cellplacer.hpp>
-#include <components/rtx/mirror/contentmemory.hpp>
 #include <components/rtx/mirror/drawableposer.hpp>
 #include <components/rtx/mirror/released.hpp>
 #include <components/rtx/renderer/frameimage.hpp>
-#include <components/rtx/shaders/visibility.h>
-#include <components/sdlutil/graphicslistener.hpp>
+#include <components/rtx/renderer/framespend.hpp>
+#include <components/rtx/renderer/frametimehistogram.hpp>
+#include <components/rtx/renderer/renderer.hpp>
+#include <components/rtx/renderer/verticalsync.hpp>
+#include <components/rtx/scene/sceneidentities.hpp>
 #include <components/sdlutil/vsyncmode.hpp>
 #include <components/settings/categories.hpp>
 #include <components/vfs/pathutil.hpp>
 
+#include "contentpipeline.hpp"
 #include "debugwalk.hpp"
+#include "frameledger.hpp"
+#include "framereader.hpp"
 #include "framereport.hpp"
 #include "frametimer.hpp"
-#include "rippleemitters.hpp"
 #include "rtxrun.hpp"
 #include "rtxwindow.hpp"
 #include "skyreader.hpp"
+#include "traceclocks.hpp"
 #include "viewqueue.hpp"
 #include "worldmirror.hpp"
 
@@ -70,7 +75,6 @@ namespace osgUtil
 namespace Rtx
 {
     class PoseUpdate;
-    class Renderer;
 }
 
 namespace MyGUIRtx
@@ -89,12 +93,10 @@ namespace MWRender
     /// itself, the scene-graph half of what `osgViewer::Viewer` does, with no cull because rays go
     /// everywhere; the mirror runs after the update traversal and the present after the mirror.
     ///
-    /// **Every seam call is `noexcept` but three**: the constructor, `awaitShaders` and
-    /// `renderFrame`, whose failures a player is told in words — a machine that cannot run this, a
-    /// shader missing from the installation, a device out of room. The engine calls the rest inside
-    /// `Engine::frame`'s update, which logs what it catches and goes on, and a loading screen draws
-    /// its frames there: a cell change stopped halfway, over a renderer stopped mid-frame, is no
-    /// game to go on with. So whatever they throw ends the process as a crash where it was thrown.
+    /// The seam calls are `noexcept` but the constructor, `prepareContent` and `renderFrame`,
+    /// whose failures a player is told in words. The engine calls the rest inside `Engine::frame`'s update,
+    /// which logs what it catches and goes on: a cell change stopped halfway, over a renderer stopped
+    /// mid-frame, is no game to go on with, so a throw there ends the process where it was thrown.
     class RtxRenderer final : public Renderer
     {
     public:
@@ -109,11 +111,17 @@ namespace MWRender
         /// poser at state inside its mirror.
         RtxRenderer(const RtxRenderer&) = delete;
         RtxRenderer& operator=(const RtxRenderer&) = delete;
-        RtxRenderer(RtxRenderer&&) = delete;
-        RtxRenderer& operator=(RtxRenderer&&) = delete;
 
         /// Which card the backend runs on, for the harness's card watch.
         Rtx::CardAddress getCardAddress() const;
+
+        /// What the backend's upscaler takes from the trace, for a harness that refuses a run its
+        /// upscaler cannot trace (`Rtx::Renderer::getUpscalerInput`).
+        Rtx::UpscalerInput getUpscalerInput() const;
+
+        /// What the backend traces and shows a frame at, for a harness whose run is planned by them
+        /// (`Rtx::GuiRenderer::getExtents`).
+        Rtx::FrameExtents getExtents() const;
 
         /// A plain group: the lights are gathered on this renderer's own walk, so nothing here
         /// wants a light manager's method.
@@ -122,42 +130,32 @@ namespace MWRender
         void listAssetsToPreload(
             std::vector<VFS::Path::Normalized>& models, std::vector<VFS::Path::Normalized>& textures) noexcept override;
 
+        /// On the preload worker, and so with no word of the frame's phase: the ring's `MaterialsAhead` takes it
+        /// under its own lock.
+        void notePreloaded(const osg::Node& model) noexcept override;
+
         /// Where the sea stands: `WorldMirror::standSea` says why a cell decides it.
         void addCell(const MWWorld::CellStore* cell) noexcept override;
 
-        /// The cell's wading actors stop wading.
-        void removeCell(const MWWorld::CellStore* cell) noexcept override;
-
-        /// What disturbs the water, as `RippleEmitters` keeps it: an actor that may wade, and a
-        /// strike on the surface.
-        void addWaterRippleEmitter(const MWWorld::Ptr& ptr) noexcept override;
-        void removeWaterRippleEmitter(const MWWorld::Ptr& ptr) noexcept override;
-        void emitWaterRipple(const osg::Vec3f& position) noexcept override;
         void poseForIntersection(osg::Drawable& drawable) noexcept override;
 
         /// A `TracedGround`: the storage, the worldspace and the active grid, and no chunks.
         std::unique_ptr<Ground> createGround(const GroundSpec& spec) noexcept override;
 
         float getGroundReach() const noexcept override;
-        bool groundReadsGates() const noexcept override { return true; }
         SDL_Window* getWindow() const noexcept override { return mWindow.get(); }
 
         /// Into the presentation, which the next frame's fit sizes the trace and the surface to.
-        void windowResized(int x, int y, int width, int height) noexcept override;
-
-        /// F3 and F4, which the rasterizer hands OpenSceneGraph's overlays: a message box saying
-        /// why `rtxSupport` declines them, once a press as F2 is, and nothing else.
-        void functionKey(int index, SDLUtil::KeyChange change) override;
+        void windowResized(std::int32_t x, std::int32_t y, std::int32_t width, std::int32_t height) noexcept override;
 
         void advance(double simulationTime) noexcept override;
         void updateTraversal() noexcept override;
 
-        void renderFrame(const SceneFrame& frame) override;
-
         void notifyCut() noexcept override;
 
-        /// The wake goes with the worldspace's water: the backend's ripple field and the strikes
-        /// not yet pressed. A cut inside one keeps both, as the rasterizer keeps its ripples.
+        /// The wake goes with the worldspace's water: the backend's ripple field, as the game drops the strikes
+        /// not yet pressed (`WaterWakes::dropStrikes`). A cut inside one keeps both, as the rasterizer keeps its
+        /// ripples.
         void notifyWorldspaceChanged() noexcept override;
 
         /// A trace into a texture the GUI draws from. A picture of the world traces against the
@@ -179,16 +177,29 @@ namespace MWRender
         void renderGui() noexcept override;
 
         /// A step of its own on the loading screen, where the kernels are not all made by the time
-        /// the content is read: `Rtx::Renderer::awaitKernels`.
-        void awaitShaders(Loading::Listener& listener) override;
+        /// the content is read: `Rtx::Renderer::awaitKernels`; and the content's preparation beside it.
+        void prepareContent(const MWWorld::ESMStore& store, Loading::Listener& listener) override;
+        void standWhole(
+            const SceneFrame& frame, const WorldChanged& changed, Loading::Listener& listener) noexcept override;
 
-        void capture(osg::Image& image, int width, int height) noexcept override;
+        /// How long a wait for the world to stand whole goes on bringing it no nearer before the world is shown as it
+        /// stands: the harness's own patience for a stop's world (`RtxTool::sStallMs`).
+        static constexpr std::chrono::seconds sStandWholePatience{ 10 };
+
+        void capture(osg::Image& image, std::int32_t width, std::int32_t height) noexcept override;
         void saveScreenshot() noexcept override;
 
         /// A present mode: off is mailbox rather than immediate, and adaptive is relaxed FIFO.
         void setVSync(SDLUtil::VSyncMode mode) noexcept override;
         void awaitPresented() noexcept override;
         const RenderSupport& support() const noexcept override;
+
+        /// Declined, each with its reason (`sNoStatsOverlays`, `sKernelsCompiledIn`): what they ask is drawn and
+        /// compiled by the rasterizer alone. Any key but F3 and F4 is taken, and does nothing.
+        std::string_view functionKey(std::int32_t index, SDLUtil::KeyChange change) noexcept override;
+        std::string_view reloadShaders() noexcept override;
+        std::string_view setLiveShaderReload(bool enabled) noexcept override;
+        std::span<const Rtx::UpscalerChoice> getUpscalers() const noexcept override;
 
         std::unique_ptr<MyGUIPlatform::Platform> createGuiPlatform(float scalingFactor,
             VFS::Path::NormalizedView resourcePath, const std::filesystem::path& logPath) noexcept override;
@@ -202,22 +213,18 @@ namespace MWRender
         /// camera carrying no callback is left alone.
         static void updateEye(osg::Camera& camera, osgUtil::UpdateVisitor& visitor);
 
-        /// Keeps everything a stepped run loads for as long as the run lasts, and leaves a run on
-        /// the wall to `[Cells] cache expiry delay`.
-        ///
-        /// **Which models a run kept was a thread's answer.** An expiry is decided on a loading
-        /// thread (`CellPreloader::updateCache` queues it) and keeps what is referenced at the moment
-        /// it runs, which the other loading threads change as they go: behind the PBR mods'
-        /// textures, two runs of one build dropped different models, read them again as new
-        /// objects and laid the scene out two ways from `island-crossing` on. Never expiring is the
-        /// schedule's answer, and takes a PBR shot of every view to 7.7 GiB resident at its peak
-        /// against 6.8.
-        static void setResourceExpiry(Resource::ResourceSystem& resources, const std::optional<float>& step);
+        /// Keeps everything a stepped run builds for as long as the run lasts, and leaves a run on the wall to
+        /// `[Cells] cache expiry delay`. An expiry is decided on a loading thread and keeps what is
+        /// referenced at that moment, which the other loading threads change: behind the PBR mods' textures
+        /// two runs of one build dropped different models and laid the scene out two ways from
+        /// `island-crossing` on. What is read from files is kept by the caches' budget instead, which a stepped
+        /// run is held to as well: no run on the desk passes it, and one that does has no memory to keep more.
+        static void setResourceExpiry(
+            Resource::ResourceSystem& resources, const std::optional<float>& step, SteppedExpiry expiry);
 
-        /// Has `scene` look for every model's `_n` and `_spec` maps, whatever `[Shaders] auto use
-        /// object normal maps` and `specular maps` say: those are the rasterizer's, and a replacer's
-        /// companion maps are what the trace is made to read. Content with none, vanilla's, finds
-        /// nothing and draws as it did. The file names stay the settings'.
+        /// Has `scene` look for every model's `_n` and `_spec` maps whatever `[Shaders] auto use object normal
+        /// maps` and `specular maps` say: those are the rasterizer's, and a replacer's companion maps are what
+        /// the trace reads. The file names stay the settings'.
         static void setAutoMaps(Resource::SceneManager& scene);
 
         /// The pictures inside the interface this renderer holds, for the harness to find the
@@ -226,10 +233,17 @@ namespace MWRender
 
         /// Draws the pictures asked for since the last frame — `ViewQueue::draw` with this
         /// renderer's budget of world views — and answers how long that took. From the frame's
-        /// own `Views` phase, and from the run's hook.
+        /// own `Views` phase.
         double drawViews();
 
+        /// The same from the run's hook, where a picture is wanted before the next frame: each draw stands under a
+        /// residency frame of its own, and a picture that awaits what residency owes its scene is drawn again once the
+        /// feed has made it, `sStopDrawsMost` times at most.
+        void drawViewsAtStop();
+
     protected:
+        void drawFrame(const SceneFrame& frame, const AsideSpan& aside) override;
+
         /// No GLSL is compiled here, so no model is given a program: the shader visitor is off, and
         /// a model's state is read as the loader left it.
         void configureResources(Resource::ResourceSystem& resources) noexcept override;
@@ -244,18 +258,21 @@ namespace MWRender
         /// asked at the frame, which neither walks nor traces under one.
         void applyViewMask() noexcept override
         {
-            mPhase.expect(Phase::Between, Phase::Run);
+            expectGameCall();
             mMirror.setViewMask(worldViewMask());
         }
         void applyWorldShown() noexcept override
         {
-            mPhase.expect(Phase::Between, Phase::Run);
+            expectGameCall();
             mMirror.setViewMask(worldViewMask());
         }
 
         void applyChangedSettings(const Settings::CategorySettingVector& changed) noexcept override;
 
     private:
+        /// Logs how the stretch a cut or a change of worldspace ends ran, and starts the next.
+        void closeStretch();
+
         /// A picture of `kind`, traced on the frame thread's walk context: the one body behind
         /// `createWorldView` and `createSubjectView`.
         std::unique_ptr<TracedView> traceView(const OffscreenViewSpec& spec, ViewKind kind);
@@ -264,10 +281,9 @@ namespace MWRender
         /// to `mPlayed` where the host installed none and the setup can be a temporary either way.
         RtxRenderer(const RendererSpec& spec, const RtxSetup* run, const RunSetup& setup);
 
-        /// Where a frame stands, asserted at every entry point: the order `renderFrame` takes is
-        /// the one order the mirror, the pictures, the backend and the run's hook agree on, and a
-        /// call out of its turn — a hook that traced a frame from inside the frame, a picture
-        /// drawn under the walk — is a nested frame the backend cannot tell from a frame.
+        /// Where a frame stands, asserted at every entry point: `renderFrame`'s order is the one the mirror,
+        /// the pictures, the backend and the run's hook agree on, and a call out of turn is a nested frame the
+        /// backend cannot tell from a frame.
         enum class Phase
         {
             /// Between two frames, which is where the engine's own calls land.
@@ -285,22 +301,32 @@ namespace MWRender
             /// The world's own trace is being recorded.
             Tracing,
 
-            /// The run's hook has the frame: it may draw pictures, read the backend and act on the
-            /// game as its update would — a stop's doll placed in the world, which adds its ripple
-            /// emitter — but not present or open another frame.
+            /// The run's hook has the frame: it may draw pictures, read the backend and act on the game as
+            /// its update would, but not present or open another frame.
             Run,
 
             /// The interface is being drawn and the frame presented.
             Gui,
         };
 
-        /// Traces the world the walk has just mirrored: the frame behind finished, the scene handed
-        /// over, the deferred views drawn, the camera aimed, the frame traced and the report closed.
-        /// Its refusals — an empty world, a camera with no roll — are not reasons not to present, so
-        /// they end here rather than in `renderFrame`. `since` is how long the frame before this one
-        /// stood for, or nothing on the first.
-        void traceWorld(
-            const SceneFrame& frame, const osg::Matrixd& view, FrameReport& report, std::optional<double> since);
+        /// **A call the game makes**, a world event or a request: between two frames, or from the run's hook, which
+        /// acts on the game as its update would. What a world event changes the next frame's walk reads.
+        void expectGameCall() const { mPhase.expect(Phase::Between, Phase::Run); }
+
+        /// **A call of the engine's own loop or of setting the renderer up**: between two frames alone, never from the
+        /// run's hook, which a frame's own steps would meet half done.
+        void expectEngineCall() const { mPhase.expect(Phase::Between); }
+
+        /// Traces the world the walk has just mirrored and closes the report. Its refusals (an empty world, a
+        /// camera with no roll) are no reason not to present, so they end here and not in `renderFrame`.
+        ///
+        /// @return whether a frame was traced, which the run's hook is then told of.
+        [[nodiscard]] bool traceWorld(const SceneFrame& frame, const osg::Matrixd& view, FrameReport& report);
+
+        /// One frame under a cover: the world walked from `view` and handed over, residency's frame opened and closed,
+        /// and no trace and no present. What `standWhole` loops, the frame stamp advanced before each, so the ring
+        /// adopts on every one.
+        void coverFrame(const SceneFrame& frame, const osg::Matrixd& view, FrameReport& report);
 
         /// Waits the frame behind out and reads what the device answered for it, into the report.
         void finishBehind(FrameReport& report);
@@ -309,10 +335,8 @@ namespace MWRender
         /// report, and says whether it was rebuilt from nothing.
         void handOver(const SceneFrame& frame, FrameReport& report);
 
-        /// The eye's half of the frame, which is the host's to say: the eye the frame arrived with,
-        /// built for the render extent, the arms' own, the classes the eye sees and the sample to
-        /// take. The world's half is `trace`'s. Nothing for a camera the builder refused, which is
-        /// reported once.
+        /// The eye's half of the frame, which is the host's to say; the world's half is `trace`'s. Nothing for
+        /// a camera the builder refused, which is reported once.
         std::optional<Rtx::FrameRequest> describeTrace(const SceneFrame& frame, const osg::Matrixd& view);
 
         /// Says in the log why the camera builder refused this frame's eye, the first time it does.
@@ -320,8 +344,7 @@ namespace MWRender
 
         /// Traces one frame from `request`, with the world the frame stands in read into it, and
         /// closes the report with what it came to.
-        void trace(
-            const SceneFrame& frame, Rtx::FrameRequest request, FrameReport& report, std::optional<double> since);
+        void trace(const SceneFrame& frame, Rtx::FrameRequest request, FrameReport& report);
 
         /// What a measured stop is allowed to look at beyond the report.
         FrameContext describeContext();
@@ -329,15 +352,33 @@ namespace MWRender
         /// Hands MyGUI's triangles to the renderer, where there is a GUI up at all.
         void drawGui();
 
-        /// Draws the interface over the frame as it stands and presents it: the one end of a
-        /// frame, from `Phase::Gui` back to `Phase::Between`. `renderFrame`'s every exit and the
-        /// public `renderGui` step into `Gui` first, each from the phases it may leave.
-        void present();
+        /// Sizes the trace, the surface and the viewport to the presentation as `RtxWindow::fit` settles it. Asked by
+        /// every frame that presents, the world's and a loading screen's, since the interface is laid out for the
+        /// presentation the moment the window moves, and a load draws none of the world's frames.
+        void fitWindow();
 
-        /// The frame as it stands, as an image `width` by `height` — the frame's own size at nought
-        /// — or null before anything was presented. Bottom row first, because every reader here
-        /// takes OpenGL's order: `LoadingScreen` inverts V for it, and `osgDB`'s writers expect it.
-        osg::ref_ptr<osg::Image> readFrame(int width = 0, int height = 0, Rtx::Channels channels = Rtx::Channels::Rgba);
+        /// Whose frame a present ends: the world's, which leaves the renderer and starts the game's update, or
+        /// one the interface draws of its own inside that update, a stretch of `Rtx::Timing::Interface`.
+        enum class PresentOf
+        {
+            World,
+            Interface,
+        };
+
+        /// When a present ended and how long it took, the interface's drawing included.
+        struct Presented
+        {
+            std::chrono::steady_clock::time_point mEnded;
+            std::chrono::steady_clock::duration mTook{};
+        };
+
+        /// Draws the interface over the frame as it stands and presents it: the one end of a frame, from
+        /// `Phase::Gui` back to `Phase::Between`.
+        Presented present(PresentOf whose);
+
+        /// **The world's frame's one exit**, traced or not: presents it and files what it `spent` for the next
+        /// arrival to close, so what that frame measures is the game's own loop and never the renderer's tail.
+        void leaveWorldFrame(const Rtx::FrameSpend& spent);
 
         Rtx::Stepped<Phase> mPhase{ Phase::Between };
 
@@ -347,36 +388,28 @@ namespace MWRender
         /// after it. Kept and refilled: `Released::take` keeps its room.
         Rtx::Released mPictureReleases;
 
-        /// How many pictures of the world one frame draws; the rest wait for the next. Three,
-        /// because a cell crossing asks for a row of three map tiles and a fresh load for nine: the
-        /// row lands in one frame and the load in three.
+        /// How many pictures of the world one frame draws; the rest wait. Three, because a cell crossing asks
+        /// for a row of three map tiles and a fresh load for nine.
         static constexpr std::uint32_t sWorldViewsPerFrame = 3;
+
+        /// What a stop draws its pictures over at most: an ask of the feed, its arrival stood, and the redraw that
+        /// reads it, with room for a block the device answers a draw late.
+        static constexpr std::uint32_t sStopDrawsMost = 8;
 
         /// MyGUI's backend, which `createGuiPlatform` makes and the window manager owns. Never null
         /// where a frame runs, because the window manager outlives every frame.
         MyGUIRtx::RenderManager* mGui = nullptr;
 
-        /// The frame a loading screen holds up, as the image the GUI mirrors. The texture is made
-        /// on the first freeze and the image under it swapped on every one after.
-        osg::ref_ptr<osg::Texture2D> mFrozenFrame;
-
-        /// What a frame is read back into, refilled per read and never freed.
-        std::vector<std::uint8_t> mReadBack;
-
         /// The run a played session is, for a host that installed none. Before `mRun`, which binds
         /// to it then.
         PlayedRun mPlayed;
 
-        /// The run this renderer answers to per frame: the harness's, which outlives this, or
-        /// `mPlayed`. Bound once and never rebound, so the two hosts cannot come to draw one
-        /// picture through two differently answered renderers.
+        /// The run this renderer answers to per frame: the harness's, which outlives this, or `mPlayed`.
         RtxRun& mRun;
 
-        /// `RunSetup::mInterface`: read by every frame's `drawGui`.
-        bool mInterface;
-
-        /// `RunSetup::mKernels`: what `awaitShaders` waits for.
-        Rtx::KernelSet mKernels;
+        /// What the run was set up with, as it was handed: the harness's, or a played session's own
+        /// (`playedRunSetup`). What a menu moves afterwards is kept apart (`mUpscale`, `mPending`).
+        const RunSetup mSetup;
 
         /// Before the backend, whose surface is on it: the members below die first.
         RtxWindow mWindow;
@@ -391,14 +424,39 @@ namespace MWRender
 
         std::unique_ptr<Rtx::Renderer> mRenderer;
 
-        /// What the settings or the command line upscale by, which a stop may set aside for its own
-        /// frames (`RtxRun::getUpscale`) and a menu moves. Taken at the next frame's start, where a
-        /// stop's own mode is: one place changes the targets, ahead of the camera built for them.
+        /// What turns the content's files into what the renderer asks of them (`ContentPipeline`). After the
+        /// backend and ahead of residency, whose arrivals hold its buffers, and of the mirror, which asks its store.
+        ContentPipeline mContent;
+
+        /// **What stands of every scene on the device** (`Rtx::Residency`): made once the backend says its arenas, and
+        /// told of each frame's start and end around every hand-over.
+        std::optional<Rtx::Residency> mResidency;
+
+        /// What the settings or the command line upscale by, which a stop may set aside (`RtxRun::getUpscale`)
+        /// and a menu moves. Taken at the next frame's start, so one place changes the targets, ahead of the
+        /// camera built for them.
         Rtx::Upscale mUpscale = Rtx::Upscale::Off;
 
-        /// After the backend, because its slot is in the backend's table and goes back before the
-        /// table does.
-        std::unique_ptr<MyGUI::ITexture> mFrozenFrameTexture;
+        /// What the menu changed since the last frame, set at the next frame's start as `mUpscale` is: each can
+        /// rebuild the targets or the swapchain and fail, and a failure inside a `noexcept` call ends the
+        /// process unexplained.
+        struct PendingSettings
+        {
+            std::optional<std::uint32_t> mAnisotropy;
+            std::optional<float> mGamma;
+            std::optional<bool> mIndirectLighting;
+            std::optional<std::uint32_t> mBounceRays;
+            std::optional<Rtx::VerticalSync> mVerticalSync;
+        };
+        PendingSettings mPending;
+
+        /// The frame a loading screen holds up, and what a screenshot reads. After the backend, because the
+        /// frozen frame's slot is in the backend's table and goes back before the table does.
+        FrameReader mFrames;
+
+        /// Where every scene this renderer's slots meet takes its identity: the world's and every traced view's.
+        /// Before the mirror, whose scene takes one, and every view.
+        Rtx::SceneIdentities mSceneIdentities;
 
         /// The engine's scene graph mirrored into what a ray can meet, and the hand-over that
         /// puts it on the device.
@@ -411,13 +469,19 @@ namespace MWRender
         /// the mirror is, because the sheets it holds are the mirror's scene's.
         SkyReader mSky;
 
-        /// What disturbs the water this frame, decided game-side and pressed into the trace's
-        /// ripple field.
-        RippleEmitters mRipples;
-
         /// What the host said the next traced frame's past is worth, `notifyCut` and
         /// `notifyWorldspaceChanged`, kept until a frame traces the world and spends it.
         Rtx::HistoryLoss mLoss = Rtx::HistoryLoss::None;
+
+        /// Whether the frame being drawn was traced as one to show (`Rtx::FrameTraced::mShown`), until its
+        /// present spends it.
+        bool mShown = true;
+
+        /// What the last crossing held the game for, until the next traced frame's report says so.
+        std::optional<Rtx::CrossingHold> mHeldAtCrossing;
+
+        /// The worldspace the crash catcher was last told the player is in, so a load's every cell tells it once.
+        ESM::RefId mWorldspace;
 
         /// The scene root this renderer made for the game, held from `createSceneRoot` until
         /// `onAttachWorld` hangs it under the world root.
@@ -432,18 +496,19 @@ namespace MWRender
         /// at the end of a stop and the walks are over by then.
         WalkReport mWalked;
 
-        /// Where this frame began and ended inside this renderer, what it presented, and the frame
-        /// rate the window's title says: the only instrument on this path, and the number that says
-        /// whether this is playable.
+        /// Where each frame of the world arrived and left, what was presented between, and the frame behind.
+        FrameLedger mLedger;
+
+        /// The frame rate the window's title says.
         FrameTimer mTimer;
 
-        /// Where the host's clock stood at the last trace, nothing before the first: what
-        /// `Rtx::FrameOptions::mSinceLast` is measured from.
-        std::optional<double> mTracedAt;
+        /// The frames the game drew unpaused, whole as `mLedger` closes them, since the last cut and
+        /// over the session: what the log says of how the session ran, at each cut and at its end.
+        Rtx::FrameTimeHistogram mStretchTimes;
+        Rtx::FrameTimeHistogram mSessionTimes;
 
-        /// The run's word on whether the ground waits, where it says one — `RunSetup::mSettled` —
-        /// which `configureResources` weighs against the frame clock's stated step.
-        std::optional<bool> mSettled;
+        /// What `Rtx::FrameOptions::mSinceLast` and `Rtx::FrameOptions::mWorldSinceLast` are measured from.
+        TraceClocks mTraceClocks;
 
         /// Whether a camera the builder refused has already been reported (`refuseEye`).
         bool mComplained = false;

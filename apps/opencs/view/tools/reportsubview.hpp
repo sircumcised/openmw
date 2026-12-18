@@ -1,8 +1,9 @@
-#ifndef CSV_TOOLS_REPORTSUBVIEW_H
-#define CSV_TOOLS_REPORTSUBVIEW_H
+#pragma once
 
-#include "../doc/subview.hpp"
+#include <cstdint>
+
 #include <apps/opencs/model/world/universalid.hpp>
+#include <apps/opencs/view/doc/subview.hpp>
 
 class QObject;
 
@@ -21,7 +22,7 @@ namespace CSVTools
 
         ReportTable* mTable;
         CSMDoc::Document& mDocument;
-        int mRefreshState;
+        std::int32_t mRefreshState;
 
     public:
         ReportSubView(const CSMWorld::UniversalId& id, CSMDoc::Document& document);
@@ -33,5 +34,3 @@ namespace CSVTools
         void refreshRequest();
     };
 }
-
-#endif

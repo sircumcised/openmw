@@ -1,5 +1,4 @@
-#ifndef GAME_MWWORLD_ACTIONOPEN_H
-#define GAME_MWWORLD_ACTIONOPEN_H
+#pragma once
 
 #include "action.hpp"
 
@@ -10,9 +9,7 @@ namespace MWWorld
         void executeImp(const MWWorld::Ptr& actor) override;
 
     public:
-        ActionOpen(const Ptr& container);
+        explicit ActionOpen(const Ptr& container);
         ///< \param container The Container the Player has activated.
     };
 }
-
-#endif // ACTIONOPEN_H

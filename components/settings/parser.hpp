@@ -1,10 +1,11 @@
-#ifndef COMPONENTS_SETTINGS_PARSER_H
-#define COMPONENTS_SETTINGS_PARSER_H
+#pragma once
 
-#include "categories.hpp"
-
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <string>
+
+#include "categories.hpp"
 
 namespace Settings
 {
@@ -20,13 +21,11 @@ namespace Settings
         /// Increment i until it longer points to a whitespace character
         /// in the string or has reached the end of the string.
         /// @return false if we have reached the end of the string
-        bool skipWhiteSpace(size_t& i, std::string& str);
+        bool skipWhiteSpace(std::size_t& i, std::string& str);
 
         [[noreturn]] void fail(const std::string& message);
 
         std::filesystem::path mFile;
-        int mLine = 0;
+        std::int32_t mLine = 0;
     };
 }
-
-#endif // _COMPONENTS_SETTINGS_PARSER_H

@@ -23,11 +23,10 @@
   from Tes4Mod:Mod_File_Format and Tes5Mod:File_Formats but also refined by
   trial & error.  See http://en.uesp.net/wiki for details.
 
-  Also see https://tes5edit.github.io/fopdoc/ for FO3/FONV specific details.
+  Also see https://tes5edit.github.io/fopdoc/ for FO3/FNV specific details.
 
 */
-#ifndef ESM4_DOBJ_H
-#define ESM4_DOBJ_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -63,7 +62,7 @@ namespace ESM4
         ESM::FormId eatPackageDefaultFood;
         ESM::FormId everyActorAbility;
         ESM::FormId drugWearsOffImageSpace;
-        // below FONV only
+        // below FNV only
         ESM::FormId doctorsBag;
         ESM::FormId missFortuneNPC;
         ESM::FormId missFortuneFaction;
@@ -82,7 +81,7 @@ namespace ESM4
     struct DefaultObj
     {
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
 
@@ -95,5 +94,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_DOBJ4;
     };
 }
-
-#endif // ESM4_DOBJ_H

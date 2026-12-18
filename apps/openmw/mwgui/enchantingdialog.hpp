@@ -1,12 +1,11 @@
-#ifndef MWGUI_ENCHANTINGDIALOG_H
-#define MWGUI_ENCHANTINGDIALOG_H
+#pragma once
 
 #include <memory>
 
+#include <apps/openmw/mwmechanics/enchanting.hpp>
+
 #include "itemselection.hpp"
 #include "spellcreationdialog.hpp"
-
-#include "../mwmechanics/enchanting.hpp"
 
 namespace MWGui
 {
@@ -17,7 +16,7 @@ namespace MWGui
     {
     public:
         EnchantingDialog();
-        virtual ~EnchantingDialog() = default;
+        ~EnchantingDialog() override = default;
 
         void onOpen() override;
 
@@ -54,22 +53,22 @@ namespace MWGui
 
         std::unique_ptr<ItemSelectionDialog> mItemSelectionDialog;
 
-        MyGUI::Widget* mChanceLayout;
+        MyGUI::Widget* mChanceLayout{};
 
-        MyGUI::Button* mCancelButton;
-        ItemWidget* mItemBox;
-        ItemWidget* mSoulBox;
+        MyGUI::Button* mCancelButton{};
+        ItemWidget* mItemBox{};
+        ItemWidget* mSoulBox{};
 
-        MyGUI::Button* mTypeButton;
-        MyGUI::Button* mBuyButton;
+        MyGUI::Button* mTypeButton{};
+        MyGUI::Button* mBuyButton{};
 
-        MyGUI::EditBox* mName;
-        MyGUI::TextBox* mEnchantmentPoints;
-        MyGUI::TextBox* mCastCost;
-        MyGUI::TextBox* mCharge;
-        MyGUI::TextBox* mSuccessChance;
-        MyGUI::TextBox* mPrice;
-        MyGUI::TextBox* mPriceText;
+        MyGUI::EditBox* mName{};
+        MyGUI::TextBox* mEnchantmentPoints{};
+        MyGUI::TextBox* mCastCost{};
+        MyGUI::TextBox* mCharge{};
+        MyGUI::TextBox* mSuccessChance{};
+        MyGUI::TextBox* mPrice{};
+        MyGUI::TextBox* mPriceText{};
 
         MWMechanics::Enchanting mEnchanting;
         ESM::EffectList mEffectList;
@@ -78,5 +77,3 @@ namespace MWGui
     };
 
 }
-
-#endif

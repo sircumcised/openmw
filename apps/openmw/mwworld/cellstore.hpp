@@ -1,5 +1,4 @@
-#ifndef GAME_MWWORLD_CELLSTORE_H
-#define GAME_MWWORLD_CELLSTORE_H
+#pragma once
 
 #include <algorithm>
 #include <map>
@@ -11,14 +10,13 @@
 #include <typeinfo>
 #include <vector>
 
-#include "cell.hpp"
-#include "cellreflist.hpp"
-#include "livecellref.hpp"
-
 #include <components/esm/refid.hpp>
 #include <components/esm3/fogstate.hpp>
 #include <components/misc/tuplemeta.hpp>
 
+#include "cell.hpp"
+#include "cellreflist.hpp"
+#include "livecellref.hpp"
 #include "ptr.hpp"
 #include "timestamp.hpp"
 
@@ -75,6 +73,7 @@ namespace ESM4
     struct ItemMod;
     struct MiscItem;
     struct MovableStatic;
+    struct Sound;
     struct StaticCollection;
     struct Terminal;
     struct Tree;
@@ -100,7 +99,8 @@ namespace MWWorld
         CellRefList<ESM4::Container>, CellRefList<ESM4::Door>, CellRefList<ESM4::Flora>, CellRefList<ESM4::Ingredient>,
         CellRefList<ESM4::ItemMod>, CellRefList<ESM4::Terminal>, CellRefList<ESM4::Tree>, CellRefList<ESM4::MiscItem>,
         CellRefList<ESM4::MovableStatic>, CellRefList<ESM4::Weapon>, CellRefList<ESM4::Furniture>,
-        CellRefList<ESM4::Creature>, CellRefList<ESM4::Npc>, CellRefList<ESM4::StaticCollection>>;
+        CellRefList<ESM4::Creature>, CellRefList<ESM4::Npc>, CellRefList<ESM4::Sound>,
+        CellRefList<ESM4::StaticCollection>>;
 
     /// \brief Mutable state of a cell
     class CellStore
@@ -286,9 +286,9 @@ namespace MWWorld
                     return false;
             }
 
-            for (MovedRefTracker::const_iterator it = mMovedHere.begin(); it != mMovedHere.end(); ++it)
+            for (auto& entry : mMovedHere)
             {
-                LiveCellRefBase* base = it->first;
+                LiveCellRefBase* base = entry.first;
                 if (dynamic_cast<LiveCellRef<T>*>(base))
                     if (!visitor(MWWorld::Ptr(base, this)))
                         return false;
@@ -392,6 +392,11 @@ namespace MWWorld
         mutable std::vector<LiveCellRefBase*> mMergedRefs;
         mutable bool mMergedRefsNeedsUpdate = false;
 
+        // The hash of each merged ref's id, sorted and rebuilt with the merged list: what a loaded store answers
+        // hasId by without visiting its refs. A hash that two ids share answers yes for both, and the search after it
+        // tells them apart.
+        mutable std::vector<std::size_t> mMergedIdHashes;
+
         // Get the Ptr for the given ref which originated from this cell (possibly moved to another cell at this point).
         Ptr getCurrentPtr(MWWorld::LiveCellRefBase* ref);
 
@@ -432,5 +437,3 @@ namespace MWWorld
     };
 
 }
-
-#endif

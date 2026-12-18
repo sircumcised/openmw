@@ -1,33 +1,12 @@
-#ifndef OPENMW_COMPONENTS_SCENEUTIL_DEPTH_H
-#define OPENMW_COMPONENTS_SCENEUTIL_DEPTH_H
+#pragma once
 
 #include <osg/Depth>
 
+// After OpenSceneGraph's headers, which include the system's <GL/gl.h> that Khronos's extension header builds on:
+// Windows' names stop at GL 1.1.
+#include <GL/glext.h>
+
 #include "util.hpp"
-
-#ifndef GL_DEPTH32F_STENCIL8_NV
-#define GL_DEPTH32F_STENCIL8_NV 0x8DAC
-#endif
-
-#ifndef GL_DEPTH32F_STENCIL8
-#define GL_DEPTH32F_STENCIL8 0x8CAD
-#endif
-
-#ifndef GL_FLOAT_32_UNSIGNED_INT_24_8_REV
-#define GL_FLOAT_32_UNSIGNED_INT_24_8_REV 0x8DAD
-#endif
-
-#ifndef GL_DEPTH24_STENCIL8
-#define GL_DEPTH24_STENCIL8 0x88F0
-#endif
-
-#ifndef GL_DEPTH_STENCIL_EXT
-#define GL_DEPTH_STENCIL_EXT 0x84F9
-#endif
-
-#ifndef GL_UNSIGNED_INT_24_8_EXT
-#define GL_UNSIGNED_INT_24_8_EXT 0x84FA
-#endif
 
 namespace SceneUtil
 {
@@ -63,7 +42,7 @@ namespace SceneUtil
     class AutoDepth : public osg::Depth
     {
     public:
-        AutoDepth(
+        explicit AutoDepth(
             // NB: OSG uses LESS test function by default, Morrowind uses LEQUAL
             osg::Depth::Function func = osg::Depth::LEQUAL, double zNear = 0.0, double zFar = 1.0,
             bool writeMask = true)
@@ -74,7 +53,7 @@ namespace SceneUtil
             setWriteMask(writeMask);
         }
 
-        AutoDepth(const osg::Depth& copy, const osg::CopyOp& copyop = osg::CopyOp::SHALLOW_COPY)
+        explicit AutoDepth(const osg::Depth& copy, const osg::CopyOp& copyop = osg::CopyOp::SHALLOW_COPY)
             : osg::Depth(copy, copyop)
         {
         }
@@ -86,11 +65,7 @@ namespace SceneUtil
         {
             glDepthFunc(static_cast<GLenum>(AutoDepth::isReversed() ? getReversedDepthFunction() : getFunction()));
             glDepthMask(static_cast<GLboolean>(getWriteMask()));
-#if defined(OSG_GLES1_AVAILABLE) || defined(OSG_GLES2_AVAILABLE) || defined(OSG_GLES3_AVAILABLE)
-            glDepthRangef(getZNear(), getZFar());
-#else
             glDepthRange(getZNear(), getZFar());
-#endif
         }
 
         static void setReversed(bool reverseZ)
@@ -101,27 +76,15 @@ namespace SceneUtil
             }();
         }
 
-        static bool isReversed()
-        {
-            return AutoDepth::sReversed;
-        }
+        static bool isReversed() { return AutoDepth::sReversed; }
 
         static void setDepthFormat(GLenum format);
 
-        static GLenum depthInternalFormat()
-        {
-            return AutoDepth::sDepthInternalFormat;
-        }
+        static GLenum depthInternalFormat() { return AutoDepth::sDepthInternalFormat; }
 
-        static GLenum depthSourceFormat()
-        {
-            return AutoDepth::sDepthSourceFormat;
-        }
+        static GLenum depthSourceFormat() { return AutoDepth::sDepthSourceFormat; }
 
-        static GLenum depthSourceType()
-        {
-            return AutoDepth::sDepthSourceType;
-        }
+        static GLenum depthSourceType() { return AutoDepth::sDepthSourceType; }
 
     private:
         static inline bool sReversed = false;
@@ -164,7 +127,7 @@ namespace SceneUtil
 
             if (stateSet)
             {
-                if (osg::Depth* depth = static_cast<osg::Depth*>(stateSet->getAttribute(osg::StateAttribute::DEPTH)))
+                if (auto* depth = static_cast<osg::Depth*>(stateSet->getAttribute(osg::StateAttribute::DEPTH)))
                     stateSet->setAttribute(new SceneUtil::AutoDepth(*depth));
             };
 
@@ -188,5 +151,3 @@ namespace SceneUtil
         std::vector<GLenum> mSupportedFormats;
     };
 }
-
-#endif

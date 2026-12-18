@@ -1,32 +1,40 @@
 #include "interpretercontext.hpp"
 
-#include <cmath>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/inputmanager.hpp>
+#include <apps/openmw/mwbase/scriptmanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/npcstats.hpp>
+#include <apps/openmw/mwworld/action.hpp>
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/store.hpp>
 #include <components/compiler/locals.hpp>
 #include <components/debug/debuglog.hpp>
-#include <components/esm/records.hpp>
-
-#include "../mwworld/esmstore.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/inputmanager.hpp"
-#include "../mwbase/scriptmanager.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/action.hpp"
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/class.hpp"
-
-#include "../mwmechanics/npcstats.hpp"
+#include <components/esm3/loadcrea.hpp>
+#include <components/esm3/loadfact.hpp>
+#include <components/esm3/loadrace.hpp>
+#include <components/interpreter/types.hpp>
 
 #include "globalscripts.hpp"
 #include "locals.hpp"
 
 namespace MWScript
 {
-    const MWWorld::Ptr InterpreterContext::getReferenceImp(const ESM::RefId& id, bool activeOnly, bool doThrow) const
+    MWWorld::Ptr InterpreterContext::getReferenceImp(const ESM::RefId& id, bool activeOnly, bool doThrow) const
     {
         if (!id.empty())
         {
@@ -85,9 +93,10 @@ namespace MWScript
     {
     }
 
-    int InterpreterContext::findLocalVariableIndex(const ESM::RefId& scriptId, std::string_view name, char type) const
+    std::int32_t InterpreterContext::findLocalVariableIndex(
+        const ESM::RefId& scriptId, std::string_view name, char type) const
     {
-        int index = MWBase::Environment::get().getScriptManager()->getLocals(scriptId).searchIndex(type, name);
+        std::int32_t index = MWBase::Environment::get().getScriptManager()->getLocals(scriptId).searchIndex(type, name);
 
         if (index != -1)
             return index;
@@ -106,6 +115,8 @@ namespace MWScript
                 break;
             case 'f':
                 stream << "float";
+                break;
+            default:
                 break;
         }
 
@@ -142,52 +153,52 @@ namespace MWScript
         return ESM::RefId();
     }
 
-    int InterpreterContext::getLocalShort(int index) const
+    std::int32_t InterpreterContext::getLocalShort(std::int32_t index) const
     {
         if (!mLocals)
             throw std::runtime_error("local variables not available in this context");
 
-        return mLocals->mShorts.at(index);
+        return mLocals->mShorts.at(static_cast<std::size_t>(index));
     }
 
-    int InterpreterContext::getLocalLong(int index) const
+    std::int32_t InterpreterContext::getLocalLong(std::int32_t index) const
     {
         if (!mLocals)
             throw std::runtime_error("local variables not available in this context");
 
-        return mLocals->mLongs.at(index);
+        return mLocals->mLongs.at(static_cast<std::size_t>(index));
     }
 
-    float InterpreterContext::getLocalFloat(int index) const
+    float InterpreterContext::getLocalFloat(std::int32_t index) const
     {
         if (!mLocals)
             throw std::runtime_error("local variables not available in this context");
 
-        return mLocals->mFloats.at(index);
+        return mLocals->mFloats.at(static_cast<std::size_t>(index));
     }
 
-    void InterpreterContext::setLocalShort(int index, int value)
+    void InterpreterContext::setLocalShort(std::int32_t index, std::int32_t value)
     {
         if (!mLocals)
             throw std::runtime_error("local variables not available in this context");
 
-        mLocals->mShorts.at(index) = static_cast<Interpreter::Type_Short>(value);
+        mLocals->mShorts.at(static_cast<std::size_t>(index)) = static_cast<Interpreter::Type_Short>(value);
     }
 
-    void InterpreterContext::setLocalLong(int index, int value)
+    void InterpreterContext::setLocalLong(std::int32_t index, std::int32_t value)
     {
         if (!mLocals)
             throw std::runtime_error("local variables not available in this context");
 
-        mLocals->mLongs.at(index) = value;
+        mLocals->mLongs.at(static_cast<std::size_t>(index)) = value;
     }
 
-    void InterpreterContext::setLocalFloat(int index, float value)
+    void InterpreterContext::setLocalFloat(std::int32_t index, float value)
     {
         if (!mLocals)
             throw std::runtime_error("local variables not available in this context");
 
-        mLocals->mFloats.at(index) = value;
+        mLocals->mFloats.at(static_cast<std::size_t>(index)) = value;
     }
 
     void InterpreterContext::messageBox(std::string_view message, const std::vector<std::string>& buttons)
@@ -200,12 +211,12 @@ namespace MWScript
 
     void InterpreterContext::report(const std::string& message) {}
 
-    int InterpreterContext::getGlobalShort(std::string_view name) const
+    std::int32_t InterpreterContext::getGlobalShort(std::string_view name) const
     {
         return MWBase::Environment::get().getWorld()->getGlobalInt(name);
     }
 
-    int InterpreterContext::getGlobalLong(std::string_view name) const
+    std::int32_t InterpreterContext::getGlobalLong(std::string_view name) const
     {
         // a global long is internally a float.
         return MWBase::Environment::get().getWorld()->getGlobalInt(name);
@@ -216,12 +227,12 @@ namespace MWScript
         return MWBase::Environment::get().getWorld()->getGlobalFloat(name);
     }
 
-    void InterpreterContext::setGlobalShort(std::string_view name, int value)
+    void InterpreterContext::setGlobalShort(std::string_view name, std::int32_t value)
     {
         MWBase::Environment::get().getWorld()->setGlobalInt(name, value);
     }
 
-    void InterpreterContext::setGlobalLong(std::string_view name, int value)
+    void InterpreterContext::setGlobalLong(std::string_view name, std::int32_t value)
     {
         MWBase::Environment::get().getWorld()->setGlobalInt(name, value);
     }
@@ -254,7 +265,7 @@ namespace MWScript
     {
         MWBase::InputManager* input = MWBase::Environment::get().getInputManager();
         const auto& actions = input->getActionKeySorting();
-        for (const int action : actions)
+        for (const std::int32_t action : actions)
         {
             std::string_view desc = input->getActionDescription(action);
             if (desc.empty())
@@ -330,14 +341,14 @@ namespace MWScript
         const MWWorld::ESMStore& store = world->getStore();
         const ESM::Faction* faction = store.get<ESM::Faction>().find(factionId);
 
-        int rank = ptrClass.getPrimaryFactionRank(ptr);
+        std::int32_t rank = ptrClass.getPrimaryFactionRank(ptr);
         if (rank < 0 || rank > 9)
         {
             Log(Debug::Warning) << "getNPCRank(): NPC " << ptr.getCellRef().getRefId() << " has invalid rank " << rank
                                 << " in faction " << factionId;
             return "%";
         }
-        return faction->mRanks[rank];
+        return faction->mRanks[static_cast<std::size_t>(rank)];
     }
 
     std::string_view InterpreterContext::getPCName() const
@@ -374,7 +385,7 @@ namespace MWScript
         MWWorld::Ptr player = world->getPlayerPtr();
         const auto& ranks = player.getClass().getNpcStats(player).getFactionRanks();
         auto it = ranks.find(factionId);
-        int rank = -1;
+        std::int32_t rank = -1;
         if (it != ranks.end())
             rank = it->second;
 
@@ -389,7 +400,7 @@ namespace MWScript
         if (rank < 0 || rank > 9) // there are only 10 ranks
             return {};
 
-        return faction->mRanks[rank];
+        return faction->mRanks[static_cast<std::size_t>(rank)];
     }
 
     std::string_view InterpreterContext::getPCNextRank() const
@@ -406,15 +417,14 @@ namespace MWScript
         MWWorld::Ptr player = world->getPlayerPtr();
         const auto& ranks = player.getClass().getNpcStats(player).getFactionRanks();
         auto it = ranks.find(factionId);
-        int rank = -1;
+        std::int32_t rank = -1;
         if (it != ranks.end())
             rank = it->second;
 
         ++rank; // Next rank
 
         // if we are already at max rank, there is no next rank
-        if (rank > 9)
-            rank = 9;
+        rank = std::min(rank, 9);
 
         const MWWorld::ESMStore& store = world->getStore();
         const ESM::Faction* faction = store.get<ESM::Faction>().find(factionId);
@@ -422,10 +432,10 @@ namespace MWScript
         if (rank < 0)
             return {};
 
-        return faction->mRanks[rank];
+        return faction->mRanks[static_cast<std::size_t>(rank)];
     }
 
-    int InterpreterContext::getPCBounty() const
+    std::int32_t InterpreterContext::getPCBounty() const
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();
         MWWorld::Ptr player = world->getPlayerPtr();
@@ -440,64 +450,55 @@ namespace MWScript
     void InterpreterContext::executeActivation(const MWWorld::Ptr& ptr, const MWWorld::Ptr& actor)
     {
         // MWScripted activations don't go through Lua because 1-frame delay can brake mwscripts.
-#if 0
-        MWBase::Environment::get().getLuaManager()->objectActivated(ptr, actor);
-
-        // TODO: Enable this branch after implementing one of the options:
-        // 1) Pause this mwscript (or maybe all mwscripts) for one frame and continue from the same
-        //     command when the activation is processed by Lua script.
-        // 2) Force Lua scripts to handle a zero-length extra frame right now, so when control
-        //     returns to the mwscript, the activation is already processed.
-#else
         std::unique_ptr<MWWorld::Action> action = (ptr.getClass().activate(ptr, actor));
         action->execute(actor);
         if (action->getTarget() != MWWorld::Ptr() && action->getTarget() != ptr)
         {
             updatePtr(ptr, action->getTarget());
         }
-#endif
     }
 
-    int InterpreterContext::getMemberShort(ESM::RefId id, std::string_view name, bool global) const
+    std::int32_t InterpreterContext::getMemberShort(ESM::RefId id, std::string_view name, bool global) const
     {
         const Locals& locals = getMemberLocals(global, id);
 
-        return locals.mShorts[findLocalVariableIndex(id, name, 's')];
+        return locals.mShorts[static_cast<std::size_t>(findLocalVariableIndex(id, name, 's'))];
     }
 
-    int InterpreterContext::getMemberLong(ESM::RefId id, std::string_view name, bool global) const
+    std::int32_t InterpreterContext::getMemberLong(ESM::RefId id, std::string_view name, bool global) const
     {
         const Locals& locals = getMemberLocals(global, id);
 
-        return locals.mLongs[findLocalVariableIndex(id, name, 'l')];
+        return locals.mLongs[static_cast<std::size_t>(findLocalVariableIndex(id, name, 'l'))];
     }
 
     float InterpreterContext::getMemberFloat(ESM::RefId id, std::string_view name, bool global) const
     {
         const Locals& locals = getMemberLocals(global, id);
 
-        return locals.mFloats[findLocalVariableIndex(id, name, 'f')];
+        return locals.mFloats[static_cast<std::size_t>(findLocalVariableIndex(id, name, 'f'))];
     }
 
-    void InterpreterContext::setMemberShort(ESM::RefId id, std::string_view name, int value, bool global)
+    void InterpreterContext::setMemberShort(ESM::RefId id, std::string_view name, std::int32_t value, bool global)
     {
         Locals& locals = getMemberLocals(global, id);
 
-        locals.mShorts[findLocalVariableIndex(id, name, 's')] = static_cast<Interpreter::Type_Short>(value);
+        locals.mShorts[static_cast<std::size_t>(findLocalVariableIndex(id, name, 's'))]
+            = static_cast<Interpreter::Type_Short>(value);
     }
 
-    void InterpreterContext::setMemberLong(ESM::RefId id, std::string_view name, int value, bool global)
+    void InterpreterContext::setMemberLong(ESM::RefId id, std::string_view name, std::int32_t value, bool global)
     {
         Locals& locals = getMemberLocals(global, id);
 
-        locals.mLongs[findLocalVariableIndex(id, name, 'l')] = value;
+        locals.mLongs[static_cast<std::size_t>(findLocalVariableIndex(id, name, 'l'))] = value;
     }
 
     void InterpreterContext::setMemberFloat(ESM::RefId id, std::string_view name, float value, bool global)
     {
         Locals& locals = getMemberLocals(global, id);
 
-        locals.mFloats[findLocalVariableIndex(id, name, 'f')] = value;
+        locals.mFloats[static_cast<std::size_t>(findLocalVariableIndex(id, name, 'f'))] = value;
     }
 
     MWWorld::Ptr InterpreterContext::getReference(bool required) const

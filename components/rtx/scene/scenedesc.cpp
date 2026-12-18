@@ -1,9 +1,9 @@
 #include "scenedesc.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cassert>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -20,86 +20,92 @@
 
 namespace Rtx
 {
-    namespace
+    SceneDesc::SceneDesc(SceneIdentities& identities)
+        : mIdentity(identities)
     {
-        /// Atomic, because a picture's description is built wherever a view is made and the
-        /// tests build theirs on any thread.
-        std::atomic<std::uint64_t> sIdentities{ 0 };
     }
 
-    SceneDesc::SceneDesc() = default;
-
-    SceneDesc::SceneDesc(const SceneRoom& room)
-        : mRoom(room)
+    SceneDesc::SceneDesc(SceneIdentities& identities, const SceneRoom& room)
+        : mIdentity(identities)
+        , mRoom(room)
     {
-        mMeshes.reserve(room.mMeshes);
+        mMeshes.reserve(room);
         mMaterials.reserve(room);
         mTextures.reserve(room);
         mDeformers.reserve(room);
         mPlacements.reserve(room);
     }
 
-    std::uint64_t SceneDesc::Identity::next() noexcept
+    MeshIndex SceneDesc::addMesh(const PackedMesh& mesh)
     {
-        return ++sIdentities;
+        if (const MeshIndex known = mMeshes.find(mesh.mKey); known != sNoRow)
+            return known;
+        return mMeshes.add(mDeformers, mesh);
     }
 
-    Index SceneDesc::addMesh(const MeshArrays& arrays, FoldedShape shape, Index deformer)
+    MeshIndex SceneDesc::addMesh(const PackedMesh& mesh, const DeformerIndex deformer)
     {
-        return mMeshes.add(mDeformers, arrays, shape, deformer);
+        assert(deformer != sNoRow && "a static mesh added on a deformer");
+        return mMeshes.add(mDeformers, mesh, deformer);
     }
 
-    Misc::Result<void, std::string> SceneDesc::checkPoses(const Index posed, const MeshArrays& arrays)
+    Result<void, std::string> SceneDesc::checkPoses(const std::uint32_t posed, const std::size_t vertices)
     {
-        if (posed != arrays.mPositions.size())
-            return Misc::Err{ "it has " + std::to_string(arrays.mPositions.size()) + " vertices on a rig or morph of "
+        if (posed != vertices)
+            return Err{ "it has " + std::to_string(vertices) + " vertices on a rig or morph of "
                 + std::to_string(posed) };
 
         return {};
     }
 
-    DeformedMesh SceneDesc::addMesh(const MeshArrays& arrays, const FoldedShape shape, const RigSpec& rig)
+    DeformedMesh SceneDesc::addMesh(const PackedMesh& mesh, const RigSpec& rig)
     {
-        assert(checkPoses(rig.getVertexCount(), arrays).isOk() && "a rig that does not pose its mesh");
-        assert(MeshTable::checkFits(arrays).isOk() && "a mesh past a block");
+        assert(checkPoses(rig.getVertexCount(), mesh.mPositions.size()).isOk() && "a rig that does not pose its mesh");
 
-        const Index deformer = mDeformers.addRig(rig);
+        const DeformerIndex deformer = mDeformers.addRig(rig);
         return DeformedMesh{
-            .mMesh = mMeshes.add(mDeformers, arrays, shape, deformer),
+            .mMesh = mMeshes.add(mDeformers, mesh, deformer),
             .mDeformer = deformer,
         };
     }
 
-    DeformedMesh SceneDesc::addMesh(const MeshArrays& arrays, const FoldedShape shape, const MorphSpec& morph)
+    DeformedMesh SceneDesc::addMesh(const PackedMesh& mesh, const MorphSpec& morph)
     {
-        assert(checkPoses(morph.getVertexCount(), arrays).isOk() && "targets that do not pose their mesh");
-        assert(MeshTable::checkFits(arrays).isOk() && "a mesh past a block");
+        assert(
+            checkPoses(morph.getVertexCount(), mesh.mPositions.size()).isOk() && "targets that do not pose their mesh");
 
-        const Index deformer = mDeformers.addMorph(morph);
+        const DeformerIndex deformer = mDeformers.addMorph(morph);
         return DeformedMesh{
-            .mMesh = mMeshes.add(mDeformers, arrays, shape, deformer),
+            .mMesh = mMeshes.add(mDeformers, mesh, deformer),
             .mDeformer = deformer,
         };
     }
 
-    Index SceneDesc::addMaterial(const Material& material)
+    MaterialIndex SceneDesc::addMaterial(const Material& material)
     {
         return mMaterials.add(mTextures, material);
     }
 
-    void SceneDesc::pose(Index mesh, std::span<const PoseWord> words, const osg::BoundingBoxf& bounds)
+    void SceneDesc::pose(MeshIndex mesh, std::span<const PoseWord> words, const osg::BoundingBoxf& bounds)
     {
-        assert(mesh < mMeshes.size());
-        if (mDeformers.pose(mMeshes.getRows()[mesh], words))
+        assert(mesh.at() < mMeshes.size());
+        const std::optional<DeformedBy>& deformed = mMeshes.getRows()[mesh].mDeformed;
+        assert(deformed.has_value() && "a pose for a mesh nothing deforms");
+        if (mDeformers.pose(*deformed, words))
             mMeshes.notePosed(mesh, bounds);
     }
 
-    void SceneDesc::setMaterial(Index material, const Material& what)
+    void SceneDesc::setMaterial(MaterialIndex material, const Material& what)
     {
         if (!mMaterials.set(mTextures, material, what))
             return;
 
         mPlacements.rewriteWearing(material, what.getTraversed());
+    }
+
+    void SceneDesc::setFrames(const MaterialIndex material, const std::span<const MaterialFrame> frames)
+    {
+        mMaterials.setFrames(mTextures, material, frames);
     }
 
     void SceneDesc::addLight(const Light& light)
@@ -108,9 +114,9 @@ namespace Rtx
         mLights.push_back(light);
     }
 
-    void SceneDesc::addEmitter(
-        std::span<const Sprite> sprites, Index texture, BlendKind blend, float width, Index lighting, bool falls)
+    void SceneDesc::addEmitter(std::span<const Sprite> sprites, const EmitterSpec& spec)
     {
+        const float width = spec.mWidth;
         mTurn.expect(Turn::Open, Turn::Walked);
         if (sprites.empty())
             return;
@@ -142,18 +148,19 @@ namespace Rtx
 
         // Each sprite names the emitter that placed it as it is copied in: this is the one place
         // that knows, and a tile's list is sprites that have to say when their run changed.
-        const auto emitter = static_cast<Index>(mEmitters.size());
+        const auto emitter = static_cast<std::uint32_t>(mEmitters.size());
         mEmitters.push_back(SpriteEmitter{
             .mCentre = centre,
             .mReach = reach,
-            .mFirst = static_cast<Index>(mSprites.size()),
-            .mCount = static_cast<Index>(sprites.size()),
-            .mTexture = texture,
-            .mFlags = (blend != BlendKind::Over ? Shaders::EMITTER_ADDITIVE : 0u)
-                | (blend == BlendKind::AddWhole ? Shaders::EMITTER_ADD_WHOLE : 0u)
-                | (falls ? Shaders::EMITTER_FALLS : 0u),
+            .mFirst = static_cast<std::uint32_t>(mSprites.size()),
+            .mCount = static_cast<std::uint32_t>(sprites.size()),
+            .mTexture = spec.mTexture.at(),
+            .mFlags = (spec.mBlend != BlendKind::Over ? Shaders::EMITTER_ADDITIVE : 0u)
+                | (spec.mBlend == BlendKind::AddWhole ? Shaders::EMITTER_ADD_WHOLE : 0u)
+                | (spec.mFalls ? Shaders::EMITTER_FALLS : 0u)
+                | (spec.mFirstPerson ? Shaders::EMITTER_FIRST_PERSON : 0u),
             .mWidth = width,
-            .mLighting = lighting,
+            .mLighting = spec.mLighting.at(),
         });
 
         for (const Sprite& sprite : sprites)
@@ -163,100 +170,142 @@ namespace Rtx
         }
     }
 
-    Index SceneDesc::addInstance(const MeshInstance& instance)
+    PlacementIndex SceneDesc::addInstance(const MeshInstance& instance)
     {
-        assert(
-            instance.mMesh < mMeshes.size() && mMeshes.isLive(instance.mMesh) && "a placement of a mesh nothing holds");
-        assert((instance.mMaterial == sNoIndex || mMaterials.isLive(instance.mMaterial))
+        assert(instance.mMesh.at() < mMeshes.size() && mMeshes.isLive(instance.mMesh)
+            && "a placement of a mesh nothing holds");
+        assert((instance.mMaterial == sNoRow || mMaterials.isLive(instance.mMaterial))
             && "a placement wearing a material nothing holds");
 
         // A plain opaque surface where the instance carries no material, which the untextured
         // test scenes place.
-        const Material::Traversed worn = instance.mMaterial == sNoIndex
+        const Material::Traversed worn = instance.mMaterial == sNoRow
             ? Material::Traversed{}
             : mMaterials.getRows()[instance.mMaterial].getTraversed();
 
-        mMeshes.hold(instance.mMesh);
-        if (instance.mMaterial != sNoIndex)
-            mMaterials.hold(instance.mMaterial);
+        mMeshes.hold(instance.mMesh, instance.mTier);
+        if (instance.mMaterial != sNoRow)
+        {
+            mMaterials.hold(mTextures, instance.mMaterial, instance.mTier);
+
+            // **The walk's placements ask the finest footprint**: they are the active grid's, which stand whole
+            // (`docs/architecture.md`, "A texture stands from the level its nearest user asks"). The ring asks by
+            // its cells' distance (`askMaterial`).
+            if (instance.mStander == Stander::Walk)
+                mMaterials.ask(mTextures, instance.mMaterial, 0);
+        }
 
         return mPlacements.add(instance, worn);
     }
 
-    void SceneDesc::dropInstance(const Index slot, const Stander by)
+    void SceneDesc::dropInstance(const PlacementIndex slot, const Stander by)
     {
         const MeshInstance stood = mPlacements.getRows()[slot].mInstance;
         mPlacements.drop(slot, by);
 
-        mMeshes.drop(mDeformers, stood.mMesh);
-        if (stood.mMaterial != sNoIndex)
-            mMaterials.drop(mTextures, stood.mMaterial);
+        mMeshes.drop(mDeformers, stood.mMesh, stood.mTier);
+        if (stood.mMaterial != sNoRow)
+        {
+            if (stood.mStander == Stander::Walk)
+                mMaterials.unask(mTextures, stood.mMaterial, 0);
+            mMaterials.drop(mTextures, stood.mMaterial, stood.mTier);
+        }
     }
 
-    MeshHold SceneDesc::holdMesh(const Index mesh)
+    MeshHold SceneDesc::holdMesh(const MeshIndex mesh, const HoldTier tier)
     {
-        mMeshes.hold(mesh);
-        return MeshHold(mesh);
+        mMeshes.hold(mesh, tier);
+        return MeshHold(mesh, tier);
     }
 
-    MaterialHold SceneDesc::holdMaterial(const Index material)
+    MaterialHold SceneDesc::holdMaterial(const MaterialIndex material, const HoldTier tier)
     {
-        mMaterials.hold(material);
-        return MaterialHold(material);
+        mMaterials.hold(mTextures, material, tier);
+        return MaterialHold(material, tier);
     }
 
-    TextureHold SceneDesc::holdTexture(const Index texture)
+    TextureHold SceneDesc::holdTexture(const TextureIndex texture, const HoldTier tier)
     {
-        mTextures.hold(texture);
-        return TextureHold(texture);
+        mTextures.hold(texture, tier);
+        return TextureHold(texture, tier);
     }
 
     void SceneDesc::drop(MeshHold&& hold)
     {
+        const HoldTier tier = hold.getTier();
         if (!hold.empty())
-            mMeshes.drop(mDeformers, hold.release());
+            mMeshes.drop(mDeformers, hold.release(), tier);
     }
 
     void SceneDesc::drop(MaterialHold&& hold)
     {
+        const HoldTier tier = hold.getTier();
         if (!hold.empty())
-            mMaterials.drop(mTextures, hold.release());
+            mMaterials.drop(mTextures, hold.release(), tier);
     }
 
     void SceneDesc::drop(TextureHold&& hold)
     {
+        const HoldTier tier = hold.getTier();
         if (!hold.empty())
-            mTextures.drop(hold.release());
+            mTextures.drop(hold.release(), tier);
     }
 
-    void SceneDesc::drop(std::vector<TextureHold>& holds)
+    void SceneDesc::drop(std::vector<ReadingHold>& holds)
     {
-        for (TextureHold& hold : holds)
+        for (ReadingHold& hold : holds)
             drop(std::move(hold));
         holds.clear();
     }
 
-    TextureHold SceneDesc::takeTexture(const VFS::Path::NormalizedView path, const osg::Image& image,
-        const TextureWrap wrap, const TextureEncoding encoding, const osg::Image* const laid)
+    TextureHold SceneDesc::takeTexture(const HoldTier tier, const VFS::Path::NormalizedView path,
+        const osg::Image& image, const TextureWrap wrap, const TextureEncoding encoding,
+        const osg::Image* const partner)
     {
-        return TextureHold(mTextures.take(path, image, wrap, encoding, laid));
+        return TextureHold(mTextures.take(tier, path, image, wrap, encoding, partner), tier);
+    }
+
+    ReadingHold SceneDesc::takeReading(
+        const VFS::Path::NormalizedView path, const osg::Image& image, const TextureWrap wrap)
+    {
+        const TextureIndex slot = mTextures.take(HoldTier::Forced, path, image, wrap);
+        mTextures.ask(slot, 0);
+        return ReadingHold(slot, HoldTier::Forced);
+    }
+
+    ReadingHold SceneDesc::holdReading(const TextureIndex texture)
+    {
+        mTextures.hold(texture, HoldTier::Forced);
+        mTextures.ask(texture, 0);
+        return ReadingHold(texture, HoldTier::Forced);
+    }
+
+    void SceneDesc::drop(ReadingHold&& hold)
+    {
+        if (hold.empty())
+            return;
+
+        const HoldTier tier = hold.getTier();
+        const TextureIndex texture = hold.release();
+        mTextures.unask(texture, 0);
+        mTextures.drop(texture, tier);
     }
 
     bool SceneDesc::isConsistent() const
     {
-        for (Index slot = 0; slot < mMeshes.size(); ++slot)
-            if (mMeshes.isLive(slot) && mMeshes.getHolds(slot) == 0)
+        for (const MeshIndex slot : everyRow<MeshIndex>(mMeshes.size()))
+            if (mMeshes.isLive(slot) && mMeshes.getHolds(slot) == 0 && !mMeshes.getRows()[slot].mRest.mResting)
                 return false;
 
-        for (Index slot = 0; slot < mMaterials.size(); ++slot)
+        for (const MaterialIndex slot : everyRow<MaterialIndex>(mMaterials.size()))
             if (mMaterials.isLive(slot) && mMaterials.getHolds(slot) == 0)
                 return false;
 
-        for (Index slot = 0; slot < mTextures.getRows().size(); ++slot)
-            if (mTextures.isLive(slot) && mTextures.getHolds(slot) == 0)
+        for (const TextureIndex slot : everyRow<TextureIndex>(mTextures.getRows().size()))
+            if (mTextures.isLive(slot) && mTextures.getHolds(slot) == 0 && !mTextures.getRows()[slot].mRest.mResting)
                 return false;
 
-        for (Index slot = 0; slot < mDeformers.getRows().size(); ++slot)
+        for (const DeformerIndex slot : everyRow<DeformerIndex>(mDeformers.getRows().size()))
             if (mDeformers.isLive(slot) && mDeformers.getHolds(slot) == 0)
                 return false;
 
@@ -265,8 +314,9 @@ namespace Rtx
 
     bool SceneDesc::isEmpty() const
     {
-        return mMeshes.getLiveCount() == 0 && mMaterials.getLiveCount() == 0 && mTextures.getLiveCount() == 0
-            && mDeformers.getLiveCount() == 0 && mPlacements.getCounts().mPlaced == 0;
+        return mMeshes.getLiveCount() == mMeshes.getResting().getCount() && mMaterials.getLiveCount() == 0
+            && mTextures.getLiveCount() == mTextures.getResting().getCount() && mDeformers.getLiveCount() == 0
+            && mPlacements.getCounts().mPlaced == 0;
     }
 
     void SceneDesc::noteWalked()
@@ -313,12 +363,87 @@ namespace Rtx
         mRipples.clear();
     }
 
+    void SceneDesc::setOrigin(const SceneOrigin& origin)
+    {
+        assert(mLights.empty() && "an origin named over lamps described about the one before");
+        assert(mSprites.empty() && "an origin named over sprites described about the one before");
+        assert(mEmitters.empty() && "an origin named over emitters described about the one before");
+        mOrigin = origin;
+    }
+
     void SceneDesc::compact()
     {
         mMeshes.compact();
         mTextures.compact();
         mDeformers.compact();
         mPlacements.compact();
+    }
+
+    namespace
+    {
+        /// Residency's word on one row of a table that rests: a resting row the device stops standing is released.
+        template <class Table, class I, class Release>
+        void standRow(Table& table, const I row, const bool stands, Release&& release)
+        {
+            table.setStanding(row, stands);
+            if (!stands && table.getRows()[row].mRest.mResting)
+                release(row);
+        }
+
+        /// Releases every row of `table` that rests, and says the device stands none of the rest.
+        template <class Table, class Release>
+        void standNoRow(Table& table, Release&& release)
+        {
+            table.settleResting();
+            while (table.getResting().first() != sNoRow)
+                release(table.getResting().first());
+            table.standNothing();
+        }
+
+        /// Releases the rows of `table` that have rested longest, of those `oldest` answers, while more of its live
+        /// rows rest than are held and `most` were not yet released.
+        template <class Table, class Oldest, class Release>
+        void boundRestingOf(Table& table, const std::size_t most, Oldest&& oldest, Release&& release)
+        {
+            for (std::size_t freed = 0; freed < most; ++freed)
+            {
+                const std::size_t resting = table.getResting().getCount();
+                if (resting <= table.getLiveCount() - resting)
+                    return;
+                const auto row = oldest();
+                if (row == sNoRow)
+                    return;
+                release(row);
+            }
+        }
+    }
+
+    void SceneDesc::standTexture(const TextureIndex texture, const bool stands)
+    {
+        standRow(mTextures, texture, stands, [&](const TextureIndex row) { mTextures.release(row); });
+    }
+
+    void SceneDesc::standMesh(const MeshIndex mesh, const bool stands)
+    {
+        standRow(mMeshes, mesh, stands, [&](const MeshIndex row) { mMeshes.release(mDeformers, row); });
+    }
+
+    void SceneDesc::standNothing()
+    {
+        standNoRow(mMeshes, [&](const MeshIndex row) { mMeshes.release(mDeformers, row); });
+        standNoRow(mTextures, [&](const TextureIndex row) { mTextures.release(row); });
+    }
+
+    void SceneDesc::boundResting()
+    {
+        boundRestingOf(
+            mMeshes, sRestingReleasedMost, [&] { return mMeshes.oldestResting([](const MeshRange&) { return true; }); },
+            [&](const MeshIndex row) { mMeshes.release(mDeformers, row); });
+
+        // A file a sprite's light bake is made from stays while the bake does (`TextureTable::releaseOldest`).
+        boundRestingOf(
+            mTextures, sRestingReleasedMost, [&] { return mTextures.oldestReleasable(); },
+            [&](const TextureIndex row) { mTextures.release(row); });
     }
 
     void SceneDesc::clearArrivals()
@@ -329,15 +454,17 @@ namespace Rtx
         mDeformers.clearArrivals();
     }
 
-    std::span<const PoseWord> SceneDesc::getMeshPose(const Index mesh) const
+    std::span<const PoseWord> SceneDesc::getMeshPose(const MeshIndex mesh) const
     {
-        return mDeformers.getMeshPose(mMeshes.getRows()[mesh]);
+        const std::optional<DeformedBy>& deformed = mMeshes.getRows()[mesh].mDeformed;
+        assert(deformed.has_value() && "the pose of a mesh nothing deforms");
+        return mDeformers.getMeshPose(*deformed);
     }
 
     osg::BoundingBoxf SceneDesc::getContentBoundsWithin(const osg::BoundingBoxf& region) const
     {
         osg::BoundingBoxf bounds;
-        mPlacements.forEachPlaced([&](Index, const PlacementRow& row) {
+        mPlacements.forEachPlaced([&](PlacementIndex, const PlacementRow& row) {
             // What the row keeps of its material, which an instance with none holds as a surface:
             // not a backdrop — the untextured test scenes place those, and a caller framing one
             // means to see it.
@@ -345,7 +472,7 @@ namespace Rtx
                 return;
 
             const MeshInstance& instance = row.mInstance;
-            const osg::BoundingBoxf box = instance.placedBox(mMeshes.getRows()[instance.mMesh].mBounds);
+            const osg::BoundingBoxf box = instance.placedBox(mMeshes.getRows()[instance.mMesh].mBounds, mOrigin);
             if (!box.valid() || !box.intersects(region))
                 return;
 

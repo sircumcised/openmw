@@ -1,16 +1,17 @@
-#ifndef OPENMW_TEST_SUITE_DETOURNAVIGATOR_OPERATORS_H
-#define OPENMW_TEST_SUITE_DETOURNAVIGATOR_OPERATORS_H
+#pragma once
 
-#include <components/bullethelpers/operators.hpp>
-#include <components/detournavigator/debug.hpp>
-
+#include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <iomanip>
 #include <limits>
 
 #include <gtest/gtest.h>
 
-namespace
+#include <components/bullethelpers/operators.hpp>
+#include <components/detournavigator/debug.hpp>
+
+namespace DetourNavigatorTesting
 {
     template <class T>
     struct Wrapper
@@ -49,25 +50,25 @@ namespace testing
     }
 
     template <>
-    inline testing::Message& Message::operator<<(const Wrapper<osg::Vec3f>& value)
+    inline testing::Message& Message::operator<<(const DetourNavigatorTesting::Wrapper<osg::Vec3f>& value)
     {
         return (*this) << value.mValue;
     }
 
     template <>
-    inline testing::Message& Message::operator<<(const Wrapper<osg::Vec2i>& value)
+    inline testing::Message& Message::operator<<(const DetourNavigatorTesting::Wrapper<osg::Vec2i>& value)
     {
         return (*this) << value.mValue;
     }
 
     template <>
-    inline testing::Message& Message::operator<<(const Wrapper<float>& value)
+    inline testing::Message& Message::operator<<(const DetourNavigatorTesting::Wrapper<float>& value)
     {
         return (*this) << std::setprecision(std::numeric_limits<float>::max_exponent10) << value.mValue;
     }
 
     template <>
-    inline testing::Message& Message::operator<<(const Wrapper<int>& value)
+    inline testing::Message& Message::operator<<(const DetourNavigatorTesting::Wrapper<std::int32_t>& value)
     {
         return (*this) << value.mValue;
     }
@@ -75,32 +76,30 @@ namespace testing
     template <>
     inline testing::Message& Message::operator<<(const std::deque<osg::Vec3f>& value)
     {
-        return writeRange(*this, value, 1);
+        return DetourNavigatorTesting::writeRange(*this, value, 1);
     }
 
     template <>
     inline testing::Message& Message::operator<<(const std::vector<osg::Vec3f>& value)
     {
-        return writeRange(*this, value, 1);
+        return DetourNavigatorTesting::writeRange(*this, value, 1);
     }
 
     template <>
     inline testing::Message& Message::operator<<(const std::vector<osg::Vec2i>& value)
     {
-        return writeRange(*this, value, 1);
+        return DetourNavigatorTesting::writeRange(*this, value, 1);
     }
 
     template <>
     inline testing::Message& Message::operator<<(const std::vector<float>& value)
     {
-        return writeRange(*this, value, 3);
+        return DetourNavigatorTesting::writeRange(*this, value, 3);
     }
 
     template <>
-    inline testing::Message& Message::operator<<(const std::vector<int>& value)
+    inline testing::Message& Message::operator<<(const std::vector<std::int32_t>& value)
     {
-        return writeRange(*this, value, 3);
+        return DetourNavigatorTesting::writeRange(*this, value, 3);
     }
 }
-
-#endif

@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_CREA_H
-#define ESM4_CREA_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -60,7 +59,7 @@ namespace ESM4
             TES4_NoCorpseCheck = 0x100000 // opposite of npc_
         };
 
-        enum ActorBaseFlagsFo3
+        enum ActorBaseFlagsFo3 : std::uint32_t
         {
             FO3_Biped = 0x00000001,
             FO3_Essential = 0x00000002,
@@ -108,7 +107,7 @@ namespace ESM4
 #pragma pack(pop)
 
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
         std::string mFullName;
@@ -118,29 +117,29 @@ namespace ESM4
         std::vector<ESM::FormId> mSpell;
         ESM::FormId mScriptId;
 
-        AIData mAIData;
+        AIData mAIData{};
         std::vector<ESM::FormId> mAIPackages;
-        ActorBaseConfig mBaseConfig;
-        ActorFaction mFaction;
-        Data mData;
+        ActorBaseConfig mBaseConfig{};
+        ActorFaction mFaction{};
+        Data mData{};
         ESM::FormId mCombatStyle;
         ESM::FormId mSoundBase;
         ESM::FormId mSound;
-        std::uint8_t mSoundChance;
-        float mBaseScale;
-        float mTurningSpeed;
-        float mFootWeight;
+        std::uint8_t mSoundChance{};
+        float mBaseScale{};
+        float mTurningSpeed{};
+        float mFootWeight{};
         std::string mBloodSpray;
         std::string mBloodDecal;
 
-        float mBoundRadius;
+        float mBoundRadius{};
         std::vector<std::string> mNif; // NIF filenames, get directory from mModel
         std::vector<std::string> mKf;
 
         std::vector<InventoryItem> mInventory;
 
-        ESM::FormId mBaseTemplate; // FO3/FONV
-        std::vector<ESM::FormId> mBodyParts; // FO3/FONV
+        ESM::FormId mBaseTemplate; // FO3/FNV
+        std::vector<ESM::FormId> mBodyParts; // FO3/FNV
 
         void load(ESM4::Reader& reader);
         // void save(ESM4::Writer& writer) const;
@@ -149,5 +148,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_CREA4;
     };
 }
-
-#endif // ESM4_CREA_H

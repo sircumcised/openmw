@@ -1,11 +1,11 @@
-#ifndef IMPORTSPAGE_HPP
-#define IMPORTSPAGE_HPP
+#pragma once
+
+#include <cstdint>
 
 #include <components/process/processinvoker.hpp>
 
-#include "ui_importpage.h"
-
 #include "maindialog.hpp"
+#include "ui_importpage.h"
 
 namespace Files
 {
@@ -43,10 +43,10 @@ namespace Launcher
         void on_browseButton_clicked();
 
         void wizardStarted();
-        void wizardFinished(int exitCode, QProcess::ExitStatus exitStatus);
+        void wizardFinished(std::int32_t exitCode, QProcess::ExitStatus exitStatus);
 
         void importerStarted();
-        void importerFinished(int exitCode, QProcess::ExitStatus exitStatus);
+        void importerFinished(std::int32_t exitCode, QProcess::ExitStatus exitStatus);
 
     private:
         Process::ProcessInvoker* mWizardInvoker;
@@ -60,5 +60,3 @@ namespace Launcher
         MainDialog* mMain;
     };
 }
-
-#endif // IMPORTSPAGE_HPP

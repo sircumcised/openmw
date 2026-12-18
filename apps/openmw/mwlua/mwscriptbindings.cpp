@@ -1,26 +1,27 @@
 #include "mwscriptbindings.hpp"
 
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <utility>
+
+#include <apps/openmw/mwbase/dialoguemanager.hpp>
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/scriptmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwscript/globalscripts.hpp>
+#include <apps/openmw/mwscript/interpretercontext.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/worldimp.hpp>
 #include <components/compiler/locals.hpp>
-#include <components/esm3/loaddial.hpp>
 #include <components/lua/luastate.hpp>
 #include <components/lua/util.hpp>
 #include <components/misc/strings/lower.hpp>
 
-#include "../mwbase/dialoguemanager.hpp"
-#include "../mwbase/environment.hpp"
-#include "../mwbase/scriptmanager.hpp"
-#include "../mwbase/world.hpp"
-#include "../mwscript/globalscripts.hpp"
-#include "../mwscript/interpretercontext.hpp"
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/worldimp.hpp"
-
 #include "context.hpp"
 #include "luamanagerimp.hpp"
 #include "object.hpp"
-
-#include <stdexcept>
 
 namespace MWLua
 {
@@ -39,35 +40,36 @@ namespace MWLua
                 enabled ? "resumeLocalScript" : "pauseLocalScript");
             return true;
         }
+
+        struct MWScriptRef
+        {
+            ESM::RefId mId;
+            sol::optional<GObject> mObj;
+
+            MWScript::Locals& getLocals()
+            {
+                if (mObj)
+                    return mObj->ptr().getRefData().getLocals();
+                else
+                    return MWBase::Environment::get().getScriptManager()->getGlobalScripts().getLocals(mId);
+            }
+            bool isRunning() const
+            {
+                if (mObj.has_value()) // local script
+                {
+                    MWWorld::LocalScripts& localScripts = MWBase::Environment::get().getWorld()->getLocalScripts();
+                    return localScripts.isRunning(mId, mObj->ptr());
+                }
+
+                return MWBase::Environment::get().getScriptManager()->getGlobalScripts().isRunning(mId);
+            }
+        };
+        struct MWScriptVariables
+        {
+            MWScriptRef mRef;
+        };
     }
 
-    struct MWScriptRef
-    {
-        ESM::RefId mId;
-        sol::optional<GObject> mObj;
-
-        MWScript::Locals& getLocals()
-        {
-            if (mObj)
-                return mObj->ptr().getRefData().getLocals();
-            else
-                return MWBase::Environment::get().getScriptManager()->getGlobalScripts().getLocals(mId);
-        }
-        bool isRunning() const
-        {
-            if (mObj.has_value()) // local script
-            {
-                MWWorld::LocalScripts& localScripts = MWBase::Environment::get().getWorld()->getLocalScripts();
-                return localScripts.isRunning(mId, mObj->ptr());
-            }
-
-            return MWBase::Environment::get().getScriptManager()->getGlobalScripts().isRunning(mId);
-        }
-    };
-    struct MWScriptVariables
-    {
-        MWScriptRef mRef;
-    };
 }
 
 namespace sol
@@ -89,31 +91,34 @@ namespace sol
 namespace MWLua
 {
 
-    float getGlobalVariableValue(const std::string_view globalId)
+    namespace
     {
-        char varType = MWBase::Environment::get().getWorld()->getGlobalVariableType(globalId);
-        if (varType == 'f')
+        float getGlobalVariableValue(const std::string_view globalId)
         {
-            return MWBase::Environment::get().getWorld()->getGlobalFloat(globalId);
+            char varType = MWBase::Environment::get().getWorld()->getGlobalVariableType(globalId);
+            if (varType == 'f')
+            {
+                return MWBase::Environment::get().getWorld()->getGlobalFloat(globalId);
+            }
+            else if (varType == 's' || varType == 'l')
+            {
+                return static_cast<float>(MWBase::Environment::get().getWorld()->getGlobalInt(globalId));
+            }
+            return 0;
         }
-        else if (varType == 's' || varType == 'l')
-        {
-            return static_cast<float>(MWBase::Environment::get().getWorld()->getGlobalInt(globalId));
-        }
-        return 0;
-    }
 
-    void setGlobalVariableValue(const std::string_view globalId, float value)
-    {
-        const std::string name = Misc::StringUtils::lowerCase(globalId);
-        char varType = MWBase::Environment::get().getWorld()->getGlobalVariableType(name);
-        if (varType == 'f')
+        void setGlobalVariableValue(const std::string_view globalId, float value)
         {
-            MWBase::Environment::get().getWorld()->setGlobalFloat(name, value);
-        }
-        else if (varType == 's' || varType == 'l')
-        {
-            MWBase::Environment::get().getWorld()->setGlobalInt(name, static_cast<int>(value));
+            const std::string name = Misc::StringUtils::lowerCase(globalId);
+            char varType = MWBase::Environment::get().getWorld()->getGlobalVariableType(name);
+            if (varType == 'f')
+            {
+                MWBase::Environment::get().getWorld()->setGlobalFloat(name, value);
+            }
+            else if (varType == 's' || varType == 'l')
+            {
+                MWBase::Environment::get().getWorld()->setGlobalInt(name, static_cast<std::int32_t>(value));
+            }
         }
     }
 
@@ -208,10 +213,10 @@ namespace MWLua
             return true;
         };
         api["pauseLocalScript"] = [context](const GObject& obj, sol::optional<GObject> player) -> bool {
-            return setLocalScriptEnabled(context, obj, player, false);
+            return setLocalScriptEnabled(context, obj, std::move(player), false);
         };
         api["resumeLocalScript"] = [context](const GObject& obj, sol::optional<GObject> player) -> bool {
-            return setLocalScriptEnabled(context, obj, player, true);
+            return setLocalScriptEnabled(context, obj, std::move(player), true);
         };
 
         // In multiplayer it will be possible to have several instances (per player) of a single script,
@@ -327,10 +332,10 @@ namespace MWLua
                     return sol::nullopt;
                 return getGlobalVariableValue(globalId);
             },
-            [](const GlobalStore& store, size_t index) -> sol::optional<float> {
+            [](const GlobalStore& store, std::size_t index) -> sol::optional<float> {
                 if (index < 1 || store.getSize() < index)
                     return sol::nullopt;
-                auto g = store.at(LuaUtil::fromLuaIndex(index));
+                auto g = store.at(static_cast<std::size_t>(LuaUtil::fromLuaIndex(static_cast<std::int64_t>(index))));
                 if (g == nullptr)
                     return sol::nullopt;
                 std::string globalId = g->mId.serializeText();
@@ -343,17 +348,17 @@ namespace MWLua
                     throw std::runtime_error("No variable \"" + std::string(globalId) + "\" in GlobalStore");
                 setGlobalVariableValue(globalId, val);
             },
-            [](const GlobalStore& store, size_t index, float val) {
+            [](const GlobalStore& store, std::size_t index, float val) {
                 if (index < 1 || store.getSize() < index)
                     return;
-                auto g = store.at(LuaUtil::fromLuaIndex(index));
+                auto g = store.at(static_cast<std::size_t>(LuaUtil::fromLuaIndex(static_cast<std::int64_t>(index))));
                 if (g == nullptr)
                     return;
                 std::string globalId = g->mId.serializeText();
                 setGlobalVariableValue(globalId, val);
             });
         globalStoreT[sol::meta_function::pairs] = [](const GlobalStore& store) {
-            size_t index = 0;
+            std::size_t index = 0;
             return sol::as_function(
                 [index, &store](sol::this_state ts) mutable -> sol::optional<std::tuple<std::string, float>> {
                     if (index >= store.getSize())

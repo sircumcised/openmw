@@ -29,7 +29,7 @@
 #include <stdexcept>
 
 #include "reader.hpp"
-//#include "writer.hpp"
+// #include "writer.hpp"
 
 void ESM4::Container::load(ESM4::Reader& reader)
 {
@@ -53,7 +53,7 @@ void ESM4::Container::load(ESM4::Reader& reader)
                 break;
             case ESM::fourCC("CNTO"):
             {
-                InventoryItem inv; // FIXME: use unique_ptr here?
+                InventoryItem inv{}; // FIXME: use unique_ptr here?
                 reader.get(inv);
                 reader.adjustFormId(inv.item);
                 mInventory.push_back(inv);
@@ -94,7 +94,7 @@ void ESM4::Container::load(ESM4::Reader& reader)
             case ESM::fourCC("KSIZ"):
             case ESM::fourCC("KWDA"):
             case ESM::fourCC("ONAM"):
-            case ESM::fourCC("RNAM"): // FONV
+            case ESM::fourCC("RNAM"): // FNV
             case ESM::fourCC("TNAM"):
             case ESM::fourCC("FTYP"): // FO4
             case ESM::fourCC("NTRM"): // FO4

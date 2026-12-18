@@ -1,15 +1,16 @@
 #include "animblendrules.hpp"
 
+#include <cstddef>
 #include <iterator>
+#include <ranges>
+#include <stdexcept>
 #include <utility>
 
-#include <components/misc/strings/algorithm.hpp>
-#include <components/misc/strings/lower.hpp>
+#include <yaml-cpp/yaml.h>
 
 #include <components/debug/debuglog.hpp>
-
-#include <stdexcept>
-#include <yaml-cpp/yaml.h>
+#include <components/misc/strings/algorithm.hpp>
+#include <components/misc/strings/lower.hpp>
 
 namespace SceneUtil
 {
@@ -19,7 +20,7 @@ namespace SceneUtil
         {
             std::string group;
             std::string key;
-            size_t delimiterInd = full.find(":");
+            std::size_t delimiterInd = full.find(':');
 
             Misc::StringUtils::lowerCaseInPlace(full);
 
@@ -120,8 +121,8 @@ namespace SceneUtil
     {
         // A wildcard only supported in the beginning or the end of the rule string in hopes that this will be more
         // performant. And most likely this kind of support is enough.
-        return ruleStr == "*" || str == ruleStr || (ruleStr.starts_with("*") && str.ends_with(ruleStr.substr(1)))
-            || (ruleStr.ends_with("*") && str.starts_with(ruleStr.substr(0, ruleStr.length() - 1)));
+        return ruleStr == "*" || str == ruleStr || (ruleStr.starts_with('*') && str.ends_with(ruleStr.substr(1)))
+            || (ruleStr.ends_with('*') && str.starts_with(ruleStr.substr(0, ruleStr.length() - 1)));
     }
 
     std::optional<BlendRule> AnimBlendRules::findBlendingRule(
@@ -131,7 +132,7 @@ namespace SceneUtil
         Misc::StringUtils::lowerCaseInPlace(fromKey);
         Misc::StringUtils::lowerCaseInPlace(toGroup);
         Misc::StringUtils::lowerCaseInPlace(toKey);
-        for (auto rule = mRules.rbegin(); rule != mRules.rend(); ++rule)
+        for (const auto& rule : std::views::reverse(mRules))
         {
             bool fromMatch = false;
             bool toMatch = false;
@@ -139,20 +140,20 @@ namespace SceneUtil
             // Pseudocode:
             // If not a wildcard and found a wildcard
             // starts with substr(0,wildcard)
-            if (fitsRuleString(fromGroup, rule->mFromGroup)
-                && (rule->mFromKey.empty() || fitsRuleString(fromKey, rule->mFromKey)))
+            if (fitsRuleString(fromGroup, rule.mFromGroup)
+                && (rule.mFromKey.empty() || fitsRuleString(fromKey, rule.mFromKey)))
             {
                 fromMatch = true;
             }
 
-            if ((fitsRuleString(toGroup, rule->mToGroup) || (rule->mToGroup == "$" && toGroup == fromGroup))
-                && (rule->mToKey.empty() || fitsRuleString(toKey, rule->mToKey)))
+            if ((fitsRuleString(toGroup, rule.mToGroup) || (rule.mToGroup == "$" && toGroup == fromGroup))
+                && (rule.mToKey.empty() || fitsRuleString(toKey, rule.mToKey)))
             {
                 toMatch = true;
             }
 
             if (fromMatch && toMatch)
-                return std::make_optional<BlendRule>(*rule);
+                return std::make_optional<BlendRule>(rule);
         }
 
         return std::nullopt;

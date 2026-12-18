@@ -1,11 +1,10 @@
-#ifndef OPENMW_COMPONENTS_ESM_PATH_H
-#define OPENMW_COMPONENTS_ESM_PATH_H
-
-#include <components/vfs/pathutil.hpp>
+#pragma once
 
 #include <string>
 #include <string_view>
 #include <utility>
+
+#include <components/vfs/pathutil.hpp>
 
 namespace ESM
 {
@@ -65,5 +64,3 @@ namespace ESM
         VFS::Path::Normalized mNormalized;
     };
 }
-
-#endif

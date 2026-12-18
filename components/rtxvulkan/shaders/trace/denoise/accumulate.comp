@@ -6,26 +6,31 @@
 // The wavelet's temporal half: this pixel's bounce, averaged with what the same surface gave on the frames
 // before it.
 //
-// **The cascade behind this exists to fill in where this was rejected.** That is the shape every denoiser
-// the field settled on has — SVGF, A-SVGF, ReLAX, ReBLUR — and the renderer had the second half without the
-// first: five spatial levels blurring a single sample, with no way to tell a bright pixel from a wrong one.
-// An average over frames is where the estimator's error actually falls, and the variance it produces on the
-// way is what finally lets the cascade stop at an edge in the *light* rather than only at an edge in the
-// geometry.
+// **The cascade behind this exists to fill in where this was rejected.** That is the shape every denoiser the
+// field settled on has (SVGF, A-SVGF, ReLAX, ReBLUR): five spatial levels blurring a single sample cannot
+// tell a bright pixel from a wrong one. An average over frames is where the estimator's error actually
+// falls, and the variance it produces on the way is what lets the cascade stop at an edge in the *light* and
+// not only in the geometry.
 //
 // **The surface a history belongs to is the one the trace held for it**, the previous frame's
-// `CHANNEL_SURFACE`: what it has to answer is "does the history at that pixel belong to this surface", and
-// the normal and the distance the frame before traced there are that answer.
+// `CHANNEL_SURFACE`: whether the history at that pixel belongs to this surface is answered by the normal and
+// the distance the frame before traced there.
 //
 // **What an occluder uncovered takes the history beside it** (`occluderMotion`, Zeng et al. 2021's dual
 // motion vector, which ReSTIR PT Enhanced applies to its temporal reuse): a surface the previous frame did
 // not see is fetched along the motion of what hid it, held to its own plane.
+//
+// **Where a lamp moved, came or went, the history is dropped by how much of its light changed**
+// (`lampChangeShare`), A-SVGF's antilag (Schied et al. 2018) with a gradient the host knows exactly
+// (`Rtx::LampChanges`): the clamp's box is as wide as the bounce's noise, and lets through a change of light
+// smaller than that every frame, which a lamp carried at a walk is.
 
 #include "shared/accumulate.h"
 #include "shared/atrous.h"
 #include "camera.h"
 #include "colour.h"
 #include "gbuffer.h"
+#include "scene.h"
 #include "shared/sets.h"
 
 #include "lib/census.glsl"
@@ -96,10 +101,33 @@ layout(set = SET_PASS, binding = ACCUMULATE_BIND_FAST_OUT, ACCUMULATE_FAST) unif
 /// no surface or no history, which no reader of it gathers from.
 layout(set = SET_PASS, binding = ACCUMULATE_BIND_MATCH_OUT, ACCUMULATE_MATCH) uniform writeonly uimage2D matchOut;
 
+/// What the frame before was shown at: what the display curve scaled its radiance by (`ExposurePass`), which this
+/// frame's curve writes over after the trace.
+layout(set = SET_PASS, binding = ACCUMULATE_BIND_EXPOSURE, scalar) readonly buffer Exposure
+{
+    float exposure;
+};
+
+/// The lamps that changed since the frame the history was written in, the first `mLampChanges` of them.
+layout(set = SET_PASS, binding = ACCUMULATE_BIND_LAMP_CHANGES, scalar) readonly buffer LampChanges
+{
+    GpuLampChange lampChanges[];
+};
+
 layout(push_constant, scalar) uniform Push
 {
     AccumulateConstants frame;
 };
+
+/// How much of the history at `at`, relative to the eye, the lamp changes drop: the most any one of them
+/// changed the light there (`lampChangeShare`), by `ACCUMULATE_LAMP_CHANGE_GAIN`, at most all of it.
+float lampChangeAt(vec3 at)
+{
+    float most = 0.0;
+    for (uint change = 0u; change < frame.mLampChanges; ++change)
+        most = max(most, lampChangeShare(lampChanges[change], at));
+    return min(most * ACCUMULATE_LAMP_CHANGE_GAIN, 1.0);
+}
 
 /// What the history holds of this pixel's surface, summed over the taps that are it, each by its
 /// bilinear share.
@@ -114,27 +142,22 @@ struct Held
     float mWeight;
 };
 
-/// Adds the four texels `before` spans to `held`, each by its matched share, where `fields` reads them.
-void gatherHistory(inout Held held, HistoryFootprint before, vec4 shares, HistoryFields fields)
+/// Adds to `held` the texels of `footprint` that `matched` marks (`RTX_HISTORY_MATCH`), each by its bilinear
+/// share, where `fields` reads them: every one, since the accumulator keeps a history of every surface.
+void gatherHistory(inout Held held, HistoryFootprint footprint, uint matched, HistoryFields fields)
 {
-    for (int i = 0; i < 4; ++i)
-    {
-        const float bilinear = shares[i];
-        const ivec2 tap = heldStoredAt(historyTap(before, i), frame.mHistory.mEyes.mWorld.mWidth, fields);
-        if (!(bilinear > 0.0))
-            continue;
-
-        const vec2 heldMoments = imageLoad(historyMoments, tap).rg;
-        const vec4 heldFill = imageLoad(historyFill, tap);
-        held.mMean += imageLoad(historyColour, tap).rgb * bilinear;
-        held.mMeanFill += heldFill.rgb * bilinear;
-        const uvec2 heldFast = imageLoad(historyFast, tap).xy;
-        held.mFast += unpackRgb9e5(heldFast.x) * bilinear;
-        held.mFastFill += unpackRgb9e5(heldFast.y) * bilinear;
-        held.mMoments += vec2(heldMoments.x, secondMoment(heldMoments.x, heldMoments.y)) * bilinear;
-        held.mFrames += heldFill.a * bilinear;
-        held.mWeight += bilinear;
-    }
+    const uvec2 extent = uvec2(frame.mHistory.mEyes.mWorld.mWidth, frame.mHistory.mEyes.mWorld.mHeight);
+    RTX_HISTORY_GATHER(weight, footprint, extent, fields, matched,
+        const vec4 heldFill = imageLoad(historyFill, historyStored), true,
+        const vec2 heldMoments = imageLoad(historyMoments, historyStored).rg;
+        held.mMean += imageLoad(historyColour, historyStored).rgb * historyBilinear;
+        held.mMeanFill += heldFill.rgb * historyBilinear;
+        const uvec2 heldFast = imageLoad(historyFast, historyStored).xy;
+        held.mFast += unpackRgb9e5(heldFast.x) * historyBilinear;
+        held.mFastFill += unpackRgb9e5(heldFast.y) * historyBilinear;
+        held.mMoments += vec2(heldMoments.x, secondMoment(heldMoments.x, heldMoments.y)) * historyBilinear;
+        held.mFrames += heldFill.a * historyBilinear)
+    held.mWeight += weight;
 }
 
 /// Whether the pixel at `tap` holds a surface nearer the eye than `away` by more than `tolerance`,
@@ -192,16 +215,21 @@ void main()
         return;
 
     const ivec2 stored = storedAt(at, frame.mHistory.mEyes.mWorld.mWidth, fieldSwapOf(frame.mHistory.mFrame));
-    const vec3 sampled = imageLoad(indirect, stored).rgb;
-    const vec3 sampledFill = ACCUMULATE_HOLDS_FILL ? imageLoad(fill, stored).rgb : vec3(0.0);
+
+    // **A firefly's sample held under a ceiling the exposure sets** (`ACCUMULATE_FIREFLY_CEILING`): a bounce that
+    // found something far brighter than anything the frame shows is held to that, and what it carried past it is
+    // dropped. The fill is a share of the bounce, and keeps its share.
+    const vec3 traced = imageLoad(indirect, stored).rgb;
+    const float kept = frame.mFireflyHold != 0u ? heldSampleShare(dot(traced, LUMINANCE_WEIGHTS), exposure) : 1.0;
+    const vec3 sampled = traced * kept;
+    const vec3 sampledFill = ACCUMULATE_HOLDS_FILL ? imageLoad(fill, stored).rgb * kept : vec3(0.0);
     const vec2 seen = imageLoad(surfaceChannel, stored).xy;
-    const vec3 normal = unpackSurfaceNormal(seen.x);
     const float away = surfaceDistance(seen.y);
 
     // A pixel with no surface under it has nothing to accumulate and nothing to hand on. The sky is
     // resolved into `direct` by the trace and never reaches here as light.
     uint rounding = seededKey(pixelKey(uvec2(at)) + SEED_BOUNCE_ROUNDING, frame.mHistory.mFrame);
-    if (dot(normal, normal) <= 0.0)
+    if (seen.x == SURFACE_NO_NORMAL)
     {
         // **The sky writes its sample on too, and it has to.** The cascade copies a pixel with no surface
         // straight through, so one this never wrote would arrive there as whatever the allocation held —
@@ -235,9 +263,9 @@ void main()
         const uvec2 extent = uvec2(frame.mHistory.mEyes.mWorld.mWidth, frame.mHistory.mEyes.mWorld.mHeight);
         const HistoryFields fields
             = historyFieldsOf(at, motionHere, frame.mHistory.mFrame, frame.mHistory.mPreviousFrame);
-        RTX_HISTORY_SHARES(shares, before, extent, fields, historySurface, true, plane)
-        gatherHistory(held, before, shares, fields);
-        matched = historyMatchOf(shares);
+        RTX_HISTORY_MATCH(surfaces, before, extent, fields, historySurface, plane)
+        gatherHistory(held, before, surfaces, fields);
+        matched = surfaces;
 
         // **Where the surface was hidden and not off the screen**, the history along the occluder's motion
         // (`occluderMotion`).
@@ -251,8 +279,8 @@ void main()
             if (dual.z > 0.0)
             {
                 const HistoryFootprint along = historyFootprint(at, vec3(dual.xy, moved.z));
-                RTX_HISTORY_SHARES(alongShares, along, extent, fields, historySurface, true, plane)
-                gatherHistory(held, along, alongShares, fields);
+                RTX_HISTORY_MATCH(alongSurfaces, along, extent, fields, historySurface, plane)
+                gatherHistory(held, along, alongSurfaces, fields);
             }
         }
     }
@@ -274,13 +302,12 @@ void main()
     vec3 blendedFast = sampled;
     vec3 blendedFastFill = sampledFill;
     vec2 blendedMoments = vec2(lit, 0.0);
-    // **Not `length`, which is GLSL's own**: a local of that name hides the builtin from everything below
-    // it, and the next edit that reaches for one gets a compile error with no explanation in it.
+    // **Not `length`, which is GLSL's own**: a local of that name hides the builtin from everything below it.
     //
-    // **One with no history, because the mean it stores is this frame's sample.** Nought would read back as
-    // a history of nothing, and the next frame would blend at a weight of one and throw the sample away:
-    // every pixel a surface uncovers, and every pixel of a reset, would keep one sample for two frames and
-    // count one frame short ever after.
+    // **One with no history, because the mean it stores is this frame's sample.** Nought would read back as a
+    // history of nothing, so the next frame would blend at a weight of one and throw the sample away: every
+    // pixel a surface uncovers, and every pixel of a reset, would keep one sample for two frames and count one
+    // frame short ever after.
     float count = 1.0;
 
     if (weight > 0.0)
@@ -292,11 +319,22 @@ void main()
         moments /= weight;
         frames /= weight;
 
-        // One over the count, floored at the longest history a pixel may keep (`historyAlpha`).
-        count = min(frames + 1.0, ACCUMULATE_FRAMES);
-        const float alpha = historyAlpha(frames);
+        // One over the count, floored at the longest history a pixel may keep (`ACCUMULATE_SECONDS`), and
+        // moved toward one by what a lamp change dropped of it, as A-SVGF moves its weight toward one by its
+        // gradient. The count it stores is what the weight stands for, so the next frame goes on from it: one
+        // over `mix(1 / longest, 1, changed)`, written so that where nothing changed it is the count to the bit.
+        //
+        // **Never under one**, which it is exactly where a change dropped everything: AMD's divide is a multiply by
+        // a reciprocal, and took `longest / longest` to 0.99999994, so the weight stood over one and the running
+        // variance's `1 - alpha` under nought, whose root is not a number (the handheld's `check`, crossing the
+        // island, where lamps come and go every frame).
+        const float changed = lampChangeAt(positionAlong(eyeOfPixel(seen.y, frame.mHistory.mEyes), at, away));
+        const float longest = min(frames + 1.0, frame.mHistoryFrames);
+        count = max(longest / mix(1.0, longest, changed), 1.0);
+        const float alpha = 1.0 / count;
 
-        // **No outlier clamp on the sample.** A bounce is often a rare bright event: one that finds a
+        // **No outlier clamp on the sample by its deviations**, past the exposure's ceiling above, which the
+        // display sets and not the pixel's spread. A bounce is often a rare bright event: one that finds a
         // sunlit surface with probability `p` stands `sqrt((1 - p) / p)` deviations over the mean, so a
         // ceiling of `k` deviations cuts every such sample where `p < 1 / (1 + k²)`, whatever `k` is — at
         // four, 42% of the light of a two-per-cent event. Clamped at four, the still sail at Seyda Neen
@@ -310,7 +348,7 @@ void main()
         const float variance = (1.0 - alpha) * (momentVariance(moments.x, moments.y) + alpha * offMean * offMean);
         blendedMoments = vec2(mix(moments.x, lit, alpha), sqrt(variance));
 
-        const float fastAlpha = 1.0 / min(frames + 1.0, ACCUMULATE_FAST_FRAMES);
+        const float fastAlpha = mix(1.0 / min(frames + 1.0, ACCUMULATE_FAST_FRAMES), 1.0, changed);
         blendedFast = mix(fast, sampled, fastAlpha);
         blendedFastFill = mix(fastFill, sampledFill, fastAlpha);
     }
@@ -318,9 +356,9 @@ void main()
     vec4 bounceOut = vec4(blended, 0.0);
     vec4 fillOut = vec4(ACCUMULATE_HOLDS_FILL ? blendedFill : vec3(0.0), count);
     roundedToHalves(bounceOut, fillOut, rounding);
-    RTX_STORE_COUNTED(blendedOut, stored, bounceOut)
-    RTX_STORE_COUNTED(fillBlendedOut, stored, fillOut)
-    RTX_STORE_COUNTED(momentsOut, stored, vec4(roundedToHalf(blendedMoments, rounding), 0.0, 0.0))
+    RTX_STORE_HISTORY(blendedOut, stored, bounceOut)
+    RTX_STORE_HISTORY(fillBlendedOut, stored, fillOut)
+    RTX_STORE_HISTORY(momentsOut, stored, vec4(roundedToHalf(blendedMoments, rounding), 0.0, 0.0))
     RTX_STORE_WORDS(fastOut, stored,
         uvec4(packRgb9e5(blendedFast), ACCUMULATE_HOLDS_FILL ? packRgb9e5(blendedFastFill) : 0u, 0u, 0u))
 }

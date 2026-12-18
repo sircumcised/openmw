@@ -1,23 +1,25 @@
 #include "stolenitems.hpp"
 
-#include <components/esm3/esmreader.hpp>
-#include <components/esm3/esmwriter.hpp>
+#include <cstdint>
+
+#include "esmreader.hpp"
+#include "esmwriter.hpp"
 
 namespace ESM
 {
 
     void StolenItems::write(ESMWriter& esm) const
     {
-        for (StolenItemsMap::const_iterator it = mStolenItems.begin(); it != mStolenItems.end(); ++it)
+        for (const auto& stolenItem : mStolenItems)
         {
-            esm.writeHNRefId("NAME", it->first);
-            for (auto ownerIt = it->second.begin(); ownerIt != it->second.end(); ++ownerIt)
+            esm.writeHNRefId("NAME", stolenItem.first);
+            for (const auto& [owner, count] : stolenItem.second)
             {
-                if (ownerIt->first.second)
-                    esm.writeHNRefId("FNAM", ownerIt->first.first);
+                if (owner.second)
+                    esm.writeHNRefId("FNAM", owner.first);
                 else
-                    esm.writeHNRefId("ONAM", ownerIt->first.first);
-                esm.writeHNT("COUN", ownerIt->second);
+                    esm.writeHNRefId("ONAM", owner.first);
+                esm.writeHNT("COUN", count);
             }
         }
     }
@@ -28,17 +30,17 @@ namespace ESM
         {
             ESM::RefId itemid = esm.getRefId();
 
-            std::map<std::pair<ESM::RefId, bool>, int> ownerMap;
+            std::map<std::pair<ESM::RefId, bool>, std::int32_t> ownerMap;
             while (esm.isNextSub("FNAM") || esm.isNextSub("ONAM"))
             {
                 const bool isFaction = (esm.retSubName() == "FNAM");
                 ESM::RefId owner = esm.getRefId();
-                int count;
+                std::int32_t count = 0;
                 esm.getHNT(count, "COUN");
-                ownerMap.emplace(std::make_pair(std::move(owner), isFaction), count);
+                ownerMap.emplace(std::make_pair(owner, isFaction), count);
             }
 
-            mStolenItems.insert_or_assign(std::move(itemid), std::move(ownerMap));
+            mStolenItems.insert_or_assign(itemid, std::move(ownerMap));
         }
     }
 

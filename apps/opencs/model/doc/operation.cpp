@@ -1,17 +1,15 @@
 #include "operation.hpp"
 
-#include <algorithm>
+#include <cstdint>
 #include <exception>
 #include <vector>
 
 #include <QCoreApplication>
 
+#include <apps/opencs/model/world/universalid.hpp>
 #include <components/debug/debuglog.hpp>
 
-#include <apps/opencs/model/doc/messages.hpp>
-
-#include "../world/universalid.hpp"
-
+#include "messages.hpp"
 #include "stage.hpp"
 
 namespace CSMDoc
@@ -48,16 +46,16 @@ void CSMDoc::Operation::prepareStages()
     mTotalSteps = 0;
     mError = false;
 
-    for (std::vector<std::pair<Stage*, int>>::iterator iter(mStages.begin()); iter != mStages.end(); ++iter)
+    for (auto& [stage, stepsNumber] : mStages)
     {
-        iter->second = iter->first->setup();
-        mTotalSteps += iter->second;
+        stepsNumber = stage->setup();
+        mTotalSteps += stepsNumber;
     }
 }
 
 CSMDoc::Operation::Operation(State type, bool finalAlways)
     : mType(type)
-    , mStages(std::vector<std::pair<Stage*, int>>())
+    , mStages(std::vector<std::pair<Stage*, std::int32_t>>())
     , mCurrentStage(mStages.begin())
     , mCurrentStep(0)
     , mCurrentStepTotal(0)
@@ -71,8 +69,8 @@ CSMDoc::Operation::Operation(State type, bool finalAlways)
 
 CSMDoc::Operation::~Operation()
 {
-    for (std::vector<std::pair<Stage*, int>>::iterator iter(mStages.begin()); iter != mStages.end(); ++iter)
-        delete iter->first;
+    for (auto& [stage, _] : mStages)
+        delete stage;
 }
 
 void CSMDoc::Operation::run()
@@ -106,6 +104,8 @@ void CSMDoc::Operation::abort()
 
     if (mFinalAlways)
     {
+        // The step inside the test is the loop it means.
+        // NOLINTNEXTLINE(bugprone-inc-dec-in-conditions)
         if (mStages.begin() != mStages.end() && mCurrentStage != --mStages.end())
         {
             mCurrentStep = 0;
@@ -158,8 +158,8 @@ void CSMDoc::Operation::executeStage()
 
     emit progress(mCurrentStepTotal, mTotalSteps ? mTotalSteps : 1, mType);
 
-    for (Messages::Iterator iter(messages.begin()); iter != messages.end(); ++iter)
-        emit reportMessage(*iter, mType);
+    for (const auto& message : messages)
+        emit reportMessage(message, mType);
 
     if (mCurrentStage == mStages.end())
     {

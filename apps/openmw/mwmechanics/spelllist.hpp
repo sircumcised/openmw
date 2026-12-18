@@ -1,6 +1,6 @@
-#ifndef GAME_MWMECHANICS_SPELLLIST_H
-#define GAME_MWMECHANICS_SPELLLIST_H
+#pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include <components/esm/refid.hpp>
@@ -30,17 +30,17 @@ namespace MWMechanics
         std::vector<Spells*> mListeners;
         std::vector<ESM::RefId> mSpells;
         ESM::RefId mId;
-        const int mType;
+        const std::int32_t mType;
 
     public:
-        SpellList(ESM::RefId id, int type, bool autoCalc);
+        SpellList(ESM::RefId id, std::int32_t type, bool autoCalc);
 
         void add(const ESM::Spell* spell);
         ///< Adding a spell that is already listed in *this is a no-op.
 
         void remove(const ESM::Spell* spell);
 
-        void removeAll(const std::vector<ESM::RefId>& spells);
+        void removeAll(const std::vector<ESM::RefId>& ids);
 
         void clear();
         ///< Remove all spells of all types.
@@ -56,5 +56,3 @@ namespace MWMechanics
         void setAutoCalc(const std::vector<const ESM::Spell*>& spells);
     };
 }
-
-#endif

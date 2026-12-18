@@ -1,6 +1,6 @@
-#ifndef OPENMW_ESM_INGR_H
-#define OPENMW_ESM_INGR_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 
 #include <components/esm/defs.hpp>
@@ -26,15 +26,15 @@ namespace ESM
 
         struct IRDTstruct
         {
-            float mWeight;
-            int32_t mValue;
+            float mWeight{};
+            std::int32_t mValue{};
             RefId mEffectID[4]; // Effect, EmptyRefId means none
             RefId mSkills[4]; // SkillEnum related to effect
             RefId mAttributes[4]; // Attribute related to effect
         };
 
         IRDTstruct mData;
-        uint32_t mRecordFlags;
+        std::uint32_t mRecordFlags{};
         RefId mId, mScript;
         std::string mName;
         Path mModel;
@@ -47,4 +47,3 @@ namespace ESM
         ///< Set record to default state (does not touch the ID).
     };
 }
-#endif

@@ -1,8 +1,8 @@
 #include "openfile.hpp"
-#include "conversion.hpp"
 
-#include <cstring>
 #include <fstream>
+
+#include "conversion.hpp"
 
 namespace Files
 {

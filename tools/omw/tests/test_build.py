@@ -7,15 +7,18 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from omw import build
 from omw.build import (
     BUILD_LOCK,
     CONFIGURED_FROM,
     MANIFEST_AGED,
-    configured_from,
+    configured_digest,
     deps_inputs,
     device_free,
+    generated_inputs,
     manifest_inputs,
     ninja_outputs,
+    order_targets,
     redate_ahead,
     remove_ahead,
 )
@@ -62,24 +65,42 @@ class ExclusiveTest(unittest.TestCase):
             pass
 
 
-class ConfiguredFromTest(unittest.TestCase):
+class ConfiguredDigestTest(unittest.TestCase):
     def test_a_directory_is_configured_only_with_its_stamp_its_cache_and_its_ninja_file(self):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder)
-        self.assertFalse(configured_from(folder, "abc"), "an empty directory")
+        self.assertIsNone(configured_digest(folder), "an empty directory")
 
         (folder / CONFIGURED_FROM).write_text("abc\n")
         (folder / "CMakeCache.txt").write_text("")
         (folder / "build.ninja").write_text("")
-        self.assertTrue(configured_from(folder, "abc"))
-        self.assertFalse(configured_from(folder, "abd"), "a preset that has changed since")
+        self.assertEqual(configured_digest(folder), "abc")
 
         for missing in ("CMakeCache.txt", "build.ninja", CONFIGURED_FROM):
             with self.subTest(missing=missing):
                 content = (folder / missing).read_text()
                 (folder / missing).unlink()
-                self.assertFalse(configured_from(folder, "abc"))
+                self.assertIsNone(configured_digest(folder))
                 (folder / missing).write_text(content)
+
+
+class OutputsAheadTest(unittest.TestCase):
+    def test_only_a_directory_a_configure_succeeded_in_is_asked_for_its_outputs(self):
+        build = temporary_build(self, "debug")
+        build._env = {"OMW_NINJA": "/pinned/ninja"}
+        write_cache(build, "CMAKE_MAKE_PROGRAM:FILEPATH=/no/ninja")
+        # What a failed configure leaves: the cache and a `build.ninja` whose rules it never wrote.
+        (build.dir / "build.ninja").write_text("include CMakeFiles/rules.ninja\n")
+        with mock.patch("omw.build.output", side_effect=AssertionError("Ninja was asked")) as asked:
+            build._remove_outputs_ahead()
+            self.assertEqual(asked.call_count, 0)
+
+        # The pinned Ninja, never the one the cache names, which may be too old for the files.
+        (build.dir / CONFIGURED_FROM).write_text("abc\n")
+        with mock.patch("omw.build.output", return_value="") as asked:
+            build._remove_outputs_ahead()
+            self.assertEqual(asked.call_count, 1)
+            self.assertEqual(asked.call_args.args[0][0], "/pinned/ninja")
 
 
 class BuildOnceTest(unittest.TestCase):
@@ -124,13 +145,25 @@ class CachedTest(unittest.TestCase):
                     "RTX_HARNESS_DIR:INTERNAL=/checkout/build/rtxtool",
                     "RTX_HARNESS_DIR_EXTRA:INTERNAL=/elsewhere",
                     "RTX_TEST_OUTPUT_DIR:INTERNAL=",
-                    "OSG_LIBRARY_RELEASE:FILEPATH=OSG_LIBRARY_RELEASE-NOTFOUND",
-                    "OPENSCENEGRAPH_VERSION:INTERNAL=3.6.5")
+                    "OSG_LIBRARY_RELEASE:FILEPATH=OSG_LIBRARY_RELEASE-NOTFOUND")
         self.assertEqual(build.cached("RTX_HARNESS_DIR"), "/checkout/build/rtxtool")
-        self.assertEqual(build.osg_plugin_folder_name(), "osgPlugins-3.6.5")
         for refused in ("RTX_TEST_OUTPUT_DIR", "RTX_SPIRV_DIR", "OSG_LIBRARY_RELEASE"):
             with self.subTest(name=refused), self.assertRaises(Refusal):
                 build.cached(refused)
+
+
+class FolderTest(unittest.TestCase):
+    def test_a_folder_is_what_the_configure_s_file_names_and_a_missing_or_empty_one_is_refused(self):
+        build = temporary_build(self, "debug")
+        with self.assertRaises(Refusal):
+            build.folder("RTX_SPIRV_DIR")
+
+        (build.dir / "omw-folders.json").write_text(
+            '{"RTX_SPIRV_DIR": "/checkout/build/rtxtool/shaders", "RTX_TEST_OUTPUT_DIR": ""}')
+        self.assertEqual(build.folder("RTX_SPIRV_DIR"), Path("/checkout/build/rtxtool/shaders"))
+        for refused in ("RTX_TEST_OUTPUT_DIR", "RTX_SPIRV_SOURCE_DIR"):
+            with self.subTest(name=refused), self.assertRaises(Refusal):
+                build.folder(refused)
 
 
 class ManifestInputsTest(unittest.TestCase):
@@ -182,6 +215,47 @@ class ManifestInputsTest(unittest.TestCase):
         self.assertEqual(ninja_outputs(listed, build), [
             build / "build.ninja", build / "components" / "a.cpp.obj", Path("/checkout/files/lang/de.ts"),
         ])
+
+    def test_what_each_target_s_objects_wait_on_and_nothing_else(self):
+        listed = "".join(line + "\n" for line in (
+            "build.ninja: RERUN_CMAKE",
+            "cmake_object_order_depends_target_openmw: phony",
+            "openmw: phony",
+            "components/a.cpp.obj: CXX_COMPILER__components_unscanned_RelWithDebInfo",
+            "cmake_object_order_depends_target_components: phony",
+            "cmake_object_order_depends_target_lost.cpp.obj: CUSTOM_COMMAND",
+        ))
+        self.assertEqual(order_targets(listed),
+                         ["cmake_object_order_depends_target_openmw", "cmake_object_order_depends_target_components"])
+        self.assertEqual(order_targets(""), [])
+
+    def test_what_the_order_targets_wait_on_but_themselves_and_the_sources_the_build_compiles(self):
+        build = Path("/checkout/build")
+        query = "".join(line + "\n" for line in (
+            "cmake_object_order_depends_target_app_private:",
+            "  input: phony",
+            "    || cmake_object_order_depends_target_app",
+            "    || app_autogen/qrc_app.cpp",
+            "    || app_autogen/timestamp",
+            "    || /checkout/build/tables.cpp",
+            "  outputs:",
+            "    app/main.cpp.o",
+            "cmake_object_order_depends_target_app:",
+            "  input: phony",
+            "    || tools/maker",
+            "    | ui_form.h",
+            "    || /checkout/build/app_autogen/timestamp",
+            "  outputs:",
+            "    cmake_object_order_depends_target_app_private",
+        ))
+        # The resources' and the tables' sources compile, and the other spelling of the timestamp is the same file.
+        compiled = {build / "app_autogen" / "qrc_app.cpp", build / "tables.cpp", Path("/checkout/app/main.cpp")}
+        self.assertEqual(generated_inputs(query, compiled, build),
+                         ["app_autogen/timestamp", "tools/maker", "ui_form.h"])
+        self.assertEqual(generated_inputs(query, set(), build),
+                         ["app_autogen/qrc_app.cpp", "app_autogen/timestamp", "/checkout/build/tables.cpp",
+                          "tools/maker", "ui_form.h"])
+        self.assertEqual(generated_inputs("", compiled, build), [])
 
 
 class RedateAheadTest(unittest.TestCase):
@@ -236,27 +310,6 @@ class RedateAheadTest(unittest.TestCase):
 
 
 
-class WindowsRuntimeTest(unittest.TestCase):
-    def test_the_plugins_of_the_version_the_build_found_are_placed_and_a_folder_vcpkg_lacks_is_refused(self):
-        build = temporary_build(self)
-        windows_deps = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, windows_deps)
-        bin_dir = windows_deps / "installed" / "x64-windows" / "bin"
-        (bin_dir / "Release").mkdir(parents=True)
-        (bin_dir / "osgPlugins-3.6.5").mkdir()
-        for file in ("osg161-osg.dll", "Release/MyGUIEngine.dll", "osgPlugins-3.6.5/osgdb_bmp.dll"):
-            (bin_dir / file).write_text(file)
-
-        write_cache(build, "OPENSCENEGRAPH_VERSION:INTERNAL=3.6.5")
-        build._place_windows_runtime(windows_deps)
-        self.assertEqual(sorted(path.name for path in (build.dir / "osgPlugins-3.6.5").iterdir()), ["osgdb_bmp.dll"])
-
-        # Another release finds no folder of its name, where a glob of the missing folder copied nothing.
-        write_cache(build, "OPENSCENEGRAPH_VERSION:INTERNAL=3.6.6")
-        with self.assertRaises(Refusal):
-            build._place_windows_runtime(windows_deps)
-
-
 def suite(target: str, *labels: str) -> dict:
     return {"name": target, "properties": [{"name": "LABELS", "value": list(labels)},
                                            {"name": "OPENMW_TARGET", "value": target}]}
@@ -268,6 +321,20 @@ class DeviceFreeTest(unittest.TestCase):
                  suite("crash-tests", "device"), suite("crash-tests"), {"name": "no target", "properties": []}]
         self.assertEqual(device_free(tests), ["components-tests", "crash-tests"])
         self.assertEqual(device_free([]), [])
+
+
+class EnvironmentTest(unittest.TestCase):
+    def test_no_flag_the_environment_holds_reaches_a_build_and_the_rest_of_it_does(self):
+        flags = {"CFLAGS": "-O0", "CXXFLAGS": "-O0", "CPPFLAGS": "-DX", "LDFLAGS": "-fuse-ld=mold", "ASMFLAGS": "-g"}
+        with (mock.patch.dict(os.environ, {**flags, "HOME": "/home/desk"}),
+              mock.patch.object(build, "WINDOWS", False),
+              mock.patch.object(build.deps, "compiler_environment"),
+              mock.patch.object(build.deps, "vulkan_environment"),
+              mock.patch.object(build.deps, "cmake_environment")):
+            env = build.Build("debug").env
+        self.assertEqual(sorted(flags), sorted(build.ENVIRONMENT_FLAGS))
+        self.assertFalse(set(flags) & set(env))
+        self.assertEqual(env["HOME"], "/home/desk")
 
 
 if __name__ == "__main__":

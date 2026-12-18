@@ -1,9 +1,10 @@
-#ifndef OPENMW_MWRENDER_RIPPLESIMULATION_H
-#define OPENMW_MWRENDER_RIPPLESIMULATION_H
+#pragma once
+
+#include <cstdint>
 
 #include <osg/ref_ptr>
 
-#include "../mwworld/ptr.hpp"
+#include <apps/openmw/mwworld/ptr.hpp>
 
 #include "ripples.hpp"
 
@@ -35,9 +36,9 @@ namespace MWRender
     {
         MWWorld::ConstPtr mPtr;
         osg::Vec3f mLastEmitPosition;
-        float mScale;
-        float mForce;
-        float mTimer;
+        float mScale{};
+        float mForce{};
+        float mTimer{};
     };
 
     class RippleSimulation
@@ -45,6 +46,8 @@ namespace MWRender
     public:
         RippleSimulation(osg::Group* parent, Resource::ResourceSystem* resourceSystem);
         ~RippleSimulation();
+        RippleSimulation(const RippleSimulation&) = delete;
+        RippleSimulation& operator=(const RippleSimulation&) = delete;
 
         /// @param dt Time since the last frame
         void update(float dt);
@@ -75,9 +78,7 @@ namespace MWRender
 
         Ripples* mRipples = nullptr;
 
-        int mMaxNumberRipples;
+        std::int32_t mMaxNumberRipples;
     };
 
 }
-
-#endif

@@ -1,14 +1,13 @@
-#ifndef OPENMW_ESM_DIAL_H
-#define OPENMW_ESM_DIAL_H
+#pragma once
 
 #include <list>
 #include <map>
 #include <string>
 
-#include "components/esm/defs.hpp"
-#include "components/esm/refid.hpp"
-#include "components/esm3/infoorder.hpp"
+#include <components/esm/defs.hpp>
+#include <components/esm/refid.hpp>
 
+#include "infoorder.hpp"
 #include "loadinfo.hpp"
 
 namespace ESM
@@ -42,7 +41,7 @@ namespace ESM
 
         RefId mId;
         std::string mStringId;
-        Type mType;
+        Type mType{};
         InfoContainer mInfo;
         InfoOrder<DialInfo> mInfoOrder;
 
@@ -68,4 +67,3 @@ namespace ESM
         ///< Set record to default state (does not touch the ID and does not change the type).
     };
 }
-#endif

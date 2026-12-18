@@ -1,179 +1,199 @@
 #include "cellplacer.hpp"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <format>
 #include <functional>
+#include <limits>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string_view>
-#include <utility>
+#include <vector>
 
+#include <osg/Matrixd>
 #include <osg/Matrixf>
+#include <osg/Vec3d>
 
 #include <components/misc/result.hpp>
+#include <components/misc/worldposition.hpp>
+#include <components/rtx/common/finite.hpp>
+#include <components/rtx/common/rowspan.hpp>
 #include <components/rtx/common/runs.hpp>
-#include <components/rtx/image/textureencoding.hpp>
-#include <components/rtx/image/texturewrap.hpp>
+#include <components/rtx/mirror/billboardfacing.hpp>
+#include <components/rtx/mirror/cells/read/cellgrid.hpp>
+#include <components/rtx/mirror/cells/read/preparedcell.hpp>
+#include <components/rtx/mirror/cells/read/preparedgrass.hpp>
 #include <components/rtx/mirror/lightbuilder.hpp>
-#include <components/rtx/preprocess/shape/shapefold.hpp>
+#include <components/rtx/mirror/templates/preparedmodel.hpp>
 #include <components/rtx/scene/light.hpp>
+#include <components/rtx/scene/material.hpp>
 #include <components/rtx/scene/mesh.hpp>
+#include <components/rtx/scene/placementkey.hpp>
 #include <components/rtx/scene/placementtable.hpp>
+#include <components/rtx/scene/refusal.hpp>
+#include <components/rtx/scene/refusals.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
-#include <components/rtx/scene/surface.hpp>
+#include <components/rtx/scene/worldtransform.hpp>
 #include <components/rtx/shaders/scene.h>
 #include <components/terrain/pagedcellref.hpp>
 
-#include "cellgrid.hpp"
 #include "held.hpp"
-#include "prepared.hpp"
 
 namespace Rtx
 {
+    namespace
+    {
+        /// A reference's name where nothing else names it, in room of its own: a refusal the scene already holds is
+        /// named again on every move of its reference, and allocates nothing.
+        class RefNumName
+        {
+        public:
+            explicit RefNumName(const ESM::RefNum refnum)
+            {
+                const auto written = std::format_to_n(mText.data(), static_cast<std::ptrdiff_t>(mText.size()),
+                    "reference {:#x} of content file {}", refnum.mIndex, refnum.mContentFile);
+                mLength = static_cast<std::size_t>(written.out - mText.data());
+            }
+
+            std::string_view get() const { return std::string_view(mText.data(), mLength); }
+
+        private:
+            std::array<char, 64> mText{};
+            std::size_t mLength = 0;
+        };
+
+        /// What the game says of a plant, which is nothing: no script names a reference of a groundcover file.
+        constexpr ReferenceState sUnspoken{};
+    }
+
     void CellPlacer::setReferenceEnabled(const ESM::RefNum refnum, const bool enabled)
     {
-        const auto at = std::lower_bound(mDisabled.begin(), mDisabled.end(), refnum);
-        const bool known = at != mDisabled.end() && *at == refnum;
-
-        if (enabled && known)
-            mDisabled.erase(at);
-        else if (!enabled && !known)
-            mDisabled.insert(at, refnum);
-
+        mWord.setEnabled(refnum, enabled);
         changeReference(refnum, [&](ReferenceState& state) { state.mDisabled = !enabled; });
     }
 
     void CellPlacer::blacklistReference(const ESM::RefNum refnum)
     {
-        const auto at = std::lower_bound(mBlacklisted.begin(), mBlacklisted.end(), refnum);
-        if (at != mBlacklisted.end() && *at == refnum)
-            return;
-
-        mBlacklisted.insert(at, refnum);
-        changeReference(refnum, [](ReferenceState& state) { state.mBlacklisted = true; });
+        if (mWord.blacklist(refnum))
+            changeReference(refnum, [](ReferenceState& state) { state.mBlacklisted = true; });
     }
 
-    void CellPlacer::moveReference(const ESM::RefNum refnum, const ReferencePlace& place, const bool away)
+    void CellPlacer::moveReference(const ESM::RefNum refnum, const ReferencePlace& place, const ReferenceStands stands)
     {
-        auto at = std::lower_bound(mMoved.begin(), mMoved.end(), refnum,
-            [](const Moved& known, ESM::RefNum asked) { return known.mRefNum < asked; });
-        const bool known = at != mMoved.end() && at->mRefNum == refnum;
-        if (!known)
-            at = mMoved.insert(at, Moved{ .mRefNum = refnum, .mTransform = {}, .mAway = away, .mHome = std::nullopt });
-        at->mTransform = transformOf(place);
-        at->mAway = away;
+        // **A place that is not finite stands the reference nowhere**, as both readers refuse a content's
+        // (`finiteTransformOf`, `SceneExtractor`): a NaN in the top level is a structure the trace walks to no answer,
+        // and a lamp there is one no light is made of.
+        osg::Matrixf transform = transformOf(place);
+        const bool finite = isFinite(transform);
+        if (!finite)
+        {
+            mScene.refusals().refuse(Refused::Model, RefNumName(refnum).get(),
+                "the game moved it to a position, a rotation or a scale that is not a number");
+            transform = osg::Matrixf();
+        }
+        const bool away = stands == ReferenceStands::Away || !finite;
+        const ReferenceWord::MovedEntry entry = mWord.move(refnum, transform, away);
+        ReferenceWord::Moved& moved = entry.mMoved;
 
         // **The one cell that holds it, once found**: a script swings a lantern on every frame its
         // cell is loaded, and a search of every cell held for each swing was a search of hundreds.
-        if (at->mHome.has_value())
+        if (moved.mHome.has_value())
         {
-            const auto home = mCells.find(*at->mHome);
-            if (home != mCells.end())
-                standAt(*home, refnum, &at->mTransform, away);
+            if (HeldCell* const home = mCells.find(*moved.mHome))
+                standAt(*home, refnum, &moved.mTransform, away);
             return;
         }
 
         // **And no cell, once searched**: a reference no held cell holds — an actor the scene
         // graph mirrors, which the physics moves on every frame — was searched for in every cell
         // held on each move. A cell held after the search looks for it as it is held (`adoptPlacements`).
-        if (known)
+        if (entry.mKnown)
             return;
         for (HeldCell& held : mCells)
-            if (standAt(held, refnum, &at->mTransform, away))
-                at->mHome = held.mCell;
+            if (standAt(held, refnum, &moved.mTransform, away))
+                moved.mHome = held.mCell;
     }
 
     void CellPlacer::setGate(const std::uint32_t gate, const Terrain::GateState state)
     {
-        assert(gate != Terrain::sNoGate && "a gate told of that is none");
-        if (gate >= mGates.size())
-            mGates.resize(gate + 1, Terrain::GateState::Unknown);
-        mGates[gate] = state;
+        mWord.setGate(gate, state);
 
-        changeReferencesWhere(
-            [&](const ReferenceState& reference) { return reference.mGate == gate; }, [](ReferenceState&) {});
+        // Nothing to restand of a lamp: `place` builds every lamp's light again on every walk, and reads the gate then.
+        for (HeldCell& cell : mCells)
+        {
+            const auto gated = std::ranges::equal_range(cell.mByGate, gate, std::less<>{},
+                [&](const std::uint32_t reference) { return cell.mReferences[reference].mState.mGate; });
+            for (const std::uint32_t reference : gated)
+                restand(cell, cell.mReferences[reference]);
+        }
     }
 
     void CellPlacer::setNightDay(const NightDayMode mode)
     {
-        if (mode == mNightDay)
+        if (!mWord.setNightDay(mode))
             return;
-        mNightDay = mode;
 
-        // One frame restands every switched placement held, as the game turns every switch of its
-        // own cells on that frame.
-        forEachPlacementWhere([](const Placement& placement) { return !placement.mModes.isEvery(); },
-            [&](Placement& placement, bool shown) { restand(placement, shown, mPlaced); });
+        // One frame restands every switched placement held, as the game turns every switch of its own cells on that
+        // frame. Every cell, because none is indexed by its modes: the mode moves rarely enough that the walk is
+        // cheaper than an index kept for it.
+        for (HeldCell& cell : mCells)
+            for (std::size_t at = 0; at < cell.mShown; ++at)
+                if (Placement& placement = cell.mPlacements[at]; !placement.mModes.isEvery())
+                    restand(
+                        placement.mStood, mWord.stands(placement.mModes, cell.referenceOf(placement).mState), mPlaced);
         for (HeldGrass& grass : mGrass)
-            for (Placement& placement : grass.mPlacements)
-                if (!placement.mModes.isEvery())
-                    restand(placement, grass.mShown, mGrassPlaced);
+            if (grass.mShown)
+                for (GrassPlacement& placement : grass.mPlacements)
+                    if (!placement.mModes.isEvery())
+                        restand(placement.mStood, mWord.stands(placement.mModes, sUnspoken), mGrassPlaced);
     }
 
-    template <class Match, class Visit>
-    void CellPlacer::forEachPlacementWhere(Match match, Visit visit)
+    std::span<const std::uint32_t> CellPlacer::referencesOf(const HeldCell& cell, const ESM::RefNum refnum)
     {
-        // Every cell, because none is indexed by what is asked: a gate and the day-night mode each
-        // move rarely enough that the walk is cheaper than an index kept for it. A reference is
-        // indexed, because the game blacklists one for every object a script moves.
-        for (HeldCell& cell : mCells)
-            for (std::size_t slot = 0; slot < cell.mPlacements.size(); ++slot)
-                if (match(cell.mPlacements[slot]))
-                    visit(cell.mPlacements[slot], slot < cell.mShown);
+        const auto found = std::ranges::equal_range(cell.mByRefNum, refnum, std::less<>{},
+            [&](const std::uint32_t reference) { return cell.mReferences[reference].mState.mRefNum; });
+        return std::span<const std::uint32_t>(found.begin(), found.end());
     }
 
     template <class Match, class Change>
     void CellPlacer::changeReferencesWhere(Match match, Change change)
     {
-        forEachPlacementWhere([&](const Placement& placement) { return match(placement.mState); },
-            [&](Placement& placement, bool shown) {
-                change(placement.mState);
-                restand(placement, shown, mPlaced);
-            });
-
-        // Nothing to restand: `place` builds every lamp's light again on every walk, and reads
-        // the state then.
         for (HeldCell& cell : mCells)
-            for (HeldLight& lamp : cell.mLights)
-                if (match(lamp.mState))
-                    change(lamp.mState);
+            for (HeldReference& reference : cell.mReferences)
+                if (match(reference.mState))
+                {
+                    change(reference.mState);
+                    restand(cell, reference);
+                }
     }
 
     template <class Change>
     void CellPlacer::changeReference(const ESM::RefNum refnum, Change change)
     {
         for (HeldCell& cell : mCells)
-        {
-            const auto [first, last]
-                = std::ranges::equal_range(cell.mByReference, refnum, std::less<>{}, &ReferenceSpot::mRefNum);
-            for (const ReferenceSpot& spot : std::ranges::subrange(first, last))
+            for (const std::uint32_t at : referencesOf(cell, refnum))
             {
-                if (spot.mAt >= cell.mPlacements.size())
-                {
-                    change(cell.mLights[spot.mAt - cell.mPlacements.size()].mState);
-                    continue;
-                }
-
-                Placement& placement = cell.mPlacements[spot.mAt];
-                change(placement.mState);
-                restand(placement, spot.mAt < cell.mShown, mPlaced);
+                HeldReference& reference = cell.mReferences[at];
+                change(reference.mState);
+                restand(cell, reference);
             }
-        }
     }
 
     void CellPlacer::forgetReferences()
     {
-        for (const Moved& moved : mMoved)
+        for (const ReferenceWord::Moved& moved : mWord.getMoved())
             if (moved.mHome.has_value())
-                if (const auto home = mCells.find(*moved.mHome); home != mCells.end())
+                if (HeldCell* const home = mCells.find(*moved.mHome))
                     standAt(*home, moved.mRefNum, nullptr, false);
-        mMoved.clear();
-
-        mDisabled.clear();
-        mBlacklisted.clear();
+        mWord.forget();
 
         changeReferencesWhere([](const ReferenceState& state) { return state.mDisabled || state.mBlacklisted; },
             [](ReferenceState& state) {
@@ -182,45 +202,23 @@ namespace Rtx
             });
     }
 
-    bool CellPlacer::stands(const Placement& placement) const
+    void CellPlacer::restand(Stood& stood, const bool wanted, std::uint32_t& standing)
     {
-        return placement.mModes.has(mNightDay) && standsBy(placement.mState);
-    }
-
-    bool CellPlacer::standsBy(const ReferenceState& reference) const
-    {
-        if (reference.mBlacklisted || reference.mAway)
-            return false;
-        if (reference.mGate == Terrain::sNoGate)
-            return !reference.mDisabled;
-
-        // A gate that decided is the game's answer for the cells it has not loaded, and a script's
-        // word on the reference is an answer the gate has since moved past: the stage a visit
-        // took down stands again from afar once the story reaches it.
-        switch (stateOf(reference.mGate))
-        {
-            case Terrain::GateState::Open:
-                return true;
-            case Terrain::GateState::Closed:
-            case Terrain::GateState::Unknown:
-                return false;
-            case Terrain::GateState::Undecided:
-                break;
-        }
-
-        return !reference.mDisabled;
-    }
-
-    void CellPlacer::restand(Placement& placement, const bool shown, std::uint32_t& standing)
-    {
-        if (!shown)
-            return;
-
-        const bool wanted = stands(placement);
-        if (wanted && !placement.mStood.isStanding())
-            stand(placement.mStood, standing);
+        if (wanted && !stood.isStanding())
+            stand(stood, standing);
         else if (!wanted)
-            drop(placement.mStood, standing);
+            drop(stood, standing);
+    }
+
+    void CellPlacer::restand(HeldCell& cell, const HeldReference& reference)
+    {
+        // What the size rule shows of it and no more: the rest stands when the rule admits it (`place`).
+        const std::size_t last = std::min<std::size_t>(reference.mFirst + reference.mCount, cell.mShown);
+        for (std::size_t at = reference.mFirst; at < last; ++at)
+        {
+            Placement& placement = cell.mPlacements[at];
+            restand(placement.mStood, mWord.stands(placement.mModes, reference.mState), mPlaced);
+        }
     }
 
     void CellPlacer::collectStanding(std::vector<ESM::RefNum>& into) const
@@ -228,7 +226,7 @@ namespace Rtx
         for (const HeldCell& cell : mCells)
             for (std::size_t at = 0; at < cell.mShown; ++at)
                 if (cell.mPlacements[at].mStood.isStanding())
-                    into.push_back(cell.mPlacements[at].mState.mRefNum);
+                    into.push_back(cell.referenceOf(cell.mPlacements[at]).mState.mRefNum);
     }
 
     void CellPlacer::collectGateVerdicts(const osg::Vec4i& activeGrid, std::vector<GateVerdict>& into) const
@@ -245,218 +243,208 @@ namespace Rtx
             if (reference.mGate == Terrain::sNoGate)
                 return;
 
-            const Terrain::GateState state = stateOf(reference.mGate);
+            const Terrain::GateState state = mWord.stateOf(reference.mGate);
             if (state == Terrain::GateState::Open || state == Terrain::GateState::Closed)
                 into.push_back(
                     GateVerdict{ .mRefNum = reference.mRefNum, .mStands = state == Terrain::GateState::Open });
         };
-        for (const Placement& placement : cell.mPlacements)
-            verdictOn(placement.mState);
-        for (const HeldLight& lamp : cell.mLights)
-            verdictOn(lamp.mState);
+        for (const HeldReference& reference : cell.mReferences)
+            verdictOn(reference.mState);
 
-        // A model of several parts is several placements of one reference, and a lamp is its
-        // placements and its light, next to each other only by chance once the size rule's sort
-        // has run.
-        const auto begin = into.begin() + static_cast<std::ptrdiff_t>(first);
-        std::sort(begin, into.end(),
+        // By their numbers, where the references stand by the size rule's order.
+        std::sort(into.begin() + static_cast<std::ptrdiff_t>(first), into.end(),
             [](const GateVerdict& left, const GateVerdict& right) { return left.mRefNum < right.mRefNum; });
-        into.erase(std::unique(begin, into.end(),
-                       [](const GateVerdict& left, const GateVerdict& right) { return left.mRefNum == right.mRefNum; }),
-            into.end());
-    }
-
-    Terrain::GateState CellPlacer::stateOf(const std::uint32_t gate) const
-    {
-        return gate < mGates.size() ? mGates[gate] : Terrain::GateState::Unknown;
-    }
-
-    bool CellPlacer::isListed(const std::vector<ESM::RefNum>& sorted, const ESM::RefNum refnum)
-    {
-        return !sorted.empty() && std::binary_search(sorted.begin(), sorted.end(), refnum);
-    }
-
-    GroundFlattening CellPlacer::flatteningOf(const osg::Vec2i& cell, const Material& ground, const WorldAround& around)
-    {
-        if (ground.mLayers.mCount <= 1)
-            return GroundFlattening::None;
-
-        return inActiveGrid(cell, around.mActiveGrid) ? GroundFlattening::Undetailed : GroundFlattening::Every;
     }
 
     void CellPlacer::holdCell(
         const PreparedCell& cell, const WorldAround& around, ExtractionStats& stats, CellHolds& holds)
     {
-        // A spare comes back through `reuse`, so what it holds is room and nothing else.
-        HeldCell held = mSpareCells.take();
+        // A spare comes back through `reuse`, so what it holds is room and nothing else. Held once it is whole, so
+        // nothing that walks the cells as it is filled meets it.
+        HeldCell& held = mCells.spare();
         held.mCell = cell.mCell;
 
-        adoptGround(cell, held, around, stats);
+        mGrounds.adopt(cell.mGround, held.mCell, held.mGround, around, stats);
         held.mModels.assign(cell.mModels.begin(), cell.mModels.end());
         adoptPlacements(cell, held, holds);
-
-        [[maybe_unused]] const auto [at, fresh] = mCells.insert(std::move(held));
-        assert(fresh && "a cell adopted twice");
+        mAsks.gather(held);
+        mCells.hold(held);
     }
 
-    void CellPlacer::adoptGround(
-        const PreparedCell& cell, HeldCell& held, const WorldAround& around, ExtractionStats& stats)
-    {
-        const PreparedGround& ground = cell.mGround;
-        HeldGround& stands = held.mGround;
-        assert(!stands.mStands && stands.mTextures.empty() && "a ground adopted over one still held");
-        if (!ground.mStands)
-            return;
-
-        stands.mStands = true;
-        mLayerScratch.clear();
-        bool mapped = false;
-        for (const PreparedLayer& layer : ground.mLayers)
-        {
-            MaterialLayer row = layer.mRow;
-
-            // A table with no room left names the neutral texel: the device reads a layer's slot
-            // with no test, as it reads a material's diffuse.
-            const Index slot = mScene.textures().add(layer.mTexture->mPath, layer.mTexture->mImage.get(),
-                TextureWrap::Repeat, TextureEncoding::Colour, layer.mTexture->mLaid.get());
-            row.mDiffuse = slot != sNoIndex ? slot : Shaders::TEXTURE_NEUTRAL;
-
-            // A normal map tiles with the diffuse; one the table has no room for is no normal map,
-            // and the layer keeps the chunk's normal and its own coordinates.
-            if (layer.mNormalTexture != nullptr)
-            {
-                row.mNormal = mScene.textures().add(layer.mNormalTexture->mPath, layer.mNormalTexture->mImage.get(),
-                    TextureWrap::Repeat, TextureEncoding::Normal, layer.mNormalTexture->mLaid.get());
-                if (layer.mParallax && row.mNormal != sNoIndex)
-                    row.mFlags |= Shaders::LAYER_PARALLAX;
-            }
-
-            // What a `_diffusespec` is, the layout says: an authored albedo and its roughness, or a
-            // classic diffuse and its highlight's strength.
-            if (layer.mDiffuseSpec && mSpecularLayout == SpecularLayout::MetalRoughness)
-                row.mFlags |= Shaders::LAYER_AUTHORED;
-            if (layer.mDiffuseSpec && mSpecularLayout == SpecularLayout::Classic)
-                row.mFlags |= Shaders::LAYER_CLASSIC;
-
-            mapped = mapped || row.mNormal != sNoIndex || row.mFlags != 0;
-
-            // The row keeps no count: `maskOf` reads the grid's area back, so the run
-            // the table hands out has to be exactly that long, which the reader asserts as it reads.
-            if (!layer.mWeights.empty())
-            {
-                const Run mask = mScene.materials().addMask(layer.mWeights.in(std::span<const float>(ground.mWeights)));
-                assert(mask.mCount == row.mMaskWidth * row.mMaskHeight && "a mask run that is not its grid's area");
-                row.mMaskOffset = mask.mOffset;
-            }
-
-            mLayerScratch.push_back(row);
-        }
-        ground.collectTextures(stands.mTextures);
-
-        stands.mStood.mTransform = osg::Matrixf::translate(ground.mOrigin);
-
-        Material material;
-        material.mKind = MaterialKind::Terrain;
-
-        // Stated here, because the ground is nobody's node. Every other material reads its
-        // mode off a state set `NifOsg` described, and this one is stood off the land records —
-        // where `Terrain::ChunkManager` states the same thing for the rasterizer's chunks.
-        material.mVertexColour = VertexColour::Tint;
-        material.mLayersMapped = mapped;
-        if (!mLayerScratch.empty())
-            material.mLayers = mScene.materials().addLayers(mLayerScratch);
-        material.mFlatten = flatteningOf(held.mCell, material, around);
-        stands.mStood.mMaterial = mScene.addMaterial(material);
-
-        // A heightfield is neither a sheet nor closed, and no fold is needed to say so.
-        stands.mStood.mMesh = mScene.addMesh(MeshArrays{ .mPositions = ground.mPositions,
-                                                 .mNormals = ground.mNormals,
-                                                 .mTexCoords = ground.mTexCoords,
-                                                 .mColours = ground.mColours,
-                                                 .mIndices = ground.mIndices },
-            FoldedShape{});
-
-        // Held on the scene, because no drawable and no state set will ever name them:
-        // `dropGround` is what lets go.
-        stands.mMeshHold = mScene.holdMesh(stands.mStood.mMesh);
-        stands.mMaterialHold = mScene.holdMaterial(stands.mStood.mMaterial);
-
-        ++stats.mMeshesAdded;
-        ++stats.mMaterialsAdded;
-    }
-
-    void CellPlacer::appendPlacements(const PreparedModel& model, const CellHolds::HeldModel& adopted,
-        const PreparedRef& ref, const std::uint32_t reference, const ReferenceState& state,
-        std::vector<Placement>& into)
+    template <class Stand>
+    void CellPlacer::forEachPartOf(
+        const PreparedModel& model, const CellHolds::HeldModel& adopted, const PreparedRef& ref, Stand stand) const
     {
         for (std::size_t at = 0; at < adopted.mParts.size(); ++at)
-            into.push_back(Placement{
-                .mStood = {
+        {
+            // **A part whose mesh the walk refused stands nowhere** (`MeshResolver::adopt`): it has no row to place,
+            // and its hold goes back with its model's (`CellHolds::releaseParts`). Its key is its part's index, so
+            // the parts after it keep theirs.
+            if (adopted.mParts[at].mMesh == sNoRow)
+                continue;
+
+            const PreparedPart& part = model.mParts[at];
+            stand(
+                Stood{
                     .mMesh = adopted.mParts[at].mMesh,
                     .mMaterial = adopted.mParts[at].mMaterial,
-                    .mTransform = model.mParts[at].mLocal * ref.mTransform,
+                    .mTransform = standingOf(model, part, ref.mTransform),
                     .mLampBody = ref.mLampBody,
+                    .mClockwise = part.mClockwise,
+                    .mKey = placementKeyOf(PlacementKeyKind::Referenced,
+                        { ref.mRefNum.mIndex, std::bit_cast<std::uint32_t>(ref.mRefNum.mContentFile),
+                            static_cast<std::uint32_t>(at) }),
                 },
-                .mRadius = ref.mRadius,
-                .mModes = model.mParts[at].mModes,
-                .mDrawable = model.mParts[at].mDrawable.get(),
-                .mLocal = &model.mParts[at].mLocal,
-                .mReference = reference,
-                .mState = state,
-            });
+                at);
+        }
+    }
+
+    WorldTransform CellPlacer::standingOf(
+        const PreparedModel& model, const PreparedPart& part, const osg::Matrixf& reference) const
+    {
+        // In doubles, as the frame's walk composes a node's place: a part's offset in its model is not rounded
+        // against where a far land stands its reference.
+        if (!part.mTurns.has_value())
+            return WorldTransform(osg::Matrixd(part.mLocal) * osg::Matrixd(reference));
+
+        // Outermost first, each billboard turned in the frame the ones above it left, as the frame's walk turns a
+        // path's.
+        osg::Matrixd standing(reference);
+        for (const PreparedTurn& turn : model.turnsOf(*part.mTurns))
+        {
+            standing = osg::Matrixd(turn.mAbove) * standing;
+            standing = facingEye(*turn.mBillboard, standing, mEye) * standing;
+        }
+        return WorldTransform(osg::Matrixd(part.mTurns->mBelow) * standing);
+    }
+
+    template <class Row>
+    void CellPlacer::turn(const std::span<Row> placements, const std::span<const TurnedPlacement> turned)
+    {
+        for (const TurnedPlacement& one : turned)
+        {
+            Stood& stood = placements[one.mAt].mStood;
+            stood.mTransform = standingOf(*one.mModel, *one.mPart, one.mReference);
+            if (stood.isStanding())
+                mScene.placements().move(stood.mSlot, stood.mTransform, Stander::Ring);
+        }
+    }
+
+    void CellPlacer::retierGround(const osg::Vec2i& cell, const HoldTier tier)
+    {
+        HeldCell* const held = mCells.find(cell);
+        assert(held != nullptr && "a ground retiered whose cell is not held");
+        mGrounds.retier(held->mGround, tier);
+    }
+
+    HoldTier CellPlacer::getGroundTier(const osg::Vec2i& cell) const
+    {
+        const HeldCell* const held = mCells.find(cell);
+        return held == nullptr || !held->mGround.mStands ? HoldTier::Unheld : held->mGround.mMeshHold.getTier();
     }
 
     void CellPlacer::adoptPlacements(const PreparedCell& cell, HeldCell& held, CellHolds& holds)
     {
+        held.mReferences.clear();
         held.mPlacements.clear();
-        held.mPlaces.clear();
-        held.mShown = 0;
+        held.mTurned.clear();
+        held.mLights.clear();
 
         for (const PreparedRef& ref : cell.mRefs)
         {
             const PreparedModel& model = *cell.mModels[ref.mModel];
-            appendPlacements(model, holds.knownOf(model), ref, static_cast<std::uint32_t>(held.mPlaces.size()),
-                heard(ref.mRefNum, ref.mGate), held.mPlacements);
-            held.mPlaces.push_back(ref.mTransform);
+            const auto reference = static_cast<std::uint32_t>(held.mReferences.size());
+            const auto first = static_cast<std::uint32_t>(held.mPlacements.size());
+            forEachPartOf(model, holds.knownOf(model), ref, [&](const Stood& stood, const std::size_t at) {
+                const PreparedPart& part = model.mParts[at];
+                if (part.mTurns.has_value())
+                    held.mTurned.push_back(TurnedPlacement{ .mAt = static_cast<std::uint32_t>(held.mPlacements.size()),
+                        .mModel = &model,
+                        .mPart = &part,
+                        .mReference = ref.mTransform });
+                assert(at < PreparedModel::sPartsMost && "a model of more parts than a placement names");
+                held.mPlacements.push_back(Placement{ .mStood = stood,
+                    .mReference = reference,
+                    .mPart = static_cast<std::uint16_t>(at),
+                    .mModes = part.mModes });
+            });
+            assert(held.mPlacements.size() - first <= PreparedModel::sPartsMost
+                && "a reference of more placements than its row counts");
+            held.mReferences.push_back(HeldReference{
+                .mState = mWord.heard(ref.mRefNum, ref.mGate),
+                .mRadius = ref.mRadius,
+                .mModel = &model,
+                .mFirst = first,
+                .mCount = static_cast<std::uint16_t>(held.mPlacements.size() - first),
+                .mContent = ref.mTransform,
+            });
         }
 
-        // Largest first, once, so the size rule's answer is a prefix on every walk after this.
-        // Stable, so equal radii keep the order the references were read in and two runs of one
-        // walk place the same slots.
-        std::stable_sort(held.mPlacements.begin(), held.mPlacements.end(),
-            [](const Placement& larger, const Placement& smaller) { return larger.mRadius > smaller.mRadius; });
+        // Largest first, as the reader sorted the references, so the size rule's answer is a prefix on every walk.
+        assert(std::ranges::is_sorted(held.mReferences, std::ranges::greater{}, &HeldReference::mRadius)
+            && "a cell's references read out of the size rule's order");
+        held.show(0);
+        assert(std::ranges::is_sorted(held.mTurned, std::ranges::less{}, &TurnedPlacement::mAt)
+            && "a cell's turned placements out of their slots' order, which `standAt` searches");
 
-        held.mLights.clear();
+        // By their numbers, the references that stand a model first: a lamp is found among them, or is a reference
+        // of its own behind them, with no placement.
+        const auto byRefNum = [&](const std::uint32_t left, const std::uint32_t right) {
+            return held.mReferences[left].mState.mRefNum < held.mReferences[right].mState.mRefNum;
+        };
+        const auto index = [&] {
+            held.mByRefNum.resize(held.mReferences.size());
+            std::iota(held.mByRefNum.begin(), held.mByRefNum.end(), std::uint32_t{ 0 });
+            std::ranges::sort(held.mByRefNum, byRefNum);
+        };
+        index();
+        assert(std::ranges::adjacent_find(held.mByRefNum, std::ranges::equal_to{},
+                   [&](const std::uint32_t reference) { return held.mReferences[reference].mState.mRefNum; })
+                == held.mByRefNum.end()
+            && "a cell read with one reference twice");
+        const std::size_t modelled = held.mReferences.size();
         for (const PreparedLight& lamp : cell.mLights)
+        {
+            const std::span<const std::uint32_t> found = referencesOf(held, lamp.mRefNum);
+            std::uint32_t reference = 0;
+            if (!found.empty())
+            {
+                reference = found.front();
+                assert(held.mReferences[reference].mContent == lamp.mTransform
+                    && "a lamp read at another place than its model");
+            }
+            else
+            {
+                reference = static_cast<std::uint32_t>(held.mReferences.size());
+                held.mReferences.push_back(HeldReference{
+                    .mState = mWord.heard(lamp.mRefNum, lamp.mGate),
+                    .mFirst = static_cast<std::uint32_t>(held.mPlacements.size()),
+                    .mContent = lamp.mTransform,
+                });
+            }
+            assert(!held.mReferences[reference].mLight.has_value() && "a reference with two lamps");
+            held.mReferences[reference].mLight = static_cast<std::uint32_t>(held.mLights.size());
             held.mLights.push_back(HeldLight{
-                .mPosition = lamp.mAnchor * lamp.mTransform,
+                .mPosition = Misc::WorldPosition(osg::Vec3d(lamp.mAnchor) * osg::Matrixd(lamp.mTransform)),
                 .mAnchor = lamp.mAnchor,
-                .mContent = lamp.mTransform,
                 .mRecord = lamp.mRecord,
-                .mState = heard(lamp.mRefNum, lamp.mGate),
+                .mReference = reference,
+                .mBodiless = lamp.mBodiless,
             });
+        }
+        if (held.mReferences.size() != modelled)
+            index();
 
-        // By where each is met within a reference, so a change reaches a reference's placements in
-        // slot order and then its lamps, as a walk of the rows would.
-        held.mByReference.clear();
-        held.mByReference.reserve(held.mPlacements.size() + held.mLights.size());
-        for (std::size_t at = 0; at < held.mPlacements.size(); ++at)
-            held.mByReference.push_back(ReferenceSpot{
-                .mRefNum = held.mPlacements[at].mState.mRefNum,
-                .mAt = static_cast<std::uint32_t>(at),
-            });
-        for (std::size_t at = 0; at < held.mLights.size(); ++at)
-            held.mByReference.push_back(ReferenceSpot{
-                .mRefNum = held.mLights[at].mState.mRefNum,
-                .mAt = static_cast<std::uint32_t>(held.mPlacements.size() + at),
-            });
-        std::ranges::sort(held.mByReference, [](const ReferenceSpot& left, const ReferenceSpot& right) {
-            return left.mRefNum < right.mRefNum || (left.mRefNum == right.mRefNum && left.mAt < right.mAt);
-        });
+        held.mByGate.clear();
+        for (std::uint32_t at = 0; at < held.mReferences.size(); ++at)
+            if (held.mReferences[at].mState.mGate != Terrain::sNoGate)
+                held.mByGate.push_back(at);
+        std::ranges::sort(held.mByGate, std::ranges::less{},
+            [&](const std::uint32_t reference) { return held.mReferences[reference].mState.mGate; });
 
         // Where the game moved one before this cell was held. Nothing stands yet, so this only
         // places it.
-        for (Moved& moved : mMoved)
+        for (ReferenceWord::Moved& moved : mWord.getMoved())
             if (standAt(held, moved.mRefNum, &moved.mTransform, moved.mAway))
                 moved.mHome = held.mCell;
     }
@@ -464,37 +452,34 @@ namespace Rtx
     bool CellPlacer::standAt(
         HeldCell& cell, const ESM::RefNum refnum, const osg::Matrixf* const transform, const bool away)
     {
-        const auto [first, last]
-            = std::ranges::equal_range(cell.mByReference, refnum, std::less<>{}, &ReferenceSpot::mRefNum);
-        for (const ReferenceSpot& spot : std::ranges::subrange(first, last))
+        const std::span<const std::uint32_t> found = referencesOf(cell, refnum);
+        for (const std::uint32_t at : found)
         {
-            if (spot.mAt >= cell.mPlacements.size())
+            HeldReference& reference = cell.mReferences[at];
+            const osg::Matrixf& place = transform != nullptr ? *transform : reference.mContent;
+            reference.mState.mAway = away;
+            if (reference.mLight.has_value())
             {
-                HeldLight& lamp = cell.mLights[spot.mAt - cell.mPlacements.size()];
-                lamp.mPosition = lamp.mAnchor * (transform != nullptr ? *transform : lamp.mContent);
-                lamp.mState.mAway = away;
-                continue;
+                HeldLight& lamp = cell.mLights[*reference.mLight];
+                lamp.mPosition = Misc::WorldPosition(osg::Vec3d(lamp.mAnchor) * osg::Matrixd(place));
             }
 
-            // Out of the top level and in again, because an instance stands where it was added.
-            Placement& placement = cell.mPlacements[spot.mAt];
-            drop(placement.mStood, mPlaced);
-            placement.mStood.mTransform
-                = *placement.mLocal * (transform != nullptr ? *transform : cell.mPlaces[placement.mReference]);
-            placement.mState.mAway = away;
-            restand(placement, spot.mAt < cell.mShown, mPlaced);
-        }
-        return first != last;
-    }
+            for (std::uint32_t slot = reference.mFirst; slot < reference.mFirst + reference.mCount; ++slot)
+            {
+                // Out of the top level and in again, because an instance stands where it was added.
+                Placement& placement = cell.mPlacements[slot];
+                drop(placement.mStood, mPlaced);
+                placement.mStood.mTransform
+                    = standingOf(*reference.mModel, reference.mModel->mParts[placement.mPart], place);
 
-    ReferenceState CellPlacer::heard(const ESM::RefNum refnum, const std::uint32_t gate) const
-    {
-        return ReferenceState{
-            .mRefNum = refnum,
-            .mGate = gate,
-            .mDisabled = isListed(mDisabled, refnum),
-            .mBlacklisted = isListed(mBlacklisted, refnum),
-        };
+                // And turned where it stands now, on every walk after.
+                const auto turned = std::ranges::lower_bound(cell.mTurned, slot, {}, &TurnedPlacement::mAt);
+                if (turned != cell.mTurned.end() && turned->mAt == slot)
+                    turned->mReference = place;
+            }
+            restand(cell, reference);
+        }
+        return !found.empty();
     }
 
     void CellPlacer::stand(Stood& stood, std::uint32_t& standing)
@@ -505,8 +490,10 @@ namespace Rtx
             .mTransform = stood.mTransform,
             .mMesh = stood.mMesh,
             .mMaterial = stood.mMaterial,
+            .mClockwise = stood.mClockwise,
             .mLampBody = stood.mLampBody,
             .mStander = Stander::Ring,
+            .mKey = stood.mKey,
         });
         ++standing;
     }
@@ -517,7 +504,7 @@ namespace Rtx
             return;
 
         mScene.dropInstance(stood.mSlot, Stander::Ring);
-        stood.mSlot = sNoIndex;
+        stood.mSlot = sNoRow;
         --standing;
     }
 
@@ -528,16 +515,12 @@ namespace Rtx
             return;
 
         drop(ground.mStood, mGroundPlaced);
-
-        // The ring's own holds, the last on the ground's rows once its placement went above.
-        mScene.drop(std::move(ground.mMeshHold));
-        mScene.drop(std::move(ground.mMaterialHold));
-        ground.reuse();
+        mGrounds.letGo(ground);
     }
 
     void CellPlacer::holdGrass(const PreparedGrass& grass, CellHolds& holds)
     {
-        HeldGrass held = mSpareGrass.take();
+        HeldGrass& held = mGrass.spare();
         held.mCell = grass.mCell;
 
         for (const PreparedRef& ref : grass.mRefs)
@@ -545,13 +528,20 @@ namespace Rtx
             // A grass reference is no lamp and has no radius: the reader reads it with neither. No
             // script names one, so the game never moves one and none is named by its place.
             const PreparedModel& model = *grass.mModels[ref.mModel];
-            appendPlacements(
-                model, holds.knownOf(model), ref, 0, ReferenceState{ .mRefNum = ref.mRefNum }, held.mPlacements);
+            forEachPartOf(model, holds.knownOf(model), ref, [&](const Stood& stood, const std::size_t at) {
+                const PreparedPart& part = model.mParts[at];
+                if (part.mTurns.has_value())
+                    held.mTurned.push_back(TurnedPlacement{ .mAt = static_cast<std::uint32_t>(held.mPlacements.size()),
+                        .mModel = &model,
+                        .mPart = &part,
+                        .mReference = ref.mTransform });
+                held.mPlacements.push_back(GrassPlacement{ .mStood = stood, .mModes = part.mModes });
+            });
         }
         held.mModels.assign(grass.mModels.begin(), grass.mModels.end());
 
-        [[maybe_unused]] const auto [at, fresh] = mGrass.insert(std::move(held));
-        assert(fresh && "a cell's grass adopted twice");
+        mAsks.askFinest(held);
+        mGrass.hold(held);
     }
 
     void CellPlacer::dropSlots()
@@ -564,7 +554,7 @@ namespace Rtx
 
     void CellPlacer::dropSlots(HeldGrass& grass)
     {
-        for (Placement& placement : grass.mPlacements)
+        for (GrassPlacement& placement : grass.mPlacements)
             drop(placement.mStood, mGrassPlaced);
         grass.mShown = false;
     }
@@ -579,10 +569,53 @@ namespace Rtx
     {
         for (std::size_t at = 0; at < cell.mShown; ++at)
             drop(cell.mPlacements[at].mStood, mPlaced);
-        cell.mShown = 0;
+        cell.show(0);
 
         if (cell.mGround.mStands)
             drop(cell.mGround.mStood, mGroundPlaced);
+    }
+
+    RingStanding CellPlacer::countStanding(const osg::Vec2i& eye) const
+    {
+        // Each mesh at the nearest cell holding it, and standing where any placement of it stands anywhere.
+        constexpr std::uint8_t sNowhere = std::numeric_limits<std::uint8_t>::max();
+        static_assert(sRingDistances < sNowhere, "a distance told from a mesh no cell holds");
+        const auto meshes = mScene.meshes().getRows();
+        std::vector<std::uint8_t> nearest(meshes.size(), sNowhere);
+        std::vector<bool> standing(meshes.size(), false);
+
+        RingStanding counted;
+        for (const HeldCell& cell : mCells)
+        {
+            const std::int32_t away = std::max(std::abs(cell.mCell.x() - eye.x()), std::abs(cell.mCell.y() - eye.y()));
+            const auto distance
+                = static_cast<std::uint8_t>(std::min(static_cast<std::size_t>(away), sRingDistances - 1));
+            RingDistance& at = counted.mByDistance[distance];
+            for (const Placement& placement : cell.mPlacements)
+            {
+                const bool stood = placement.mStood.isStanding();
+                ++at.mPlacements;
+                at.mPlacementsStanding += stood ? 1 : 0;
+                const MeshIndex mesh = placement.mStood.mMesh;
+                assert(meshes.holds(mesh) && "a placement of a mesh the scene does not hold");
+                nearest[mesh.at()] = std::min(nearest[mesh.at()], distance);
+                standing[mesh.at()] = standing[mesh.at()] || stood;
+            }
+        }
+
+        for (const MeshIndex mesh : everyRow<MeshIndex>(meshes.size()))
+        {
+            if (nearest[mesh.at()] == sNowhere)
+                continue;
+            RingDistance& at = counted.mByDistance[nearest[mesh.at()]];
+            const std::uint32_t vertices = meshes[mesh].mVertices.mCount;
+            const bool stood = standing[mesh.at()];
+            ++at.mMeshes;
+            at.mVertices += vertices;
+            at.mMeshesStanding += stood ? 1 : 0;
+            at.mVerticesStanding += stood ? vertices : 0;
+        }
+        return counted;
     }
 
     bool CellPlacer::standsAsHeld(const WorldAround& around) const
@@ -604,13 +637,14 @@ namespace Rtx
         if (!wanted)
             return true;
 
-        const std::span<const PlacementRow> placed = mScene.placements().getRows();
-        if (stood.mSlot >= placed.size())
+        const auto placed = mScene.placements().getRows();
+        if (!placed.holds(stood.mSlot))
             return false;
 
         const MeshInstance& standing = placed[stood.mSlot].mInstance;
         return mScene.placements().isPlaced(stood.mSlot) && standing.mStander == Stander::Ring
-            && standing.mMesh == stood.mMesh && standing.mMaterial == stood.mMaterial;
+            && standing.mMesh == stood.mMesh && standing.mMaterial == stood.mMaterial
+            && standing.mTransform == stood.mTransform;
     }
 
     bool CellPlacer::standsAsHeld(const HeldGrass& grass, const WorldAround& around) const
@@ -619,8 +653,9 @@ namespace Rtx
         if (shown != grass.mShown)
             return false;
 
-        return std::all_of(grass.mPlacements.begin(), grass.mPlacements.end(),
-            [&](const Placement& placement) { return standsAs(placement.mStood, shown && stands(placement)); });
+        return std::ranges::all_of(grass.mPlacements, [&](const GrassPlacement& placement) {
+            return standsAs(placement.mStood, shown && mWord.stands(placement.mModes, sUnspoken));
+        });
     }
 
     bool CellPlacer::standsAsHeld(const HeldCell& cell, const WorldAround& around) const
@@ -634,7 +669,8 @@ namespace Rtx
         for (std::size_t at = 0; at < cell.mPlacements.size(); ++at)
         {
             const Placement& placement = cell.mPlacements[at];
-            if (!standsAs(placement.mStood, at < cell.mShown && stands(placement)))
+            if (!standsAs(placement.mStood,
+                    at < cell.mShown && mWord.stands(placement.mModes, cell.referenceOf(placement).mState)))
                 return false;
         }
 
@@ -644,38 +680,41 @@ namespace Rtx
         return true;
     }
 
-    std::span<const Placement> CellPlacer::placementsIn(const osg::Vec2i& cell) const
-    {
-        const auto found = mCells.find(cell);
-        if (found == mCells.end())
-            return {};
-        return found->mPlacements;
-    }
-
     bool CellPlacer::standsGround(const osg::Vec2i& cell) const
     {
-        const auto found = mCells.find(cell);
-        return found != mCells.end() && found->mGround.mStood.isStanding();
+        const HeldCell* const found = mCells.find(cell);
+        return found != nullptr && found->mGround.mStood.isStanding();
     }
 
     bool CellPlacer::standsNoMore() const
     {
         std::uint32_t standing = 0;
-        mScene.placements().forEachPlaced(
-            [&](Index, const PlacementRow& row) { standing += row.mInstance.mStander == Stander::Ring ? 1u : 0u; });
+        mScene.placements().forEachPlaced([&](PlacementIndex, const PlacementRow& row) {
+            standing += row.mInstance.mStander == Stander::Ring ? 1u : 0u;
+        });
 
         return standing == getPlaced() + getGroundPlaced() + getGrassPlaced();
     }
 
-    std::uint32_t CellPlacer::place(const WorldAround& around)
+    std::uint32_t CellPlacer::place(
+        const WorldAround& around, const std::span<const osg::Vec3f> predicted, const std::optional<ViewBasis>& eye)
     {
+        const bool sightMoved = around.mSight != mSight;
+        mSight = around.mSight;
+        mEye = eye;
+
         std::uint32_t lit = 0;
         for (HeldCell& cell : mCells)
+        {
+            mAsks.askByDistance(cell, around, predicted, sightMoved);
+            turn(std::span<Placement>(cell.mPlacements), cell.mTurned);
             lit += place(cell, around);
+        }
 
         // What a walk touches is a cell's grass crossing the reach, and nothing on a standing frame.
         for (HeldGrass& grass : mGrass)
         {
+            turn(std::span<GrassPlacement>(grass.mPlacements), grass.mTurned);
             const bool shown = showsGrass(grass.mCell, around);
             if (shown == grass.mShown)
                 continue;
@@ -686,8 +725,8 @@ namespace Rtx
                 continue;
             }
 
-            for (Placement& placement : grass.mPlacements)
-                restand(placement, true, mGrassPlaced);
+            for (GrassPlacement& placement : grass.mPlacements)
+                restand(placement.mStood, mWord.stands(placement.mModes, sUnspoken), mGrassPlaced);
             grass.mShown = true;
         }
 
@@ -713,7 +752,8 @@ namespace Rtx
             // holds stays**: it is the stack's sum on either side of the edge, and only which hits
             // read it changes.
             const Material& stood = mScene.materials().getRows()[ground.mStood.mMaterial];
-            if (const GroundFlattening wanted = flatteningOf(cell.mCell, stood, around); wanted != stood.mFlatten)
+            if (const GroundFlattening wanted = GroundAdopter::flatteningOf(cell.mCell, stood, around);
+                wanted != stood.mFlatten)
             {
                 Material given = stood;
                 given.mFlatten = wanted;
@@ -725,26 +765,34 @@ namespace Rtx
 
         // The paging's own rule: a reference is placed while its scaled radius clears the size
         // threshold at the eye's distance to its cell. The placements are sorted largest first, so
-        // what clears is a prefix and where it ends is one search — and what this walk touches is
+        // what clears is a prefix and where it ends is one search — made only once the threshold has left the two
+        // radii the last answer stood between (`HeldCell::mShownAt`) — and what this walk touches is
         // what entered or left that prefix since the last one, which on a standing frame is nothing.
-        const float threshold
-            = shown ? mMinSize * around.mWorld.mGrid.chebyshevDistanceTo(cell.mCell, around.mEye) : 0.0f;
-        const float threshold2 = threshold * threshold;
-
         const std::span<Placement> placements = cell.mPlacements;
-        const auto clears
-            = [threshold2](const Placement& placement) { return placement.mRadius * placement.mRadius >= threshold2; };
-        const std::size_t wanted = shown
-            ? static_cast<std::size_t>(
-                std::partition_point(placements.begin(), placements.end(), clears) - placements.begin())
-            : 0;
+        std::size_t wanted = 0;
+        if (shown)
+        {
+            const float threshold = mMinSize * around.mWorld.mGrid.chebyshevDistanceTo(cell.mCell, around.mEye);
+            const float threshold2 = threshold * threshold;
+            const auto clears = [&](const Placement& placement) {
+                const float radius = cell.referenceOf(placement).mRadius;
+                return radius * radius >= threshold2;
+            };
+            wanted = cell.mHiddenAt < threshold2 && threshold2 <= cell.mShownAt
+                ? cell.mShown
+                : static_cast<std::size_t>(
+                      std::partition_point(placements.begin(), placements.end(), clears) - placements.begin());
+        }
 
-        for (std::size_t at = cell.mShown; at < wanted; ++at)
-            if (stands(placements[at]))
-                stand(placements[at].mStood, mPlaced);
-        for (std::size_t at = wanted; at < cell.mShown; ++at)
-            drop(placements[at].mStood, mPlaced);
-        cell.mShown = wanted;
+        if (wanted != cell.mShown)
+        {
+            for (std::size_t at = cell.mShown; at < wanted; ++at)
+                if (mWord.stands(placements[at].mModes, cell.referenceOf(placements[at]).mState))
+                    stand(placements[at].mStood, mPlaced);
+            for (std::size_t at = wanted; at < cell.mShown; ++at)
+                drop(placements[at].mStood, mPlaced);
+            cell.show(wanted);
+        }
 
         // On every walk rather than kept, because the walk empties the lights and a flame is a
         // function of the hour; what is kept is the record.
@@ -754,16 +802,28 @@ namespace Rtx
         std::uint32_t lit = 0;
         for (const HeldLight& lamp : cell.mLights)
         {
-            if (!standsBy(lamp.mState))
+            const ReferenceState& state = cell.mReferences[lamp.mReference].mState;
+            if (!mWord.standsBy(state))
                 continue;
 
-            const Misc::Result<std::optional<Light>, std::string_view> light = makeLight(
-                lamp.mRecord, lamp.mPosition, around.mSimulationTime, static_cast<int>(lamp.mState.mRefNum.mIndex));
-            assert(light.isOk() && "a lamp the reader carried that the frame refuses");
+            const Result<std::optional<Light>, std::string_view> light
+                = makeLight(lamp.mRecord, mScene.getOrigin().about(lamp.mPosition), around.mSimulationTime,
+                    static_cast<std::int32_t>(state.mRefNum.mIndex));
+            // The reader refused a record no light is made of; what is left to refuse is a place the game moved the
+            // lamp to, finite and past what a float adds its anchor to.
+            if (!light.isOk())
+            {
+                mScene.refusals().refuse(Refused::Lamp, RefNumName(state.mRefNum).get(), light.error());
+                continue;
+            }
             if (!light.value().has_value())
                 continue;
 
-            mScene.addLight(*light.value());
+            // Of every class, as a light made by hand is: the ring stands under no node whose class a view hides.
+            Light stood = *light.value();
+            stood.mTraits = Shaders::lightTraits(
+                lamp.mBodiless ? Shaders::LIGHT_BODILESS : Shaders::LIGHT_LAMP, Shaders::MASK_EVERY_CLASS);
+            mScene.addLight(stood);
             ++lit;
         }
 

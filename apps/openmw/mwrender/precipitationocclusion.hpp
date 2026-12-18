@@ -1,10 +1,9 @@
-#ifndef OPENMW_MWRENDER_PRECIPITATIONOCCLUSION_H
-#define OPENMW_MWRENDER_PRECIPITATIONOCCLUSION_H
+#pragma once
+
+#include <optional>
 
 #include <osg/Camera>
 #include <osg/Texture2D>
-
-#include <optional>
 
 namespace MWRender
 {
@@ -32,5 +31,3 @@ namespace MWRender
         std::optional<osg::Vec3f> mRange;
     };
 }
-
-#endif

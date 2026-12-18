@@ -1,4 +1,4 @@
-// Every task goes through `./omw [flavour]`, which owns the build directories, `build-<flavour>`,
+// Every task goes through `./omw [flavour]`, which owns the build directories, `out/<flavour>`,
 // and configures each through CMakePresets.json. A task that ran cmake itself would be a second
 // copy of all of it, and finds no cache while `omw` configures the directory afresh.
 [
@@ -14,6 +14,15 @@
   {
     "label": "RTX: seyda-neen-ship (release)",
     "command": "./omw release view --size=2560x1440 --view=seyda-neen-ship",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": true,
+    "reveal": "always",
+    "tags": ["rtx-view"]
+  },
+  {
+    "label": "RTX: seyda-neen-ship, DLSS (release)",
+    "command": "./omw release view --size=2560x1440 --view=seyda-neen-ship --upscaler=dlss",
     "cwd": "$ZED_WORKTREE_ROOT",
     "use_new_terminal": false,
     "allow_concurrent_runs": true,
@@ -59,6 +68,15 @@
     "reveal": "always",
     "tags": ["rtx-view"]
   },
+  {
+    "label": "RTX: seyda-neen-ship, M[FR], DLSS (release)",
+    "command": "./omw release view --size=2560x1440 --view=seyda-neen-ship --replace=config --config=\"$HOME/.config/openmw-mfr\" --upscaler=dlss",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": true,
+    "reveal": "always",
+    "tags": ["rtx-view"]
+  },
   // Nivalis, a Tamriel Rebuilt town the M[FR] profile carries. `--weather` is set over the region
   // the town stands in, so no region id is named here.
   {
@@ -75,6 +93,15 @@
   {
     "label": "RTX: seyda-neen-ship, PBR mods (release)",
     "command": "./omw release view --size=2560x1440 --view=seyda-neen-ship --replace=config --config=\"$HOME/.config/openmw-pbr\"",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": true,
+    "reveal": "always",
+    "tags": ["rtx-view"]
+  },
+  {
+    "label": "RTX: seyda-neen-ship, PBR mods, DLSS (release)",
+    "command": "./omw release view --size=2560x1440 --view=seyda-neen-ship --replace=config --config=\"$HOME/.config/openmw-pbr\" --upscaler=dlss",
     "cwd": "$ZED_WORKTREE_ROOT",
     "use_new_terminal": false,
     "allow_concurrent_runs": true,
@@ -139,6 +166,46 @@
     "allow_concurrent_runs": false,
     "reveal": "always",
     "tags": ["rtx-film"]
+  },
+  // A tour per profile, and one of all three in turn: every land cell and the largest rooms flown, every
+  // fault reported with its place. Out of the tree beside the films, since a tour's findings are a release's
+  // record. The vanilla profile names Morrowind and both expansions. A mod list's tour names what its content is
+  // known to meet (`files/rtx/expected/`), which fails no tour.
+  {
+    "label": "Tour: vanilla with both expansions (release)",
+    "command": "./omw release tour --out=\"$HOME/Videos/openmw-rtx/tours/vanilla\"",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always",
+    "tags": ["rtx-tour"]
+  },
+  {
+    "label": "Tour: M[FR] (release)",
+    "command": "./omw release tour --replace=config --config=\"$HOME/.config/openmw-mfr\" --expected=mfr --out=\"$HOME/Videos/openmw-rtx/tours/mfr\"",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always",
+    "tags": ["rtx-tour"]
+  },
+  {
+    "label": "Tour: PBR mods (release)",
+    "command": "./omw release tour --replace=config --config=\"$HOME/.config/openmw-pbr\" --expected=pbr --out=\"$HOME/Videos/openmw-rtx/tours/pbr\"",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always",
+    "tags": ["rtx-tour"]
+  },
+  {
+    "label": "Tour: all three in turn (release)",
+    "command": "./omw release tour --each=\"vanilla:\" --each=\"mfr:--replace=config --config=$HOME/.config/openmw-mfr --expected=mfr\" --each=\"pbr:--replace=config --config=$HOME/.config/openmw-pbr --expected=pbr\" --out=\"$HOME/Videos/openmw-rtx/tours\"",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always",
+    "tags": ["rtx-tour"]
   },
   {
     "label": "Build: everything",

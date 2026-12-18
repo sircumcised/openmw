@@ -4,16 +4,14 @@
 #include <array>
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
-#include <components/rtx/image/texturedata.hpp>
 #include <components/rtx/image/textureformat.hpp>
 #include <components/rtx/shaders/scene.h>
-#include <components/rtx/shaders/shadingmap.h>
 #include <components/rtxvulkan/device/memory/formats.hpp>
 #include <components/rtxvulkan/shaders/shared/normalspread.h>
-#include <components/rtxvulkan/shaders/shared/tone.h>
 
 namespace Rtx
 {
@@ -27,7 +25,7 @@ namespace Rtx
             next = &structure;
         }
 
-        constexpr std::array<const char*, 8> sRequiredDeviceExtensions{
+        constexpr std::array<const char*, 9> sRequiredDeviceExtensions{
             VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
             VK_KHR_RAY_QUERY_EXTENSION_NAME,
             VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME,
@@ -44,6 +42,11 @@ namespace Rtx
             // hold that fell back to a count would be the one that misses on the first frames of
             // every run — the frames the hold is for.
             VK_KHR_SHADER_CLOCK_EXTENSION_NAME,
+            // What makes a subgroup reconverge where the source's control flow does, which core Vulkan
+            // leaves to the driver: a stage that elects a lane after a branch and broadcasts its answer
+            // reads a lane that may still be apart (`SpirvPin`, which declares the mode on every entry
+            // point of a module that uses a subgroup operation). Roadmap 2024 requires it.
+            VK_KHR_SHADER_MAXIMAL_RECONVERGENCE_EXTENSION_NAME,
         };
 
         constexpr std::array sFaultReport{ VK_EXT_DEVICE_FAULT_EXTENSION_NAME };
@@ -51,10 +54,12 @@ namespace Rtx
         constexpr std::array sMemoryPriority{ VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME };
         constexpr std::array sPageableMemory{ VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME };
         constexpr std::array sPresentFences{ VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME };
+        constexpr std::array sPresentFencesExt{ VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME };
         constexpr std::array sPresentIds{ VK_KHR_PRESENT_ID_EXTENSION_NAME };
         constexpr std::array sPresentWait{ VK_KHR_PRESENT_WAIT_EXTENSION_NAME };
         constexpr std::array sCheckpoints{ VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME };
         constexpr std::array sBufferMarkers{ VK_AMD_BUFFER_MARKER_EXTENSION_NAME };
+        constexpr std::array sCoherentMemory{ VK_AMD_DEVICE_COHERENT_MEMORY_EXTENSION_NAME };
         constexpr std::array sPerformanceQuery{ VK_KHR_PERFORMANCE_QUERY_EXTENSION_NAME };
 
         /// What the registry says a present fence rests on beside core 1.4: the swapchain, which a
@@ -63,6 +68,12 @@ namespace Rtx
         constexpr std::array sMaintainedSwapchain{
             VK_KHR_SWAPCHAIN_EXTENSION_NAME,
             VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME,
+        };
+
+        /// The same in the spelling before the promotion.
+        constexpr std::array sMaintainedSwapchainExt{
+            VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+            VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME,
         };
 
         /// What the registry says a present's id rests on, and a wait for one beside it.
@@ -105,6 +116,10 @@ namespace Rtx
             = [](OptionalFeatures& features) -> VkBaseOutStructure& { return asBase(features.mPresentWait); },
             .mField = [](OptionalFeatures& features) -> VkBool32& { return features.mPresentWait.presentWait; },
         };
+        constexpr OptionalFeature sCoherentFeature{
+            .mStructure = [](OptionalFeatures& features) -> VkBaseOutStructure& { return asBase(features.mCoherent); },
+            .mField = [](OptionalFeatures& features) -> VkBool32& { return features.mCoherent.deviceCoherentMemory; },
+        };
         constexpr OptionalFeature sPerformanceQueryFeature{
             .mStructure
             = [](OptionalFeatures& features) -> VkBaseOutStructure& { return asBase(features.mPerformanceQuery); },
@@ -115,7 +130,7 @@ namespace Rtx
 
         constexpr std::array sOptionalExtensions{
             // Turns a device loss from "the driver said no" into where it faulted: the addresses,
-            // how precisely they are known, and what the vendor adds. `Device::describeFault` is
+            // how precisely they are known, and what the vendor adds. `FaultReport::describeFault` is
             // what reads it.
             OptionalExtensions{ .mOption = DeviceOption::FaultReport,
                 .mExtensions = sFaultReport,
@@ -123,8 +138,7 @@ namespace Rtx
                 .mFeature = &sFaultFeature },
             // What the driver says is left, which the heap's own size does not. A budget moves
             // with whatever else is on the card, and it is the figure a residency decision belongs
-            // against — most of all on a card whose host-visible heap is a couple of hundred
-            // megabytes. `MemoryAllocator` is what reads it.
+            // against. `MemoryAllocator` is what reads it.
             OptionalExtensions{ DeviceOption::MemoryBudget, sMemoryBudget, {} },
             // A priority on each allocation, which a driver that has to move video memory out
             // under pressure moves the lowest of first: content below what the frame holds —
@@ -147,6 +161,13 @@ namespace Rtx
                 .mExtensions = sPresentFences,
                 .mNeeds = sMaintainedSwapchain,
                 .mFeature = &sPresentFencesFeature },
+            // The same before its promotion, whose structures are the promoted ones under another
+            // name; `Device` takes it only where the promoted spelling is not offered, since both would
+            // chain the one feature structure twice.
+            OptionalExtensions{ .mOption = DeviceOption::PresentFencesExt,
+                .mExtensions = sPresentFencesExt,
+                .mNeeds = sMaintainedSwapchainExt,
+                .mFeature = &sPresentFencesFeature },
             // An id on each present, which is what a wait for one names. Read only for the wait.
             OptionalExtensions{ .mOption = DeviceOption::PresentIds,
                 .mExtensions = sPresentIds,
@@ -160,13 +181,20 @@ namespace Rtx
                 .mNeeds = sIdentifiedSwapchain,
                 .mFeature = &sPresentWaitFeature },
             // A marker the queue remembers passing, so a device loss names the last zone each
-            // stage reached rather than an address: `GpuTimer::open` sets one per zone in a build
-            // that names things, and `Device::describeFault` reads them back.
-            OptionalExtensions{ DeviceOption::Checkpoints, sCheckpoints, {}, sDebugNames },
+            // stage reached rather than an address: `GpuTimer::open` sets one per zone where the run
+            // asks (`DeviceReport::mBreadcrumbs`), and `FaultReport::describeFault` reads them back.
+            OptionalExtensions{ DeviceOption::Checkpoints, sCheckpoints, {} },
             // The same for the drivers that have no checkpoints: AMD's own and RADV. A number
             // written at a stage and not a pointer, so the host keeps what each number names
             // (`MarkerRing`).
-            OptionalExtensions{ DeviceOption::BufferMarkers, sBufferMarkers, {}, sDebugNames },
+            OptionalExtensions{ DeviceOption::BufferMarkers, sBufferMarkers, {} },
+            // The markers written past the device's caches, into memory the host reads as the queue
+            // left it: a cached marker a hang never flushed named a zone the queue had long passed,
+            // as AMD's guide to its crash markers warns. After the markers, which it rests on.
+            OptionalExtensions{ .mOption = DeviceOption::UncachedMarkers,
+                .mExtensions = sCoherentMemory,
+                .mNeeds = sBufferMarkers,
+                .mFeature = &sCoherentFeature },
             // The device's own counters of a stretch of work, which `ZoneCounters` reads around each
             // zone. Taken only where the run asks (`DeviceReport::mCounters`): the profiling lock
             // it holds is the whole device's.
@@ -239,6 +267,10 @@ namespace Rtx
                 } },
             RequiredFeature{ "shaderSampledImageArrayNonUniformIndexing",
                 +[](DeviceFeatures& f) -> VkBool32& { return f.mVulkan12.shaderSampledImageArrayNonUniformIndexing; } },
+            // The frame's zones' timestamps are reset from the host once a frame (`GpuTimer::beginFrame`), and so
+            // are the counters, which a command buffer that begins a performance query may not reset. Core in 1.2.
+            RequiredFeature{
+                "hostQueryReset", +[](DeviceFeatures& f) -> VkBool32& { return f.mVulkan12.hostQueryReset; } },
             RequiredFeature{
                 "scalarBlockLayout", +[](DeviceFeatures& f) -> VkBool32& { return f.mVulkan12.scalarBlockLayout; } },
 
@@ -280,24 +312,55 @@ namespace Rtx
                 +[](DeviceFeatures& f) -> VkBool32& { return f.mPipelineExecutable.pipelineExecutableInfo; } },
             RequiredFeature{
                 "shaderDeviceClock", +[](DeviceFeatures& f) -> VkBool32& { return f.mShaderClock.shaderDeviceClock; } },
+            RequiredFeature{ "shaderMaximalReconvergence",
+                +[](DeviceFeatures& f) -> VkBool32& { return f.mMaximalReconvergence.shaderMaximalReconvergence; } },
         };
     }
 
     namespace
     {
-        constexpr std::array sRequiredFormats{
-            // The shading estimate is written by a dispatch straight into the sixteen-bit map the
-            // trace samples — `ShadingPass` — and a sixteen-bit unorm as a storage image is one of
-            // the features Vulkan leaves optional.
-            RequiredFormat{
-                toVulkanFormat(SHADING_MAP_FORMAT), VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT, "the shading map's dispatch" },
-            // And a normal map's spread into its byte, the same way — `NormalSpreadPass`.
-            RequiredFormat{ toVulkanFormat(NORMAL_SPREAD_FORMAT), VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT,
-                "the normal spread's dispatch" },
-            // And the curve's sixteen-bit picture of a summed frame, the same way — `TONE_DEEP_FORMAT`.
-            RequiredFormat{ toVulkanFormat(TONE_DEEP_FORMAT), VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT,
-                "the summed picture's sixteen bits" },
+        constexpr std::size_t sOptionalStorageCount = static_cast<std::size_t>(
+            std::ranges::count(sStorageFormats, StorageSupport::Optional, &StorageFormatRow::mSupport));
+
+        /// What a device short of one optional row is told it lacks, the row's qualifier after the words.
+        struct StoredFor
+        {
+            static constexpr std::string_view sWords = "storage images of ";
+
+            std::array<char, 32> mChars{};
+            std::size_t mLength = 0;
         };
+
+        constexpr std::array<StoredFor, sOptionalStorageCount> sStoredFor = [] {
+            std::array<StoredFor, sOptionalStorageCount> all{};
+            std::size_t at = 0;
+            for (const StorageFormatRow& row : sStorageFormats)
+            {
+                if (row.mSupport != StorageSupport::Optional)
+                    continue;
+                StoredFor& one = all.at(at++);
+                for (const std::string_view part : { StoredFor::sWords, row.mQualifier })
+                    for (const char letter : part)
+                        one.mChars.at(one.mLength++) = letter;
+            }
+            return all;
+        }();
+
+        /// **The storage table's optional rows, and nothing written beside it**: a format a kernel stores in is
+        /// asked of a device by being a row (`StorageSupport`).
+        constexpr std::array<RequiredFormat, sOptionalStorageCount> sRequiredFormats = [] {
+            std::array<RequiredFormat, sOptionalStorageCount> required{};
+            std::size_t at = 0;
+            for (const StorageFormatRow& row : sStorageFormats)
+            {
+                if (row.mSupport != StorageSupport::Optional)
+                    continue;
+                required.at(at) = RequiredFormat{ row.mVulkan, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT,
+                    std::string_view(sStoredFor.at(at).mChars.data(), sStoredFor.at(at).mLength) };
+                ++at;
+            }
+            return required;
+        }();
     }
 
     std::span<const RequiredFormat> getRequiredFormats()
@@ -324,7 +387,6 @@ namespace Rtx
                     continue;
                 const std::string named(traitsOf(format).mName);
                 add(toVulkanFormat(format), sUploadedTextureUsage, 0, "files in " + named);
-                add(withoutCurve(toVulkanFormat(format)), sUploadedTextureUsage, 0, "chains completed from " + named);
             }
 
             const VkFormat written = toVulkanFormat(TEXTURE_WRITTEN_FORMAT);
@@ -332,6 +394,7 @@ namespace Rtx
                 VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT,
                 "textures written under a curve");
             add(written, sWrittenTextureUsage, 0, "textures written");
+            add(toVulkanFormat(NORMAL_SPREAD_FORMAT), sWrittenTextureUsage, 0, "normal maps' spreads");
             return made;
         }();
         return images;
@@ -352,6 +415,9 @@ namespace Rtx
         const auto has
             = [&](const char* extension) { return every || std::ranges::find(offered, extension) != offered.end(); };
         void* next = nullptr;
+        if (has(VK_KHR_SHADER_MAXIMAL_RECONVERGENCE_EXTENSION_NAME))
+            chain(next, mMaximalReconvergence,
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_MAXIMAL_RECONVERGENCE_FEATURES_KHR);
         if (has(VK_KHR_SHADER_CLOCK_EXTENSION_NAME))
             chain(next, mShaderClock, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_CLOCK_FEATURES_KHR);
         if (has(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME))
@@ -374,6 +440,16 @@ namespace Rtx
         chain(next, mFeatures2, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
     }
 
+    std::string describeTaken(const std::span<const bool> taken)
+    {
+        std::string said;
+        for (std::size_t at = 0; at < taken.size(); ++at)
+            if (taken[at])
+                said
+                    += (said.empty() ? "" : ", ") + std::string(sDeviceOptionNames.name(static_cast<DeviceOption>(at)));
+        return said.empty() ? "none" : said;
+    }
+
     OptionalFeatures::OptionalFeatures()
     {
         // Each is chained where the device took its option, and not here: a structure in the chain
@@ -384,6 +460,7 @@ namespace Rtx
         mPresentFences.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_KHR;
         mPresentIds.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR;
         mPresentWait.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR;
+        mCoherent.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COHERENT_MEMORY_FEATURES_AMD;
         mPerformanceQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PERFORMANCE_QUERY_FEATURES_KHR;
     }
 

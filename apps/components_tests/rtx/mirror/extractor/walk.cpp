@@ -1,5 +1,6 @@
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <span>
@@ -11,6 +12,7 @@
 
 #include <osg/Array>
 #include <osg/FrontFace>
+#include <osg/Geometry>
 #include <osg/Group>
 #include <osg/LOD>
 #include <osg/Math>
@@ -20,6 +22,7 @@
 #include <osg/Matrixf>
 #include <osg/Node>
 #include <osg/NodeVisitor>
+#include <osg/PolygonMode>
 #include <osg/Sequence>
 #include <osg/StateAttribute>
 #include <osg/StateSet>
@@ -43,7 +46,9 @@
 #include <components/rtx/scene/refusal.hpp>
 #include <components/rtx/scene/refusals.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
+#include <components/rtx/scene/sceneidentities.hpp>
 #include <components/sceneutil/extradata.hpp>
+#include <components/sceneutil/stableidentity.hpp>
 
 #include "fixture.hpp"
 
@@ -55,7 +60,7 @@ namespace Rtx::Testing
         {
             osg::ref_ptr<osg::Group> root = new osg::Group;
             root->addChild(makeQuad());
-            root->addChild(makeQuad());
+            root->addChild(makeQuad(1.0f));
 
             const ExtractionStats stats = walk(*root);
 
@@ -65,15 +70,33 @@ namespace Rtx::Testing
             EXPECT_EQ(mScene.meshes().getTriangleCount(), 4u);
         }
 
-        /// **What a content file describes and this renderer cannot take is refused per drawable,
-        /// once, and the walk goes on.** The quad beside the refused mesh stands. Each is refused to
-        /// the scene once, however many walks meet it, and the walk after reads the drawable no
-        /// more. A mesh past one block is one such, and a triangle naming a vertex its drawable does
-        /// not have is another, which read on would have been a read past the positions and a
-        /// fault on the device.
+        /// **Two drawables of one geometry are one mesh**, placed twice (`SceneDesc::addMesh`): two clones of a model
+        /// the resource cache loaded twice, say, whose drawables are two objects. A third of another geometry is
+        /// another mesh.
+        TEST_F(RtxSceneExtractorTest, twoDrawablesOfOneGeometryAreOneMeshPlacedTwice)
+        {
+            osg::ref_ptr<osg::Group> root = new osg::Group;
+            root->addChild(makeQuad());
+            root->addChild(makeQuad());
+            root->addChild(makeQuad(1.0f));
+
+            const ExtractionStats stats = walk(*root);
+
+            EXPECT_EQ(stats.mInstances, 3u);
+            EXPECT_EQ(mScene.meshes().getLiveCount(), 2u) << "one geometry made two meshes";
+            EXPECT_EQ(mScene.meshes().getTriangleCount(), 4u);
+            EXPECT_EQ(mScene.placements().getRows()[PlacementIndex(0)].mInstance.mMesh,
+                mScene.placements().getRows()[PlacementIndex(1)].mInstance.mMesh);
+        }
+
+        /// **What a content file describes and this renderer cannot take is refused per drawable, once, and the walk
+        /// goes on.** The quad beside the refused mesh stands, and the walk after reads the drawable no more. A mesh
+        /// past one block is one such, and a triangle naming a vertex its drawable does not have is another (read
+        /// on, a read past the positions and a device fault).
         ///
-        /// **And a heat haze is left out whole, and says so**: a branch `SceneUtil::setupDistortion`
-        /// set up draws into the rasterizer's distortion buffer alone, so its quad is no instance.
+        /// **And a heat haze is left out whole, and says so**: a branch `SceneUtil::setupDistortion` set up draws into
+        /// the rasterizer's distortion buffer alone, so its quad is no instance. So is a quad a wireframe draws as
+        /// lines, which have no width a ray can meet.
         TEST_F(RtxSceneExtractorTest, aMeshThisCannotBuildIsRefusedOnceAndTheWalkGoesOn)
         {
             osg::ref_ptr<osg::Group> haze = new osg::Group;
@@ -86,15 +109,19 @@ namespace Rtx::Testing
             root->addChild(makeIndexPastItsVertices());
             root->addChild(makeQuad());
             root->addChild(haze);
+            osg::ref_ptr<osg::Geometry> wire = makeQuad();
+            wire->getOrCreateStateSet()->setAttribute(
+                new osg::PolygonMode(osg::PolygonMode::FRONT_AND_BACK, osg::PolygonMode::LINE));
+            root->addChild(wire);
 
             const ExtractionStats first = walk(*root);
-            EXPECT_EQ(mScene.refusals().count(Refused::Mesh), 3u);
+            EXPECT_EQ(mScene.refusals().count(Refused::Mesh), 4u);
             EXPECT_EQ(first.mMeshesAdded, 1u);
             EXPECT_EQ(first.mInstances, 1u);
             mExtractor.retire();
 
             const ExtractionStats second = walk(*root);
-            EXPECT_EQ(mScene.refusals().count(Refused::Mesh), 3u) << "a refused drawable is refused once";
+            EXPECT_EQ(mScene.refusals().count(Refused::Mesh), 4u) << "a refused drawable is refused once";
             EXPECT_EQ(second.mMeshesAdded, 0u);
             EXPECT_EQ(second.mMeshesReused, 1u);
             EXPECT_EQ(second.mInstances, 1u);
@@ -107,16 +134,15 @@ namespace Rtx::Testing
 
         /// A flipbook shows one frame at a time, and this walk is what advances it.
         ///
-        /// **`NifOsg` builds an `osg::Sequence` for every `NiFltAnimationNode`** — Morrowind's fires,
-        /// forges and lava flows. A sequence hands over every child under `TRAVERSE_ALL_CHILDREN`,
-        /// so all of its frames are traced at once and in the same place, and the branch of
-        /// `Sequence::traverse` that moves its clock is never reached.
+        /// **`NifOsg` builds an `osg::Sequence` for every `NiFltAnimationNode`** (Morrowind's fires, forges and lava
+        /// flows). Under `TRAVERSE_ALL_CHILDREN` it hands over every child, so all frames are traced at once in the
+        /// same place, and the branch of `Sequence::traverse` that moves its clock is never reached.
         ///
-        /// Two frames a second apart, read at two times. One instance each time, and the second
-        /// read is the other frame. Both halves are claimed: honouring it without stepping it shows
-        /// frame zero for ever, and stepping it without honouring it shows both frames at once.
+        /// Two frames a second apart, read at two times: one instance each time, the second read being the other
+        /// frame. Honouring it without stepping shows frame zero for ever; stepping without honouring shows both.
         TEST_F(RtxSceneExtractorTest, aFlipbookShowsOneFrameAndThisWalkIsWhatAdvancesIt)
         {
+            Rtx::SceneIdentities identities;
             osg::ref_ptr<osg::MatrixTransform> first = new osg::MatrixTransform(osg::Matrix::translate(10.0, 0.0, 0.0));
             first->addChild(makeQuad());
             osg::ref_ptr<osg::MatrixTransform> second
@@ -134,16 +160,16 @@ namespace Rtx::Testing
 
             // A scene of its own each time, because the claim is what one walk put there. The clock
             // is the node's, so it carries across the two.
-            const auto shownAt = [&frames](double seconds) {
-                Rtx::SceneDesc scene;
-                WalkContext context{ .mSpecular = SpecularLayout::Classic };
-                SceneExtractor extractor(scene, context, sSubjectExtractorRoom);
-                extractor.setSimulationTime(seconds, 0.0);
-                extractor.extract(*frames, osg::Matrixf::identity(), 0);
+            const auto shownAt = [&frames, &identities](double seconds) {
+                Rtx::SceneDesc scene(identities);
+                WalkContext context{};
+                SceneExtractor extractor(scene, context, sSubjectExtractorRoom, HoldTier::Shown);
+                extractor.stepClock(seconds, 0.0);
+                extractor.extract(*frames, osg::Matrixd::identity(), 0);
 
                 std::vector<osg::Vec3f> placed;
                 for (const PlacementRow& row : scene.placements().getRows())
-                    placed.push_back(osg::Vec3f(0.0f, 0.0f, 0.0f) * row.mInstance.mTransform);
+                    placed.push_back(row.mInstance.mTransform.getTrans().narrowed());
 
                 return placed;
             };
@@ -154,23 +180,21 @@ namespace Rtx::Testing
                 << "and a second later the clock has moved on to the other";
         }
 
-        /// A walk leaves out a subtree the mask it was given excludes, and reaches every node until
-        /// it is given one.
+        /// A walk leaves out a subtree the mask it was given excludes, and reaches every node until it is given one.
         ///
-        /// **The owner states the mask and this component never derives it.** The bit a hidden node
-        /// carries is the engine's own — `MWRender::Mask_UpdateVisitor` — which this side cannot
-        /// name, and a default that asked `NifOsg::Loader` for it answered with whatever the loader
-        /// has been told by the moment the extractor is built. In the game it has been told
-        /// nothing: the renderer is built before the rendering manager that tells it, so every node
-        /// a `NifOsg::VisController` hides is walked, placed and traced.
+        /// **The owner states the mask and this component never derives it.** The bit a hidden node carries is the
+        /// engine's own (`MWRender::Mask_UpdateVisitor`), which this side cannot name, and a default asking
+        /// `NifOsg::Loader` for it would answer with whatever the loader has been told when the extractor is built:
+        /// in the game nothing yet, since the renderer is built before the rendering manager that tells it, so every
+        /// node a `NifOsg::VisController` hides would be walked, placed and traced.
         ///
-        /// The marked node carries a real bit rather than none, so only a walk that honours the
-        /// mask it was handed can tell the three runs apart.
+        /// The marked node carries a real bit rather than none, so only a walk honouring its mask tells the runs apart.
         TEST_F(RtxSceneExtractorTest, aWalkLeavesOutWhatTheMaskItWasGivenExcludes)
         {
+            Rtx::SceneIdentities identities;
             constexpr osg::Node::NodeMask marked = 1u << 3;
 
-            const auto instancesUnder = [](std::optional<osg::Node::NodeMask> mask) {
+            const auto instancesUnder = [&identities](std::optional<osg::Node::NodeMask> mask) {
                 osg::ref_ptr<osg::Group> quiet = new osg::Group;
                 quiet->setNodeMask(marked);
                 quiet->addChild(makeQuad());
@@ -179,13 +203,13 @@ namespace Rtx::Testing
                 root->addChild(quiet);
                 root->addChild(makeQuad());
 
-                Rtx::SceneDesc scene;
-                WalkContext context{ .mSpecular = SpecularLayout::Classic };
-                SceneExtractor extractor(scene, context, sSubjectExtractorRoom);
+                Rtx::SceneDesc scene(identities);
+                WalkContext context{};
+                SceneExtractor extractor(scene, context, sSubjectExtractorRoom, HoldTier::Shown);
                 if (mask.has_value())
                     extractor.setTraversalMask(*mask);
 
-                return extractor.extract(*root, osg::Matrixf::identity(), 0).mInstances;
+                return extractor.extract(*root, osg::Matrixd::identity(), 0).mInstances;
             };
 
             EXPECT_EQ(instancesUnder(~marked), 1u) << "the marked subtree is not in the picture";
@@ -193,10 +217,9 @@ namespace Rtx::Testing
             EXPECT_EQ(instancesUnder(std::nullopt), 2u) << "which is what an extractor nobody told walks with";
         }
 
-        /// The same geometry under two parents is one mesh and two placements. Getting this wrong is
-        /// not a cosmetic waste: OpenMW's resource cache hands out the same object for every
-        /// reference to a model, so a cell of a hundred identical crates would build a hundred
-        /// acceleration structures.
+        /// The same geometry under two parents is one mesh and two placements. OpenMW's resource cache hands out the
+        /// same object for every reference to a model, so a cell of a hundred identical crates would otherwise build
+        /// a hundred acceleration structures.
         TEST_F(RtxSceneExtractorTest, sharedGeometryIsOneMeshPlacedTwice)
         {
             osg::ref_ptr<osg::Geometry> quad = makeQuad();
@@ -214,25 +237,24 @@ namespace Rtx::Testing
 
             EXPECT_EQ(stats.mMeshesAdded, 1u);
             EXPECT_EQ(stats.mMeshesReused, 1u);
-            const std::span<const Rtx::PlacementRow> placed = mScene.placements().getRows();
+            const auto placed = mScene.placements().getRows();
             ASSERT_EQ(placed.size(), 2u);
-            EXPECT_EQ(placed[0].mInstance.mMesh, placed[1].mInstance.mMesh);
+            EXPECT_EQ(placed[PlacementIndex(0)].mInstance.mMesh, placed[PlacementIndex(1)].mInstance.mMesh);
 
-            EXPECT_EQ(placedAt(mScene, 0), osg::Vec3f(10.0f, 0.0f, 0.0f));
-            EXPECT_EQ(placedAt(mScene, 1), osg::Vec3f(0.0f, 20.0f, 0.0f));
+            EXPECT_EQ(placedAt(mScene, PlacementIndex(0)), osg::Vec3f(10.0f, 0.0f, 0.0f));
+            EXPECT_EQ(placedAt(mScene, PlacementIndex(1)), osg::Vec3f(0.0f, 20.0f, 0.0f));
         }
 
-        /// **A branch a switch has turned off is not in the picture, and `osg::Switch::traverse`
-        /// does not say so** — under `TRAVERSE_ALL_CHILDREN` it visits every child it has. Left
-        /// alone, `MWRender`'s `DayNightCallback` traces the night lamp at noon and the day mesh at
-        /// midnight at the same time, and a harvested plant is traced through the unharvested one it
-        /// replaced.
+        /// **A branch a switch has turned off is not in the picture, and `osg::Switch::traverse` does not say so**:
+        /// under `TRAVERSE_ALL_CHILDREN` it visits every child. Left alone, `MWRender`'s `DayNightCallback` would
+        /// trace the night lamp at noon and the day mesh at midnight together, and a harvested plant through the
+        /// unharvested one it replaced.
         TEST_F(RtxSceneExtractorTest, onlyTheBranchASwitchHasOnIsMirrored)
         {
             osg::ref_ptr<osg::MatrixTransform> day = new osg::MatrixTransform(osg::Matrix::translate(10.0, 0.0, 0.0));
             day->addChild(makeQuad());
             osg::ref_ptr<osg::MatrixTransform> night = new osg::MatrixTransform(osg::Matrix::translate(0.0, 20.0, 0.0));
-            night->addChild(makeQuad());
+            night->addChild(makeQuad(1.0f));
 
             osg::ref_ptr<osg::Switch> root = new osg::Switch;
             root->addChild(day);
@@ -246,7 +268,7 @@ namespace Rtx::Testing
             EXPECT_EQ(noon.mMeshesAdded, 1u);
             EXPECT_EQ(noon.mInstances, 1u);
             ASSERT_EQ(mScene.placements().getRows().size(), 1u);
-            EXPECT_EQ(placedAt(mScene, 0), osg::Vec3f(10.0f, 0.0f, 0.0f));
+            EXPECT_EQ(placedAt(mScene, PlacementIndex(0)), osg::Vec3f(10.0f, 0.0f, 0.0f));
 
             root->setSingleChildOn(1);
             mScene.clearPlacement();
@@ -256,21 +278,19 @@ namespace Rtx::Testing
             EXPECT_EQ(midnight.mMeshesReused, 0u);
             EXPECT_EQ(midnight.mInstances, 1u);
 
-            // The branch that went off is standing until the sweep, which is what any placement
-            // leaving the graph costs — and gone after it, in its own slot rather than by
-            // renumbering the one that arrived.
+            // The branch that went off stands until the sweep, as any placement leaving the graph does, and is gone
+            // after it in its own slot rather than by renumbering the one that arrived.
             EXPECT_EQ(mExtractor.retire().mMeshes, 1u);
             EXPECT_EQ(mScene.placements().getCounts().mPlaced, 1u);
             ASSERT_EQ(mScene.placements().getRows().size(), 2u);
-            EXPECT_FALSE(mScene.placements().isPlaced(0)) << "the day branch outlived the sweep";
-            ASSERT_TRUE(mScene.placements().isPlaced(1));
-            EXPECT_EQ(placedAt(mScene, 1), osg::Vec3f(0.0f, 20.0f, 0.0f));
+            EXPECT_FALSE(mScene.placements().isPlaced(PlacementIndex(0))) << "the day branch outlived the sweep";
+            ASSERT_TRUE(mScene.placements().isPlaced(PlacementIndex(1)));
+            EXPECT_EQ(placedAt(mScene, PlacementIndex(1)), osg::Vec3f(0.0f, 20.0f, 0.0f));
         }
 
-        /// **An LOD stands its nearest level and nothing else, wherever the eye is**, and
-        /// `osg::LOD::traverse` does not say so either: under `TRAVERSE_ALL_CHILDREN` every level is
-        /// visited, and a `NiLODNode` would be traced with all of its budgets standing at once. The
-        /// level is the one whose range starts nearest, whatever order the loader left them in.
+        /// **An LOD stands its nearest level and nothing else, wherever the eye is**, and `osg::LOD::traverse` does
+        /// not say so either: under `TRAVERSE_ALL_CHILDREN` every level is visited, so a `NiLODNode` would stand all
+        /// its budgets at once. The level is the one whose range starts nearest, whatever order the loader left.
         TEST_F(RtxSceneExtractorTest, onlyTheNearestLevelOfAnLodIsMirrored)
         {
             osg::ref_ptr<osg::MatrixTransform> far = new osg::MatrixTransform(osg::Matrix::translate(10.0, 0.0, 0.0));
@@ -287,7 +307,7 @@ namespace Rtx::Testing
             EXPECT_EQ(stats.mMeshesAdded, 1u) << "the far level was read";
             EXPECT_EQ(stats.mInstances, 1u);
             ASSERT_EQ(mScene.placements().getRows().size(), 1u);
-            EXPECT_EQ(placedAt(mScene, 0), osg::Vec3f(0.0f, 20.0f, 0.0f)) << "the far level stands";
+            EXPECT_EQ(placedAt(mScene, PlacementIndex(0)), osg::Vec3f(0.0f, 20.0f, 0.0f)) << "the far level stands";
         }
 
         TEST_F(RtxSceneExtractorTest, theRootTransformIsAppliedAfterTheGraphsOwn)
@@ -299,7 +319,8 @@ namespace Rtx::Testing
 
             // The quad's (1,1,0) corner doubles to (2,2,0), then rises by five.
             ASSERT_EQ(mScene.placements().getRows().size(), 1u);
-            EXPECT_EQ(osg::Vec3f(1.0f, 1.0f, 0.0f) * mScene.placements().getRows()[0].mInstance.mTransform,
+            EXPECT_EQ(osg::Vec3f(1.0f, 1.0f, 0.0f)
+                    * SceneOrigin().about(mScene.placements().getRows()[PlacementIndex(0)].mInstance.mTransform),
                 osg::Vec3f(2.0f, 2.0f, 5.0f));
         }
 
@@ -320,7 +341,8 @@ namespace Rtx::Testing
             walk(*scale);
 
             ASSERT_EQ(mScene.placements().getRows().size(), 1u);
-            const osg::Matrixf& place = mScene.placements().getRows()[0].mInstance.mTransform;
+            const osg::Matrixf place
+                = SceneOrigin().about(mScene.placements().getRows()[PlacementIndex(0)].mInstance.mTransform);
 
             // (1,0,0) shifts to (4,0,0), turns to (0,4,0), and scales to (0,8,0). Order is the whole
             // of what this asserts: composed the other way round it would be (0,2,0) moved to
@@ -338,13 +360,12 @@ namespace Rtx::Testing
             EXPECT_NEAR(origin.z(), 0.0f, 1e-4f);
         }
 
-        /// A transform that reads the visitor it is handed, the way `MWRender::CameraRelativeTransform`
-        /// does to catch the eye point off a cull — and, like it, without checking for null first.
+        /// A transform that reads the visitor it is handed, as `MWRender::CameraRelativeTransform` does to catch the
+        /// eye point off a cull, and without checking for null first.
         ///
-        /// **The sky is one of these, and it is why the walk hands its visitor over.**
-        /// `osg::computeLocalToWorld` passes null, which is safe only because it never reaches a
-        /// transform with no drawable below it; a visitor accumulating on the way down enters every
-        /// one, and this crashed the game on the frame the sky first came into view.
+        /// **The sky is one of these, and it is why the walk hands its visitor over.** `osg::computeLocalToWorld`
+        /// passes null, which is safe only because it never reaches a transform with no drawable below it; a visitor
+        /// accumulating on the way down enters every one, which crashed the game when the sky first came into view.
         class VisitorReadingTransform : public osg::MatrixTransform
         {
         public:
@@ -369,18 +390,15 @@ namespace Rtx::Testing
 
             // And it still placed what was under it, at the transform it asked for.
             ASSERT_EQ(mScene.placements().getCounts().mPlaced, 1u);
-            EXPECT_EQ(placedAt(mScene, 0), osg::Vec3f(0.0f, 0.0f, 4.0f));
+            EXPECT_EQ(placedAt(mScene, PlacementIndex(0)), osg::Vec3f(0.0f, 0.0f, 4.0f));
         }
 
-        /// A billboard turns toward the eye the walk was told, and stays where it stands under a
-        /// walk told none.
+        /// A billboard turns toward the eye the walk was told, and stays where it stands under a walk told none.
         ///
-        /// **`NifOsg::AutoTransform` turns only under a cull visitor**, and this walk is none: handed
-        /// itself it keeps the rotation a cull last left, which here is the one the file was
-        /// authored with. `RigidFaceCamera` maps the node's own +Z onto the look and its own +Y
-        /// onto the up, so what is asserted is the placed axes against the eye handed in, under two
-        /// eyes and under a parent that moves the node — the eye is taken into the node's own frame
-        /// first.
+        /// **`NifOsg::AutoTransform` turns only under a cull visitor**, and this walk is none: handed itself it keeps
+        /// the rotation a cull last left, here the one the file was authored with. `RigidFaceCamera` maps the node's
+        /// +Z onto the look and +Y onto the up, so the placed axes are asserted against the eye handed in, under two
+        /// eyes and under a parent that moves the node: the eye is taken into the node's own frame first.
         TEST_F(RtxSceneExtractorTest, aBillboardTurnsTowardTheEyeTheWalkWasTold)
         {
             // Built as the loader builds one, from a record: an `AutoTransform` made from nothing
@@ -398,11 +416,12 @@ namespace Rtx::Testing
             parent->addChild(billboard);
 
             const auto axesUnder = [&](const std::optional<ViewBasis>& eye, std::size_t frame) {
-                mExtractor.setEye(eye);
+                mEye = std::optional<ViewBasis>(eye);
                 mScene.clearPlacement();
                 walk(*parent, 0, frame);
                 EXPECT_EQ(mScene.placements().getCounts().mPlaced, 1u);
-                const osg::Matrixf& place = mScene.placements().getRows()[0].mInstance.mTransform;
+                const osg::Matrixf place
+                    = SceneOrigin().about(mScene.placements().getRows()[PlacementIndex(0)].mInstance.mTransform);
                 return std::pair(osg::Matrixf::transform3x3(osg::Vec3f(0.0f, 0.0f, 1.0f), place),
                     osg::Matrixf::transform3x3(osg::Vec3f(0.0f, 1.0f, 0.0f), place));
             };
@@ -422,22 +441,23 @@ namespace Rtx::Testing
             // An eye looking along +y with z up: the node's z lands on the look and its y on the up,
             // whatever the parent did.
             const auto [towardY, upZ] = axesUnder(
-                ViewBasis{ .mOrigin = osg::Vec3f(0.0f, -100.0f, 0.0f), .mForward = osg::Vec3f(0.0f, 1.0f, 0.0f) }, 2);
+                ViewBasis{ .mEye = Misc::WorldPosition(0.0, -100.0, 0.0), .mForward = osg::Vec3f(0.0f, 1.0f, 0.0f) },
+                2);
             expectAxis(towardY, osg::Vec3f(0.0f, 1.0f, 0.0f), "z toward an eye looking along y");
             expectAxis(upZ, osg::Vec3f(0.0f, 0.0f, 1.0f), "y up for an eye looking along y");
 
             // And an eye looking along -x turns it the other way.
             const auto [towardX, upStill] = axesUnder(
-                ViewBasis{ .mOrigin = osg::Vec3f(100.0f, 0.0f, 0.0f), .mForward = osg::Vec3f(-1.0f, 0.0f, 0.0f) }, 3);
+                ViewBasis{ .mEye = Misc::WorldPosition(100.0, 0.0, 0.0), .mForward = osg::Vec3f(-1.0f, 0.0f, 0.0f) },
+                3);
             expectAxis(towardX, osg::Vec3f(-1.0f, 0.0f, 0.0f), "z toward an eye looking along -x");
             expectAxis(upStill, osg::Vec3f(0.0f, 0.0f, 1.0f), "y up for an eye looking along -x");
         }
 
-        /// **A place that is not finite stands nothing, and a billboard under a scale of nought
-        /// stands where it was authored.** The billboard's frame has no inverse, so the eye has no
-        /// way into it: inverted anyway, the eye was a NaN and so was the placement, every element.
-        /// Under a scale of nought it is a quad of no size, placed and finite. A transform of a NaN
-        /// is refused once by the drawable's name, and walked again it is not refused twice.
+        /// **A place that is not finite stands nothing, and a billboard under a scale of nought stands where it was
+        /// authored.** The billboard's frame has no inverse, so the eye has no way into it (inverted anyway it was a
+        /// NaN, and so was the placement); under a scale of nought it is a quad of no size, placed and finite. A
+        /// transform of a NaN is refused once by the drawable's name, and not again on a second walk.
         TEST_F(RtxSceneExtractorTest, aPlaceThatIsNotFiniteStandsNothingAndABillboardWithNoInverseStandsStill)
         {
             osg::Matrix broken;
@@ -465,12 +485,13 @@ namespace Rtx::Testing
             osg::ref_ptr<osg::MatrixTransform> collapsed = new osg::MatrixTransform(osg::Matrix::scale(0.0, 0.0, 0.0));
             collapsed->addChild(billboard);
 
-            mExtractor.setEye(
-                ViewBasis{ .mOrigin = osg::Vec3f(0.0f, -100.0f, 0.0f), .mForward = osg::Vec3f(0.0f, 1.0f, 0.0f) });
+            mEye = std::optional<ViewBasis>(
+                ViewBasis{ .mEye = Misc::WorldPosition(0.0, -100.0, 0.0), .mForward = osg::Vec3f(0.0f, 1.0f, 0.0f) });
             mScene.clearPlacement();
             walk(*collapsed, 0, 3);
             ASSERT_EQ(mScene.placements().getCounts().mPlaced, 1u);
-            EXPECT_TRUE(isFinite(mScene.placements().getRows()[0].mInstance.mTransform))
+            EXPECT_TRUE(
+                isFinite(SceneOrigin().about(mScene.placements().getRows()[PlacementIndex(0)].mInstance.mTransform)))
                 << "a billboard with no inverse was placed through one";
             EXPECT_EQ(mScene.refusals().count(Refused::Mesh), 1u) << "a quad of no size was refused";
             mExtractor.retire();
@@ -484,9 +505,9 @@ namespace Rtx::Testing
                 osg::Vec3d(10.0, -50.0, 5.0), osg::Vec3d(10.0, 50.0, 5.0), osg::Vec3d(0.0, 0.0, 1.0));
             const ViewBasis eye = viewBasisOf(osg::Matrixd::inverse(view)).value();
 
-            EXPECT_NEAR(eye.mOrigin.x(), 10.0f, 1e-4f);
-            EXPECT_NEAR(eye.mOrigin.y(), -50.0f, 1e-4f);
-            EXPECT_NEAR(eye.mOrigin.z(), 5.0f, 1e-4f);
+            EXPECT_NEAR(eye.mEye.x(), 10.0, 1e-4);
+            EXPECT_NEAR(eye.mEye.y(), -50.0, 1e-4);
+            EXPECT_NEAR(eye.mEye.z(), 5.0, 1e-4);
             EXPECT_NEAR(eye.mForward.x(), 0.0f, 1e-5f);
             EXPECT_NEAR(eye.mForward.y(), 1.0f, 1e-5f);
             EXPECT_NEAR(eye.mForward.z(), 0.0f, 1e-5f);
@@ -524,10 +545,10 @@ namespace Rtx::Testing
             ASSERT_EQ(mScene.placements().getRows().size(), 2u);
 
             // The absolute one stands at its own translation and nowhere near the hundred above it.
-            EXPECT_EQ(placedAt(mScene, 0), osg::Vec3f(0.0f, 0.0f, 7.0f));
+            EXPECT_EQ(placedAt(mScene, PlacementIndex(0)), osg::Vec3f(0.0f, 0.0f, 7.0f));
 
             // The relative one carries it.
-            EXPECT_EQ(placedAt(mScene, 1), osg::Vec3f(100.0f, 100.0f, 107.0f));
+            EXPECT_EQ(placedAt(mScene, PlacementIndex(1)), osg::Vec3f(100.0f, 100.0f, 107.0f));
         }
 
         /// The property the incremental mirror rests on: nothing changed, so nothing is added.
@@ -535,7 +556,7 @@ namespace Rtx::Testing
         {
             osg::ref_ptr<osg::Group> root = new osg::Group;
             root->addChild(makeQuad());
-            root->addChild(makeQuad());
+            root->addChild(makeQuad(1.0f));
 
             const ExtractionStats first = walk(*root);
 
@@ -545,17 +566,15 @@ namespace Rtx::Testing
             EXPECT_EQ(second.mMeshesReused, 2u);
             EXPECT_EQ(mScene.meshes().getRows().size(), 2u);
 
-            // **Each walk counts into its own report and never into the walk before it.** What a
-            // resolver counts through is `MirrorPass`, which is the mirror's own member and outlives
-            // the call — so a walk that left it pointed where the last one did would report the sum
-            // here and leave the first standing at a number it never met.
+            // **Each walk counts into its own report and never into the walk before it.** What a resolver counts
+            // through is `MirrorPass`, the mirror's own member that outlives the call, so a walk that left it pointed
+            // where the last one did would report the sum and leave the first standing at a number it never met.
             EXPECT_EQ(first.mMeshesAdded, 2u);
             EXPECT_EQ(first.mMeshesReused, 0u);
 
-            // **The property the incremental mirror rests on, in its strongest form.** The same mesh
-            // at two places is still two rows of the acceleration structure — placements are not
-            // deduplicated — but a second pass over an unchanged graph finds the slots those two
-            // already hold rather than making two more. Nothing was added, and nothing moved.
+            // **The property the incremental mirror rests on, in its strongest form.** The same mesh at two places is
+            // still two rows of the acceleration structure (placements are not deduplicated), but a second pass over an
+            // unchanged graph finds the slots those two already hold rather than making two more.
             EXPECT_EQ(mScene.placements().getCounts().mPlaced, 2u);
             EXPECT_EQ(mScene.placements().getRows().size(), 2u);
 
@@ -579,8 +598,8 @@ namespace Rtx::Testing
             ASSERT_EQ(mScene.placements().getCounts().mPlaced, 2u);
             EXPECT_EQ(mScene.meshes().getRows().size(), 1u) << "one model is still one mesh";
 
-            EXPECT_EQ(placedAt(mScene, 0), osg::Vec3f(10.0f, 0.0f, 0.0f));
-            EXPECT_EQ(placedAt(mScene, 1), osg::Vec3f(0.0f, 20.0f, 0.0f));
+            EXPECT_EQ(placedAt(mScene, PlacementIndex(0)), osg::Vec3f(10.0f, 0.0f, 0.0f));
+            EXPECT_EQ(placedAt(mScene, PlacementIndex(1)), osg::Vec3f(0.0f, 20.0f, 0.0f));
 
             // And they keep their own histories. Moving one must leave the other reporting nothing —
             // sharing a slot would have the still one inherit the mover's previous transform and
@@ -590,21 +609,20 @@ namespace Rtx::Testing
             mExtractor.extract(*shared, osg::Matrixf::translate(0.0f, 20.0f, 0.0f), 2);
 
             ASSERT_EQ(mScene.placements().getMoved().size(), 1u);
-            EXPECT_EQ(mScene.placements().getMoved()[0], 0u);
+            EXPECT_EQ(mScene.placements().getMoved()[0], PlacementIndex(0));
         }
 
-        /// **A clockwise front is the placement's and not the material's**, as a fade is: the left
-        /// body part and the right one share the state set a material is keyed on, and
-        /// `SceneUtil::attach` hangs the clockwise front above the left one alone. So the one quad
-        /// placed under it and beside it is one material and two faces. An `OVERRIDE` above keeps
-        /// its front over the one a node below states, unless that one is `PROTECTED`, as the
+        /// **A clockwise front is the placement's and not the material's**, as a fade is: the left and right body
+        /// parts share the state set a material is keyed on, and `SceneUtil::attach` hangs the clockwise front above
+        /// the left one alone, so the one quad placed under it and beside it is one material and two faces. An
+        /// `OVERRIDE` above keeps its front over one a node below states, unless that one is `PROTECTED`, as the
         /// rasterizer's state stack resolves it.
         TEST_F(RtxSceneExtractorTest, aClockwiseFrontIsThePlacementsAndNotTheSharedMaterials)
         {
             const osg::ref_ptr<osg::Node> quad = makeQuad();
             quad->getOrCreateStateSet();
 
-            const auto statingFront = [](osg::FrontFace::Mode mode, unsigned int flags = osg::StateAttribute::ON) {
+            const auto statingFront = [](osg::FrontFace::Mode mode, std::uint32_t flags = osg::StateAttribute::ON) {
                 osg::ref_ptr<osg::Group> group = new osg::Group;
                 group->getOrCreateStateSet()->setAttribute(new osg::FrontFace(mode), flags);
                 return group;
@@ -635,20 +653,18 @@ namespace Rtx::Testing
 
             const auto rows = mScene.placements().getRows();
             ASSERT_EQ(rows.size(), 4u);
-            EXPECT_TRUE(rows[0].mInstance.mClockwise) << "under the clockwise front";
-            EXPECT_FALSE(rows[1].mInstance.mClockwise) << "beside it, sharing its state set";
-            EXPECT_EQ(rows[0].mInstance.mMaterial, rows[1].mInstance.mMaterial) << "one material, two faces";
-            EXPECT_TRUE(rows[2].mInstance.mClockwise) << "an override above wins";
-            EXPECT_FALSE(rows[3].mInstance.mClockwise) << "except over a protected front";
+            EXPECT_TRUE(rows[PlacementIndex(0)].mInstance.mClockwise) << "under the clockwise front";
+            EXPECT_FALSE(rows[PlacementIndex(1)].mInstance.mClockwise) << "beside it, sharing its state set";
+            EXPECT_EQ(rows[PlacementIndex(0)].mInstance.mMaterial, rows[PlacementIndex(1)].mInstance.mMaterial)
+                << "one material, two faces";
+            EXPECT_TRUE(rows[PlacementIndex(2)].mInstance.mClockwise) << "an override above wins";
+            EXPECT_FALSE(rows[PlacementIndex(3)].mInstance.mClockwise) << "except over a protected front";
         }
 
-        /// **Texture coordinates are read off the array's own type byte**, which is what
-        /// `asVec2Array` asks and what a `dynamic_cast` walks the class hierarchy to answer. The
-        /// two agree on a `Vec2Array` and on nothing else, so a three-component array is not
-        /// coordinates this reads, and the mesh that brought them is refused rather than drawn as
-        /// if it brought none.
-        ///
-        /// Hand-written: the second corner's V is a half.
+        /// **Texture coordinates are read off the array's own type byte**, as `asVec2Array` asks, where a
+        /// `dynamic_cast` walks the class hierarchy. The two agree on a `Vec2Array` and nothing else, so a
+        /// three-component array is not coordinates this reads, and its mesh is refused rather than drawn as if it
+        /// brought none. Hand-written: the second corner's V is a half.
         TEST_F(RtxSceneExtractorTest, textureCoordinatesAreReadOnlyWhereTheArrayIsAPairPerVertex)
         {
             osg::ref_ptr<osg::Vec2Array> pairs = new osg::Vec2Array;
@@ -668,11 +684,11 @@ namespace Rtx::Testing
             root->addChild(read);
             root->addChild(refused);
 
-            mExtractor.extract(*root, osg::Matrixf::identity(), 1);
+            mExtractor.extract(*root, osg::Matrixd::identity(), 1);
 
             const Rtx::MeshTable& meshes = mScene.meshes();
             ASSERT_EQ(meshes.getRows().size(), 1u);
-            const std::span<const osg::Vec2f> coords = meshes.getRows()[0].mVertices.in(meshes.getTexCoords());
+            const std::span<const osg::Vec2f> coords = meshes.getArrival(MeshIndex(0)).mTexCoords;
             ASSERT_EQ(coords.size(), 4u);
             EXPECT_EQ(coords[1], osg::Vec2f(1.0f, 0.5f)) << "a pair per vertex is read";
             EXPECT_EQ(mScene.refusals().count(Refused::Mesh), 1u) << "three components are no texture coordinate";
@@ -687,6 +703,8 @@ namespace Rtx::Testing
             osg::ref_ptr<osg::Group> root = new osg::Group;
             osg::ref_ptr<osg::MatrixTransform> jumper = new osg::MatrixTransform(osg::Matrix::translate(1.0, 0.0, 0.0));
             osg::ref_ptr<osg::MatrixTransform> walker = new osg::MatrixTransform(osg::Matrix::translate(0.0, 1.0, 0.0));
+            SceneUtil::StableIdentity::stamp(*jumper, 7);
+            SceneUtil::StableIdentity::stamp(*walker, 8);
             jumper->addChild(makeQuad());
             walker->addChild(makeQuad());
             root->addChild(jumper);
@@ -698,28 +716,30 @@ namespace Rtx::Testing
 
             jumper->setMatrix(osg::Matrix::translate(4000.0, 0.0, 0.0));
             walker->setMatrix(osg::Matrix::translate(0.0, 2.0, 0.0));
-            const std::array<const osg::Node*, 1> jumped{ jumper.get() };
-            mExtractor.setJumped(jumped);
+            const std::array<std::uint64_t, 1> jumped{ 7 };
+            mJumped = jumped;
             mScene.clearPlacement();
             walk(*root, 0, 1);
 
             const auto rowAt = [&](const osg::Vec3f& where) -> const PlacementRow& {
                 for (const PlacementRow& row : mScene.placements().getRows())
-                    if (row.mInstance.mTransform.getTrans() == where)
+                    if (row.mInstance.mTransform.getTrans() == Misc::WorldPosition(where))
                         return row;
                 throw std::runtime_error("no placement stands there");
             };
-            EXPECT_EQ(rowAt(osg::Vec3f(4000.0f, 0.0f, 0.0f)).mPrevious.getTrans(), osg::Vec3f(4000.0f, 0.0f, 0.0f))
+            EXPECT_EQ(
+                rowAt(osg::Vec3f(4000.0f, 0.0f, 0.0f)).mPrevious.getTrans(), Misc::WorldPosition(4000.0, 0.0, 0.0))
                 << "the jump carried its step as motion";
-            EXPECT_EQ(rowAt(osg::Vec3f(0.0f, 2.0f, 0.0f)).mPrevious.getTrans(), osg::Vec3f(0.0f, 1.0f, 0.0f))
+            EXPECT_EQ(rowAt(osg::Vec3f(0.0f, 2.0f, 0.0f)).mPrevious.getTrans(), Misc::WorldPosition(0.0, 1.0, 0.0))
                 << "a sibling of the jump lost its motion";
             mScene.placements().advance();
 
             jumper->setMatrix(osg::Matrix::translate(4001.0, 0.0, 0.0));
-            mExtractor.setJumped({});
+            mJumped = {};
             mScene.clearPlacement();
             walk(*root, 0, 2);
-            EXPECT_EQ(rowAt(osg::Vec3f(4001.0f, 0.0f, 0.0f)).mPrevious.getTrans(), osg::Vec3f(4000.0f, 0.0f, 0.0f))
+            EXPECT_EQ(
+                rowAt(osg::Vec3f(4001.0f, 0.0f, 0.0f)).mPrevious.getTrans(), Misc::WorldPosition(4000.0, 0.0, 0.0))
                 << "a jump outlived the walk it was told for";
         }
     }

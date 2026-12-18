@@ -1,8 +1,8 @@
-#ifndef OPENMW_ESM_GLOBALSCRIPT_H
-#define OPENMW_ESM_GLOBALSCRIPT_H
+#pragma once
+
+#include <components/esm/refid.hpp>
 
 #include "cellref.hpp"
-#include "components/esm/refid.hpp"
 #include "locals.hpp"
 
 namespace ESM
@@ -16,7 +16,7 @@ namespace ESM
     {
         RefId mId; /// \note must be lowercase
         Locals mLocals;
-        bool mRunning;
+        bool mRunning{};
         RefId mTargetId; // for targeted scripts
         RefNum mTargetRef;
 
@@ -24,5 +24,3 @@ namespace ESM
         void save(ESMWriter& esm) const;
     };
 }
-
-#endif

@@ -1,41 +1,10 @@
-#ifndef COMPONENTS_FILES_FIXEDPATH_HPP
-#define COMPONENTS_FILES_FIXEDPATH_HPP
+#pragma once
 
 #include <filesystem>
 #include <string>
 #include <vector>
 
-#if defined(__linux__) || defined(__FreeBSD__) || defined(__FreeBSD_kernel__) || defined(__OpenBSD__)
-#ifndef ANDROID
-#include <components/files/linuxpath.hpp>
-namespace Files
-{
-    typedef LinuxPath TargetPathType;
-}
-#else
-#include <components/files/androidpath.hpp>
-namespace Files
-{
-    typedef AndroidPath TargetPathType;
-}
-#endif
-#elif defined(__WIN32) || defined(__WINDOWS__) || defined(_WIN32)
-#include <components/files/windowspath.hpp>
-namespace Files
-{
-    typedef WindowsPath TargetPathType;
-}
-
-#elif defined(macintosh) || defined(Macintosh) || defined(__APPLE__) || defined(__MACH__)
-#include <components/files/macospath.hpp>
-namespace Files
-{
-    typedef MacOsPath TargetPathType;
-}
-
-#else
-#error "Unknown platform!"
-#endif
+#include "targetpath.hpp"
 
 /**
  * \namespace Files
@@ -49,7 +18,7 @@ namespace Files
      * \tparam P - Path strategy class type (depends on target system)
      *
      */
-    template <class P = TargetPathType>
+    template <class P = TargetPath>
     struct FixedPath
     {
         typedef P PathType;
@@ -59,7 +28,7 @@ namespace Files
          *
          * \param [in] applicationName - Name of the application
          */
-        FixedPath(const std::string& applicationName)
+        explicit FixedPath(const std::string& applicationName)
             : mPath(applicationName + "/")
             , mUserConfigPath(mPath.getUserConfigPath())
             , mUserDataPath(mPath.getUserDataPath())
@@ -67,6 +36,7 @@ namespace Files
             , mLocalPath(mPath.getLocalPath())
             , mGlobalDataPath(mPath.getGlobalDataPath())
             , mCachePath(mPath.getCachePath())
+            , mUserLocalDataPath(mPath.getUserLocalDataPath())
         {
         }
 
@@ -93,6 +63,10 @@ namespace Files
 
         const std::filesystem::path& getCachePath() const { return mCachePath; }
 
+        /// The user's data kept on this machine alone: `%LOCALAPPDATA%` on Windows, the user data
+        /// folder elsewhere. Empty where the system names none.
+        const std::filesystem::path& getUserLocalDataPath() const { return mUserLocalDataPath; }
+
     private:
         PathType mPath;
 
@@ -104,8 +78,7 @@ namespace Files
         std::filesystem::path mGlobalDataPath; /**< Global application data path */
 
         std::filesystem::path mCachePath;
+        std::filesystem::path mUserLocalDataPath;
     };
 
 } /* namespace Files */
-
-#endif /* COMPONENTS_FILES_FIXEDPATH_HPP */

@@ -1,6 +1,6 @@
-#ifndef OPENMW_ESM_MISC_H
-#define OPENMW_ESM_MISC_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 
 #include <components/esm/defs.hpp>
@@ -28,8 +28,8 @@ namespace ESM
         struct MCDTstruct
         {
             float mWeight;
-            int32_t mValue;
-            int32_t mFlags;
+            std::int32_t mValue;
+            std::int32_t mFlags;
         };
 
         enum Flags
@@ -37,9 +37,9 @@ namespace ESM
             Key = 0x1 // Assigned as a key in the content file that defined the record
         };
 
-        MCDTstruct mData;
+        MCDTstruct mData{};
 
-        uint32_t mRecordFlags;
+        std::uint32_t mRecordFlags{};
         RefId mId, mScript;
         std::string mName;
         Path mModel;
@@ -52,4 +52,3 @@ namespace ESM
         ///< Set record to default state (does not touch the ID).
     };
 }
-#endif

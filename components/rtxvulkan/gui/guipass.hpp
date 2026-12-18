@@ -8,6 +8,7 @@
 #include <components/rtxvulkan/device/handles.hpp>
 #include <components/rtxvulkan/pipeline/graphicspipeline.hpp>
 #include <components/rtxvulkan/pipeline/pipeline.hpp>
+#include <components/rtxvulkan/present/presenttarget.hpp>
 
 namespace Rtx
 {
@@ -42,7 +43,7 @@ namespace Rtx
     class GuiPass
     {
     public:
-        /// Draws over the curve's picture, in `TonePass::sTargetFormat`.
+        /// Draws over the curve's picture, in `PresentTarget::sShownFormat`.
         explicit GuiPass(const Device& device);
 
         /// @param target what to draw, in `VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL` and made with
@@ -63,7 +64,9 @@ namespace Rtx
         /// Five, because a blend mode is baked into a pipeline: over or added, of a straight texture
         /// or a premultiplied one, and the picture under all of them, which replaces. The
         /// alternative is `VK_EXT_extended_dynamic_state3`, which is a device feature to require and
-        /// a driver path to trust for something that is five objects compiled once at startup.
+        /// a driver path to trust for something that is five objects compiled once at startup. One
+        /// layout between them, which differ in nothing a layout states.
+        PipelineLayout mLayout;
         GraphicsPipeline<NoConstants> mReplace;
         GraphicsPipeline<NoConstants> mOver;
         GraphicsPipeline<NoConstants> mAdditive;

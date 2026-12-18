@@ -1,6 +1,6 @@
-#ifndef OPENMW_COMPONENTS_MISC_STRONGTYPEDEF_H
-#define OPENMW_COMPONENTS_MISC_STRONGTYPEDEF_H
+#pragma once
 
+#include <cstdint>
 #include <utility>
 
 namespace Misc
@@ -32,7 +32,7 @@ namespace Misc
             return *this;
         }
 
-        StrongTypedef operator++(int)
+        StrongTypedef operator++(std::int32_t)
         {
             StrongTypedef copy(*this);
             operator++();
@@ -40,5 +40,3 @@ namespace Misc
         }
     };
 }
-
-#endif

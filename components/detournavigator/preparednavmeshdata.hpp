@@ -1,17 +1,17 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_PREPAREDNAVMESHDATA_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_PREPAREDNAVMESHDATA_H
+#pragma once
 
-#include "recast.hpp"
+#include <cstddef>
+#include <cstdint>
 
 #include <Recast.h>
 
-#include <cstddef>
+#include "recast.hpp"
 
 namespace DetourNavigator
 {
     struct PreparedNavMeshData
     {
-        unsigned int mUserId = 0;
+        std::uint32_t mUserId = 0;
         float mCellSize = 0;
         float mCellHeight = 0;
         rcPolyMesh mPolyMesh;
@@ -26,6 +26,12 @@ namespace DetourNavigator
 
         friend bool operator==(const PreparedNavMeshData& lhs, const PreparedNavMeshData& rhs) noexcept;
     };
+
+    /// Whether the tile has no mesh: Recast found nothing to walk on in it, and Detour makes no tile of it.
+    inline bool isEmpty(const PreparedNavMeshData& value) noexcept
+    {
+        return value.mPolyMesh.npolys == 0;
+    }
 
     inline constexpr std::size_t getSize(const rcPolyMesh& value) noexcept
     {
@@ -45,5 +51,3 @@ namespace DetourNavigator
         return getSize(value.mPolyMesh) + getSize(value.mPolyMeshDetail);
     }
 }
-
-#endif

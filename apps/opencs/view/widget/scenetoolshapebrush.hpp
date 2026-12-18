@@ -1,22 +1,18 @@
-#ifndef CSV_WIDGET_SCENETOOLSHAPEBRUSH_H
-#define CSV_WIDGET_SCENETOOLSHAPEBRUSH_H
+#pragma once
+
+#include <cstdint>
 
 #include <QFrame>
 #include <QGroupBox>
 #include <QSlider>
 #include <QSpinBox>
 
-#ifndef Q_MOC_RUN
 #include "brushshapes.hpp"
 #include "scenetool.hpp"
-
-Q_MOC_INCLUDE("apps/opencs/model/doc/document.hpp")
-#endif
 
 class QComboBox;
 class QDragEnterEvent;
 class QDropEvent;
-class QModelIndex;
 class QObject;
 class QPoint;
 class QPushButton;
@@ -26,8 +22,6 @@ namespace CSMDoc
 {
     class Document;
 }
-
-class QTableWidget;
 
 namespace CSVRender
 {
@@ -60,7 +54,7 @@ namespace CSVWidget
         Q_OBJECT
 
     public:
-        ShapeBrushWindow(CSMDoc::Document& document, QWidget* parent = nullptr);
+        explicit ShapeBrushWindow(CSMDoc::Document& document, QWidget* parent = nullptr);
         void configureButtonInitialSettings(QPushButton* button);
 
         const QString toolTipPoint = "Paint single point";
@@ -70,7 +64,7 @@ namespace CSVWidget
 
     private:
         CSVWidget::BrushShape mBrushShape = CSVWidget::BrushShape_Point;
-        int mBrushSize = 1;
+        std::int32_t mBrushSize = 1;
         CSMDoc::Document& mDocument;
         QGroupBox* mHorizontalGroupBox;
         QComboBox* mToolSelector;
@@ -86,10 +80,10 @@ namespace CSVWidget
 
     public slots:
         void setBrushShape();
-        void setBrushSize(int brushSize);
+        void setBrushSize(std::int32_t brushSize);
 
     signals:
-        void passBrushSize(int brushSize);
+        void passBrushSize(std::int32_t brushSize);
         void passBrushShape(CSVWidget::BrushShape brushShape);
     };
 
@@ -99,18 +93,15 @@ namespace CSVWidget
 
         QString mToolTip;
         CSMDoc::Document& mDocument;
-        QFrame* mPanel;
-        QTableWidget* mTable;
         ShapeBrushWindow* mShapeBrushWindow;
 
     private:
         void adjustToolTips();
 
     public:
-        SceneToolShapeBrush(SceneToolbar* parent, const QString& toolTip, CSMDoc::Document& document);
+        SceneToolShapeBrush(SceneToolbar* parent, QString toolTip, CSMDoc::Document& document);
 
         void showPanel(const QPoint& position) override;
-        void updatePanel();
 
         void dropEvent(QDropEvent* event) override;
         void dragEnterEvent(QDragEnterEvent* event) override;
@@ -119,7 +110,6 @@ namespace CSVWidget
 
     public slots:
         void setButtonIcon(CSVWidget::BrushShape brushShape);
-        void clicked(const QModelIndex& index);
         void activate() override;
 
     signals:
@@ -127,5 +117,3 @@ namespace CSVWidget
         void passEvent(QDragEnterEvent* event);
     };
 }
-
-#endif

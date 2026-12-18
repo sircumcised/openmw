@@ -21,6 +21,14 @@ namespace Rtx
 {
     namespace
     {
+        /// A grid of `lights`, rebuilt once.
+        LightGrid gridOf(const std::span<const Light> lights)
+        {
+            LightGrid grid;
+            grid.rebuild(lights);
+            return grid;
+        }
+
         /// The flat index of cell `x`, `y`, `z`, written out here rather than borrowed, so that a
         /// change to it has to be made twice and noticed once.
         std::uint32_t cellAt(const LightGrid& grid, std::uint32_t x, std::uint32_t y, std::uint32_t z)
@@ -32,9 +40,9 @@ namespace Rtx
         std::vector<std::uint32_t> runIn(const LightGrid& grid, std::uint32_t cell, std::uint32_t key)
         {
             const Shaders::GpuLightCell& held = grid.getCells()[cell];
-            const auto first = grid.getList().begin() + held.mFirst[key];
+            const auto first = grid.getList().begin() + held.mFirst[static_cast<std::int32_t>(key)];
 
-            return std::vector<std::uint32_t>(first, first + held.mCount[key]);
+            return std::vector<std::uint32_t>(first, first + held.mCount[static_cast<std::int32_t>(key)]);
         }
 
         std::vector<std::uint32_t> lampsIn(const LightGrid& grid, std::uint32_t x, std::uint32_t y, std::uint32_t z)
@@ -70,7 +78,8 @@ namespace Rtx
         TEST(RtxLightGridTest, aLampIsBinnedIntoEveryCellItsReachTouchesAndNoOthers)
         {
             const std::array lights{ lampAt(0.0f, 100.0f), lampAt(4096.0f, 100.0f) };
-            const LightGrid grid(lights);
+            LightGrid grid;
+            grid.rebuild(lights);
 
             EXPECT_EQ(grid.getOrigin(), osg::Vec3f(-356.0f, -356.0f, -356.0f));
             EXPECT_EQ(grid.getSize(), osg::Vec3ui(19u, 3u, 3u));
@@ -104,7 +113,8 @@ namespace Rtx
             // Reaches of 60 about 0 and 100 span -60 to 160, which is inside one cell of 256: the
             // middle of a grid of three a side, its corner at -316, holds every reach.
             std::array lights{ lampAt(0.0f, 60.0f), lampAt(50.0f, 60.0f), lampAt(100.0f, 60.0f) };
-            LightGrid grid(lights);
+            LightGrid grid;
+            grid.rebuild(lights);
 
             ASSERT_EQ(grid.getSize(), osg::Vec3ui(3u, 3u, 3u));
             ASSERT_EQ(grid.getOrigin(), osg::Vec3f(-316.0f, -316.0f, -316.0f));
@@ -117,8 +127,8 @@ namespace Rtx
             lights[1].mIntensity = osg::Vec3f(-1.0f, -1.0f, -1.0f);
             grid.rebuild(lights);
             EXPECT_FALSE(grid.wasMadeAgain());
-            EXPECT_EQ(std::vector<Index>(grid.getRewritten().begin(), grid.getRewritten().end()),
-                std::vector<Index>{ middle });
+            EXPECT_EQ(std::vector<LightCellIndex>(grid.getRewritten().begin(), grid.getRewritten().end()),
+                std::vector<LightCellIndex>{ LightCellIndex(middle) });
             EXPECT_EQ(lampsIn(grid, 1, 1, 1), (std::vector<std::uint32_t>{ 0u, 2u }));
             EXPECT_EQ(runIn(grid, middle, 1), std::vector<std::uint32_t>{ 1u });
         }
@@ -128,7 +138,8 @@ namespace Rtx
         {
             // Spelled out because `{}` would also name the unfilled grid, which is a different
             // thing: this is the one lamps were binned into and there were none.
-            const LightGrid grid{ std::span<const Light>{} };
+            LightGrid grid;
+            grid.rebuild({});
 
             EXPECT_EQ(grid.getSize(), osg::Vec3ui(1u, 1u, 1u));
 
@@ -147,10 +158,10 @@ namespace Rtx
         /// count while each of them is ordinary; a handful with enormous reaches overrun the entry
         /// count while the grid is still small, because each lands in every cell it touches.
         ///
-        /// **And every lamp a builder hands over ends it.** Its numbers are finite and nothing
-        /// else: a record can place one near the end of the float range, where the extent in float
-        /// is past the largest float, and a cell can hold more lamps than the entry budget. The
-        /// first cast an infinite count and the second doubled the cell for ever.
+        /// **And every lamp a builder hands over ends it.** Its numbers are finite and nothing else: a record can
+        /// place one near the end of the float range, where the extent in float is past the largest float, and a
+        /// cell can hold more lamps than the entry budget; the first would cast an infinite count, and the second
+        /// double the cell for ever.
         TEST(RtxLightGridTest, theCellDoublesUntilBothBudgetsFitOrTheLampsReachOneCell)
         {
             // Seventy million and two units along x is 273,438 cells of 256, 68,360 of 1024 and 34,180
@@ -158,7 +169,7 @@ namespace Rtx
             // are one cell each, and the spare ones, which the budget does not count, make it 34,182
             // by 3 by 3.
             const std::array wideLights{ lampAt(0.0f, 1.0f), lampAt(70.0e6f, 1.0f) };
-            const LightGrid wide(wideLights);
+            const LightGrid wide = gridOf(wideLights);
 
             EXPECT_FLOAT_EQ(wide.getInverseCell(), 1.0f / 2048.0f) << "the cell count alone";
             EXPECT_EQ(wide.getSize(), osg::Vec3ui(34182u, 3u, 3u));
@@ -175,7 +186,7 @@ namespace Rtx
             for (Light& light : greedy)
                 light.mReach = 19456.0f;
 
-            const LightGrid crowded(greedy);
+            const LightGrid crowded = gridOf(greedy);
             EXPECT_FLOAT_EQ(crowded.getInverseCell(), 1.0f / 2048.0f) << "the entry count, at a legal cell count";
             EXPECT_EQ(crowded.getSize(), osg::Vec3ui(21u, 21u, 21u));
             EXPECT_EQ(entriesIn(crowded), 5u * 20u * 20u * 20u);
@@ -191,7 +202,7 @@ namespace Rtx
             const float far = std::ldexp(1.0f, 123);
             const float cell = std::ldexp(1.0f, 121);
             const std::array farLights{ lampAt(-edge, far), lampAt(edge, far) };
-            const LightGrid ranged(farLights);
+            const LightGrid ranged = gridOf(farLights);
 
             EXPECT_EQ(ranged.getOrigin(), osg::Vec3f(-69.0f * cell, -5.0f * cell, -5.0f * cell));
             EXPECT_EQ(ranged.getSize(), osg::Vec3ui(138u, 10u, 10u));
@@ -210,7 +221,7 @@ namespace Rtx
             // [0, 32): 16 * 32 * 32 entries.
             const float largest = std::numeric_limits<float>::max();
             const std::array extremeLights{ lampAt(-largest, largest) };
-            const LightGrid extreme(extremeLights);
+            const LightGrid extreme = gridOf(extremeLights);
 
             EXPECT_EQ(extreme.getOrigin(), osg::Vec3f(-largest, -largest, -largest));
             EXPECT_EQ(extreme.getSize(), osg::Vec3ui(34u, 34u, 34u));
@@ -222,7 +233,7 @@ namespace Rtx
             // One lamp past the entry budget, every one of them in the first cell of 256: the middle
             // cell of three a side holds them all, which the shader walks as it walks any other.
             const std::vector<Light> packed(262144 + 1, lampAt(0.0f, 1.0f));
-            const LightGrid full(packed);
+            const LightGrid full = gridOf(packed);
 
             EXPECT_EQ(full.getSize(), osg::Vec3ui(3u, 3u, 3u));
             EXPECT_FLOAT_EQ(full.getInverseCell(), 1.0f / 256.0f) << "it stopped at the first cell and not after";
@@ -247,7 +258,8 @@ namespace Rtx
         TEST(RtxLightGridTest, lampsSpanningOneCellSeveralAndTheWholeExtentAreEachBinnedRight)
         {
             const std::array lights{ lampAt(0.0f, 512.0f), lampAt(4096.0f, 512.0f), lampAt(2048.0f, 2560.0f) };
-            const LightGrid grid(lights);
+            LightGrid grid;
+            grid.rebuild(lights);
 
             ASSERT_EQ(grid.getOrigin(), osg::Vec3f(-768.0f, -2816.0f, -2816.0f));
             ASSERT_EQ(grid.getSize(), osg::Vec3ui(22u, 22u, 22u));
@@ -272,9 +284,8 @@ namespace Rtx
 
         /// A rebind of the same lamps goes nowhere near the allocator.
         ///
-        /// **What a frame that moves does**, and the claim `rebuild` is written against: assigning a
-        /// freshly built grid over this one threw the run list's vectors away and made them again,
-        /// on every frame that moved.
+        /// **What a frame that moves does**, and the claim `rebuild` is written against: assigning a freshly built
+        /// grid over this one would throw the run list's vectors away and make them again on every frame that moved.
         TEST(RtxLightGridTest, rebindingTheSameLampsDoesNotTouchTheHeap)
         {
             const std::array lights{ lampAt(0.0f, 512.0f), lampAt(4096.0f, 512.0f), lampAt(2048.0f, 2560.0f) };
@@ -283,9 +294,7 @@ namespace Rtx
             grid.rebuild(lights);
             grid.rebuild(lights);
 
-            const std::size_t before = Testing::getAllocationCount();
-            grid.rebuild(lights);
-            const std::size_t spent = Testing::getAllocationCount() - before;
+            const std::size_t spent = Testing::allocationsIn([&] { grid.rebuild(lights); });
 
             EXPECT_EQ(spent, 0u) << spent << " allocations to bin the lamps a frame already held";
             EXPECT_EQ(entriesIn(grid), 125u + 125u + 9261u) << "and it binned them all the same";
@@ -293,10 +302,9 @@ namespace Rtx
 
         /// A lamp that only flickered is not binned again, and one that moved is.
         ///
-        /// **This is what the whole gate rests on**: the grid reads a light's position and its reach
-        /// and nothing else, so a colour that changed leaves the same grid — and Morrowind's lamps
-        /// change colour on nearly every frame, which is what made a per-frame rebind the ordinary
-        /// case rather than the exception.
+        /// **This is what the whole gate rests on**: the grid reads a light's position and its reach and nothing
+        /// else, so a colour that changed leaves the same grid, and Morrowind's lamps change colour on nearly every
+        /// frame, which makes a per-frame rebind the ordinary case.
         ///
         /// The two are told apart by what the grid comes to: a lamp moved a whole cell lands in
         /// different cells, and the entry count says so.
@@ -330,10 +338,9 @@ namespace Rtx
             EXPECT_NE(entriesIn(grid), reachedTwo) << "a lamp that reaches further was not rebinned";
         }
 
-        /// **A lamp that moved is binned again into the grid as it stands, and nothing else is.** A
-        /// carried torch moved every lamp's binning from nothing on every frame. The grid is made
-        /// again only where a reach leaves it, because a position outside the grid is lit by nothing,
-        /// and the spare cell on every side is what a lamp carried outward moves into first.
+        /// **A lamp that moved is binned again into the grid as it stands, and nothing else is.** The grid is made
+        /// again only where a reach leaves it, because a position outside the grid is lit by nothing, and the spare
+        /// cell on every side is what a lamp carried outward moves into first.
         ///
         /// The grid of the first test, by hand: corner -356, nineteen cells of 256 along x, the
         /// lamps in the middle row of three. The lamp moved to 50 spans -50 to 150, 306 to 506 from
@@ -352,9 +359,7 @@ namespace Rtx
             const std::vector<std::uint32_t> first(grid.getList().begin(), grid.getList().end());
 
             lights[0].mPosition.x() = 50.0f;
-            std::size_t before = Testing::getAllocationCount();
-            grid.rebuild(lights);
-            EXPECT_EQ(Testing::getAllocationCount() - before, 0u);
+            EXPECT_EQ(Testing::allocationsIn([&] { grid.rebuild(lights); }), 0u);
             EXPECT_EQ(std::vector<std::uint32_t>(grid.getList().begin(), grid.getList().end()), first)
                 << "a lamp that stayed in its cells changed the list";
             EXPECT_FALSE(grid.wasMadeAgain());
@@ -362,12 +367,11 @@ namespace Rtx
 
             // The cell it left and the cell it entered, and no other record is owed.
             lights[0].mPosition.x() = 300.0f;
-            before = Testing::getAllocationCount();
-            grid.rebuild(lights);
-            EXPECT_EQ(Testing::getAllocationCount() - before, 0u);
+            EXPECT_EQ(Testing::allocationsIn([&] { grid.rebuild(lights); }), 0u);
             EXPECT_FALSE(grid.wasMadeAgain());
-            EXPECT_EQ(std::vector<Index>(grid.getRewritten().begin(), grid.getRewritten().end()),
-                (std::vector<Index>{ cellAt(grid, 1, 1, 1), cellAt(grid, 2, 1, 1) }));
+            EXPECT_EQ(std::vector<LightCellIndex>(grid.getRewritten().begin(), grid.getRewritten().end()),
+                (std::vector<LightCellIndex>{
+                    LightCellIndex(cellAt(grid, 1, 1, 1)), LightCellIndex(cellAt(grid, 2, 1, 1)) }));
             EXPECT_EQ(grid.getOrigin(), osg::Vec3f(-356.0f, -356.0f, -356.0f)) << "the grid was made again";
             EXPECT_EQ(grid.getSize(), osg::Vec3ui(19u, 3u, 3u));
             EXPECT_TRUE(lampsIn(grid, 1, 1, 1).empty());
@@ -375,15 +379,14 @@ namespace Rtx
             EXPECT_EQ(lampsIn(grid, 17, 1, 1), std::vector<std::uint32_t>{ 1u });
 
             lights[0].mPosition.x() = -200.0f;
-            before = Testing::getAllocationCount();
-            grid.rebuild(lights);
-            EXPECT_EQ(Testing::getAllocationCount() - before, 0u);
+            EXPECT_EQ(Testing::allocationsIn([&] { grid.rebuild(lights); }), 0u);
             EXPECT_FALSE(grid.wasMadeAgain())
                 << "a lamp carried past the others into the spare cell made the grid again";
-            std::vector<Index> rewritten(grid.getRewritten().begin(), grid.getRewritten().end());
+            std::vector<LightCellIndex> rewritten(grid.getRewritten().begin(), grid.getRewritten().end());
             std::ranges::sort(rewritten);
-            EXPECT_EQ(
-                rewritten, (std::vector<Index>{ cellAt(grid, 0, 1, 1), cellAt(grid, 1, 1, 1), cellAt(grid, 2, 1, 1) }));
+            EXPECT_EQ(rewritten,
+                (std::vector<LightCellIndex>{ LightCellIndex(cellAt(grid, 0, 1, 1)),
+                    LightCellIndex(cellAt(grid, 1, 1, 1)), LightCellIndex(cellAt(grid, 2, 1, 1)) }));
             EXPECT_EQ(lampsIn(grid, 0, 1, 1), std::vector<std::uint32_t>{ 0u });
             EXPECT_EQ(lampsIn(grid, 1, 1, 1), std::vector<std::uint32_t>{ 0u });
             EXPECT_TRUE(lampsIn(grid, 2, 1, 1).empty());
@@ -408,7 +411,8 @@ namespace Rtx
         {
             std::array lights{ lampAt(2048.0f, 100.0f), lampAt(0.0f, 100.0f), lampAt(1024.0f, 100.0f),
                 lampAt(4096.0f, 100.0f) };
-            LightGrid grid(lights);
+            LightGrid grid;
+            grid.rebuild(lights);
             ASSERT_EQ(grid.getSize(), osg::Vec3ui(19u, 3u, 3u));
             const std::uint32_t near = cellAt(grid, 1, 1, 1);
             ASSERT_EQ(grid.getCells()[near].mFirst[0], 0u);
@@ -426,9 +430,10 @@ namespace Rtx
             lights[2].mPosition.x() = 2048.0f;
             grid.rebuild(lights);
             EXPECT_FALSE(grid.wasMadeAgain());
-            std::vector<Index> rewritten(grid.getRewritten().begin(), grid.getRewritten().end());
+            std::vector<LightCellIndex> rewritten(grid.getRewritten().begin(), grid.getRewritten().end());
             std::ranges::sort(rewritten);
-            EXPECT_EQ(rewritten, (std::vector<Index>{ near, cellAt(grid, 9, 1, 1) }));
+            EXPECT_EQ(rewritten,
+                (std::vector<LightCellIndex>{ LightCellIndex(near), LightCellIndex(cellAt(grid, 9, 1, 1)) }));
             EXPECT_EQ(grid.getCells()[near].mFirst[0], 0u) << "a lamp entered the full run before the other left it";
             EXPECT_EQ(lampsIn(grid, 1, 1, 1), (std::vector<std::uint32_t>{ 0u, 1u }));
             EXPECT_EQ(lampsIn(grid, 9, 1, 1), std::vector<std::uint32_t>{ 2u });
@@ -457,7 +462,8 @@ namespace Rtx
         TEST(RtxLightGridTest, aListWithNoRoomLeftMakesTheGridAgain)
         {
             std::array lights{ lampAt(0.0f, 100.0f), lampAt(4096.0f, 100.0f), lampAt(1024.0f, 100.0f) };
-            LightGrid grid(lights);
+            LightGrid grid;
+            grid.rebuild(lights);
             ASSERT_EQ(grid.getSize(), osg::Vec3ui(19u, 3u, 3u));
             ASSERT_EQ(grid.getList().size(), 354u);
 
@@ -506,7 +512,7 @@ namespace Rtx
                 light.mPosition = osg::Vec3f(next(500.0f, 3596.0f), next(500.0f, 3596.0f), next(400.0f, 624.0f));
                 light.mReach = next(50.0f, 400.0f);
             };
-            for (int lamp = 0; lamp < 30; ++lamp)
+            for (std::int32_t lamp = 0; lamp < 30; ++lamp)
                 place(lights.emplace_back());
 
             const auto runsOf = [](const LightGrid& grid) {
@@ -518,13 +524,15 @@ namespace Rtx
                 return runs;
             };
 
-            LightGrid grid(lights);
+            LightGrid grid;
+
+            grid.rebuild(lights);
             std::vector<std::vector<std::uint32_t>> had = runsOf(grid);
             std::size_t madeAgain = 0;
             std::size_t traded = 0;
-            for (int step = 0; step < 300; ++step)
+            for (std::int32_t step = 0; step < 300; ++step)
             {
-                for (int moves = 0; moves < 4; ++moves)
+                for (std::int32_t moves = 0; moves < 4; ++moves)
                 {
                     Light& light = lights[2 + static_cast<std::size_t>(next(0.0f, 30.0f))];
                     const float roll = next(0.0f, 1.0f);
@@ -540,7 +548,7 @@ namespace Rtx
                 }
 
                 grid.rebuild(lights);
-                const LightGrid fresh(lights);
+                const LightGrid fresh = gridOf(lights);
                 ASSERT_EQ(grid.getOrigin(), fresh.getOrigin()) << "the corners stopped holding the extent";
                 ASSERT_EQ(grid.getSize(), fresh.getSize());
 
@@ -555,7 +563,8 @@ namespace Rtx
                     {
                         if (runs[at] != had[at])
                         {
-                            EXPECT_NE(std::ranges::find(grid.getRewritten(), static_cast<Index>(at / 2)),
+                            EXPECT_NE(std::ranges::find(
+                                          grid.getRewritten(), LightCellIndex(static_cast<std::uint32_t>(at / 2))),
                                 grid.getRewritten().end())
                                 << "cell " << at / 2 << " changed at step " << step << " and was not owed";
                         }

@@ -1,20 +1,20 @@
-#ifndef GAME_MWWORLD_SCENE_H
-#define GAME_MWWORLD_SCENE_H
+#pragma once
 
-#include <osg/Vec2i>
-#include <osg/Vec4i>
-
-#include "lowestpoints.hpp"
-#include "positioncellgrid.hpp"
-#include "ptr.hpp"
-
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <set>
 #include <vector>
 
+#include <osg/Vec2i>
+#include <osg/Vec4i>
+
 #include <components/esm/exteriorcelllocation.hpp>
 #include <components/misc/constants.hpp>
+
+#include "lowestpoints.hpp"
+#include "positioncellgrid.hpp"
+#include "ptr.hpp"
 
 namespace osg
 {
@@ -80,7 +80,9 @@ namespace MWWorld
     class Scene
     {
     public:
-        using CellStoreCollection = std::set<CellStore*, std::less<>>;
+        /// In the order the cells loaded, so every walk over them — the unloads a cell change makes among them — runs
+        /// in one order from run to run, where a set of pointers runs in the order of their addresses.
+        using CellStoreCollection = std::vector<CellStore*>;
 
     private:
         struct ChangeCellGridRequest
@@ -109,7 +111,7 @@ namespace MWWorld
         float mPredictionTime;
         LowestPoints mLowestPoints;
 
-        int mHalfGridSize = Constants::CellGridRadius;
+        std::int32_t mHalfGridSize = Constants::CellGridRadius;
 
         osg::Vec3f mLastPlayerPos;
 
@@ -189,9 +191,9 @@ namespace MWWorld
         ///< Add an object that already exists in the world model to the scene.
 
         void removeObjectFromScene(const Ptr& ptr, bool keepActive = false);
+        ///< Remove an object from the scene, but not from the world model.
 
         void updateLowestPoint(const MWPhysics::Object& object);
-        ///< Remove an object from the scene, but not from the world model.
 
         void addPostponedPhysicsObjects(const DetourNavigator::UpdateGuard* navigatorUpdateGuard = nullptr);
 
@@ -209,8 +211,6 @@ namespace MWWorld
         void testExteriorCells();
         void testInteriorCells();
 
-        void reportStats(unsigned int frameNumber, Misc::FrameStats& stats) const;
+        void reportStats(std::uint32_t frameNumber, Misc::FrameStats& stats) const;
     };
 }
-
-#endif

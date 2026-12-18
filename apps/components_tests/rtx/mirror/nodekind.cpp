@@ -1,4 +1,5 @@
 #include <array>
+#include <cstdint>
 
 #include <gtest/gtest.h>
 
@@ -59,8 +60,6 @@ namespace Rtx
                 EXPECT_EQ(kinds.of(*named.mObject), named.mKind) << "at " << named.mName;
                 EXPECT_EQ(kinds.of(*named.mObject), named.mKind) << "the second ask at " << named.mName;
             }
-
-            EXPECT_EQ(kinds.getOverflow(), 0u) << "eleven classes fit the table";
         }
 
         /// A table holding every class still tells them apart when asked round and round: a memo
@@ -71,7 +70,7 @@ namespace Rtx
             const NodeKinds kinds;
             const std::array<Named, 11> named = everyKind();
 
-            for (int round = 0; round < 3; ++round)
+            for (std::int32_t round = 0; round < 3; ++round)
                 for (const Named& one : named)
                     EXPECT_EQ(kinds.of(*one.mObject), one.mKind) << "round " << round << " at " << one.mName;
         }

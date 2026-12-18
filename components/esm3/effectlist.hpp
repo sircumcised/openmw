@@ -1,5 +1,4 @@
-#ifndef OPENMW_ESM_EFFECTLIST_H
-#define OPENMW_ESM_EFFECTLIST_H
+#pragma once
 
 #include <cstdint>
 #include <vector>
@@ -24,8 +23,8 @@ namespace ESM
         ESM::RefId mSkill, mAttribute; // EmptyRefId if N/A
 
         // Other spell parameters
-        int32_t mRange; // 0 - self, 1 - touch, 2 - target (RangeType enum)
-        int32_t mArea, mDuration, mMagnMin, mMagnMax;
+        std::int32_t mRange{}; // 0 - self, 1 - touch, 2 - target (RangeType enum)
+        std::int32_t mArea{}, mDuration{}, mMagnMin{}, mMagnMax{};
     };
 
     struct IndexedENAMstruct
@@ -33,7 +32,7 @@ namespace ESM
         bool operator!=(const IndexedENAMstruct& rhs) const;
         bool operator==(const IndexedENAMstruct& rhs) const { return !(this->operator!=(rhs)); }
         ENAMstruct mData;
-        uint32_t mIndex;
+        std::uint32_t mIndex{};
     };
 
     /// EffectList, ENAM subrecord
@@ -53,5 +52,3 @@ namespace ESM
     };
 
 }
-
-#endif

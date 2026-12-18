@@ -1,14 +1,15 @@
 #include "loadclas.hpp"
 
-#include <stdexcept>
+#include <cstddef>
+#include <cstdint>
 
 #include <components/esm/attr.hpp>
 #include <components/esm/defs.hpp>
-#include <components/esm3/loadskil.hpp>
 #include <components/misc/concepts.hpp>
 
 #include "esmreader.hpp"
 #include "esmwriter.hpp"
+#include "loadskil.hpp"
 
 namespace ESM
 {
@@ -20,11 +21,11 @@ namespace ESM
     {
         struct EsmCLDTstruct
         {
-            std::array<int32_t, 2> mAttribute;
-            int32_t mSpecialization;
-            std::array<std::array<int32_t, 2>, 5> mSkills;
+            std::array<std::int32_t, 2> mAttribute;
+            std::int32_t mSpecialization;
+            std::array<std::array<std::int32_t, 2>, 5> mSkills;
             char mIsPlayable;
-            int32_t mServices;
+            std::int32_t mServices;
         };
 
         void toBinary(const Class::CLDTstruct& src, EsmCLDTstruct& dst)
@@ -56,27 +57,30 @@ namespace ESM
         }
     }
 
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
     template <Misc::SameAsWithoutCvref<EsmCLDTstruct> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         char padding[] = { 0, 0, 0 };
         f(v.mAttribute, v.mSpecialization, v.mSkills, v.mIsPlayable, padding, v.mServices);
     }
 
     template <Misc::SameAsWithoutCvref<Class::CLDTstruct> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         f(v.mSpecialization, v.mIsPlayable, v.mServices);
     }
+    // NOLINTEND(misc-use-anonymous-namespace)
 
-    ESM::RefId& Class::CLDTstruct::getSkill(int index, bool major)
+    ESM::RefId& Class::CLDTstruct::getSkill(std::size_t index, bool major)
     {
         if (major)
             return mMajorSkills.at(index);
         return mMinorSkills.at(index);
     }
 
-    ESM::RefId Class::CLDTstruct::getSkill(int index, bool major) const
+    ESM::RefId Class::CLDTstruct::getSkill(std::size_t index, bool major) const
     {
         if (major)
             return mMajorSkills.at(index);
@@ -106,7 +110,7 @@ namespace ESM
                 {
                     if (esm.getFormatVersion() <= MaxFixedStatsFormatVersion)
                     {
-                        EsmCLDTstruct data;
+                        EsmCLDTstruct data{};
                         esm.getSubComposite(data);
                         fromBinary(data, mData);
                     }
@@ -154,7 +158,7 @@ namespace ESM
         esm.writeHNOCString("FNAM", mName);
         if (esm.getFormatVersion() <= MaxFixedStatsFormatVersion)
         {
-            EsmCLDTstruct data;
+            EsmCLDTstruct data{};
             toBinary(mData, data);
             esm.writeNamedComposite("CLDT", data);
         }

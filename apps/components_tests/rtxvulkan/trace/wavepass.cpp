@@ -9,13 +9,13 @@
 
 #include <vulkan/vulkan_core.h>
 
-#include <apps/components_tests/rtx/support/device/harness.hpp>
-#include <apps/components_tests/rtx/support/device/readback.hpp>
 #include <apps/components_tests/rtx/support/wavemoments.hpp>
-#include <components/rtx/environment/wavecascade.hpp>
-#include <components/rtx/environment/wavespectrum.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/readback.hpp>
 #include <components/rtx/shaders/wave.h>
 #include <components/rtx/world/frameworld.hpp>
+#include <components/rtx/world/wavecascade.hpp>
+#include <components/rtx/world/wavespectrum.hpp>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
 #include <components/rtxvulkan/device/memory/image.hpp>
@@ -92,10 +92,9 @@ namespace Rtx
             EXPECT_NEAR(waves.getSlope(), std::sqrt(wantedSlope), 1e-4f * std::sqrt(wantedSlope))
                 << "the slope the pass hands over";
 
-            // **And the curvature the same way, which is what sizes the caustic's own fold.** There
-            // is no chain of it left to read: the tile that carried `(tr H)^2` went when the fold
-            // stopped being differenced per pixel, so this is the whole of what says the number the
-            // shader divides by describes the water the shader is looking at.
+            // **And the curvature the same way, which is what sizes the caustic's own fold.** No chain
+            // carries it, so this is the whole of what says the number the shader divides by
+            // describes the water the shader is looking at.
             EXPECT_NEAR(waves.getMoments().mWhole, wantedTrace, 1e-4f * wantedTrace)
                 << "the curvature the pass hands over";
 
@@ -166,6 +165,8 @@ namespace Rtx
             for (std::size_t at = 0; at < slopes.size(); at += 4)
                 lost += slopes[at + 2] - slopes[at] * slopes[at] - slopes[at + 1] * slopes[at + 1];
 
+            // A whole-number division on purpose.
+            // NOLINTNEXTLINE(bugprone-integer-division)
             lost /= static_cast<float>(slopes.size() / 4);
 
             // The default state, because that is the one `WavePass` describes itself with when it is
@@ -180,7 +181,7 @@ namespace Rtx
 
         /// The table of resolved curvature is what a sampler reading the chain would find.
         ///
-        /// **The caustic's fold is read from a table now and not differenced out of a mip**, so the
+        /// **The caustic's fold is read from a table and not differenced out of a mip**, so the
         /// table has to describe what `textureLod` returns — which is not what the texels hold.
         /// A level's own transfer is Dirichlet's kernel, and then the tap reconstructs between its
         /// samples bilinearly, which is a second filter: it passes `(2 + cos(k w)) / 3` of a
@@ -234,7 +235,7 @@ namespace Rtx
                                 }
 
                     const double taps = static_cast<double>(width) * width * inside * inside;
-                    const float measured = static_cast<float>(squares / taps);
+                    const auto measured = static_cast<float>(squares / taps);
                     const float wanted = carried.mWhole * carried.mResolved[cascade * Shaders::WAVE_LEVELS + level];
 
                     // A twentieth of the finest level, which is what a half-float chain leaves of a

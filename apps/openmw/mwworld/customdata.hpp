@@ -1,5 +1,4 @@
-#ifndef GAME_MWWORLD_CUSTOMDATA_H
-#define GAME_MWWORLD_CUSTOMDATA_H
+#pragma once
 
 #include <memory>
 
@@ -19,7 +18,7 @@ namespace MWWorld
     class CustomData
     {
     public:
-        virtual ~CustomData() {}
+        virtual ~CustomData() = default;
 
         virtual std::unique_ptr<CustomData> clone() const = 0;
 
@@ -48,7 +47,10 @@ namespace MWWorld
     struct TypedCustomData : CustomData
     {
         std::unique_ptr<CustomData> clone() const final { return std::make_unique<T>(*static_cast<const T*>(this)); }
+
+    private:
+        friend T;
+
+        TypedCustomData() = default;
     };
 }
-
-#endif

@@ -1,5 +1,7 @@
-#ifndef MWGUI_LEVELUPDIALOG_H
-#define MWGUI_LEVELUPDIALOG_H
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
 
 #include <components/esm/refid.hpp>
 
@@ -24,21 +26,21 @@ namespace MWGui
             MyGUI::TextBox* mValue;
             MyGUI::TextBox* mMultiplier;
         };
-        MyGUI::Button* mOkButton;
-        MyGUI::ImageBox* mClassImage;
-        MyGUI::TextBox* mLevelText;
-        MyGUI::EditBox* mLevelDescription;
+        MyGUI::Button* mOkButton{};
+        MyGUI::ImageBox* mClassImage{};
+        MyGUI::TextBox* mLevelText{};
+        MyGUI::EditBox* mLevelDescription{};
 
-        MyGUI::Widget* mCoinBox;
-        MyGUI::ScrollView* mAssignWidget;
+        MyGUI::Widget* mCoinBox{};
+        MyGUI::ScrollView* mAssignWidget{};
 
         std::map<ESM::RefId, Widgets> mAttributeWidgets;
         std::vector<MyGUI::ImageBox*> mCoins;
 
         std::vector<ESM::RefId> mSpentAttributes;
 
-        size_t mPerCol;
-        unsigned int mCoinCount;
+        std::size_t mPerCol;
+        std::uint32_t mCoinCount;
 
         void onOkButtonClicked(MyGUI::Widget* sender);
         void onAttributeClicked(MyGUI::Widget* sender);
@@ -49,13 +51,11 @@ namespace MWGui
         void setAttributeValues();
 
         std::string_view getLevelupClassImage(
-            const int combatIncreases, const int magicIncreases, const int stealthIncreases);
+            const std::int32_t combatIncreases, const std::int32_t magicIncreases, const std::int32_t stealthIncreases);
 
         bool onControllerButtonEvent(const SDL_GamepadButtonEvent& arg) override;
         std::vector<MyGUI::Button*> mAttributeButtons;
-        size_t mControllerFocus = 0;
+        std::size_t mControllerFocus = 0;
     };
 
 }
-
-#endif

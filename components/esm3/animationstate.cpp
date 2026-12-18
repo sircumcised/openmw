@@ -29,14 +29,14 @@ namespace ESM
 
     void AnimationState::save(ESMWriter& esm) const
     {
-        for (ScriptedAnimations::const_iterator iter = mScriptedAnims.begin(); iter != mScriptedAnims.end(); ++iter)
+        for (const auto& scriptedAnim : mScriptedAnims)
         {
-            esm.writeHNString("ANIS", iter->mGroup);
-            if (iter->mTime > 0)
-                esm.writeHNT("TIME", iter->mTime);
-            if (iter->mAbsolute)
-                esm.writeHNT("ABST", iter->mAbsolute);
-            esm.writeHNT("COUN", iter->mLoopCount);
+            esm.writeHNString("ANIS", scriptedAnim.mGroup);
+            if (scriptedAnim.mTime > 0)
+                esm.writeHNT("TIME", scriptedAnim.mTime);
+            if (scriptedAnim.mAbsolute)
+                esm.writeHNT("ABST", scriptedAnim.mAbsolute);
+            esm.writeHNT("COUN", scriptedAnim.mLoopCount);
         }
     }
 }

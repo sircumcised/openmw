@@ -1,6 +1,6 @@
 #pragma once
 
-#include <optional>
+#include <cstdint>
 
 #include <vulkan/vulkan_core.h>
 
@@ -17,29 +17,54 @@ namespace Rtx
 
     /// How bright the frame is, as the one number the display curve scales it by. Two dispatches,
     /// because the reduction has to see every pixel's bin before it can divide by the total. It
-    /// measures the image the curve is about to map, which is the upscaled one wherever something
-    /// upscales. Two buffers, because a picture inside the interface is mapped at one and has no
-    /// past (`getPictureExposure`).
+    /// measures the image the curve is about to map. Two buffers, because a picture inside the
+    /// interface has no past (`getPictureExposure`).
     class ExposurePass
     {
     public:
+        /// Whether a measured frame has an exposure to move from.
+        enum class EyePast : std::uint8_t
+        {
+            Kept,
+            Lost,
+        };
+
+        /// What one measurement is over.
+        struct Metering
+        {
+            /// The finished frame in linear radiance, in `VK_IMAGE_LAYOUT_GENERAL`.
+            const Image& mFrame;
+
+            /// What Night-Eye added to it, `CHANNEL_LIFT`, in `VK_IMAGE_LAYOUT_GENERAL`: taken back off each pixel
+            /// before it is binned, at the traced pixel under it, so no exposure adapts the lift away.
+            const Image& mLift;
+
+            /// The extent the trace ran at and the frame's number, which say where `mLift` keeps that pixel.
+            std::uint32_t mTracedWidth;
+            std::uint32_t mTracedHeight;
+            std::uint32_t mFrameNumber;
+
+            /// How far the world's clock moved since the previous frame.
+            float mElapsedSeconds;
+
+            /// Whether the eye moves from the exposure the frame before left, or takes what this frame
+            /// meters outright: the first frame, and any frame the renderer was told has no past.
+            EyePast mPast;
+
+            /// What the measured scale is offset by, `WorldOptions::mExposureBias`.
+            float mBias;
+        };
+
         explicit ExposurePass(const Device& device);
 
-        /// Measures `frame` and moves the answer toward it at a rate in seconds, where `getExposure`
-        /// points, because a brightness that was a pure function of the frame turned every
-        /// one-frame excursion in the histogram into one in the whole image.
-        ///
-        /// @param frame the finished frame in linear radiance, in `VK_IMAGE_LAYOUT_GENERAL`.
-        /// @param elapsedSeconds since the previous frame.
-        /// @param reset where the eye starts on a frame with no previous exposure to move from — the
-        ///        first frame, and any frame the renderer was told has no past — or nothing where it
-        ///        moves from the exposure the frame before left.
-        void record(VkCommandBuffer commands, const Image& frame, float elapsedSeconds, std::optional<EyeStart> reset,
-            float bias, GpuTimer* timer) const;
+        /// Measures `what.mFrame` and moves the answer toward it at a rate in seconds, where `getExposure`
+        /// points: a pure function of the frame would turn every one-frame histogram excursion into
+        /// one in the whole image.
+        void record(VkCommandBuffer commands, const Metering& what, GpuTimer* timer) const;
 
         /// Holds the frame's exposure at `value` instead, measuring nothing — what a pixel test and
         /// a converged reference are built at. The frame's buffer either way, so the curve never
-        /// learns which it got.
+        /// learns which it got. Recorded ahead of the trace, which shows its glows at it.
         void recordFixed(VkCommandBuffer commands, float value, GpuTimer* timer) const;
 
         /// One float, written by whichever of the two calls above ran.
@@ -51,7 +76,9 @@ namespace Rtx
         const Buffer& getPictureExposure() const { return mPicture; }
 
     private:
+        PipelineLayout mHistogramLayout;
         ComputePipeline<Shaders::HistogramConstants> mHistogramPipeline;
+        PipelineLayout mReduceLayout;
         ComputePipeline<Shaders::ExposureConstants> mReducePipeline;
 
         /// One `uint` per bin, cleared at the start of every measurement — a shader that cleared it
@@ -61,7 +88,7 @@ namespace Rtx
         /// The frame's, which every measurement reads before it writes.
         Buffer mExposure;
 
-        /// Host memory written once and never again, so a picture costs no write and no barrier.
+        /// Written once at the making and never again, so a picture costs no write and no barrier.
         Buffer mPicture;
     };
 }

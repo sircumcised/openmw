@@ -1,5 +1,8 @@
 #include "scenetoolvertexpaintbrush.hpp"
 
+#include <cstdint>
+#include <utility>
+
 #include <QButtonGroup>
 #include <QColorDialog>
 #include <QComboBox>
@@ -13,10 +16,10 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <apps/opencs/model/prefs/state.hpp>
+
 #include "brushshapes.hpp"
 #include "scenetool.hpp"
-
-#include "../../model/prefs/state.hpp"
 
 CSVWidget::ColorButtonWidget::ColorButtonWidget(QWidget* parent)
     : QPushButton(parent)
@@ -50,7 +53,7 @@ void CSVWidget::ColorButtonWidget::openColorDialog()
     colorDialog.setWindowModality(parentWindow ? Qt::WindowModal : Qt::ApplicationModal);
     colorDialog.setOption(QColorDialog::DontUseNativeDialog, true);
 
-    const int dialogResult = colorDialog.exec();
+    const std::int32_t dialogResult = colorDialog.exec();
     if (dialogResult == QDialog::Accepted)
     {
         const QColor color = colorDialog.selectedColor();
@@ -73,12 +76,12 @@ CSVWidget::VertexPaintBrushSizeControls::VertexPaintBrushSizeControls(const QStr
     mBrushSizeSpinBox->setRange(1, CSMPrefs::get()["3D Scene Editing"]["shapebrush-maximumsize"].toInt());
     mBrushSizeSpinBox->setSingleStep(1);
 
-    QHBoxLayout* layoutSliderSize = new QHBoxLayout;
+    auto* layoutSliderSize = new QHBoxLayout;
     layoutSliderSize->addWidget(mBrushSizeSlider);
     layoutSliderSize->addWidget(mBrushSizeSpinBox);
 
     connect(mBrushSizeSlider, &QSlider::valueChanged, mBrushSizeSpinBox, &QSpinBox::setValue);
-    connect(mBrushSizeSpinBox, qOverload<int>(&QSpinBox::valueChanged), mBrushSizeSlider, &QSlider::setValue);
+    connect(mBrushSizeSpinBox, qOverload<std::int32_t>(&QSpinBox::valueChanged), mBrushSizeSlider, &QSlider::setValue);
 
     setLayout(layoutSliderSize);
 }
@@ -93,11 +96,11 @@ CSVWidget::VertexPaintBrushWindow::VertexPaintBrushWindow(CSMDoc::Document& docu
 
     mSizeSliders = new VertexPaintBrushSizeControls("Brush size", this);
 
-    QVBoxLayout* layoutMain = new QVBoxLayout;
+    auto* layoutMain = new QVBoxLayout;
     layoutMain->setSpacing(0);
     layoutMain->setContentsMargins(4, 0, 4, 4);
 
-    QHBoxLayout* layoutHorizontal = new QHBoxLayout;
+    auto* layoutHorizontal = new QHBoxLayout;
     layoutHorizontal->setSpacing(0);
     layoutHorizontal->setContentsMargins(QMargins(0, 0, 0, 0));
 
@@ -109,7 +112,7 @@ CSVWidget::VertexPaintBrushWindow::VertexPaintBrushWindow(CSMDoc::Document& docu
     mButtonSquare->setToolTip(toolTipSquare);
     mButtonCircle->setToolTip(toolTipCircle);
 
-    QButtonGroup* brushButtonGroup = new QButtonGroup(this);
+    auto* brushButtonGroup = new QButtonGroup(this);
     brushButtonGroup->addButton(mButtonPoint);
     brushButtonGroup->addButton(mButtonSquare);
     brushButtonGroup->addButton(mButtonCircle);
@@ -127,11 +130,11 @@ CSVWidget::VertexPaintBrushWindow::VertexPaintBrushWindow(CSMDoc::Document& docu
     mToolSelector->addItem(tr("Replace"));
     // TOOD: in the future could add types like smooth blend, multiply etc
 
-    QLabel* colorLabel = new QLabel(this);
+    auto* colorLabel = new QLabel(this);
     colorLabel->setText("Color:");
     mColorButtonWidget = new ColorButtonWidget(this);
 
-    QHBoxLayout* colorRowLayout = new QHBoxLayout;
+    auto* colorRowLayout = new QHBoxLayout;
     colorRowLayout->setContentsMargins(QMargins(0, 0, 0, 0));
     colorRowLayout->addWidget(colorLabel);
     colorRowLayout->addStretch();
@@ -158,7 +161,7 @@ void CSVWidget::VertexPaintBrushWindow::configureButtonInitialSettings(QPushButt
     button->setCheckable(true);
 }
 
-void CSVWidget::VertexPaintBrushWindow::setBrushSize(int brushSize)
+void CSVWidget::VertexPaintBrushWindow::setBrushSize(std::int32_t brushSize)
 {
     mBrushSize = brushSize;
     emit passBrushSize(mBrushSize);
@@ -176,9 +179,9 @@ void CSVWidget::VertexPaintBrushWindow::setBrushShape()
 }
 
 CSVWidget::SceneToolVertexPaintBrush::SceneToolVertexPaintBrush(
-    SceneToolbar* parent, const QString& toolTip, CSMDoc::Document& document)
+    SceneToolbar* parent, QString toolTip, CSMDoc::Document& document)
     : SceneTool(parent, Type_TopAction)
-    , mToolTip(toolTip)
+    , mToolTip(std::move(toolTip))
     , mDocument(document)
     , mVertexPaintBrushWindow(new VertexPaintBrushWindow(document, this))
 {

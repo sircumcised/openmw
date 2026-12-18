@@ -7,66 +7,45 @@
 
 #include <osg/Vec3f>
 
+#include <components/rtx/scene/foldedshape.hpp>
+
 #include "pockettree.hpp"
 #include "probetable.hpp"
+#include "slabcover.hpp"
 
 namespace Rtx
 {
-    /// What a shape's triangles turned out to be, once its reversed twins were folded away. Two
-    /// facts and neither follows from the other: a shape may be both — two exteriors hold one
-    /// each — so `ShapeFold` reports them apart rather than as one kind.
-    struct FoldedShape
-    {
-        /// Every triangle was one of a reversed pair, so the content doubled the whole shape for its
-        /// back: a leaf, a fern, a grass card, a tabard. What that is for is `ShapeFold`'s doc, and
-        /// a shader reads it as leave to light the mesh through its back.
-        bool mSheet = false;
-
-        /// Some triangle was one of a reversed pair, so what is left of this shape stands for both
-        /// faces of itself wherever a twin went. `mSheet` is the whole shape and this is any part
-        /// of it: an awning with a doubled hem on a single-sided canopy is one mesh, and the hem's
-        /// twin goes while the canopy's triangles stand alone.
-        ///
-        /// **What keeps a ray that draws from culling such a mesh.** The fold left one triangle
-        /// where the content drew two, so culling the one by its winding takes the hem out of the
-        /// frame from the side whose copy was dropped. The whole mesh is spared, which costs the
-        /// canopy its culling and is the conservative half of a question only a per-triangle answer
-        /// settles.
-        bool mFolded = false;
-
-        /// A wall of a pocket went, so the wall across from it now answers for both faces of the
-        /// cloth — what `ShapeFold` says a pocket is. Apart from `mFolded` because it is another
-        /// finding and a report counts it apart; a ray that draws spares the mesh for either.
-        bool mPocketed = false;
-    };
-
     /// Folds the reversed twin every sheet in the game is doubled with back into one triangle, and
     /// says what the shape was. Morrowind has no two-sided flag, so the content draws a card's
-    /// back by modelling it: a second triangle over the same three positions, wound the other way,
-    /// with vertices of its own — 3670 shapes in the game are nothing but such pairs. Every ray
-    /// that carries light meets both faces of everything, so it meets both copies at the same depth
-    /// and light passing through the card would be taken off twice. A shape that was nothing but
-    /// pairs is a sheet, which is what lets a leaf carry the light that falls on its far side.
+    /// back by modelling it: a second triangle over the same three positions, wound the other way.
+    /// Every ray that carries light meets both copies at the same depth, so light passing through
+    /// the card would be taken off twice. A shape that was nothing but pairs is a sheet, which is
+    /// what lets a leaf carry the light that falls on its far side.
     ///
-    /// **And a pocket's second wall goes too**, which is the same card modelled less exactly. The
-    /// content also builds cloth and plaster as a thin shell whose two sheets cross, so that in
-    /// places the back sheet stands a few units in front of the front one and faces it: a gap that
-    /// is inside out, whose two walls each face into it. The rasterizer culls each wall from the
-    /// side the other is seen from, so it only ever shows one; a ray that leaves either wall meets
-    /// the other face on — the ship's sail went black wherever a bounce left it. Such a pair is
-    /// the card's two faces, and the fold keeps the wall the file wrote first, as it does for a
-    /// twin. What tells a pocket from a slot, whose walls face each other the same way, is the
-    /// generalized winding number at the gap's middle (Jacobson, Kavan and Sorkine-Hornung,
-    /// "Robust Inside-Outside Segmentation using Generalized Winding Numbers", 2013): minus one
-    /// inside out, nought in a slot, which is outside the solid.
+    /// **And a pocket's second wall goes too**, the same card modelled less exactly: cloth and
+    /// plaster built as a thin shell whose two sheets cross, so the back sheet stands a few units in
+    /// front of the front one and faces it. The rasterizer culls each wall from the side the other
+    /// is seen from, so it only ever shows one; a ray that leaves either wall meets the other face
+    /// on. The fold keeps the wall the file wrote first, as it does for a twin. What tells a pocket
+    /// from a slot, whose walls face each other the same way, is the generalized winding number at
+    /// the gap's middle (Jacobson, Kavan and Sorkine-Hornung, "Robust Inside-Outside Segmentation
+    /// using Generalized Winding Numbers", 2013): minus one inside out, nought in a slot.
+    ///
+    /// **A pocket is one cloth's two sheets, each within reach of the other wherever it stands**
+    /// (`SlabCover`), and a wall goes only where a surface that stays stands over every point of
+    /// it. The winding number alone cannot tell a pocket from a room: a room is a shell turned
+    /// inward, minus one everywhere inside, so a pipe a few units off a wall faces it across a gap
+    /// as inside out as a pocket's. Dropping the wall on its samples' word alone leaves a hole
+    /// wherever the pipe does not reach, and dropping the pipe's back, whose wall across stands far
+    /// past the pipe, shows the pipe's inside where the wall is seen
+    /// (`docs/research/2026-12-15-pocket-walls-and-what-covers-them.md`).
     class ShapeFold
     {
     public:
         /// Drops the second of every reversed pair and then the later wall of every pocket,
         /// compacting `indices` in place, and says what the shape came to. A twin is matched by
-        /// exact equality of positions, because it is a copy and not a remodel; a copy wound the
-        /// same way is not a twin and is left. No allocation per triangle, because a cell crossing
-        /// folds tens of thousands of triangles a second.
+        /// exact equality of positions, because it is a copy and not a remodel. No allocation per
+        /// triangle, because a cell crossing folds tens of thousands of triangles a second.
         FoldedShape fold(std::span<const osg::Vec3f> positions, std::vector<std::uint32_t>& indices);
 
     private:
@@ -105,6 +84,19 @@ namespace Rtx
         /// whether any went. See the class's own doc.
         bool dropPockets(std::span<const osg::Vec3f> positions, std::vector<std::uint32_t>& indices);
 
+        /// Whether the rest of the shape stands over every point of triangle `t` within `reach`: the
+        /// second sheet of a cloth, which a wall across from a pocket has and a wall a pipe stands
+        /// before has not. Asked once a triangle and kept in `mSheathed`.
+        bool sheathed(std::span<const osg::Vec3f> positions, std::span<const std::uint32_t> indices, std::uint32_t t,
+            float reach);
+
+        /// Whether triangles that are certain to stay stand over every point of triangle `t` within
+        /// `reach`, so that dropping it leaves no hole: one before it in the file that stayed, or one
+        /// after it that is no wall of a pocket and so cannot go. A later wall that might yet go
+        /// covers nothing, so what a drop leans on is never dropped after it.
+        bool coveredByWhatStays(std::span<const osg::Vec3f> positions, std::span<const std::uint32_t> indices,
+            std::uint32_t t, float reach);
+
         /// The triangle a spelling is held under, or `sNoEntry`. The slot holds the chain's head,
         /// because a chunk with four copies of a card pairs them two by two.
         ProbeTable mTable;
@@ -129,5 +121,19 @@ namespace Rtx
         std::vector<std::uint32_t> mAcrossStarts;
         std::vector<std::uint32_t> mAcross;
         std::vector<std::uint8_t> mPocketDropped;
+
+        /// `sheathed`'s answers by triangle, asked or not.
+        enum class Sheathed : std::uint8_t
+        {
+            Unasked,
+            Yes,
+            No,
+        };
+        std::vector<Sheathed> mSheathed;
+
+        /// The triangles near one that `SlabCover` is asked about, and those of them that count.
+        std::vector<std::uint32_t> mNear;
+        std::vector<std::uint32_t> mCovers;
+        SlabCover mCover;
     };
 }

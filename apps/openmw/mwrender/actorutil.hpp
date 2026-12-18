@@ -1,9 +1,8 @@
-#ifndef OPENMW_APPS_OPENMW_MWRENDER_ACTORUTIL_H
-#define OPENMW_APPS_OPENMW_MWRENDER_ACTORUTIL_H
-
-#include <components/vfs/pathutil.hpp>
+#pragma once
 
 #include <string>
+
+#include <components/vfs/pathutil.hpp>
 
 namespace MWRender
 {
@@ -11,5 +10,3 @@ namespace MWRender
     bool isDefaultActorSkeleton(VFS::Path::NormalizedView model);
     std::string addSuffixBeforeExtension(const std::string& filename, const std::string& suffix);
 }
-
-#endif

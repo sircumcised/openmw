@@ -1,14 +1,25 @@
-﻿#include "worldspacedata.hpp"
+#include "worldspacedata.hpp"
 
-#include <components/bullethelpers/aabb.hpp>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <osg/Vec2i>
+
 #include <components/debug/debugging.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/detournavigator/debug.hpp>
 #include <components/detournavigator/gettilespositions.hpp>
 #include <components/detournavigator/objectid.hpp>
-#include <components/detournavigator/recastmesh.hpp>
+#include <components/detournavigator/objectplacement.hpp>
 #include <components/detournavigator/settings.hpp>
-#include <components/detournavigator/tilecachedrecastmeshmanager.hpp>
 #include <components/esm/refid.hpp>
 #include <components/esm3/cellref.hpp>
 #include <components/esm3/esmreader.hpp>
@@ -20,26 +31,9 @@
 #include <components/esmloader/record.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/strings/conversion.hpp>
-#include <components/misc/strings/lower.hpp>
 #include <components/navmeshtool/protocol.hpp>
 #include <components/resource/bulletshapemanager.hpp>
-#include <components/settings/settings.hpp>
 #include <components/vfs/manager.hpp>
-
-#include <LinearMath/btVector3.h>
-
-#include <osg/Vec2i>
-#include <osg/ref_ptr>
-
-#include <algorithm>
-#include <memory>
-#include <sstream>
-#include <stdexcept>
-#include <string>
-#include <string_view>
-#include <tuple>
-#include <utility>
-#include <vector>
 
 namespace NavMeshTool
 {
@@ -50,7 +44,6 @@ namespace NavMeshTool
         using DetourNavigator::HeightfieldShape;
         using DetourNavigator::HeightfieldSurface;
         using DetourNavigator::ObjectId;
-        using DetourNavigator::ObjectTransform;
         using DetourNavigator::TilesPositionsRange;
 
         struct CellRef
@@ -61,11 +54,10 @@ namespace NavMeshTool
             float mScale;
             ESM::Position mPos;
 
-            CellRef(
-                ESM::RecNameInts type, ESM::RefNum refNum, ESM::RefId&& refId, float scale, const ESM::Position& pos)
+            CellRef(ESM::RecNameInts type, ESM::RefNum refNum, ESM::RefId refId, float scale, const ESM::Position& pos)
                 : mType(type)
                 , mRefNum(refNum)
-                , mRefId(std::move(refId))
+                , mRefId(refId)
                 , mScale(scale)
                 , mPos(pos)
             {
@@ -108,7 +100,7 @@ namespace NavMeshTool
             for (std::size_t i = 0; i < cell.mContextList.size(); i++)
             {
                 ESM::ReadersCache::BusyItem reader = readers.get(static_cast<std::size_t>(cell.mContextList[i].index));
-                cell.restore(*reader, static_cast<int>(i));
+                cell.restore(*reader, static_cast<std::size_t>(static_cast<std::int32_t>(i)));
                 ESM::CellRef cellRef;
                 bool deleted = false;
                 while (ESM::Cell::getNextRef(*reader, cellRef, deleted))
@@ -116,8 +108,7 @@ namespace NavMeshTool
                     const ESM::RecNameInts type = getType(esmData, cellRef.mRefID);
                     if (type == ESM::RecNameInts{})
                         continue;
-                    cellRefs.emplace_back(
-                        deleted, type, cellRef.mRefNum, std::move(cellRef.mRefID), cellRef.mScale, cellRef.mPos);
+                    cellRefs.emplace_back(deleted, type, cellRef.mRefNum, cellRef.mRefID, cellRef.mScale, cellRef.mPos);
                 }
             }
 
@@ -195,34 +186,12 @@ namespace NavMeshTool
             bool operator()(const osg::Vec2i& lhs, const ESM::Land& rhs) const { return lhs < GetXY{}(rhs); }
         };
 
-        btAABB getAabb(const osg::Vec2i& cellPosition, btScalar minHeight, btScalar maxHeight)
-        {
-            btAABB aabb;
-            aabb.m_min = btVector3(static_cast<btScalar>(cellPosition.x() * ESM::Land::REAL_SIZE),
-                static_cast<btScalar>(cellPosition.y() * ESM::Land::REAL_SIZE), minHeight);
-            aabb.m_max = btVector3(static_cast<btScalar>((cellPosition.x() + 1) * ESM::Land::REAL_SIZE),
-                static_cast<btScalar>((cellPosition.y() + 1) * ESM::Land::REAL_SIZE), maxHeight);
-            return aabb;
-        }
-
-        void mergeOrAssign(const btAABB& aabb, btAABB& target, bool& initialized)
-        {
-            if (initialized)
-                return target.merge(aabb);
-
-            target.m_min = aabb.m_min;
-            target.m_max = aabb.m_max;
-            initialized = true;
-        }
-
-        std::tuple<HeightfieldShape, float, float> makeHeightfieldShape(const std::optional<ESM::Land>& land,
-            const osg::Vec2i& cellPosition, std::vector<std::vector<float>>& heightfields,
-            std::vector<std::unique_ptr<ESM::Land::LandData>>& landDatas)
+        HeightfieldShape makeHeightfieldShape(const std::optional<ESM::Land>& land, const osg::Vec2i& cellPosition,
+            std::vector<std::vector<float>>& heightfields, std::vector<std::unique_ptr<ESM::Land::LandData>>& landDatas)
         {
             if (!land.has_value() || osg::Vec2i(land->mX, land->mY) != cellPosition
                 || (land->mDataTypes & ESM::Land::DATA_VHGT) == 0)
-                return { HeightfieldPlane{ static_cast<float>(ESM::Land::DEFAULT_HEIGHT) },
-                    static_cast<float>(ESM::Land::DEFAULT_HEIGHT), static_cast<float>(ESM::Land::DEFAULT_HEIGHT) };
+                return HeightfieldPlane{ static_cast<float>(ESM::Land::DEFAULT_HEIGHT) };
 
             ESM::Land::LandData& landData = *landDatas.emplace_back(std::make_unique<ESM::Land::LandData>());
             land->loadData(ESM::Land::DATA_VHGT, landData);
@@ -232,7 +201,7 @@ namespace NavMeshTool
             surface.mMinHeight = landData.mMinHeight;
             surface.mMaxHeight = landData.mMaxHeight;
             surface.mSize = static_cast<std::size_t>(ESM::Land::LAND_SIZE);
-            return { surface, landData.mMinHeight, landData.mMaxHeight };
+            return surface;
         }
 
         template <class T>
@@ -277,9 +246,9 @@ namespace NavMeshTool
                     const osg::Vec2i position = queue.front();
                     queue.pop_front();
 
-                    for (int x = position.x() - 1; x <= position.x() + 1; ++x)
+                    for (std::int32_t x = position.x() - 1; x <= position.x() + 1; ++x)
                     {
-                        for (int y = position.y() - 1; y <= position.y() + 1; ++y)
+                        for (std::int32_t y = position.y() - 1; y <= position.y() + 1; ++y)
                         {
                             const osg::Vec2i candidate(x, y);
 
@@ -314,8 +283,8 @@ namespace NavMeshTool
                 ++cellRefsPerComponent[positionToComponent.at(v.mRange.mBegin)];
 
             const std::size_t largestComponent
-                = std::max_element(cellRefsPerComponent.begin(), cellRefsPerComponent.end())
-                - cellRefsPerComponent.begin();
+                = static_cast<std::size_t>(std::max_element(cellRefsPerComponent.begin(), cellRefsPerComponent.end())
+                    - cellRefsPerComponent.begin());
 
             for (const AddedCellRef& v : cellRefs)
             {
@@ -340,8 +309,6 @@ namespace NavMeshTool
         : mWorldspace(worldspace)
         , mTilesData(std::make_shared<TilesData>(settings))
     {
-        mAabb.m_min = btVector3(0, 0, 0);
-        mAabb.m_max = btVector3(0, 0, 0);
     }
 
     std::unordered_map<ESM::RefId, std::vector<std::size_t>> collectWorldspaceCells(
@@ -419,11 +386,9 @@ namespace NavMeshTool
             {
                 const auto it
                     = std::lower_bound(esmData.mLands.begin(), esmData.mLands.end(), cellPosition, LessByXY{});
-                const auto [heightfieldShape, minHeight, maxHeight]
+                const HeightfieldShape heightfieldShape
                     = makeHeightfieldShape(it == esmData.mLands.end() ? std::optional<ESM::Land>() : *it, cellPosition,
                         data.mTilesData->mHeightfields, data.mTilesData->mLandData);
-
-                mergeOrAssign(getAabb(cellPosition, minHeight, maxHeight), data.mAabb, data.mAabbInitialized);
 
                 manager.addHeightfield(cellPosition, ESM::Land::REAL_SIZE, heightfieldShape, guard.get());
 
@@ -432,7 +397,7 @@ namespace NavMeshTool
             else
             {
                 if ((cell.mData.mFlags & ESM::Cell::HasWater) != 0)
-                    manager.addWater(cellPosition, std::numeric_limits<int>::max(), cell.mWater, guard.get());
+                    manager.addWater(cellPosition, std::numeric_limits<std::int32_t>::max(), cell.mWater, guard.get());
             }
 
             forEachObject(
@@ -441,17 +406,13 @@ namespace NavMeshTool
                         return;
 
                     const btTransform& transform = object.getCollisionObject().getWorldTransform();
-                    const btAABB aabb
-                        = BulletHelpers::getAabb(*object.getCollisionObject().getCollisionShape(), transform);
-                    mergeOrAssign(aabb, data.mAabb, data.mAabbInitialized);
-                    if (const btCollisionShape* avoid = object.getShapeInstance()->mAvoidCollisionShape.get())
-                        data.mAabb.merge(BulletHelpers::getAabb(*avoid, transform));
 
                     const ObjectId objectId(++objectsCounter);
-                    const CollisionShape shape(object.getShapeInstance(),
-                        *object.getCollisionObject().getCollisionShape(), object.getObjectTransform());
+                    const CollisionShape shape(
+                        object.getShapeInstance(), *object.getCollisionObject().getCollisionShape());
 
-                    if (!manager.addObject(objectId, shape, transform, DetourNavigator::AreaType_ground, guard.get()))
+                    if (!manager.addObject(objectId, shape, transform, DetourNavigator::AreaType_ground,
+                            DetourNavigator::ObjectPlacement::Placed, guard.get()))
                         throw std::logic_error(
                             makeAddObjectErrorMessage(objectId, DetourNavigator::AreaType_ground, shape));
 
@@ -464,9 +425,9 @@ namespace NavMeshTool
                     if (const btCollisionShape* avoid = object.getShapeInstance()->mAvoidCollisionShape.get())
                     {
                         const ObjectId avoidObjectId(++objectsCounter);
-                        const CollisionShape avoidShape(object.getShapeInstance(), *avoid, object.getObjectTransform());
-                        if (!manager.addObject(
-                                avoidObjectId, avoidShape, transform, DetourNavigator::AreaType_null, guard.get()))
+                        const CollisionShape avoidShape(object.getShapeInstance(), *avoid);
+                        if (!manager.addObject(avoidObjectId, avoidShape, transform, DetourNavigator::AreaType_null,
+                                DetourNavigator::ObjectPlacement::Placed, guard.get()))
                             throw std::logic_error(
                                 makeAddObjectErrorMessage(avoidObjectId, DetourNavigator::AreaType_null, avoidShape));
                     }

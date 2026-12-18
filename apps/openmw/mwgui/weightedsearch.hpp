@@ -1,5 +1,4 @@
-#ifndef MWGUI_WEIGHTEDSEARCH_H
-#define MWGUI_WEIGHTEDSEARCH_H
+#pragma once
 
 #include <cstddef>
 #include <iterator>
@@ -13,7 +12,7 @@ namespace MWGui
 {
     inline std::vector<std::string> generatePatternArray(const std::string& inputString)
     {
-        if (inputString.empty() || inputString.find_first_not_of(" ") == std::string::npos)
+        if (inputString.empty() || inputString.find_first_not_of(' ') == std::string::npos)
             return std::vector<std::string>();
         std::string inputStringLowerCase = Misc::StringUtils::lowerCase(inputString);
         std::istringstream stringStream(inputStringLowerCase);
@@ -33,5 +32,3 @@ namespace MWGui
         return numberOfMatches;
     }
 }
-
-#endif

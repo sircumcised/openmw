@@ -29,7 +29,7 @@
 #include <stdexcept>
 
 #include "reader.hpp"
-//#include "writer.hpp"
+// #include "writer.hpp"
 
 void ESM4::Ammunition::load(ESM4::Reader& reader)
 {
@@ -62,7 +62,7 @@ void ESM4::Ammunition::load(ESM4::Reader& reader)
                         else
                         {
                             reader.get(mData.mWeight);
-                            std::uint16_t damageInt;
+                            std::uint16_t damageInt = 0;
                             reader.get(damageInt);
                             mData.mDamage = static_cast<float>(damageInt);
                         }
@@ -137,7 +137,7 @@ void ESM4::Ammunition::load(ESM4::Reader& reader)
             case ESM::fourCC("ONAM"):
                 reader.getLocalizedString(mShortName);
                 break;
-            case ESM::fourCC("QNAM"): // FONV
+            case ESM::fourCC("QNAM"): // FNV
                 reader.getLocalizedString(mAbbrev);
                 break;
             case ESM::fourCC("RCIL"):

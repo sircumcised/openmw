@@ -1,16 +1,15 @@
-#ifndef GAME_MWBASE_JOURNAL_H
-#define GAME_MWBASE_JOURNAL_H
+#pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <map>
 #include <string>
 #include <string_view>
 
-#include <cstdint>
-
-#include "../mwdialogue/journalentry.hpp"
-#include "../mwdialogue/quest.hpp"
-#include "../mwdialogue/topic.hpp"
+#include <apps/openmw/mwdialogue/journalentry.hpp>
+#include <apps/openmw/mwdialogue/quest.hpp>
+#include <apps/openmw/mwdialogue/topic.hpp>
 
 namespace Loading
 {
@@ -28,13 +27,13 @@ namespace MWBase
     /// \brief Interface for the player's journal (implemented in MWDialogue)
     class Journal
     {
-        Journal(const Journal&);
         ///< not implemented
 
-        Journal& operator=(const Journal&);
         ///< not implemented
 
     public:
+        Journal(const Journal&) = delete;
+        Journal& operator=(const Journal&) = delete;
         typedef std::deque<MWDialogue::StampedJournalEntry> TEntryContainer;
         typedef std::map<ESM::RefId, MWDialogue::Quest> TQuestContainer; // topic, quest
         typedef std::map<ESM::RefId, MWDialogue::Topic> TTopicContainer; // topic-id, topic-content
@@ -51,14 +50,14 @@ namespace MWBase
         virtual MWDialogue::Quest* getQuestOrNull(const ESM::RefId& id) = 0;
         ///< Gets a pointer to the requested quest. Will return nullptr if the quest has not been started.
 
-        virtual void addEntry(const ESM::RefId& id, int index, const MWWorld::Ptr& actor) = 0;
+        virtual void addEntry(const ESM::RefId& id, std::int32_t index, const MWWorld::Ptr& actor) = 0;
         ///< Add a journal entry.
         /// @param actor Used as context for replacing of escape sequences (%name, etc).
 
-        virtual void setJournalIndex(const ESM::RefId& id, int index) = 0;
+        virtual void setJournalIndex(const ESM::RefId& id, std::int32_t index) = 0;
         ///< Set the journal index without adding an entry.
 
-        virtual int getJournalIndex(const ESM::RefId& id) const = 0;
+        virtual std::int32_t getJournalIndex(const ESM::RefId& id) const = 0;
         ///< Get the journal index.
 
         virtual void addTopic(const ESM::RefId& topicId, const ESM::RefId& infoId, const MWWorld::Ptr& actor) = 0;
@@ -74,12 +73,10 @@ namespace MWBase
 
         virtual const TQuestContainer& getQuests() const = 0;
 
-        virtual size_t countSavedGameRecords() const = 0;
+        virtual std::size_t countSavedGameRecords() const = 0;
 
         virtual void write(ESM::ESMWriter& writer, Loading::Listener& progress) const = 0;
 
-        virtual void readRecord(ESM::ESMReader& reader, uint32_t type) = 0;
+        virtual void readRecord(ESM::ESMReader& reader, std::uint32_t type) = 0;
     };
 }
-
-#endif

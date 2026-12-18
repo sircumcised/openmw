@@ -1,21 +1,20 @@
 #include "startscriptcreator.hpp"
 
-#include <QLabel>
-
+#include <cstdint>
 #include <memory>
 
+#include <QLabel>
+
+#include <apps/opencs/model/doc/document.hpp>
 #include <apps/opencs/model/world/columnbase.hpp>
+#include <apps/opencs/model/world/columns.hpp>
+#include <apps/opencs/model/world/data.hpp>
 #include <apps/opencs/model/world/idcollection.hpp>
-#include <apps/opencs/view/world/genericcreator.hpp>
+#include <apps/opencs/model/world/idcompletionmanager.hpp>
+#include <apps/opencs/model/world/idtable.hpp>
+#include <apps/opencs/view/widget/droplineedit.hpp>
 
-#include "../../model/doc/document.hpp"
-
-#include "../../model/world/columns.hpp"
-#include "../../model/world/data.hpp"
-#include "../../model/world/idcompletionmanager.hpp"
-#include "../../model/world/idtable.hpp"
-
-#include "../widget/droplineedit.hpp"
+#include "genericcreator.hpp"
 
 class QUndoStack;
 
@@ -26,7 +25,7 @@ std::string CSVWorld::StartScriptCreator::getId() const
 
 CSMWorld::IdTable& CSVWorld::StartScriptCreator::getStartScriptsTable() const
 {
-    return dynamic_cast<CSMWorld::IdTable&>(*getData().getTableModel(getCollectionId()));
+    return getData().getTableModel<CSMWorld::IdTable>(getCollectionId());
 }
 
 CSVWorld::StartScriptCreator::StartScriptCreator(CSMWorld::Data& worldData, QUndoStack& undoStack,
@@ -36,7 +35,7 @@ CSVWorld::StartScriptCreator::StartScriptCreator(CSMWorld::Data& worldData, QUnd
     setManualEditing(false);
 
     // Add script ID input label.
-    QLabel* label = new QLabel("Script", this);
+    auto* label = new QLabel("Script", this);
     insertBeforeButtons(label, false);
 
     // Add script ID input with auto-completion.
@@ -56,7 +55,7 @@ void CSVWorld::StartScriptCreator::cloneMode(const std::string& originId, const 
 
     // Look up cloned record in start scripts table and set script ID text.
     CSMWorld::IdTable& table = getStartScriptsTable();
-    int column = table.findColumnIndex(CSMWorld::Columns::ColumnId_Id);
+    std::int32_t column = table.findColumnIndex(CSMWorld::Columns::ColumnId_Id);
     mScript->setText(table.data(table.getModelIndex(originId, column)).toString());
 }
 

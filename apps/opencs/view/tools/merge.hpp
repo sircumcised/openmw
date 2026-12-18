@@ -1,9 +1,8 @@
-#ifndef CSV_TOOLS_MERGE_H
-#define CSV_TOOLS_MERGE_H
-
-#include <QWidget>
+#pragma once
 
 #include <filesystem>
+
+#include <QWidget>
 
 class QPushButton;
 class QListWidget;
@@ -36,7 +35,7 @@ namespace CSVTools
         void keyPressEvent(QKeyEvent* event) override;
 
     public:
-        Merge(CSMDoc::DocumentManager& documentManager, QWidget* parent = nullptr);
+        explicit Merge(CSMDoc::DocumentManager& documentManager, QWidget* parent = nullptr);
 
         /// Configure dialogue for a new merge
         void configure(CSMDoc::Document* document);
@@ -56,5 +55,3 @@ namespace CSVTools
         void stateChanged(bool valid);
     };
 }
-
-#endif

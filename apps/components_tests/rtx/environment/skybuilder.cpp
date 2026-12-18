@@ -23,12 +23,16 @@
 #include <osg/ref_ptr>
 
 #include <apps/components_tests/rtx/support/death.hpp>
+#include <apps/components_tests/rtx/support/derivedheaders.hpp>
 #include <apps/components_tests/rtx/support/heldimages.hpp>
+#include <apps/components_tests/rtx/support/image.hpp>
+#include <apps/components_tests/rtx/support/testtexture.hpp>
 #include <components/misc/result.hpp>
 #include <components/resource/bgsmfilemanager.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/niffilemanager.hpp>
 #include <components/resource/scenemanager.hpp>
+#include <components/resource/sptfilemanager.hpp>
 #include <components/rtx/common/index.hpp>
 #include <components/rtx/environment/moonfaces.hpp>
 #include <components/rtx/environment/skybuilder.hpp>
@@ -38,6 +42,7 @@
 #include <components/rtx/scene/refusals.hpp>
 #include <components/rtx/scene/rowhold.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
+#include <components/rtx/scene/sceneidentities.hpp>
 #include <components/rtx/shaders/scene.h>
 #include <components/rtx/shaders/sky.h>
 #include <components/rtx/world/cloudshell.hpp>
@@ -89,8 +94,8 @@ namespace Rtx
         TEST(RtxSkyBuilderTest, aCloudBlendIsPassedThroughAndOneOutsideAShareIsAContractBroken)
         {
             SkyContent textures;
-            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_clear.dds", .mTexture = 3 });
-            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_rainy.dds", .mTexture = 5 });
+            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_clear.dds", .mTexture = TextureIndex(3) });
+            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_rainy.dds", .mTexture = TextureIndex(5) });
             textures.mShell = sShell;
 
             const osg::Vec3f north(0.0f, 1.0f, 0.0f);
@@ -120,7 +125,7 @@ namespace Rtx
         TEST(RtxSkyBuilderTest, aWeatherWithNoCloudTextureGetsNoDeck)
         {
             SkyContent textures;
-            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_clear.dds", .mTexture = 3 });
+            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_clear.dds", .mTexture = TextureIndex(3) });
             textures.mShell = sShell;
 
             EXPECT_EQ(textures.sheetNamed("tx_sky_clear.dds"), sClear);
@@ -161,11 +166,9 @@ namespace Rtx
 
         /// A deck is lit by what stands over it, and its own body is what keeps the sun off its base.
         ///
-        /// **The engine paints its deck and this one lights it.** `SkyManager::setWeather` adds an eighth
-        /// to a display-encoded fog, which read as light is a third again over a clear day and eight
-        /// times over the same weather's night — so a painted deck arrived at midnight eight times
-        /// the sky it covers. Lit, it is `CLOUD_TRANSMISSION` of whatever reaches it, whatever hour
-        /// that is.
+        /// **The engine paints its deck and this one lights it.** `SkyManager::setWeather` adds an eighth to a
+        /// display-encoded fog, which read as light is eight times the sky at night, so a painted deck arrived at
+        /// midnight eight times the sky it covers. Lit, it is `CLOUD_TRANSMISSION` of whatever reaches it.
         ///
         /// A sun of 8, 4, 2 straight overhead, a sky mean of 0.4, 0.8, 1.2, and a moon a third of
         /// the way up delivering 0.4, 0.8, 1.2 to a face square to it:
@@ -228,7 +231,7 @@ namespace Rtx
         TEST(RtxSkyBuilderTest, theLayersOwnShapeReachesTheShader)
         {
             SkyContent textures;
-            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_clear.dds", .mTexture = 3 });
+            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_clear.dds", .mTexture = TextureIndex(3) });
             textures.mShell = sShell;
 
             const osg::Vec3f north(0.0f, 1.0f, 0.0f);
@@ -261,8 +264,8 @@ namespace Rtx
         TEST(RtxSkyBuilderTest, eachSheetIsTurnedByItsOwnWeathersStorm)
         {
             SkyContent textures;
-            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_clear.dds", .mTexture = 3 });
-            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_rainy.dds", .mTexture = 5 });
+            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_clear.dds", .mTexture = TextureIndex(3) });
+            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_rainy.dds", .mTexture = TextureIndex(5) });
             textures.mShell = sShell;
 
             const osg::Vec3f north(0.0f, 1.0f, 0.0f);
@@ -302,8 +305,8 @@ namespace Rtx
         TEST(RtxSkyBuilderTest, theLevelASheetIsReadAgainstCrossesWithTheSheet)
         {
             SkyContent textures;
-            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_clear.dds", .mTexture = 3 });
-            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_rainy.dds", .mTexture = 5 });
+            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_clear.dds", .mTexture = TextureIndex(3) });
+            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_rainy.dds", .mTexture = TextureIndex(5) });
             textures.mShell = sShell;
             textures.mSheets[sClear].mMean = 0.4f;
             textures.mSheets[sRain].mMean = 0.2f;
@@ -337,8 +340,10 @@ namespace Rtx
         TEST(RtxSkyBuilderTest, aDeckOutOfNoneFadesInAsTheArrivingSheetDoes)
         {
             SkyContent textures;
-            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_clear.dds", .mTexture = 3, .mMean = 0.4f });
-            textures.mSheets.push_back(CloudSheet{ .mName = "tx_sky_rainy.dds", .mTexture = 5, .mMean = 0.2f });
+            textures.mSheets.push_back(
+                CloudSheet{ .mName = "tx_sky_clear.dds", .mTexture = TextureIndex(3), .mMean = 0.4f });
+            textures.mSheets.push_back(
+                CloudSheet{ .mName = "tx_sky_rainy.dds", .mTexture = TextureIndex(5), .mMean = 0.2f });
             textures.mShell = sShell;
 
             const osg::Vec3f north(0.0f, 1.0f, 0.0f);
@@ -382,7 +387,7 @@ namespace Rtx
         TEST(RtxSkyBuilderTest, aWeatherThatHidesTheSunHidesTheStarsWithIt)
         {
             SkyContent textures;
-            textures.mNight.mField = 8;
+            textures.mNight.mField = TextureIndex(8);
             textures.mNight.mTile = 0.9f;
             textures.mNight.mHorizon = 0.4f;
 
@@ -409,7 +414,7 @@ namespace Rtx
 
             // And a mesh that gave up no scale draws nothing, rather than dividing by it.
             SkyContent unread;
-            unread.mNight.mField = 8;
+            unread.mNight.mField = TextureIndex(8);
             EXPECT_EQ(describeStars(1.0f, 1.0f, 0.0f, unread).mTexture, Rtx::Shaders::NO_TEXTURE);
         }
 
@@ -420,19 +425,20 @@ namespace Rtx
         /// holds is what makes every one of them given back: `SkyReader` keeps it.
         TEST(RtxSkyBuilderTest, whatTheSkyHoldsIsGivenBackWhole)
         {
-            SceneDesc scene;
+            SceneIdentities identities;
+            SceneDesc scene(identities);
             VFS::Manager vfs;
-            Testing::HeldImages images(&vfs, 0);
+            Resource::CacheBudget budget(Resource::CacheBudget::sUnbounded);
+            Testing::HeldImages images(&vfs, budget);
             for (const Moon moon : { Moon::Masser, Moon::Secunda })
             {
-                const osg::ref_ptr<osg::Image> portrait = new osg::Image;
-                portrait->allocateImage(2, 2, 1, GL_RGBA, GL_UNSIGNED_BYTE);
+                const osg::ref_ptr<osg::Image> portrait = Testing::makeImage("", 2, 2);
                 std::fill_n(portrait->data(), 16, std::uint8_t{ 255 });
                 portrait->setFileName(std::string(moonFaceOf(moon).value()));
                 images.hold(moonFaceOf(moon), portrait);
             }
 
-            std::vector<TextureHold> moonHolds;
+            std::vector<ReadingHold> moonHolds;
             ThreadContent thread;
             const Rtx::MoonFaces moons
                 = Rtx::addMoonFaces(scene, images, Rtx::MoonSizes{ 94.0f, 40.0f }, thread, moonHolds);
@@ -442,18 +448,18 @@ namespace Rtx
             // The content as `addSkyContent` would leave it, built by hand: two decks and a night
             // sky of a field and one patch, held once each, and the rest unset.
             SkyContent content;
-            std::vector<TextureHold> skyHolds;
+            std::vector<ReadingHold> skyHolds;
             for (const std::string_view name : { "tx_sky_clear.dds", "tx_sky_cloudy.dds" })
             {
-                const Index deck = scene.textures().add(VFS::Path::NormalizedView("textures/deck.dds"));
+                const TextureIndex deck = scene.textures().add(VFS::Path::NormalizedView("textures/deck.dds"));
                 content.mSheets.push_back(CloudSheet{ .mName = std::string(name), .mTexture = deck });
-                skyHolds.push_back(scene.holdTexture(deck));
+                skyHolds.push_back(scene.holdReading(deck));
             }
             content.mNight.mField = scene.textures().add(VFS::Path::NormalizedView("textures/stars.dds"));
-            skyHolds.push_back(scene.holdTexture(content.mNight.mField));
+            skyHolds.push_back(scene.holdReading(content.mNight.mField));
             content.mNight.mPatches[0].mTexture
                 = scene.textures().add(VFS::Path::NormalizedView("textures/nebula.dds"));
-            skyHolds.push_back(scene.holdTexture(content.mNight.mPatches[0].mTexture));
+            skyHolds.push_back(scene.holdReading(content.mNight.mPatches[0].mTexture));
 
             EXPECT_EQ(scene.textures().getLiveCount(), 5u);
             EXPECT_EQ(scene.textures().getHolds(content.mSheets[sClear].mTexture), 2u)
@@ -481,27 +487,30 @@ namespace Rtx
         /// in. The same archive with Clear's as `A8` gives the deck a slot, and one refusal fewer.
         TEST(RtxSkyBuilderTest, aDeckSheetThisCannotUploadIsLeftOutRatherThanDrawnGrey)
         {
+            SceneIdentities identities;
             const std::unique_ptr<VFS::Manager> vfs
                 = TestingOpenMW::createTestVFS({ { VFS::Path::NormalizedView("textures/tx_sky_clear.dds"), nullptr } });
-            Testing::HeldImages images(vfs.get(), 0);
-            Resource::NifFileManager nifs(vfs.get(), nullptr);
+            Resource::CacheBudget budget(Resource::CacheBudget::sUnbounded);
+            Testing::HeldImages images(vfs.get(), budget);
+            Resource::NifFileManager nifs(vfs.get(), budget, nullptr);
             Resource::BgsmFileManager materials(vfs.get(), 0);
-            Resource::SceneManager scenes(vfs.get(), &images, &nifs, &materials, 0);
+            Resource::SptFileManager trees(vfs.get(), 0);
+            Resource::SceneManager scenes(vfs.get(), &images, &nifs, &materials, &trees, budget);
 
-            osg::ref_ptr<osg::Image> rgb = new osg::Image;
-            rgb->setFileName("textures/tx_sky_clear.dds");
-            rgb->allocateImage(4, 4, 1, GL_RGB, GL_UNSIGNED_BYTE_3_3_2);
+            osg::ref_ptr<osg::Image> rgb
+                = Testing::makeImage("textures/tx_sky_clear.dds", 4, 4, GL_RGB, GL_UNSIGNED_BYTE_3_3_2);
             images.hold(VFS::Path::NormalizedView("textures/tx_sky_clear.dds"), rgb);
 
-            SceneDesc scene;
+            SceneDesc scene(identities);
             ThreadContent thread;
-            std::vector<TextureHold> holds;
+            std::vector<ReadingHold> holds;
             const SkyContent content = addSkyContent(scene, scenes, sources(), thread, holds);
 
             ASSERT_EQ(content.mSheets.size(), 2u) << "both names held, so neither is asked again";
             EXPECT_EQ(content.drawable(0), nullptr) << "a grey sky";
             EXPECT_EQ(content.drawable(1), nullptr);
-            EXPECT_EQ(scene.textures().findFile(VFS::Path::NormalizedView("textures/tx_sky_clear.dds")), sNoIndex)
+            EXPECT_EQ(
+                Testing::findFile(scene.textures(), VFS::Path::NormalizedView("textures/tx_sky_clear.dds")), sNoRow)
                 << "a slot the upload would stand in for";
             EXPECT_EQ(scene.refusals().count(Refused::SkyLayer), 5u)
                 << "both decks, the cloud cap, the atmosphere and the star dome";
@@ -509,15 +518,15 @@ namespace Rtx
             scene.drop(holds);
             EXPECT_TRUE(scene.isEmpty());
 
-            osg::ref_ptr<osg::Image> alpha = new osg::Image;
-            alpha->setFileName("textures/tx_sky_clear.dds");
-            alpha->allocateImage(4, 4, 1, GL_ALPHA, GL_UNSIGNED_BYTE);
+            osg::ref_ptr<osg::Image> alpha
+                = Testing::makeImage("textures/tx_sky_clear.dds", 4, 4, GL_ALPHA, GL_UNSIGNED_BYTE);
             images.hold(VFS::Path::NormalizedView("textures/tx_sky_clear.dds"), alpha);
 
-            SceneDesc taken;
-            std::vector<TextureHold> takenHolds;
+            SceneDesc taken(identities);
+            std::vector<ReadingHold> takenHolds;
             const SkyContent takenContent = addSkyContent(taken, scenes, sources(), thread, takenHolds);
-            EXPECT_NE(taken.textures().findFile(VFS::Path::NormalizedView("textures/tx_sky_clear.dds")), sNoIndex)
+            EXPECT_NE(
+                Testing::findFile(taken.textures(), VFS::Path::NormalizedView("textures/tx_sky_clear.dds")), sNoRow)
                 << "an alpha-only deck left out";
             EXPECT_EQ(taken.refusals().count(Refused::SkyLayer), 4u)
                 << "Overcast's, the cap, the atmosphere, the stars";
@@ -526,19 +535,21 @@ namespace Rtx
 
         /// **A sheet a script names is opened once and drawn**, with its mean read off it, as the
         /// rasterizer loads a deck when the name changes. A 4 × 4 sheet, white at an alpha of 102: a
-        /// mean luminance of one over the alpha.
+        /// mean luminance of one over the alpha. Opened as the game opens it, a header holding no texels.
         TEST(RtxSkyBuilderTest, aSheetAScriptNamesIsOpenedOnceAndDrawn)
         {
+            SceneIdentities identities;
             const std::unique_ptr<VFS::Manager> vfs = TestingOpenMW::createTestVFS(
                 { { VFS::Path::NormalizedView("textures/tx_script_sky.dds"), nullptr } });
-            Testing::HeldImages images(vfs.get(), 0);
-            Resource::NifFileManager nifs(vfs.get(), nullptr);
+            Resource::CacheBudget budget(Resource::CacheBudget::sUnbounded);
+            Testing::HeldImages images(vfs.get(), budget);
+            Resource::NifFileManager nifs(vfs.get(), budget, nullptr);
             Resource::BgsmFileManager materials(vfs.get(), 0);
-            Resource::SceneManager scenes(vfs.get(), &images, &nifs, &materials, 0);
+            Resource::SptFileManager trees(vfs.get(), 0);
+            const Testing::DerivedHeaders derived(images);
+            Resource::SceneManager scenes(vfs.get(), &images, &nifs, &materials, &trees, budget);
 
-            osg::ref_ptr<osg::Image> sheet = new osg::Image;
-            sheet->setFileName("textures/tx_script_sky.dds");
-            sheet->allocateImage(4, 4, 1, GL_RGBA, GL_UNSIGNED_BYTE);
+            osg::ref_ptr<osg::Image> sheet = Testing::makeImage("textures/tx_script_sky.dds", 4, 4);
             for (std::size_t texel = 0; texel < 16; ++texel)
             {
                 std::fill_n(sheet->data() + texel * 4, 3, std::uint8_t{ 255 });
@@ -546,16 +557,17 @@ namespace Rtx
             }
             images.hold(VFS::Path::NormalizedView("textures/tx_script_sky.dds"), sheet);
 
-            SceneDesc scene;
+            SceneDesc scene(identities);
             ThreadContent thread;
-            std::vector<TextureHold> holds;
+            std::vector<ReadingHold> holds;
             SkyContent content;
             const std::uint32_t at = addCloudSheet(scene, scenes, thread, holds, "tx_script_sky.dds", content);
 
             EXPECT_EQ(content.sheetNamed("tx_script_sky.dds"), at);
             const CloudSheet* const opened = content.drawable(at);
             ASSERT_NE(opened, nullptr);
-            EXPECT_NE(scene.textures().findFile(VFS::Path::NormalizedView("textures/tx_script_sky.dds")), sNoIndex);
+            EXPECT_NE(
+                Testing::findFile(scene.textures(), VFS::Path::NormalizedView("textures/tx_script_sky.dds")), sNoRow);
             EXPECT_NEAR(opened->mMean, 1.0f, 1e-5f);
 
             scene.drop(holds);
@@ -570,12 +582,15 @@ namespace Rtx
 
             void hold(VFS::Path::NormalizedView path, osg::ref_ptr<osg::Node> node)
             {
-                mCache->addEntryToObjectCache(std::string(path.value()), node);
+                // In place of what the key held, as a load of a key let go of would.
+                mCache->removeFromObjectCache(path.value());
+                mCache->getOrLoad(path.value(),
+                    [&] { return Resource::Loaded<osg::ref_ptr<osg::Node>>{ .mValue = std::move(node) }; });
             }
         };
 
         /// A patch of the dome ten degrees across, straight up, painted with `image`.
-        osg::ref_ptr<osg::Geometry> patchOf(osg::ref_ptr<osg::Image> image)
+        osg::ref_ptr<osg::Geometry> patchOf(const osg::ref_ptr<osg::Image>& image)
         {
             const float edge = std::sin(osg::DegreesToRadians(5.0f));
             osg::ref_ptr<osg::Vec3Array> vertices = new osg::Vec3Array;
@@ -599,39 +614,39 @@ namespace Rtx
         /// first, which no upload takes, and four channels after it, which takes the first patch.
         TEST(RtxSkyBuilderTest, aStarSheetThisCannotUploadIsRefusedByNameAndLeftOut)
         {
+            SceneIdentities identities;
             constexpr VFS::Path::NormalizedView dome("meshes/sky_night_02.nif");
             const std::unique_ptr<VFS::Manager> vfs = TestingOpenMW::createTestVFS({ { dome, nullptr } });
-            Resource::ImageManager images(vfs.get(), 0);
-            Resource::NifFileManager nifs(vfs.get(), nullptr);
+            Resource::CacheBudget budget(Resource::CacheBudget::sUnbounded);
+            Resource::ImageManager images(vfs.get(), budget);
+            Resource::NifFileManager nifs(vfs.get(), budget, nullptr);
             Resource::BgsmFileManager materials(vfs.get(), 0);
-            HeldScenes scenes(vfs.get(), &images, &nifs, &materials, 0);
+            Resource::SptFileManager trees(vfs.get(), 0);
+            HeldScenes scenes(vfs.get(), &images, &nifs, &materials, &trees, budget);
 
-            osg::ref_ptr<osg::Image> rgb = new osg::Image;
-            rgb->setFileName("textures/star_rgb.dds");
-            rgb->allocateImage(4, 4, 1, GL_RGB, GL_UNSIGNED_BYTE_3_3_2);
-            osg::ref_ptr<osg::Image> rgba = new osg::Image;
-            rgba->setFileName("textures/star_rgba.dds");
-            rgba->allocateImage(4, 4, 1, GL_RGBA, GL_UNSIGNED_BYTE);
+            osg::ref_ptr<osg::Image> rgb
+                = Testing::makeImage("textures/star_rgb.dds", 4, 4, GL_RGB, GL_UNSIGNED_BYTE_3_3_2);
+            osg::ref_ptr<osg::Image> rgba = Testing::makeImage("textures/star_rgba.dds", 4, 4);
 
             osg::ref_ptr<osg::Group> night = new osg::Group;
             night->addChild(patchOf(rgb));
             night->addChild(patchOf(rgba));
             scenes.hold(dome, night);
 
-            SceneDesc scene;
+            SceneDesc scene(identities);
             ThreadContent thread;
-            std::vector<TextureHold> holds;
-            const Misc::Result<NightSky, std::string> sky = readNightSky(
+            std::vector<ReadingHold> holds;
+            const Result<NightSky, std::string> sky = readNightSky(
                 scene, scenes, dome, VFS::Path::NormalizedView("meshes/sky_night_01.nif"), thread, holds);
             ASSERT_TRUE(sky.isOk()) << sky.error();
 
             EXPECT_EQ(scene.refusals().count(Refused::SkyLayer), 1u);
-            EXPECT_EQ(scene.textures().findFile(VFS::Path::NormalizedView("textures/star_rgb.dds")), sNoIndex)
+            EXPECT_EQ(Testing::findFile(scene.textures(), VFS::Path::NormalizedView("textures/star_rgb.dds")), sNoRow)
                 << "a slot the upload would stand in for";
             EXPECT_EQ(sky.value().mPatches[0].mTexture,
-                scene.textures().findFile(VFS::Path::NormalizedView("textures/star_rgba.dds")));
-            EXPECT_NE(sky.value().mPatches[0].mTexture, sNoIndex);
-            EXPECT_EQ(sky.value().mPatches[1].mTexture, sNoIndex) << "the refused sheet took a patch";
+                Testing::findFile(scene.textures(), VFS::Path::NormalizedView("textures/star_rgba.dds")));
+            EXPECT_NE(sky.value().mPatches[0].mTexture, sNoRow);
+            EXPECT_EQ(sky.value().mPatches[1].mTexture, sNoRow) << "the refused sheet took a patch";
 
             EXPECT_EQ(holds.size(), 1u) << "a hold on the one sheet it took";
             scene.drop(holds);
@@ -647,16 +662,19 @@ namespace Rtx
         /// nothing for them.
         TEST(RtxSkyBuilderTest, aSkyMeshTheArchivesDoNotHoldIsNamedAndTheSkyGoesOnWithoutIt)
         {
+            SceneIdentities identities;
             VFS::Manager vfs;
-            Resource::ImageManager images(&vfs, 0);
-            Resource::NifFileManager nifs(&vfs, nullptr);
+            Resource::CacheBudget budget(Resource::CacheBudget::sUnbounded);
+            Resource::ImageManager images(&vfs, budget);
+            Resource::NifFileManager nifs(&vfs, budget, nullptr);
             Resource::BgsmFileManager materials(&vfs, 0);
-            Resource::SceneManager scenes(&vfs, &images, &nifs, &materials, 0);
-            SceneDesc scene;
+            Resource::SptFileManager trees(&vfs, 0);
+            Resource::SceneManager scenes(&vfs, &images, &nifs, &materials, &trees, budget);
+            SceneDesc scene(identities);
             ThreadContent thread;
-            std::vector<TextureHold> holds;
+            std::vector<ReadingHold> holds;
 
-            const Misc::Result<NightSky, std::string> night
+            const Result<NightSky, std::string> night
                 = readNightSky(scene, scenes, VFS::Path::NormalizedView("meshes/sky_night_02.nif"),
                     VFS::Path::NormalizedView("meshes/sky_night_01.nif"), thread, holds);
             ASSERT_FALSE(night.isOk()) << "a missing star dome was read as no stars";
@@ -668,9 +686,9 @@ namespace Rtx
                 << "the cloud cap, the atmosphere, the star dome, and the Clear and Overcast decks the sources name";
             EXPECT_EQ(content.mAtmosphere.mZenithShare, 0.0f) << "no atmosphere: the fog colour everywhere";
             EXPECT_EQ(content.mShell.mTiles, osg::Vec2f()) << "no layer to hang a deck on";
-            EXPECT_EQ(content.mNight.mField, sNoIndex) << "and no stars";
+            EXPECT_EQ(content.mNight.mField, sNoRow) << "and no stars";
             for (const NightSky::Patch& patch : content.mNight.mPatches)
-                EXPECT_EQ(patch.mTexture, sNoIndex);
+                EXPECT_EQ(patch.mTexture, sNoRow);
             EXPECT_TRUE(holds.empty()) << "a hold taken for a sky that is not there";
             EXPECT_TRUE(scene.isEmpty());
         }

@@ -7,32 +7,33 @@
 #include <cstdint>
 #include <optional>
 #include <span>
-#include <typeinfo>
+#include <string_view>
 #include <utility>
 #include <vector>
 
-#include <osg/Callback>
 #include <osg/CopyOp>
 #include <osg/Image>
 #include <osg/StateSet>
+#include <osg/Texture2D>
 #include <osg/Vec2f>
 #include <osg/Vec4f>
 
 #include <components/crashcatcher/crash.hpp>
+#include <components/rtx/common/runs.hpp>
 #include <components/rtx/image/colour.hpp>
-#include <components/rtx/image/texels.hpp>
-#include <components/rtx/mirror/surfacedescription.hpp>
 #include <components/rtx/preprocess/threadcontent.hpp>
 #include <components/rtx/scene/material.hpp>
+#include <components/rtx/scene/materialtable.hpp>
+#include <components/rtx/scene/refusal.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
 #include <components/rtx/scene/surface.hpp>
-#include <components/rtx/shaders/look.h>
 #include <components/sceneutil/embeddedimage.hpp>
-#include <components/sceneutil/statesetupdater.hpp>
 #include <components/vfs/pathutil.hpp>
 
 #include "extractionstats.hpp"
+#include "flipbook.hpp"
 #include "shading.hpp"
+#include "surfacedescription.hpp"
 
 namespace Rtx
 {
@@ -43,164 +44,44 @@ namespace Rtx
         /// `SceneExtractor::Traversal::pushShading`, which takes a reference.
         constexpr const osg::StateSet* sSea = nullptr;
 
-        /// Every state-set controller on `node`'s two chains, into `into`, in the order the
-        /// rasterizer runs them: the update traversal's chain before the cull traversal's, so a fade
-        /// applied at cull lands over a glow applied at update. `NifOsg` hangs anything marked
-        /// `AnimFlag_AutoPlay` from a cull callback and everything else from an update callback.
-        std::size_t findUpdaters(osg::Node& node, std::span<SceneUtil::StateSetUpdater*> into)
+        /// A row of `rows` holding nothing: a freed one where `free` has one, else a new one.
+        template <class Row, class Index>
+        Index takeRow(RowVector<Row, Index>& rows, SlotPool<Index>& free)
         {
-            std::size_t count = 0;
-            for (osg::Callback* chain : { node.getUpdateCallback(), node.getCullCallback() })
-                for (osg::Callback* callback = chain; callback != nullptr; callback = callback->getNestedCallback())
-                    if (auto* updater = dynamic_cast<SceneUtil::StateSetUpdater*>(callback);
-                        updater != nullptr && count < into.size())
-                        into[count++] = updater;
-
-            return count;
+            if (const Index taken = free.take(); !taken.isNone())
+                return taken;
+            rows.push_back(Row{});
+            return Index(static_cast<std::uint32_t>(rows.size() - 1));
         }
 
-        /// The one fact of its diffuse texels a blended material keeps, read through `thread` into
-        /// `facts`, which keeps it for the next asker: the mean an additive sheet glows by, or
-        /// whether a blend over what is behind ever reaches solid. One function for the reader,
-        /// whose walk over the texels is the reading's whole cost, and for `describe`, which reads
-        /// the reader's answer back out of `facts` without a walk.
-        void takeBlendFact(ThreadContent& thread, ImageFacts& facts, const osg::Image& image, Material& into)
+        /// The unit whose transform `map` is read through, and nothing for the map read by direction: the pairing
+        /// `MaterialTable` asks a material's own maps by, the diffuse's companions at its place.
+        std::optional<std::uint8_t> unitReadThrough(const SurfaceDescription& described, const SurfaceMap map)
+        {
+            switch (map)
+            {
+                case SurfaceMap::Environment:
+                    return std::nullopt;
+                case SurfaceMap::Normal:
+                case SurfaceMap::Specular:
+                    return described.getUnit(SurfaceMap::Diffuse);
+                default:
+                    return described.getUnit(map);
+            }
+        }
+
+        /// The one fact of its diffuse texels a blended material keeps: the mean an additive sheet glows by, or what a
+        /// blend over what is behind's alpha is.
+        void takeBlendFact(const ImageFacts& facts, Material& into)
         {
             if (into.isAdditive())
-                into.mDiffuseMean = meanUnder(thread.meanOf(facts, image), into.mBlend);
+                into.mDiffuseMean = meanUnder(facts.mMean, into.mBlend);
+            else if (!facts.mReachesSolid)
+                into.mDiffuseAlpha = DiffuseAlpha::NeverSolid;
             else
-                into.mDiffuseNeverSolid = !thread.reachesSolid(facts, image);
+                into.mDiffuseAlpha
+                    = facts.mCutMisstates >= sPaneCutMisstates ? DiffuseAlpha::Translucent : DiffuseAlpha::Mask;
         }
-    }
-
-    MaterialResolver::ChainShape MaterialResolver::ChainShape::of(const osg::Node& node)
-    {
-        // Pointers down chains of one or two, against the casts `findUpdaters` takes; the update
-        // chain first, as `findUpdaters` reads them.
-        ChainShape shape;
-        const std::array<const osg::Callback*, 2> chains{ node.getUpdateCallback(), node.getCullCallback() };
-        for (std::size_t at = 0; at < chains.size(); ++at)
-        {
-            for (const osg::Callback* callback = chains[at]; callback != nullptr;
-                 callback = callback->getNestedCallback())
-            {
-                if (shape.mCount == sMostCallbacks)
-                {
-                    shape.mWhole = false;
-                    return shape;
-                }
-                shape.mCallbacks[shape.mCount++] = callback;
-            }
-            if (at == 0)
-                shape.mUpdates = shape.mCount;
-        }
-        return shape;
-    }
-
-    bool MaterialResolver::carriesUpdater(const osg::Node& node)
-    {
-        for (const osg::Callback* chain : { node.getUpdateCallback(), node.getCullCallback() })
-            for (const osg::Callback* callback = chain; callback != nullptr; callback = callback->getNestedCallback())
-            {
-                const std::type_info* const type = &typeid(*callback);
-                auto known = mUpdaterClasses.find(type);
-                if (known == mUpdaterClasses.end())
-                {
-                    assert(mUpdaterClasses.size() < sCallbackClasses && "more callback classes than reserved");
-                    known = mUpdaterClasses
-                                .emplace(type, dynamic_cast<const SceneUtil::StateSetUpdater*>(callback) != nullptr)
-                                .first;
-                }
-                if (known->second)
-                    return true;
-            }
-        return false;
-    }
-
-    const osg::StateSet* MaterialResolver::animate(
-        osg::Node& node, const std::size_t placement, osg::NodeVisitor* visitor)
-    {
-        // Asked of every node in the graph every frame. **An entry only where a chain holds a
-        // controller of state sets**: upstream hangs a light list callback on every object root
-        // (`Animation`), so a test for any callback at all made an entry for every reference, past
-        // the reserve on a dense load. A chain is read by the classes of its callbacks, each class
-        // asked once.
-        if (!carriesUpdater(node))
-            return nullptr;
-
-        // The casts are taken when the chains change, not per frame. The entry remembers what it
-        // found and what the chains looked like when it found it; a controller swapped, appended or
-        // removed under the walk changes the signature, and a node whose chains carry no updater
-        // keeps a null one.
-        const auto [entry, arrived] = mAnimated.reach(Placement{ .mNode = &node, .mPath = placement });
-        Animated& held = entry->second;
-        const ChainShape chains = ChainShape::of(node);
-        if (arrived || !held.mChains.matches(chains))
-        {
-            held.mChains.hold(chains);
-
-            std::array<SceneUtil::StateSetUpdater*, sMostUpdaters> found{};
-            const std::size_t count = findUpdaters(node, found);
-
-            if (count != held.mUpdaterCount
-                || !std::equal(found.begin(), found.begin() + count, held.mUpdaters.begin(),
-                    [](const SceneUtil::StateSetUpdater* probed, const osg::ref_ptr<SceneUtil::StateSetUpdater>& kept) {
-                        return probed == kept.get();
-                    }))
-            {
-                for (std::size_t at = 0; at < held.mUpdaters.size(); ++at)
-                    held.mUpdaters[at] = at < count ? found[at] : nullptr;
-                held.mUpdaterCount = count;
-                held.mSetUp = false;
-            }
-        }
-
-        const std::span<const osg::ref_ptr<SceneUtil::StateSetUpdater>> updaters(
-            held.mUpdaters.data(), held.mUpdaterCount);
-        if (updaters.empty())
-            return nullptr;
-
-        for (std::size_t at = 0; at < updaters.size(); ++at)
-            held.mSetUp = held.mSetUp && updaters[at]->getGeneration() == held.mGenerations[at];
-
-        // **Set up again whenever the controllers that apply to it change, or one asks to be**, so
-        // none applies to a state set it did not set up: a fade that came after a glow read the
-        // uniforms the glow's defaults never made, a fade that went left its blend and its alpha
-        // behind, and a glow that ended kept its last sheet. Reset in place rather than made anew,
-        // because the address is what the material table keys the surface by, and a new one would
-        // be a second material for the same surface.
-        if (!held.mSetUp)
-        {
-            held.mSetUp = true;
-
-            if (held.mStateSet == nullptr)
-                held.mStateSet = new osg::StateSet;
-            held.mStateSet->clear();
-
-            // A shallow copy of what the node already wears: `applyCull` starts from an empty state
-            // set and lets the rasterizer's state stack supply the rest, so a fire would lose its
-            // material along with its animation. Read rather than created, because
-            // `getOrCreateStateSet` would leave an empty one on a node that had none, pushed over
-            // the material a parent was contributing.
-            if (const osg::StateSet* base = node.getStateSet(); base != nullptr)
-            {
-                held.mStateSet->merge(*base);
-
-                // `merge` leaves the bin to the set merged into.
-                held.mStateSet->setRenderingHint(base->getRenderingHint());
-                held.mStateSet->setRenderBinDetails(base->getBinNumber(), base->getBinName(), base->getRenderBinMode());
-                held.mStateSet->setNestRenderBins(base->getNestRenderBins());
-            }
-            for (const osg::ref_ptr<SceneUtil::StateSetUpdater>& updater : updaters)
-                updater->setDefaults(held.mStateSet);
-        }
-
-        for (std::size_t at = 0; at < updaters.size(); ++at)
-        {
-            updaters[at]->apply(held.mStateSet, visitor);
-            held.mGenerations[at] = updaters[at]->getGeneration();
-        }
-        return held.mStateSet;
     }
 
     MaterialResolver::Entry MaterialResolver::reuse(const osg::StateSet* const key)
@@ -215,22 +96,98 @@ namespace Rtx
         return known;
     }
 
-    MaterialResolver::Entry MaterialResolver::adopt(const osg::StateSet* const key, const Material& material)
+    MaterialResolver::Entry MaterialResolver::adopt(
+        const osg::StateSet* const key, const Described& described, const Keeps& keeps)
     {
-        MaterialHold row = mScene.holdMaterial(mScene.addMaterial(material));
+        MaterialHold row = mScene.holdMaterial(mScene.addMaterial(described.mMaterial), HoldTier::Kept);
         ++mPass.getStats().mMaterialsAdded;
+        if (described.mFramesMoved)
+            mScene.setFrames(row.get(), mAheadFrames);
 
-        return mMaterials.add(key, HeldMaterial{ .mRow = std::move(row) });
+        return mMaterials.add(key, HeldMaterial{ .mRow = std::move(row), .mKeeps = keeps });
     }
 
     void MaterialResolver::releaseWorn(const Worn& worn)
     {
-        for (std::size_t at = 0; at < worn.mCount; ++at)
+        for (const osg::Image* const image : std::span(worn.mImages).first(worn.mCount))
         {
-            const auto held = mTextureOf.find(worn.mImages[at]);
+            const auto held = mTextureOf.find(image);
             Crash::contract(held != mTextureOf.end(), "a worn image the mirror does not hold");
             mTextureOf.drop(held);
         }
+    }
+
+    void MaterialResolver::releaseAhead(const Run images)
+    {
+        for (const osg::Image* const image : images.in(mAheadImages.getAll()))
+        {
+            const auto held = mTextureOf.find(image);
+            Crash::contract(held != mTextureOf.end(), "a frame held ahead that the mirror does not hold");
+            mTextureOf.drop(held);
+        }
+        if (!images.empty())
+            mAheadImages.release(images);
+    }
+
+    MaterialResolver::BoundFlipbooks MaterialResolver::bindFlipbooks(
+        const SurfaceDescription& described, const SpecularLayout layout, const std::span<const FlippedMap> flipped)
+    {
+        assert(flipped.size() <= sFlipbooksMost && "more flipbooks than a material holds the frames of");
+
+        BoundFlipbooks bound;
+        for (const FlippedMap& turned : flipped)
+            bound.mBound[bound.mCount++] = BoundFlipbook{ .mFlipbook = turned.mFlipbook,
+                .mEncoding = described.encodingOf(turned.mMap, layout),
+                .mPartner = described.partnerOf(turned.mMap, layout),
+                .mUnit = unitReadThrough(described, turned.mMap) };
+        return bound;
+    }
+
+    bool MaterialResolver::takeAhead(const BoundFlipbooks& wanted, AheadIndex& ahead)
+    {
+        // Nearly every material stands under no flipbook, and every frame but a flipbook's first finds its frames
+        // held: the list is the controller's for its life, and a map is bound one way.
+        if (ahead == sNoRow ? wanted.mCount == 0 : mAheads[ahead].mBound == wanted)
+            return false;
+
+        mAheadTaken.clear();
+        mAheadFrames.clear();
+        for (const BoundFlipbook& bound : std::span(wanted.mBound).first(wanted.mCount))
+        {
+            for (const osg::ref_ptr<osg::Texture2D>& frame : bound.mFlipbook.frames())
+            {
+                if (frame == nullptr)
+                    continue;
+                const TextureUse use = textureUseOf(*frame);
+                if (mAheadFrames.size() == MaterialTable::sFramesMost)
+                {
+                    mScene.refusals().refuse(Refused::Texture,
+                        use.get() != nullptr ? SceneUtil::EmbeddedImage::nameOf(*use.get()) : std::string_view(),
+                        "it and the frames after it stand past what a material holds of its flipbooks ahead "
+                        "(`MaterialTable::sFramesMost`), and each arrives as its flipbook turns to it");
+                    break;
+                }
+
+                // Not worn: the hold below is the frame's, for as long as the material holds its flipbook.
+                const TextureIndex slot = takeTexture(use, Keeps{}, bound.mEncoding, bound.mPartner);
+                if (slot == sNoRow)
+                    continue;
+                mTextureOf.hold(mTextureOf.find(use.get()));
+                mAheadTaken.push_back(use.get());
+                mAheadFrames.push_back(MaterialFrame{ .mTexture = slot, .mUnit = bound.mUnit });
+            }
+        }
+
+        if (ahead == sNoRow)
+            ahead = takeRow(mAheads, mFreeAheads);
+
+        // The new frames held before the old are given back, so a frame of both keeps its entry and its slot.
+        FramesAhead& held = mAheads[ahead];
+        releaseAhead(held.mImages);
+        held.mImages
+            = mAheadTaken.empty() ? Run{} : mAheadImages.allocate(std::span<const osg::Image* const>(mAheadTaken));
+        held.mBound = wanted;
+        return true;
     }
 
     MaterialResolver::Resolved MaterialResolver::resolveWater()
@@ -245,7 +202,9 @@ namespace Rtx
         // **Drawn from both faces**, which is what `SceneUtil::createSimpleWaterStateSet` says by
         // turning `GL_CULL_FACE` off: a swimmer looks up at the surface from under it.
         return Resolved{ .mIndex
-            = adopt(sSea, Material{ .mKind = MaterialKind::Water, .mTwoSided = true })->second.mRow.get(),
+            = adopt(
+                sSea, Described{ .mMaterial = Material{ .mKind = MaterialKind::Water, .mTwoSided = true } }, Keeps{})
+                ->second.mRow.get(),
             .mKey = sSea };
     }
 
@@ -261,12 +220,6 @@ namespace Rtx
             return reading;
         }
 
-        // On the reader's thread, which every caller of this is, so the frame that takes the
-        // textures over hands the laid images to the upload and widens none of them.
-        for (TextureUse& use : reading.mDescribed->mTextures)
-            if (use.mImage != nullptr)
-                use.mLaid = thread.laidOf(*use.mImage);
-
         // Off the description the material is copied from, so the reader walks the texels of
         // exactly the images `describe` would.
         const SurfaceDescription& described = *reading.mDescribed;
@@ -274,21 +227,19 @@ namespace Rtx
 
         if (described.mAlphaMode == AlphaMode::Blend && diffuse != nullptr
             && !SceneUtil::EmbeddedImage::nameOf(*diffuse).empty())
-        {
-            ImageFacts& known = thread.factsOf(*diffuse);
-            Material blended{ .mAlphaMode = described.mAlphaMode, .mBlend = described.mBlend };
-            takeBlendFact(thread, known, *diffuse, blended);
-            reading.mDiffuseFacts = known;
-        }
+            reading.mDiffuseFacts = thread.factsOf(*diffuse);
 
-        if (const osg::Image* const dark = described.getTexture(SurfaceMap::Dark);
-            described.mAlphaMode == AlphaMode::Blend && dark != nullptr
-            && !SceneUtil::EmbeddedImage::nameOf(*dark).empty())
-        {
-            ImageFacts& known = thread.factsOf(*dark);
-            thread.fallsBelowSolid(known, *dark);
-            reading.mDarkFacts = known;
-        }
+        // And the heights a normal map's relief spans, for every surface whose normal map carries one:
+        // a cutout's as well, which `describe` then leaves unread, since the file's facts are kept for
+        // every material that names it.
+        if (const osg::Image* const normal = described.getTexture(SurfaceMap::Normal);
+            described.mNormalHeight && normal != nullptr && !SceneUtil::EmbeddedImage::nameOf(*normal).empty())
+            reading.mNormalFacts = thread.factsOf(*normal);
+
+        // And what the `_spec` map's channels mean, which every surface wearing one binds its maps by.
+        if (const osg::Image* const specular = described.getTexture(SurfaceMap::Specular);
+            specular != nullptr && !SceneUtil::EmbeddedImage::nameOf(*specular).empty())
+            reading.mSpecularFacts = thread.factsOf(*specular);
 
         return reading;
     }
@@ -306,14 +257,19 @@ namespace Rtx
             into.push_back(shading.back().mStateSet);
     }
 
-    Index MaterialResolver::adopt(const osg::StateSet* const key, const MaterialReading& reading)
+    MaterialIndex MaterialResolver::adopt(
+        const osg::StateSet* const key, const MaterialReading& reading, const std::span<const FlippedMap> flipped)
     {
         if (key == nullptr)
-            return sNoIndex;
+            return sNoRow;
 
         Entry known = reuse(key);
         if (known == mMaterials.end())
-            known = adopt(key, describe(reading, false, nullptr));
+        {
+            Keeps keeps;
+            const Described described = describe(reading, flipped, keeps);
+            known = adopt(key, described, keeps);
+        }
 
         mMaterials.hold(known);
         return known->second.mRow.get();
@@ -363,33 +319,34 @@ namespace Rtx
             if (rewritten)
             {
                 HeldMaterial& held = known->second;
-                if (held.mWorn == sNoIndex)
-                    held.mWorn = takeWorn();
-                mScene.setMaterial(held.mRow.get(), readMaterial(shading, &mWorns[held.mWorn]));
+                if (held.mKeeps.mWorn == sNoRow)
+                    held.mKeeps.mWorn = takeRow(mWorns, mFreeWorns);
+                const Described described = readMaterial(shading, held.mKeeps);
+                mScene.setMaterial(held.mRow.get(), described.mMaterial);
+                if (described.mFramesMoved)
+                    mScene.setFrames(held.mRow.get(), mAheadFrames);
             }
 
             return Resolved{ .mIndex = known->second.mRow.get(), .mKey = key };
         }
 
         // An arrival under a controller starts wearing what it wears from its first frame.
-        if (!rewritten)
-            return Resolved{ .mIndex = adopt(key, readMaterial(shading, nullptr))->second.mRow.get(), .mKey = key };
+        Keeps keeps;
+        if (rewritten)
+            keeps.mWorn = takeRow(mWorns, mFreeWorns);
+        const Described described = readMaterial(shading, keeps);
 
-        const Index worn = takeWorn();
-        const Material material = readMaterial(shading, &mWorns[worn]);
-        const Entry added = adopt(key, material);
-        added->second.mWorn = worn;
-
-        return Resolved{ .mIndex = added->second.mRow.get(), .mKey = key };
+        return Resolved{ .mIndex = adopt(key, described, keeps)->second.mRow.get(), .mKey = key };
     }
 
-    Index MaterialResolver::takeTexture(const TextureUse& use, Worn* const worn, const TextureEncoding encoding)
+    TextureIndex MaterialResolver::takeTexture(
+        const TextureUse& use, const Keeps& keeps, const TextureEncoding encoding, const osg::Image* const partner)
     {
         ExtractionStats& stats = mPass.getStats();
 
         const osg::Image* const image = use.get();
         if (image == nullptr)
-            return sNoIndex;
+            return sNoRow;
 
         // **A texture is keyed by what names it**: a file, or a model's own image stamped with the
         // model and its record. An image with neither is one no table can find again, refused once
@@ -398,7 +355,7 @@ namespace Rtx
         {
             mScene.refusals().refuse(Refused::Texture, "an image with no name",
                 "it is neither a file nor a model's own stamped image (`SceneUtil::EmbeddedImage`)");
-            return sNoIndex;
+            return sNoRow;
         }
 
         auto known = mTextureOf.find(image);
@@ -408,21 +365,56 @@ namespace Rtx
             known = mTextureOf.add(image, HeldTexture{});
 
         HeldTexture& held = known->second;
-        TextureHold& slot = held.mSlots[static_cast<std::size_t>(encoding)][static_cast<std::size_t>(use.mWrap)];
-        const std::uint64_t freed = mScene.textures().getFreedCount();
-        const auto bit = static_cast<std::uint16_t>(
+        TextureHold* taken = &held.mSlots[static_cast<std::size_t>(encoding)][static_cast<std::size_t>(use.mWrap)];
+
+        // A converted slot is its pair's: one taken beside another partner is that pair's, and this pair
+        // keeps one of its own beside it.
+        if (partner != nullptr && !taken->empty()
+            && std::get<FileTexture>(mScene.textures().getRows()[taken->get()].mSource).mPartner != partner)
+        {
+            const auto other = std::ranges::find_if(held.mOtherPairs, [&](const HeldTexture::OtherPair& pair) {
+                return pair.mPartner == partner && pair.mEncoding == encoding && pair.mWrap == use.mWrap;
+            });
+            taken = other != held.mOtherPairs.end()
+                ? &other->mSlot
+                : &held.mOtherPairs
+                       .emplace_back(HeldTexture::OtherPair{
+                           .mPartner = partner, .mEncoding = encoding, .mWrap = use.mWrap, .mSlot = {} })
+                       .mSlot;
+        }
+        TextureHold& slot = *taken;
+        const std::uint64_t room = mScene.textures().getRoomMade();
+        const auto bit = static_cast<std::uint32_t>(
             1u << (static_cast<std::size_t>(encoding) * sTextureWrapCount + static_cast<std::size_t>(use.mWrap)));
-        if (slot.empty() && !held.mRefused.stands(bit, freed))
+        if (slot.empty() && !held.mRefused.stands(bit, room))
         {
             // Held, because this entry is the reference. `mTextureOf` says why a slot the map names
             // has to be one nothing else can hand out.
-            slot = mScene.takeTexture(mThread.pathOf(*image), *image, use.mWrap, encoding, use.mLaid.get());
+            // A converted slot is named for both its files, which make it together.
+            if (partner != nullptr)
+            {
+                std::string both(mThread.pathOf(*image).value());
+                both += '|';
+                both += mThread.pathOf(*partner).value();
+                slot = mScene.takeTexture(
+                    HoldTier::Kept, VFS::Path::NormalizedView(both.c_str()), *image, use.mWrap, encoding, partner);
+            }
+            else
+                slot = mScene.takeTexture(HoldTier::Kept, mThread.pathOf(*image), *image, use.mWrap, encoding);
             if (slot.empty())
-                held.mRefused.refuse(bit, freed);
+                held.mRefused.refuse(bit, room);
         }
 
-        if (worn != nullptr)
+        // A frame held ahead is held already, for as long as the material holds its flipbook.
+        const auto heldAhead = [&] {
+            if (keeps.mAhead == sNoRow)
+                return false;
+            const std::span<const osg::Image* const> ahead = mAheads[keeps.mAhead].mImages.in(mAheadImages.getAll());
+            return std::ranges::find(ahead, image) != ahead.end();
+        };
+        if (keeps.mWorn != sNoRow && !heldAhead())
         {
+            Worn* const worn = &mWorns[keeps.mWorn];
             const auto first = worn->mImages.begin();
             const auto last = first + worn->mCount;
             if (std::find(first, last, image) == last)
@@ -447,7 +439,7 @@ namespace Rtx
         return slot.get();
     }
 
-    ImageFacts* MaterialResolver::takenFacts(const osg::Image* const image)
+    const ImageFacts* MaterialResolver::takenFacts(const osg::Image* const image)
     {
         if (image == nullptr)
             return nullptr;
@@ -460,16 +452,17 @@ namespace Rtx
             return nullptr;
 
         // Kept by the slot, so the frames after the first find it without the name.
-        ImageFacts*& facts = known->second.mFacts;
+        const ImageFacts*& facts = known->second.mFacts;
         if (facts == nullptr)
             facts = &mThread.factsOf(*image);
 
         return facts;
     }
 
-    Material MaterialResolver::readMaterial(std::span<const Shading> shading, Worn* const worn)
+    MaterialResolver::Described MaterialResolver::readMaterial(std::span<const Shading> shading, Keeps& keeps)
     {
-        const bool animated = animatedThrough(shading);
+        assert((keeps.mWorn != sNoRow) == animatedThrough(shading)
+            && "an animated material is the one that keeps what it wore");
 
         // Nothing read ahead: the answers about the map are asked of the images here, where the
         // walk is, and kept against the next material that names them.
@@ -477,30 +470,39 @@ namespace Rtx
         if (!describeSurface(shading, reading.mDescribed.emplace()))
             reading.mDescribed.reset();
 
-        return describe(reading, animated, worn);
+        std::array<FlippedMap, sFlipbooksMost> flipped;
+        const std::size_t turned = reading.mDescribed.has_value()
+            ? flippedMaps(shading, mAnimator.flipbooks(), *reading.mDescribed, flipped)
+            : 0;
+
+        return describe(reading, std::span<const FlippedMap>(flipped.data(), turned), keeps);
     }
 
-    Material MaterialResolver::describe(const MaterialReading& reading, const bool animated, Worn* const worn)
+    MaterialResolver::Described MaterialResolver::describe(
+        const MaterialReading& reading, const std::span<const FlippedMap> flipped, Keeps& keeps)
     {
         ExtractionStats& stats = mPass.getStats();
 
-        Material material;
+        Described read;
+        Material& material = read.mMaterial;
 
         // Before the description, because a surface nothing described is still one a controller
         // rewrites: what the flag states is a fact about the state set and not about what is in it.
-        material.mAnimated = animated;
+        material.mAnimated = keeps.mWorn != sNoRow;
 
         if (!reading.mDescribed.has_value())
         {
             ++stats.mUndescribedSurfaces;
-            return material;
+            // A surface that states nothing any more reads no map for a flipbook to turn.
+            read.mFramesMoved = takeAhead(BoundFlipbooks{}, keeps.mAhead);
+            return read;
         }
 
         const SurfaceDescription* const described = &*reading.mDescribed;
 
         // What the surface states and the trace does not read, said once for each texture: the
         // rest of the surface is drawn.
-        if (described->mUnread != 0)
+        if (described->getUnread() != 0)
         {
             const osg::Image* const named = described->getTexture(SurfaceMap::Diffuse);
             const std::string_view name
@@ -514,20 +516,49 @@ namespace Rtx
         // twice for it is asking twice.
         const osg::Image* const diffuse = described->getTexture(SurfaceMap::Diffuse);
 
-        material.mDiffuse = takeTexture(described->getTextureUse(SurfaceMap::Diffuse), worn);
-        material.mEmissive = takeTexture(described->getTextureUse(SurfaceMap::Emissive), worn);
-        material.mEmissiveUnit = described->mEmissiveUnit;
-        material.mEnvironment = takeTexture(described->getTextureUse(SurfaceMap::Environment), worn);
-        material.mEnvironmentColour = decodeColour(described->mEnvironmentColour);
-        material.mDark = takeTexture(described->getTextureUse(SurfaceMap::Dark), worn);
-        material.mDarkUnit = described->mDarkUnit;
+        // **What the `_spec` map means, measured on it** (`ImageFacts::mSpecularLayout`): a classic map makes, with
+        // its diffuse, a base colour and a metal-roughness map, each slot keyed by both files. The reader's answer
+        // where it made one, so the frame reads no texel of it.
+        const osg::Image* const specular = described->getTexture(SurfaceMap::Specular);
+        const SpecularLayout layout = specular != nullptr && !SceneUtil::EmbeddedImage::nameOf(*specular).empty()
+            ? (reading.mSpecularFacts.has_value() ? *reading.mSpecularFacts : mThread.factsOf(*specular))
+                  .mSpecularLayout
+            : SpecularLayout::MetalRoughness;
 
-        // A specular map is read in the layout the player named: a metalness and a roughness are
-        // data, and a classic map's highlight is a colour as the artist saw it.
-        material.mNormal = takeTexture(described->getTextureUse(SurfaceMap::Normal), worn, TextureEncoding::Normal);
-        material.mSpecularClassic = mSpecularLayout == SpecularLayout::Classic;
-        material.mSpecular = takeTexture(described->getTextureUse(SurfaceMap::Specular), worn,
-            material.mSpecularClassic ? TextureEncoding::Colour : TextureEncoding::Data);
+        // Before the maps, so the frame a flipbook shows now is met held ahead and not as one newly worn.
+        read.mFramesMoved = takeAhead(bindFlipbooks(*described, layout, flipped), keeps.mAhead);
+
+        // Every map bound by the surface's one rule (`encodingOf`, `partnerOf`), which the loading
+        // screen's preparation binds by too.
+        const auto bound = [&](const SurfaceMap map) {
+            return takeTexture(described->getTextureUse(map), keeps, described->encodingOf(map, layout),
+                described->partnerOf(map, layout));
+        };
+        material.mDiffuse = bound(SurfaceMap::Diffuse);
+        material.mEmissive = bound(SurfaceMap::Emissive);
+        material.mEmissiveUnit = described->getUnit(SurfaceMap::Emissive);
+        material.mEnvironment = bound(SurfaceMap::Environment);
+        material.mEnvironmentColour = decodeColour(described->mEnvironmentColour);
+        material.mDark = bound(SurfaceMap::Dark);
+        material.mDarkUnit = described->getUnit(SurfaceMap::Dark);
+        material.mNormal = bound(SurfaceMap::Normal);
+        material.mSpecular = bound(SurfaceMap::Specular);
+        material.mDetail = bound(SurfaceMap::Detail);
+        material.mDetailUnit = described->getUnit(SurfaceMap::Detail);
+        material.mDecal = bound(SurfaceMap::Decal);
+        material.mDecalUnit = described->getUnit(SurfaceMap::Decal);
+
+        // **The bump and the gloss maps only beside an environment map**, the one thing they change: a texture
+        // held for a surface that never reads it is room taken for nothing.
+        if (material.mEnvironment != sNoRow)
+        {
+            material.mBump = bound(SurfaceMap::Bump);
+            material.mBumpUnit = described->getUnit(SurfaceMap::Bump);
+            material.mBumpMatrix = described->mBumpMatrix;
+            material.mBumpLuma = described->mBumpLuma;
+            material.mGloss = bound(SurfaceMap::Gloss);
+            material.mGlossUnit = described->getUnit(SurfaceMap::Gloss);
+        }
 
         material.mAlphaTest = described->mAlphaTest;
         material.mAlphaMode = described->mAlphaMode;
@@ -536,6 +567,7 @@ namespace Rtx
 
         material.mTwoSided = described->mTwoSided;
         material.mLampLit = described->mLampLit;
+        material.mGroundcover = described->mGroundcover;
         material.mOpacity = described->mOpacity;
 
         // Decoded here, because this is where the game's numbers enter the trace. A record's
@@ -560,50 +592,43 @@ namespace Rtx
                 += osg::Vec3f(overridden.x() * ambient.x(), overridden.y() * ambient.y(), overridden.z() * ambient.z());
         }
 
-        // NerevarMoon: a blended sheet (sparks, smoke, blood, dust) keeps its glow at the rasterizer's
-        // level; the tracer's gain stays on opaque glowing surfaces and on the glow maps (`sheetGlowShare`).
-        material.mEmissiveColour *= sheetGlowShare(material.mAlphaMode);
-
-        material.mParallax = described->mNormalHeight && material.mNormal != sNoIndex && !material.isCutout();
+        // **The heights the relief spans**, the reader's answer where it made one, and the walk over the
+        // normal map's texels here where it made none. A map this cannot answer for is bounded by the
+        // whole byte range, which bounds whatever it holds.
+        if (described->mNormalHeight && material.mNormal != sNoRow && !material.isCutout())
+        {
+            const osg::Image* const normal = described->getTexture(SurfaceMap::Normal);
+            const ImageFacts* const facts
+                = reading.mNormalFacts.has_value() ? &*reading.mNormalFacts : takenFacts(normal);
+            material.mRelief = facts != nullptr ? facts->mAlphaRange : AlphaRange{};
+        }
 
         // Scaled about the middle of the texture, then offset, which is what `NifOsg` builds its
         // texture matrix from — so `(uv - 0.5) * scale + 0.5 + offset`, resolved here into the
-        // `uv * xy + zw` the sampler takes. Doing the arithmetic once on the host keeps two
+        // `uv * xy + zw` the sampler takes, a unit at a time. Doing the arithmetic once on the host keeps two
         // multiplies and an add out of every texture fetch in the frame.
-        const osg::Vec2f scale = described->mTextureScale;
-        const osg::Vec2f offset = described->mTextureOffset;
-        material.mTextureTransform = osg::Vec4f(
-            scale.x(), scale.y(), 0.5f * (1.0f - scale.x()) + offset.x(), 0.5f * (1.0f - scale.y()) + offset.y());
-
-        // Last, and only for the surfaces the answer separates. Every field the tests read is
-        // filled above, and the walk over a texture's texels is worth nothing to a material that is
-        // opaque, tested, or has no diffuse map to read: whether a blend is a pane or a cut, and a
-        // pane a medium, is the texture's alpha, and a glow is asked of an additive sheet alone. The
-        // reading's answer where one was made, and the walk over the texels only where none was.
-        if (material.isBlended() && material.mDiffuse != sNoIndex)
+        material.mDiffuseUnit = described->getUnit(SurfaceMap::Diffuse);
+        for (std::size_t unit = 0; unit < material.mUnitTransforms.size(); ++unit)
         {
-            std::optional<ImageFacts> read = reading.mDiffuseFacts;
-            // The reader asked what this asks, of the same image: a reading that holds the other fact
-            // would walk the texels here, on the frame, into a copy that keeps nothing.
-            assert((!read.has_value()
-                       || (material.isAdditive() ? read->mMean.has_value() : read->mReachesSolid.has_value()))
-                && "a reading that read another fact than its material wants");
-            if (ImageFacts* const facts = read.has_value() ? &*read : takenFacts(diffuse); facts != nullptr)
-                takeBlendFact(mThread, *facts, *diffuse, material);
+            const UnitTransform& stated = described->mUnitTransforms[unit];
+            material.mUnitTransforms[unit] = osg::Vec4f(stated.mScale.x(), stated.mScale.y(),
+                0.5f * (1.0f - stated.mScale.x()) + stated.mOffset.x(),
+                0.5f * (1.0f - stated.mScale.y()) + stated.mOffset.y());
         }
 
-        // The same for the dark map, whose alpha a see-through hit's coverage is multiplied by.
-        if (material.isBlended() && material.mDark != sNoIndex)
+        // Last, and only for the surfaces the answer separates: the walk over a texture's texels is worth nothing to a
+        // material that is opaque, tested, or has no diffuse map to read. Whether a blend is a pane or a cut, and a
+        // pane a medium, is the texture's alpha, and a glow is asked of an additive sheet alone. The reading's answer
+        // where one was made, the walk only where none was.
+        if (material.isBlended() && material.mDiffuse != sNoRow)
         {
-            const osg::Image* const dark = described->getTexture(SurfaceMap::Dark);
-            std::optional<ImageFacts> read = reading.mDarkFacts;
-            assert((!read.has_value() || read->mFallsBelowSolid.has_value())
-                && "a reading that read another fact than its material wants");
-            if (ImageFacts* const facts = read.has_value() ? &*read : takenFacts(dark); facts != nullptr)
-                material.mDarkBelowSolid = mThread.fallsBelowSolid(*facts, *dark);
+            if (const ImageFacts* const facts
+                = reading.mDiffuseFacts.has_value() ? &*reading.mDiffuseFacts : takenFacts(diffuse);
+                facts != nullptr)
+                takeBlendFact(*facts, material);
         }
 
-        return material;
+        return read;
     }
 
     void MaterialResolver::retire(Released& released)
@@ -614,16 +639,6 @@ namespace Rtx
         // Swept whatever the materials did, because a cached material's images go stale on the
         // frame after they arrived; what settles here is the animated materials.
         mTextureOf.retire(released, [this](HeldTexture& held) { release(held); });
-
-        // What `animate` keeps. Swept beside everything else because it is keyed on a node the graph
-        // can drop, and because a state set held past its node holds the textures in it alive too.
-        mAnimated.retire(released, [&](const Animated& gone) {
-            released.keep(gone.mStateSet);
-            for (const osg::ref_ptr<SceneUtil::StateSetUpdater>& updater : gone.mUpdaters)
-                released.keep(updater);
-            for (const osg::ref_ptr<const osg::Callback>& callback : gone.mChains.mCallbacks)
-                released.keep(callback);
-        });
     }
 
     MaterialResolver::~MaterialResolver()
@@ -635,26 +650,19 @@ namespace Rtx
 
     void MaterialResolver::release(HeldMaterial& held)
     {
-        if (held.mWorn != sNoIndex)
+        if (held.mKeeps.mWorn != sNoRow)
         {
-            releaseWorn(mWorns[held.mWorn]);
-            mWorns[held.mWorn] = Worn{};
-            mFreeWorns.push_back(std::exchange(held.mWorn, sNoIndex));
+            releaseWorn(mWorns[held.mKeeps.mWorn]);
+            mWorns[held.mKeeps.mWorn] = Worn{};
+            mFreeWorns.free(std::exchange(held.mKeeps.mWorn, sNoRow));
+        }
+        if (held.mKeeps.mAhead != sNoRow)
+        {
+            releaseAhead(mAheads[held.mKeeps.mAhead].mImages);
+            mAheads[held.mKeeps.mAhead] = FramesAhead{};
+            mFreeAheads.free(std::exchange(held.mKeeps.mAhead, sNoRow));
         }
         mScene.drop(std::move(held.mRow));
-    }
-
-    Index MaterialResolver::takeWorn()
-    {
-        if (mFreeWorns.empty())
-        {
-            mWorns.emplace_back();
-            return static_cast<Index>(mWorns.size() - 1);
-        }
-
-        const Index taken = mFreeWorns.back();
-        mFreeWorns.pop_back();
-        return taken;
     }
 
     void MaterialResolver::release(HeldTexture& held)
@@ -662,6 +670,9 @@ namespace Rtx
         for (std::array<TextureHold, sTextureWrapCount>& slots : held.mSlots)
             for (TextureHold& slot : slots)
                 mScene.drop(std::move(slot));
+        for (HeldTexture::OtherPair& pair : held.mOtherPairs)
+            mScene.drop(std::move(pair.mSlot));
+        held.mOtherPairs.clear();
     }
 
 }

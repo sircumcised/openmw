@@ -1,5 +1,4 @@
-#ifndef OPENMW_ESM_CREATURELEVLISTSTATE_H
-#define OPENMW_ESM_CREATURELEVLISTSTATE_H
+#pragma once
 
 #include "objectstate.hpp"
 
@@ -10,7 +9,7 @@ namespace ESM
     struct CreatureLevListState final : public ObjectState
     {
         ESM::RefNum mSpawnedActor; // actor id in older saves
-        bool mSpawn;
+        bool mSpawn = false;
 
         void load(ESMReader& esm) override;
         void save(ESMWriter& esm, bool inInventory = false) const override;
@@ -19,5 +18,3 @@ namespace ESM
         const CreatureLevListState& asCreatureLevListState() const override { return *this; }
     };
 }
-
-#endif

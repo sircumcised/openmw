@@ -2,13 +2,11 @@
 
 #include <algorithm>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwworld/class.hpp>
 #include <components/esm3/aisequence.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/class.hpp"
 
 #include "character.hpp"
 #include "creaturestats.hpp"
@@ -26,7 +24,7 @@ namespace
         // Was likely meant to prevent NPCs walking into non-loaded exterior cells, but for some reason is used in
         // interior cells as well. We can make this configurable at some point, but the default *must* be the below
         // value. Anything else will break shoddily-written content (*cough* MW *cough*) in bizarre ways.
-        return (pos1 - pos2).length2() <= 7168 * 7168;
+        return (pos1 - pos2).length2() <= 7168.0f * 7168.0f;
     }
 
 }
@@ -130,7 +128,7 @@ namespace MWMechanics
             return;
         // does not do any validation on the travel target (whether it's in air, inside collision geometry, etc),
         // that is the user's responsibility
-        MWBase::Environment::get().getWorld()->moveObject(actor, pos);
+        MWBase::Environment::get().getWorld()->moveObject(actor, Misc::WorldPosition(pos));
         actor.getClass().adjustPosition(actor, false);
         reset();
     }

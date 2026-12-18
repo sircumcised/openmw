@@ -1,17 +1,20 @@
 #include "loadarmo.hpp"
 
+#include <components/misc/concepts.hpp>
+
 #include "esmreader.hpp"
 #include "esmwriter.hpp"
 
-#include <components/misc/concepts.hpp>
-
 namespace ESM
 {
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
     template <Misc::SameAsWithoutCvref<Armor::AODTstruct> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         f(v.mType, v.mWeight, v.mValue, v.mHealth, v.mEnchant, v.mArmor);
     }
+    // NOLINTEND(misc-use-anonymous-namespace)
 
     void PartReferenceList::add(ESMReader& esm)
     {
@@ -33,11 +36,11 @@ namespace ESM
 
     void PartReferenceList::save(ESMWriter& esm) const
     {
-        for (std::vector<PartReference>::const_iterator it = mParts.begin(); it != mParts.end(); ++it)
+        for (const auto& part : mParts)
         {
-            esm.writeHNT("INDX", it->mPart);
-            esm.writeHNORefId("BNAM", it->mMale);
-            esm.writeHNORefId("CNAM", it->mFemale);
+            esm.writeHNT("INDX", part.mPart);
+            esm.writeHNORefId("BNAM", part.mMale);
+            esm.writeHNORefId("CNAM", part.mFemale);
         }
     }
 

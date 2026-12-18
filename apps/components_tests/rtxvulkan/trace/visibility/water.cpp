@@ -3,31 +3,36 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <span>
+#include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include <osg/Math>
 #include <osg/Matrixf>
+#include <osg/Vec2d>
 #include <osg/Vec2f>
+#include <osg/Vec3d>
 #include <osg/Vec3f>
 
 #include <apps/components_tests/rtx/support/displaycurve.hpp>
 #include <apps/components_tests/rtx/support/geometry.hpp>
+#include <apps/components_tests/rtx/support/shadowalpha.hpp>
 #include <apps/components_tests/rtx/support/testcamera.hpp>
-#include <components/rtx/environment/wavespectrum.hpp>
 #include <components/rtx/frame/camera.hpp>
 #include <components/rtx/renderer/channel.hpp>
-#include <components/rtx/renderer/renderer.hpp>
 #include <components/rtx/scene/light.hpp>
 #include <components/rtx/scene/material.hpp>
 #include <components/rtx/scene/mesh.hpp>
 #include <components/rtx/scene/ripple.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
+#include <components/rtx/scene/sceneidentities.hpp>
 #include <components/rtx/shaders/look.h>
 #include <components/rtx/shaders/scene.h>
 #include <components/rtx/shaders/visibility.h>
+#include <components/rtx/world/wavespectrum.hpp>
 #include <components/rtxvulkan/shaders/shared/fields.h>
 #include <components/rtxvulkan/shaders/shared/ripple.h>
 
@@ -56,13 +61,14 @@ namespace Rtx::Testing
         /// the two per cent the vertical view loses.
         ///
         /// Nothing else adds. The scattering term meets a black ambient, and the sky is black.
-        int throughFlatWater(float depth, float zenith, std::size_t channel)
+        std::int32_t throughFlatWater(float depth, float zenith, std::size_t channel)
         {
             const float sine = std::sin(zenith) / Shaders::WATER_IOR;
             const float refracted = std::sqrt(1.0f - sine * sine);
 
-            const float down = std::exp(-Shaders::WATER_EXTINCTION[channel] * depth / refracted);
-            const float up = std::exp(-Shaders::WATER_EXTINCTION[channel] * depth);
+            const float down
+                = std::exp(-Shaders::WATER_EXTINCTION[static_cast<std::int32_t>(channel)] * depth / refracted);
+            const float up = std::exp(-Shaders::WATER_EXTINCTION[static_cast<std::int32_t>(channel)] * depth);
             const float bed = 0.5f * sSunOverWater * std::cos(zenith) * Shaders::INV_PI;
             const float grazing = std::pow(1.0f - std::cos(zenith), 5.0f);
             const float in = 1.0f - (Shaders::WATER_F0 + (1.0f - Shaders::WATER_F0) * grazing);
@@ -139,12 +145,13 @@ namespace Rtx::Testing
         /// rather than five pieces of arithmetic that quietly stop describing the shader.
         TEST_F(RtxVisibilityTest, waterTakesWhatBeerLambertSaysOverThePathTheLightTook)
         {
+            SceneIdentities identities;
             constexpr std::uint32_t size = 33;
             constexpr std::size_t centre = centreValueOf(size);
             constexpr float depth = 200.0f;
 
             // A bed and a surface, both level and both wide enough to fill the frame.
-            const SceneDesc scene = makeFlooded(400.0f, depth);
+            const SceneDesc scene = makeFlooded(identities, 400.0f, depth);
 
             const auto look = [&](float zenith) {
                 Shaders::VisibilityConstants camera = Testing::makeCamera(
@@ -155,7 +162,8 @@ namespace Rtx::Testing
                 // also what makes the caustic exactly one — a flat surface has no curvature to
                 // gather anything with, so the Jacobian is the identity.
                 const Frame frame = shoot(scene, {}, camera, size, { .mSea = SeaState{ .mSignificantHeight = 0.0f } });
-                return std::array<int, 3>{ frame.byte(centre), frame.byte(centre + 1), frame.byte(centre + 2) };
+                return std::array<std::int32_t, 3>{ frame.byte(centre), frame.byte(centre + 1),
+                    frame.byte(centre + 2) };
             };
 
             // A sun as near overhead as the reflection allows, where `throughFlatWater`'s slant is
@@ -163,7 +171,7 @@ namespace Rtx::Testing
             //
             //   0.5 * 2.0 / pi = 0.318310, times the two transmittances, times the 0.98 that is not
             //   the surface's own reflection.
-            const std::array<int, 3> overhead = look(sNearlyOverhead);
+            const std::array<std::int32_t, 3> overhead = look(sNearlyOverhead);
             for (std::size_t channel = 0; channel < 3; ++channel)
                 EXPECT_NEAR(overhead[channel], throughFlatWater(depth, sNearlyOverhead, channel), 1)
                     << "channel " << channel << " under a sun all but overhead";
@@ -183,7 +191,7 @@ namespace Rtx::Testing
             // view back up is unchanged. One expectation serves both angles, which is what makes
             // this a measurement of the zenith rather than two unrelated numbers.
             const float slanted = osg::DegreesToRadians(45.0f);
-            const std::array<int, 3> across = look(slanted);
+            const std::array<std::int32_t, 3> across = look(slanted);
             for (std::size_t channel = 0; channel < 3; ++channel)
                 EXPECT_NEAR(across[channel], throughFlatWater(depth, slanted, channel), 1)
                     << "channel " << channel << " under a slanted sun";
@@ -206,11 +214,12 @@ namespace Rtx::Testing
         /// has arrived.
         TEST_F(RtxVisibilityTest, aFootfallBendsTheWaterWhereItWalkedAndNowhereElse)
         {
+            SceneIdentities identities;
             constexpr std::uint32_t size = 33;
             constexpr std::size_t centre = centreOf(size);
             constexpr float depth = 100.0f;
 
-            SceneDesc scene = makeFlooded(4000.0f, depth);
+            SceneDesc scene = makeFlooded(identities, 4000.0f, depth);
 
             // A sun well off the vertical, so a tilted surface refracts and reflects visibly
             // different light rather than the same overhead sun.
@@ -238,7 +247,7 @@ namespace Rtx::Testing
             const auto look = [&](const bool walk) {
                 shoot(scene, {}, camera, size, stand);
                 if (walk && scene.ripples().empty())
-                    scene.addRipple(RippleImpulse{ .mAt = osg::Vec2f(0.0f, 0.0f), .mSize = 12.0f });
+                    scene.addRipple(RippleImpulse{ .mAt = osg::Vec2d(), .mSize = 12.0f });
                 return shoot(scene, {}, camera, size, run).bytes();
             };
 
@@ -309,10 +318,11 @@ namespace Rtx::Testing
         /// for red and nothing like deep for blue, which the bed's water stops at 60 and the
         /// bottomless water carries to 70.
         ///
-        /// Read as sky instead, it came back through 2000 units of water at half of blue, and drew
+        /// Read as sky instead, it comes back through 2000 units of water at half of blue, drawing
         /// the edge of the loaded terrain across the sea as a line with brighter water beyond it.
         TEST_F(RtxVisibilityTest, deepWaterSettlesAtHalfWhatOneAttenuatedLegWouldGive)
         {
+            SceneIdentities identities;
             constexpr std::uint32_t size = 33;
             constexpr std::size_t centre = centreValueOf(size);
             constexpr float depth = 2000.0f;
@@ -327,19 +337,21 @@ namespace Rtx::Testing
             const auto look = [&](const SceneDesc& scene) {
                 // No height at all, which is a flat sea: a table whose amplitudes are zero.
                 const Frame frame = shoot(scene, {}, camera, size, { .mSea = SeaState{ .mSignificantHeight = 0.0f } });
-                return std::array<int, 3>{ frame.byte(centre), frame.byte(centre + 1), frame.byte(centre + 2) };
+                return std::array<std::int32_t, 3>{ frame.byte(centre), frame.byte(centre + 1),
+                    frame.byte(centre + 2) };
             };
 
             // The two legs' scattering over the bed, off the constants, for the reason the expectations
             // below are: 38 in red and 60 in blue, as the derivation above works out.
-            const std::array<int, 3> bedded = look(makeFlooded(4000.0f, depth));
+            const std::array<std::int32_t, 3> bedded = look(makeFlooded(identities, 4000.0f, depth));
             EXPECT_EQ(bedded[0], 38) << "red, settled at what the water scatters";
             for (std::size_t channel = 0; channel < 3; ++channel)
             {
-                const float kept = std::exp(-2.0f * Shaders::WATER_EXTINCTION[channel] * depth);
+                const float kept
+                    = std::exp(-2.0f * Shaders::WATER_EXTINCTION[static_cast<std::int32_t>(channel)] * depth);
                 EXPECT_NEAR(bedded[channel],
-                    encodeSrgb(
-                        Shaders::WATER_SCATTER_SHIPPED[channel] * 0.5f * (1.0f - kept) * (1.0f - Shaders::WATER_F0)),
+                    encodeSrgb(Shaders::WATER_SCATTER_SHIPPED[static_cast<std::int32_t>(channel)] * 0.5f * (1.0f - kept)
+                        * (1.0f - Shaders::WATER_F0)),
                     1)
                     << "channel " << channel << " over the bed";
             }
@@ -347,10 +359,12 @@ namespace Rtx::Testing
             // The same column with the bed taken out from under it, which is the asymptote itself:
             // `WATER_SCATTER_SHIPPED * 0.5`, less Fresnel. Off the constants rather than written out, for
             // the reason the expectations above are.
-            const std::array<int, 3> bottomless = look(makeOpenWater(4000.0f));
+            const std::array<std::int32_t, 3> bottomless = look(makeOpenWater(identities, 4000.0f));
             for (std::size_t channel = 0; channel < 3; ++channel)
                 EXPECT_NEAR(bottomless[channel],
-                    encodeSrgb(Shaders::WATER_SCATTER_SHIPPED[channel] * 0.5f * (1.0f - Shaders::WATER_F0)), 1)
+                    encodeSrgb(Shaders::WATER_SCATTER_SHIPPED[static_cast<std::int32_t>(channel)] * 0.5f
+                        * (1.0f - Shaders::WATER_F0)),
+                    1)
                     << "channel " << channel << " over water with no bottom";
 
             // And the bed at 2000 units still stops the column in the channel it is not deep for, 60
@@ -360,21 +374,18 @@ namespace Rtx::Testing
 
         /// The same column of water has to look the same from either side of it.
         ///
-        /// **This is the test that found the missing half.** Seen from ten units above, a ray crosses
-        /// the surface, the water and back; seen from ten units below, it crosses the water and the
-        /// ray is fogged by it directly. Those are different code paths through the same physics, and
-        /// they have to agree — which they cannot while the light reaching the bottom is not
-        /// attenuated by the water over it.
-        ///
-        /// M6's stated done-when, and the sort of thing that is found by measuring rather than by
-        /// looking: neither view is obviously wrong on its own.
+        /// Seen from ten units above, a ray crosses the surface, the water and back; seen from ten
+        /// units below, it crosses the water and is fogged by it directly. Those are different code
+        /// paths through the same physics, and they cannot agree while the light reaching the bottom
+        /// is not attenuated by the water over it; neither view is obviously wrong on its own.
         TEST_F(RtxVisibilityTest, aColumnOfWaterAgreesFromAboveAndFromBelow)
         {
+            SceneIdentities identities;
             constexpr std::uint32_t size = 33;
             constexpr std::size_t centre = centreValueOf(size);
             constexpr float depth = 200.0f;
 
-            const SceneDesc scene = makeFlooded(400.0f, depth);
+            const SceneDesc scene = makeFlooded(identities, 400.0f, depth);
 
             // A fifth of a degree off the vertical, which `makeCamera` insists on and which changes
             // the path by a part in ten thousand.
@@ -384,7 +395,8 @@ namespace Rtx::Testing
                 litThroughWater(camera);
 
                 const Frame frame = shoot(scene, {}, camera, size, { .mSea = SeaState{ .mSignificantHeight = 0.0f } });
-                return std::array<int, 3>{ frame.byte(centre), frame.byte(centre + 1), frame.byte(centre + 2) };
+                return std::array<std::int32_t, 3>{ frame.byte(centre), frame.byte(centre + 1),
+                    frame.byte(centre + 2) };
             };
 
             // Ten above and ten below, and the two legitimately differ by a little. From above the
@@ -395,8 +407,8 @@ namespace Rtx::Testing
             //
             // for red, which the sRGB curve compresses to under three per cent of a byte — so 75 and
             // 77, and a tolerance of two rather than a round fraction chosen to pass.
-            const std::array<int, 3> above = look(10.0f);
-            const std::array<int, 3> below = look(-10.0f);
+            const std::array<std::int32_t, 3> above = look(10.0f);
+            const std::array<std::int32_t, 3> below = look(-10.0f);
 
             EXPECT_GT(above[0], 0) << "the bed is visible from above";
             for (std::size_t channel = 0; channel < 3; ++channel)
@@ -413,10 +425,11 @@ namespace Rtx::Testing
         /// A bed a thousand units down keeps the scene from being empty, out of the eye's view.
         TEST_F(RtxVisibilityTest, anEyeUnderThePlaneSeesWaterOnlyAsFarAsThePlane)
         {
+            SceneIdentities identities;
             constexpr std::uint32_t size = 33;
             constexpr std::size_t centre = centreValueOf(size);
 
-            SceneDesc scene;
+            SceneDesc scene(identities);
             addQuad(scene, sheetAt(400.0f, -1000.0f));
 
             const auto look = [&](float far) {
@@ -425,11 +438,12 @@ namespace Rtx::Testing
                 litThroughWater(camera);
 
                 const Frame frame = shoot(scene, {}, camera, size, { .mSea = SeaState{ .mSignificantHeight = 0.0f } });
-                return std::array<int, 3>{ frame.byte(centre), frame.byte(centre + 1), frame.byte(centre + 2) };
+                return std::array<std::int32_t, 3>{ frame.byte(centre), frame.byte(centre + 1),
+                    frame.byte(centre + 2) };
             };
 
-            const std::array<int, 3> near = look(10000.0f);
-            const std::array<int, 3> farther = look(100000.0f);
+            const std::array<std::int32_t, 3> near = look(10000.0f);
+            const std::array<std::int32_t, 3> farther = look(100000.0f);
 
             EXPECT_GT(near[1], 0) << "the fifty units of water scatter the sun toward the eye";
             EXPECT_EQ(near, farther) << "the column ran on past the plane to the far plane";
@@ -442,46 +456,171 @@ namespace Rtx::Testing
         /// again as the depth under a sun thirty degrees high.
         ///
         /// By hand: the sun thirty degrees up along +X, `(0.866025, 0, 0.5)`, bends to travel
-        /// `(-0.649519, 0, -0.760345)` through water of index 1.333. A roof twenty units square
-        /// stands fifty units over the surface at the origin, and the bed is a hundred under it.
-        /// Straight through, its shadow's middle is `-0.866025 * 150 / 0.5 = -259.8`. Bent, the path
+        /// `(-0.649519, 0, -0.760345)` through water of index 1.333. A roof forty units square
+        /// stands fifty units over the surface at the origin, and the bed is fifty under it.
+        /// Straight through, its shadow's middle is `-0.866025 * 100 / 0.5 = -173.2`. Bent, the path
         /// meets the surface at `-0.866025 * 50 / 0.5 = -86.6` and the bed a further
-        /// `0.649519 * 100 / 0.760345 = 85.42` along, at `-172.0`. An eye under the surface looks
+        /// `0.649519 * 50 / 0.760345 = 42.71` along, at `-129.3`. An eye under the surface looks
         /// straight down on both, and the one the roof shades is the dark one.
+        ///
+        /// **Shallow enough for the water's cone** (`waterLimb`), `3° + 6.58°` over the 65.8 units the path
+        /// crosses: a line drawn from `-129.3` leans 30.9 to 50.1 degrees and comes up 30.0 to 59.8 units
+        /// along, so the leg over the surface meets the roof's height between `-12.7` and `17.1`, inside its
+        /// twenty either side; from `-173.2`, between `-56.6` and `-26.8`, wholly outside.
         TEST_F(RtxVisibilityTest, aSubmergedSurfacesSunShadowFollowsTheBentPath)
         {
+            SceneIdentities identities;
             constexpr std::uint32_t size = 65;
-            constexpr float middle = -216.0f;
+            constexpr float middle = -151.0f;
             constexpr float across = 200.0f;
 
-            SceneDesc scene = makeFlooded(1000.0f, 100.0f);
-            addQuad(scene, sheetAt(10.0f, 50.0f));
+            SceneDesc scene = makeFlooded(identities, 1000.0f, 50.0f);
+            addQuad(scene, sheetAt(20.0f, 50.0f));
 
             const osg::Matrixf view = osg::Matrixf::lookAt(
                 osg::Vec3f(middle, 0.0f, -10.0f), osg::Vec3f(middle, 0.0f, -100.0f), osg::Vec3f(0.0f, 1.0f, 0.0f));
-            Shaders::VisibilityConstants camera
-                = constantsFor(makeOrthographicCameraFromView(view, across, across, size, size, 1.0f, 1000.0f).value());
+            Shaders::VisibilityConstants camera = constantsFor(
+                makeOrthographicCameraFromView(view, across, across, size, size, 1.0f, 1000.0f).value(), SceneOrigin());
             camera.mSun = Shaders::sunSource(osg::Vec3f(0.866025f, 0.0f, 0.5f), osg::Vec3f(10.0f, 10.0f, 10.0f));
             camera.mSkyHorizon = osg::Vec3f();
             camera.mSkyZenith = osg::Vec3f();
             camera.mAmbient = osg::Vec3f();
             camera.mWaterLevel = 0.0f;
 
-            const Frame frame = shoot(scene, {}, camera, size, { .mSea = SeaState{ .mSignificantHeight = 0.0f } });
+            const Frame frame
+                = shoot(scene, {}, camera, size, { .mSea = SeaState{ .mSignificantHeight = 0.0f }, .mFrames = 16 });
 
             // The green channel, which the water takes least of, over the three pixels about each
-            // point on the middle row: a pixel is 3.1 units, and the shadow is twenty across.
+            // point on the middle row: a pixel is 3.1 units, and the roof is forty across.
             const auto around = [&](float x) {
-                const int column = static_cast<int>(std::lround((x - middle) / across * size + 0.5f * (size - 1)));
+                const auto column
+                    = static_cast<std::int32_t>(std::lround((x - middle) / across * size + 0.5f * (size - 1)));
                 float sum = 0.0f;
-                for (int at = column - 1; at <= column + 1; ++at)
+                for (std::int32_t at = column - 1; at <= column + 1; ++at)
                     sum += frame.at((std::size_t{ size / 2 } * size + static_cast<std::size_t>(at)) * 4 + 1);
                 return sum;
             };
 
-            const float bent = around(-172.0f);
-            const float straight = around(-259.8f);
+            const float bent = around(-129.3f);
+            const float straight = around(-173.2f);
             EXPECT_LT(bent, 0.7f * straight) << "the roof shades the bed where the bent path leaves it";
+        }
+
+        /// **A shadow under the water is drawn across the water's cone, which widens with the water crossed**
+        /// (`waterLimb`), so what stands in the water casts a soft edge on the bed rather than a razor one, and so
+        /// does what stands over it: the leg over the surface leaves from where the drawn leg comes up.
+        ///
+        /// The bed is 150 units down, so the light crosses `150 · 1.0003` of water nearly overhead and arrives
+        /// across `3° + 15.005°`. A sheet covers every x under nought, fifty units over the bed or five over the
+        /// surface. A bed point a distance off the edge keeps the share of that cone the sheet leaves, which this
+        /// integrates over the cone as `coneDirection` draws it, even in solid angle: up to the sheet under the
+        /// water, and up to the surface for the one over it, whose five units across the sky's own three degrees
+        /// move an edge a quarter of a unit. **The old line reached 2.6 units across the sheet under the water,
+        /// and the leg over it left from one point**, so ten units either side of either edge was wholly lit or
+        /// wholly dark.
+        ///
+        /// The water scatters nothing and the sky is black, so a pixel is the bed's direct light alone and its
+        /// share is the shaded frame over the open one. Every row of a column is one point's share, so the
+        /// tolerance holds `√(0.25 / (65 · 64)) = 0.008` a column, and the pixel's own width about its centre.
+        TEST_F(RtxVisibilityTest, aShadowUnderTheWaterIsDrawnAcrossTheWatersWiderCone)
+        {
+            SceneIdentities identities;
+            constexpr std::uint32_t size = 65;
+            constexpr float across = 65.0f;
+            constexpr float depth = 150.0f;
+            constexpr float over = 50.0f;
+            constexpr float wide = 2000.0f;
+
+            const osg::Matrixf view = osg::Matrixf::lookAt(
+                osg::Vec3f(0.0f, 0.0f, -110.0f), osg::Vec3f(0.0f, 0.0f, -depth), osg::Vec3f(0.0f, 1.0f, 0.0f));
+            Shaders::VisibilityConstants camera = constantsFor(
+                makeOrthographicCameraFromView(view, across, across, size, size, 1.0f, 1000.0f).value(), SceneOrigin());
+            litThroughWater(camera);
+            camera.mWaterScatter = osg::Vec3f();
+            camera.mAmbient = osg::Vec3f();
+
+            const Shot shot{ .mSea = SeaState{ .mSignificantHeight = 0.0f }, .mFrames = 64 };
+            const auto shadedAt = [&](float height) {
+                SceneDesc scene = makeFlooded(identities, 4000.0f, depth);
+                const std::array<osg::Vec3f, 4> sheet{ osg::Vec3f(-wide, -wide, height),
+                    osg::Vec3f(0.0f, -wide, height), osg::Vec3f(0.0f, wide, height), osg::Vec3f(-wide, wide, height) };
+                addQuad(scene, sheet);
+                return shoot(scene, {}, camera, size, shot);
+            };
+            const Frame open = shoot(makeFlooded(identities, 4000.0f, depth), {}, camera, size, shot);
+
+            // The cone as the shader opens it: about the bent line, the sun's own half angle widened by the path.
+            const double sun = osg::DegreesToRadians(2.0);
+            const double bentSine = std::sin(sun) / double{ Shaders::WATER_IOR };
+            const osg::Vec3d axis(0.0, -bentSine, std::sqrt(1.0 - bentSine * bentSine));
+            const double path = depth / axis.z();
+            const double half = std::min(double{ Shaders::SUN_SHADOW_RADIUS } + Shaders::WATER_SHADOW_SPREAD * path,
+                std::max(double{ Shaders::SUN_SHADOW_RADIUS }, double{ Shaders::WATER_SHADOW_RADIUS }));
+            ASSERT_NEAR(osg::RadiansToDegrees(half), 18.005, 0.001) << "the cone this test is drawn for";
+
+            // The share an edge `rise` over the bed leaves of a point `x` off it, over a grid even in solid angle.
+            const osg::Vec3d first = osg::Vec3d(1.0, 0.0, 0.0);
+            const osg::Vec3d second = axis ^ first;
+            const auto kept = [&](double x, double rise) {
+                constexpr std::int32_t steps = 400;
+                std::int32_t lit = 0;
+                for (std::int32_t a = 0; a < steps; ++a)
+                    for (std::int32_t b = 0; b < steps; ++b)
+                    {
+                        const double cosine = 1.0 - (a + 0.5) / steps * (1.0 - std::cos(half));
+                        const double sine = std::sqrt(1.0 - cosine * cosine);
+                        const double turn = 2.0 * osg::PI * (b + 0.5) / steps;
+                        const osg::Vec3d d
+                            = axis * cosine + first * (sine * std::cos(turn)) + second * (sine * std::sin(turn));
+                        lit += x + rise * d.x() / d.z() >= 0.0 ? 1 : 0;
+                    }
+                return static_cast<double>(lit) / static_cast<double>(steps * steps);
+            };
+
+            const float pixel = across / size;
+            const auto expectShares = [&](const Frame& dark, double rise, std::initializer_list<float> points) {
+                for (const float x : points)
+                {
+                    const auto column = static_cast<std::uint32_t>(std::lround(x / pixel + 0.5f * (size - 1)));
+                    const double centre = (static_cast<double>(column) - 0.5 * (size - 1)) * pixel;
+                    double share = 0.0;
+                    for (std::uint32_t row = 0; row < size; ++row)
+                    {
+                        const std::size_t at = (std::size_t{ row } * size + column) * 4 + 1;
+                        ASSERT_GT(open.at(at), 0.0f) << "the bed lit at row " << row;
+                        share += double{ dark.at(at) } / double{ open.at(at) };
+                    }
+                    EXPECT_NEAR(share / size, kept(centre, rise), 0.03)
+                        << "the share an edge " << rise << " over the bed leaves at " << centre;
+                }
+            };
+
+            const Frame underneath = shadedAt(over - depth);
+            expectShares(underneath, over, { -10.0f, 0.0f, 10.0f });
+
+            // **And the denoiser is told the cone's penumbra**, the sheet under the water's last frame's: a stopped
+            // bit's is its drawn ray's distance to the sheet, `50 / cos` of how far it leans off the vertical,
+            // times the water's tangent, in pixels a unit across — `16.2` to `17.3`, where the sun's own three
+            // degrees made it `2.6`.
+            std::vector<float> bits;
+            std::vector<float> widths;
+            mProbe.readChannel(Channel::Shadowed, bits);
+            Testing::penumbraeOf(bits, widths);
+            const double tangent = std::tan(half) / double{ pixel };
+            const double lean = half + std::asin(bentSine);
+            std::size_t stopped = 0;
+            for (std::size_t at = 0; at < widths.size(); ++at)
+            {
+                if (Testing::shadowOpen(bits[at * 4 + 3]))
+                    continue;
+                ++stopped;
+                EXPECT_GE(widths[at], static_cast<float>(over * tangent * 0.999)) << "pixel " << at;
+                EXPECT_LE(widths[at], static_cast<float>(over / std::cos(lean) * tangent * 1.001)) << "pixel " << at;
+            }
+            EXPECT_GT(stopped, std::size_t{ 20 } * size) << "the sheet stopped too few rays to say";
+
+            const Frame overhead = shadedAt(5.0f);
+            expectShares(overhead, depth, { -20.0f, 0.0f, 20.0f });
         }
 
         /// The water *over* an eye dims what the water in front of it scatters.
@@ -505,6 +644,7 @@ namespace Rtx::Testing
         /// taken red to nothing and blue to three quarters.
         TEST_F(RtxVisibilityTest, theWaterOverAnEyeDimsWhatTheWaterInFrontOfItScatters)
         {
+            SceneIdentities identities;
             constexpr std::uint32_t size = 33;
             constexpr std::size_t centre = centreValueOf(size);
             constexpr float stretch = 200.0f;
@@ -520,15 +660,16 @@ namespace Rtx::Testing
                 camera.mWaterLevel = 0.0f;
 
                 Frame frame;
-                const SceneDesc scene = makeFlooded(4000.0f, eye + stretch);
+                const SceneDesc scene = makeFlooded(identities, 4000.0f, eye + stretch);
                 frame = shoot(scene, {}, camera, size, { .mSea = SeaState{ .mSignificantHeight = 0.0f } });
-                return std::array<int, 3>{ frame.byte(centre), frame.byte(centre + 1), frame.byte(centre + 2) };
+                return std::array<std::int32_t, 3>{ frame.byte(centre), frame.byte(centre + 1),
+                    frame.byte(centre + 2) };
             };
 
             const auto scattered = [&](float eye, std::size_t channel) {
-                const float o = Shaders::WATER_EXTINCTION[channel];
+                const float o = Shaders::WATER_EXTINCTION[static_cast<std::int32_t>(channel)];
 
-                return encodeSrgb(Shaders::WATER_SCATTER_SHIPPED[channel] * 0.5f
+                return encodeSrgb(Shaders::WATER_SCATTER_SHIPPED[static_cast<std::int32_t>(channel)] * 0.5f
                     * (1.0f - std::exp(-2.0f * o * stretch)) * std::exp(-o * eye));
             };
 
@@ -537,7 +678,7 @@ namespace Rtx::Testing
             // untouched one can carry this alone.
             for (const float eye : { 10.0f, 1000.0f })
             {
-                const std::array<int, 3> seen = look(eye);
+                const std::array<std::int32_t, 3> seen = look(eye);
                 EXPECT_NEAR(seen[0], scattered(eye, 0), 1) << "red, " << eye << " units under";
                 EXPECT_NEAR(seen[2], scattered(eye, 2), 1) << "blue, " << eye << " units under";
             }
@@ -572,6 +713,7 @@ namespace Rtx::Testing
         /// can draw an edge across the water.
         TEST_F(RtxVisibilityTest, aRayThatFindsNothingUnderTheSurfaceIsWaterRatherThanSky)
         {
+            SceneIdentities identities;
             constexpr std::uint32_t size = 33;
             constexpr float eye = 100.0f;
 
@@ -586,7 +728,7 @@ namespace Rtx::Testing
             camera.mAmbientFromSky = 1.0f;
             camera.mWaterLevel = 0.0f;
 
-            const Frame frame = shoot(makeOpenWater(4000.0f), {}, camera, size);
+            const Frame frame = shoot(makeOpenWater(identities, 4000.0f), {}, camera, size);
             EXPECT_EQ(frame.mHits, 0u) << "the sheet is overhead, so every ray leaves the scene";
 
             // Each pixel's ray, the eye looking all but straight down: across and down the image
@@ -602,19 +744,19 @@ namespace Rtx::Testing
                     const std::size_t at = (std::size_t{ y } * size + x) * 4;
                     for (std::size_t channel = 0; channel < 3; ++channel)
                     {
-                        const float settled = Shaders::WATER_SCATTER_SHIPPED[channel] / g
-                            * std::exp(-Shaders::WATER_EXTINCTION[channel] * eye);
-                        ASSERT_NEAR(int{ frame.byte(at + channel) }, encodeSrgb(settled), 1)
+                        const float settled = Shaders::WATER_SCATTER_SHIPPED[static_cast<std::int32_t>(channel)] / g
+                            * std::exp(-Shaders::WATER_EXTINCTION[static_cast<std::int32_t>(channel)] * eye);
+                        ASSERT_NEAR(std::int32_t{ frame.byte(at + channel) }, encodeSrgb(settled), 1)
                             << "channel " << channel << " at " << x << ", " << y;
                     }
                 }
 
             // **What lights the water is its own**, `mWaterAmbient` and not the path's ambient.
             camera.mWaterAmbient = osg::Vec3f();
-            const Frame unlit = shoot(makeOpenWater(4000.0f), {}, camera, size);
+            const Frame unlit = shoot(makeOpenWater(identities, 4000.0f), {}, camera, size);
             for (std::size_t at = 0; at < std::size_t{ size } * size * 4; at += 4)
                 for (std::size_t channel = 0; channel < 3; ++channel)
-                    ASSERT_EQ(int{ unlit.byte(at + channel) }, 0) << "the water took the path's ambient";
+                    ASSERT_EQ(std::int32_t{ unlit.byte(at + channel) }, 0) << "the water took the path's ambient";
         }
 
         /// A pixel of water with no water under it is the ground beside it, and how much water is
@@ -632,10 +774,11 @@ namespace Rtx::Testing
         /// there is no sun, so the only thing water changes about a pixel is the sky it reflects —
         /// a constant across a parallel view — and what a row measures is the fade itself. The bed
         /// falls one in ten, so the band's middle is 17.5 units of depth and x = 175 in both views.
-        /// Along the refraction the grazing view read 1.44 times the depth and put the middle 53
-        /// units nearer the line, which is four rows of this frame.
+        /// Measured along the refraction, the grazing view reads 1.44 times the depth and puts the
+        /// middle 53 units nearer the line, which is four rows of this frame.
         TEST_F(RtxVisibilityTest, theWaterlineIsAsDeepAsTheWaterOverItAndNotAsFarAsARayThroughItGoes)
         {
+            SceneIdentities identities;
             constexpr std::uint32_t size = 64;
             constexpr float extent = 4000.0f;
             constexpr float slope = 0.1f;
@@ -655,10 +798,10 @@ namespace Rtx::Testing
             Material black;
             black.mDiffuseColour = osg::Vec3f(0.0f, 0.0f, 0.0f);
 
-            SceneDesc dry;
+            SceneDesc dry(identities);
             addQuad(dry, bed, dry.addMaterial(black));
 
-            SceneDesc wet = makeOpenWater(extent);
+            SceneDesc wet = makeOpenWater(identities, extent);
             addQuad(wet, bed, wet.addMaterial(black));
 
             // Straight down, with the image's up along +x so that a row is a run of x.
@@ -683,7 +826,8 @@ namespace Rtx::Testing
             const auto expectTheMiddleAtTheWaterline = [&](const osg::Matrixf& view, float worldHeight,
                                                            const char* which) {
                 Shaders::VisibilityConstants camera = constantsFor(
-                    makeOrthographicCameraFromView(view, span, worldHeight, size, size, 5.0f, 20000.0f).value());
+                    makeOrthographicCameraFromView(view, span, worldHeight, size, size, 5.0f, 20000.0f).value(),
+                    SceneOrigin());
                 camera.mWaterLevel = 0.0f;
                 camera.mSkyHorizon = osg::Vec3f(1.0f, 1.0f, 1.0f);
                 camera.mSkyZenith = osg::Vec3f(1.0f, 1.0f, 1.0f);
@@ -759,13 +903,15 @@ namespace Rtx::Testing
         /// and 0.627312. Fifty units down is past the fade, which is one there.
         TEST_F(RtxVisibilityTest, theShoreIsAsDeepAsTheWaterMeasuredFromItsSurface)
         {
+            SceneIdentities identities;
             constexpr std::uint32_t size = 16;
             constexpr float extent = 4000.0f;
 
             const osg::Matrixf above = osg::Matrixf::lookAt(
                 osg::Vec3f(0.0f, 0.0f, 500.0f), osg::Vec3f(0.0f, 0.0f, 0.0f), osg::Vec3f(0.0f, 1.0f, 0.0f));
             Shaders::VisibilityConstants camera = constantsFor(
-                makeOrthographicCameraFromView(above, 100.0f, 100.0f, size, size, 5.0f, 20000.0f).value());
+                makeOrthographicCameraFromView(above, 100.0f, 100.0f, size, size, 5.0f, 20000.0f).value(),
+                SceneOrigin());
             camera.mWaterLevel = 0.0f;
             camera.mSkyHorizon = osg::Vec3f(1.0f, 1.0f, 1.0f);
             camera.mSkyZenith = osg::Vec3f(1.0f, 1.0f, 1.0f);
@@ -776,7 +922,7 @@ namespace Rtx::Testing
             ASSERT_EQ(Shaders::fieldOf(Shaders::uvec2(across, size / 2), swap), 0u);
 
             const auto mirrorOver = [&](float depth) {
-                SceneDesc scene = makeOpenWater(extent);
+                SceneDesc scene = makeOpenWater(identities, extent);
                 addQuad(scene,
                     std::array{ osg::Vec3f(-extent, -extent, -depth), osg::Vec3f(extent, -extent, -depth),
                         osg::Vec3f(extent, extent, -depth), osg::Vec3f(-extent, extent, -depth) },
@@ -805,15 +951,15 @@ namespace Rtx::Testing
         /// the picture is the pane's own. The layers' light is blended with the water's, until a
         /// measurement says it pays to keep them apart, so the pane's last column reads seven
         /// eighths of its middle, a neighbour of its four being past it, and the first column past
-        /// it an eighth. Their lift is the pixel's own: the last column's is the middle's, and the
-        /// first past it holds none.
+        /// it an eighth. Night-Eye's lift is light like the rest and blends with it, its channel each pixel's
+        /// own path's: the last column's is the middle's, and the first past it holds none.
         ///
         /// **Over a lit bed, the lift of each field's surface is its one path's**: nothing for the
         /// reflection, which finds the black sky, and the bed's lift by twice its share for the
-        /// refraction, `2 (1 - F0) T`. Blended, both fields read half that, the same number: in blue,
-        /// whose 49.5 units of water under the surface `WATER_TIE_BREAK` stands keep
-        /// `exp(-0.0003429 * 49.5)` = 0.98317 of it, `0.97963 * 0.98317` = 0.96314 of the bed's lift.
-        TEST_F(RtxVisibilityTest, aSplitPixelBlendsItsLightWholeAndItsLiftBehindTheLayers)
+        /// refraction, `2 (1 - F0) T`: in blue, whose 49.5 units of water under the surface `WATER_TIE_BREAK`
+        /// stands keep `exp(-0.0003429 * 49.5)` = 0.98317 of it, `2 * 0.97963 * 0.98317` = 1.92628 of the bed's
+        /// lift. Blended, both fields' frames read half that, the same number.
+        TEST_F(RtxVisibilityTest, aSplitPixelBlendsItsLightWholeWithItsLift)
         {
             constexpr std::uint32_t size = 16;
             constexpr float extent = 4000.0f;
@@ -822,17 +968,20 @@ namespace Rtx::Testing
             const osg::Matrixf above = osg::Matrixf::lookAt(
                 osg::Vec3f(0.0f, 0.0f, 500.0f), osg::Vec3f(0.0f, 0.0f, 0.0f), osg::Vec3f(0.0f, 1.0f, 0.0f));
             Shaders::VisibilityConstants camera = constantsFor(
-                makeOrthographicCameraFromView(above, 100.0f, 100.0f, size, size, 5.0f, 20000.0f).value());
+                makeOrthographicCameraFromView(above, 100.0f, 100.0f, size, size, 5.0f, 20000.0f).value(),
+                SceneOrigin());
             camera.mWaterLevel = 0.0f;
             camera.mSkyHorizon = osg::Vec3f();
             camera.mSkyZenith = osg::Vec3f();
             camera.mAmbient = osg::Vec3f();
             camera.mSun.mIrradiance = osg::Vec3f();
-            const Shot calm{ .mSea = SeaState{ .mSignificantHeight = 0.0f } };
+            const Shot calm{ .mSea = SeaState{ .mSignificantHeight = 0.0f },
+                .mNightEye = osg::Vec3f(0.2f, 0.2f, 0.2f) };
             const std::size_t row = std::size_t{ size / 2 } * size;
 
             {
-                SceneDesc scene = makeOpenWater(extent);
+                SceneIdentities identities;
+                SceneDesc scene = makeOpenWater(identities, extent);
                 addQuad(scene, sheetAt(extent, -depth),
                     scene.addMaterial(Material{ .mDiffuseColour = osg::Vec3f(0.0f, 0.0f, 0.0f) }));
                 // x under nought, which is the frame's first eight columns.
@@ -851,6 +1000,17 @@ namespace Rtx::Testing
                 EXPECT_FLOAT_EQ(red(7), 0.875f * red(3)) << "the pane's last column, a neighbour of whose is past it";
                 EXPECT_FLOAT_EQ(red(8), 0.125f * red(3)) << "the first column past the pane";
 
+                // **Without the interleave each split pixel stands on its own path**
+                // (`SamplingSwitches::mWaterInterleave`): the pane's last column reads the pane whole and
+                // the first past it nothing, the light of no neighbour in either.
+                Shot alone = calm;
+                alone.mWaterInterleave = false;
+                const Frame apart = shoot(scene, {}, camera, size, alone);
+                const auto apartRed = [&](std::size_t column) { return apart.at((row + column) * 4); };
+                EXPECT_FLOAT_EQ(apartRed(3), red(3)) << "the pane's middle, whose neighbours are the pane";
+                EXPECT_FLOAT_EQ(apartRed(7), red(3)) << "the pane's last column on its own";
+                EXPECT_EQ(apartRed(8), 0.0f) << "the first column past the pane on its own";
+
                 std::vector<float> paneLift;
                 mProbe.readChannel(Channel::Lift, paneLift);
                 const std::size_t values = paneLift.size() / (std::size_t{ size } * size);
@@ -860,7 +1020,88 @@ namespace Rtx::Testing
                 EXPECT_EQ(paneLift[(row + 8) * values], 0.0f) << "the first column past the pane holds no lift";
             }
 
-            shoot(makeFlooded(extent, depth), {}, camera, size, calm);
+            // **Where the cascade composes the frame, the blend is a pass of its own behind it**
+            // (`splitblend.comp`), over the water's tiles: the frame with the interleave against the frame without
+            // it, whose every pixel stands on its own path. A split pixel is half its own light and half the mean
+            // of its neighbours across that split, read back as the halves the composing level kept, so within a
+            // half's step or two; a pixel of the glowing land over the frame's last four columns splits nothing
+            // and is the same to the bit, and the water beside it blends with its three neighbours over water.
+            {
+                constexpr std::uint32_t land = 12;
+                SceneIdentities identities;
+                SceneDesc scene = makeOpenWater(identities, extent);
+                addQuad(scene, sheetAt(extent, -depth),
+                    scene.addMaterial(Material{ .mDiffuseColour = osg::Vec3f(0.0f, 0.0f, 0.0f) }));
+                addQuad(scene,
+                    std::array{ osg::Vec3f(-extent, -extent, 10.0f), osg::Vec3f(0.0f, -extent, 10.0f),
+                        osg::Vec3f(0.0f, extent, 10.0f), osg::Vec3f(-extent, extent, 10.0f) },
+                    scene.addMaterial(Material{
+                        .mEmissiveColour = osg::Vec3f(1.0f, 1.0f, 1.0f),
+                        .mOpacity = 0.5f,
+                        .mAlphaMode = AlphaMode::Blend,
+                    }));
+                // x from 25, which is the frame's last four columns of 6.25 units each. White under its glow, which a
+                // glow is shown through.
+                addQuad(scene,
+                    std::array{ osg::Vec3f(25.0f, -extent, 20.0f), osg::Vec3f(extent, -extent, 20.0f),
+                        osg::Vec3f(extent, extent, 20.0f), osg::Vec3f(25.0f, extent, 20.0f) },
+                    scene.addMaterial(Material{ .mEmissiveColour = osg::Vec3f(0.5f, 0.5f, 0.5f) }));
+
+                Shot filtered = calm;
+                filtered.mFilter = true;
+                const Frame blended = shoot(scene, {}, camera, size, filtered);
+                filtered.mWaterInterleave = false;
+                const Frame apart = shoot(scene, {}, camera, size, filtered);
+                const auto at = [&](const Frame& frame, std::uint32_t x, std::uint32_t y) {
+                    return frame.at((std::size_t{ y } * size + x) * 4);
+                };
+
+                ASSERT_GT(at(apart, 3, 8), 0.01f) << "the pane is not in the frame";
+                ASSERT_GT(at(apart, land, 8), 0.01f) << "the land is not in the frame";
+                ASSERT_EQ(at(apart, land - 1, 8), 0.0f) << "the water beside the land holds light of its own";
+                ASSERT_EQ(at(apart, 8, 8), 0.0f) << "the water past the pane holds light of its own";
+                EXPECT_GT(at(blended, 8, 8), 0.01f) << "the first column past the pane took nothing of the pane's";
+
+                for (std::uint32_t y = 0; y < size; ++y)
+                    for (std::uint32_t x = 0; x < size; ++x)
+                    {
+                        SCOPED_TRACE("pixel " + std::to_string(x) + ", " + std::to_string(y));
+                        if (x >= land)
+                        {
+                            EXPECT_EQ(at(blended, x, y), at(apart, x, y)) << "a pixel that splits nothing moved";
+                            continue;
+                        }
+
+                        float others = 0.0f;
+                        float taken = 0.0f;
+                        if (x > 0)
+                        {
+                            others += at(apart, x - 1, y);
+                            taken += 1.0f;
+                        }
+                        if (x + 1 < land)
+                        {
+                            others += at(apart, x + 1, y);
+                            taken += 1.0f;
+                        }
+                        if (y > 0)
+                        {
+                            others += at(apart, x, y - 1);
+                            taken += 1.0f;
+                        }
+                        if (y + 1 < size)
+                        {
+                            others += at(apart, x, y + 1);
+                            taken += 1.0f;
+                        }
+                        const float expected = 0.5f * at(apart, x, y) + 0.5f * others / taken;
+                        EXPECT_NEAR(at(blended, x, y), expected, expected * 0x1p-9f)
+                            << "a split pixel is not half its neighbours across";
+                    }
+            }
+
+            SceneIdentities identities;
+            const Frame flooded = shoot(makeFlooded(identities, extent, depth), {}, camera, size, calm);
             std::vector<float> lift;
             mProbe.readChannel(Channel::Lift, lift);
             std::vector<float> ambient;
@@ -874,14 +1115,18 @@ namespace Rtx::Testing
             const std::size_t centre = row + size / 2;
             const std::size_t bed
                 = Shaders::fieldOf(Shaders::uvec2(size / 2, size / 2), swap) == 1u ? centre : centre + 1;
-            const float bedLift = Shaders::encodeSrgb(ambient[bed * ambientValues + 2]);
-            ASSERT_GT(bedLift, 0.1f) << "the bed has no lift to blend";
+            const std::size_t mirror = bed == centre ? centre + 1 : centre;
+            const float bedLift = ambient[bed * ambientValues + 2] * 0.2f * shownWhite();
+            ASSERT_GT(bedLift, 0.0f) << "the bed has no lift to blend";
 
-            EXPECT_EQ(lift[centre * liftValues + 2], lift[(centre + 1) * liftValues + 2]) << "the two fields' lifts";
-            EXPECT_NEAR(lift[centre * liftValues + 2],
-                bedLift * (1.0f - Shaders::WATER_F0) * std::exp(-Shaders::WATER_EXTINCTION[2] * (depth - 0.5f)),
-                1.0f / 255.0f)
-                << "half of twice the refraction's share of the bed's lift";
+            const float refracted = bedLift * 2.0f * (1.0f - Shaders::WATER_F0)
+                * std::exp(-Shaders::WATER_EXTINCTION[2] * (depth - 0.5f));
+            EXPECT_NEAR(lift[bed * liftValues + 2], refracted, 0.01f * refracted)
+                << "twice the refraction's share of the bed's lift";
+            EXPECT_EQ(lift[mirror * liftValues + 2], 0.0f) << "the reflection's, which finds the black sky";
+            EXPECT_FLOAT_EQ(flooded.at(centre * 4 + 2), flooded.at((centre + 1) * 4 + 2)) << "the two fields' frames";
+            EXPECT_NEAR(flooded.at(centre * 4 + 2), 0.5f * refracted, 0.01f * refracted)
+                << "half of twice the refraction's share";
         }
 
         /// The water between an eye and the surface over it is water like any other.
@@ -920,7 +1165,8 @@ namespace Rtx::Testing
             constexpr std::uint32_t size = 33;
             constexpr std::size_t centre = centreValueOf(size);
 
-            const SceneDesc scene = makeFlooded(4000.0f, 2000.0f);
+            SceneIdentities identities;
+            const SceneDesc scene = makeFlooded(identities, 4000.0f, 2000.0f);
 
             const auto lookUp = [&](float from, float lean) {
                 // A fifth of a degree off the vertical, which `makeCamera` insists on and which
@@ -934,7 +1180,7 @@ namespace Rtx::Testing
                 camera.mAmbientFromSky = 1.0f;
 
                 const Frame frame = shoot(scene, {}, camera, size, { .mSea = SeaState{ .mSignificantHeight = 0.0f } });
-                return static_cast<int>(frame.byte(centre));
+                return static_cast<std::int32_t>(frame.byte(centre));
             };
 
             EXPECT_NEAR(lookUp(-100.0f, 0.05f), 157, 2) << "a hundred units of water over the eye";
@@ -946,8 +1192,7 @@ namespace Rtx::Testing
         ///
         /// **Water is not fog.** Petzold's coastal particles have a mean cosine of 0.92 against the
         /// fog's droplets, so an underwater haze is a beam around the sun rather than an even
-        /// milkiness. Before this the water scattered only the sky, so facing the sun under it
-        /// rendered identically to facing away.
+        /// milkiness, so facing the sun under it must differ from facing away.
         ///
         /// **Two horizontal rays out of the same eye, and everything but the phase cancels.** Both
         /// run until the water runs out and both come back with a black sky, so the frame is the
@@ -965,7 +1210,8 @@ namespace Rtx::Testing
             constexpr std::uint32_t size = 32;
             constexpr std::size_t centre = centreValueOf(size);
 
-            const SceneDesc scene = makeFlooded(4000.0f, 2000.0f);
+            SceneIdentities identities;
+            const SceneDesc scene = makeFlooded(identities, 4000.0f, 2000.0f);
 
             const auto along = [&](float sign) {
                 Shaders::VisibilityConstants camera = Testing::makeCamera(osg::Vec3f(0.0f, 0.0f, -1000.0f),
@@ -1031,8 +1277,9 @@ namespace Rtx::Testing
                 camera.mMoons[0] = masser;
                 camera.mMoons[1] = Shaders::MoonDisc{};
 
-                return shoot(
-                    makeOpenWater(4000.0f), {}, camera, size, { .mSea = SeaState{ .mSignificantHeight = 0.0f } });
+                SceneIdentities identities;
+                return shoot(makeOpenWater(identities, 4000.0f), {}, camera, size,
+                    { .mSea = SeaState{ .mSignificantHeight = 0.0f } });
             };
 
             const Frame lit = look(moonlight);
@@ -1042,37 +1289,36 @@ namespace Rtx::Testing
             ASSERT_NEAR(phase, 0.0048718, 1e-7);
             for (std::size_t channel = 0; channel < 3; ++channel)
             {
-                const double o = Shaders::WATER_EXTINCTION[channel];
-                const double expected = double{ Shaders::WATER_SCATTER_SHIPPED[channel] } * double{ moonlight[channel] }
-                    * (1.0 - double{ Shaders::WATER_F0 }) * phase * std::exp(-o * double{ eye });
+                const double o = Shaders::WATER_EXTINCTION[static_cast<std::int32_t>(channel)];
+                const double expected = double{ Shaders::WATER_SCATTER_SHIPPED[static_cast<std::int32_t>(channel)] }
+                    * double{ moonlight[static_cast<std::int32_t>(channel)] } * (1.0 - double{ Shaders::WATER_F0 })
+                    * phase * std::exp(-o * double{ eye });
                 EXPECT_NEAR(double{ lit.at(centre + channel) }, expected, expected * 1e-3) << "channel " << channel;
                 EXPECT_EQ(dark.at(centre + channel), 0.0f) << "channel " << channel;
             }
         }
 
-        /// A shaft's shadow is the share of the sun's disc an edge hides, and not the share of a line.
+        /// A shaft's shadow is the share of the water's cone an edge hides: every point it scatters from
+        /// leaves the surface where the line drawn across that cone comes up (`skyPassageOverAsk`).
         ///
-        /// **Every point the light met the water at sees the same part of the disc hidden.** The sun
-        /// travels along y, and so does the middle column's every ray, so each point where the light
-        /// the column scatters met the surface has an x of nought. A lid a hundred units over the
-        /// water with its edge along y then stands, from each of them, at the same offset from the
-        /// sun's line: `292.4` units up that line at 70 degrees, where the disc's radius is
-        /// `292.4 · tan(asin 0.0349) = 10.21`, so an edge at `x = −5.105` is half a radius out and
-        /// hides `(acos 0.5 − 0.5 √0.75) / π = 0.1955` of the disc from every one of them.
+        /// **Every point of the middle column has crossed more water than opens the cone to its widest**,
+        /// `WATER_SHADOW_RADIUS`, a thousand units down and more. The sun travels along y, and so does the
+        /// column's every ray, so the cone stands about x = 0 for each of them, and the lines drawn across
+        /// it come up spread evenly either side of x = 0 by hundreds of units. A lid a hundred units over the
+        /// water with its edge along y at `x = −5.105` (half the sun's own three-degree disc where the old
+        /// bent line met it) then leaves half the shaft, and a part in a few hundred more.
         ///
-        /// **So the shaft keeps `0.8045` of itself, in every pixel of the column.** What the light
-        /// is, the caustic and the phase are the same in both frames and cancel in the ratio. The
-        /// lid reaches three hundred thousand units, because a ray under the water that finds
-        /// nothing is water to the far plane, and a march that ran on past the lid's end was lit
-        /// there by a sun the lid no longer hid.
+        /// **So the shaft keeps `0.5`, where from the bent line's one point it kept `0.8045`**, the share of
+        /// the sun's disc the edge leaves. What the light is, the caustic and the phase are the same in both
+        /// frames and cancel in the ratio. The lid reaches three hundred thousand units, because a ray under
+        /// the water that finds nothing is water to the far plane, and a march that ran on past the lid's end
+        /// was lit there by a sun the lid no longer hid.
         ///
         /// **What the tolerance holds.** A pixel's four steps are weighed by how much light each
         /// sends, and on a ray that runs level one of them carries nearly all of it, so a frame is
-        /// one draw at worst: `√(0.8 · 0.2 / 128) = 0.035` a pixel over a hundred and twenty-eight
-        /// frames, and `0.0062` over the 33. The aim that came off the march's single offset, whose
-        /// four steps lie on four fixed lines across the square the disc is drawn from, kept
-        /// `0.729`: the share of those lines the edge crossed, and twelve spreads out.
-        TEST_F(RtxVisibilityTest, aShaftsShadowIsTheShareOfTheSunsDiscAnEdgeHides)
+        /// one draw at worst: `√(0.5 · 0.5 / 128) = 0.044` a pixel over a hundred and twenty-eight
+        /// frames, and `0.0077` over the 33.
+        TEST_F(RtxSettlingTest, aShaftsShadowIsTheShareOfTheWatersConeAnEdgeHides)
         {
             constexpr std::uint32_t size = 33;
             constexpr std::uint32_t column = size / 2;
@@ -1080,9 +1326,9 @@ namespace Rtx::Testing
             const float away = over / std::cos(osg::DegreesToRadians(70.0f));
             const float radius = away * std::tan(Shaders::SUN_SHADOW_RADIUS);
             const float edge = -0.5f * radius;
-            const double hidden = (std::acos(0.5) - 0.5 * std::sqrt(0.75)) / osg::PI;
 
-            SceneDesc lidded = makeOpenWater(4000.0f);
+            SceneIdentities identities;
+            SceneDesc lidded = makeOpenWater(identities, 4000.0f);
             constexpr float wide = 300000.0f;
             const std::array<osg::Vec3f, 4> lid{ osg::Vec3f(-wide, -wide, over), osg::Vec3f(edge, -wide, over),
                 osg::Vec3f(edge, wide, over), osg::Vec3f(-wide, wide, over) };
@@ -1101,12 +1347,13 @@ namespace Rtx::Testing
                     scene, {}, camera, size, { .mSea = SeaState{ .mSignificantHeight = 0.0f }, .mFrames = frames });
 
                 std::vector<double> green;
+                green.reserve(size);
                 for (std::uint32_t row = 0; row < size; ++row)
                     green.push_back(double{ frame.at((std::size_t{ row } * size + column) * 4 + 1) });
                 return green;
             };
 
-            const std::vector<double> open = shafts(makeOpenWater(4000.0f), 128);
+            const std::vector<double> open = shafts(makeOpenWater(identities, 4000.0f), 128);
             const std::vector<double> shaded = shafts(lidded, 128);
 
             double kept = 0.0;
@@ -1115,19 +1362,22 @@ namespace Rtx::Testing
                 ASSERT_GT(open[row], 0.0) << "a shaft to shadow, row " << row;
                 kept += shaded[row] / open[row];
             }
-            EXPECT_NEAR(kept / double{ size }, 1.0 - hidden, 0.02) << "the share of the disc the edge leaves";
+            EXPECT_NEAR(kept / double{ size }, 0.5, 0.02) << "the share of the water's cone the edge leaves";
 
             // **And a strip wholly under the water shadows the water under it**, as it shadows a
             // bed: each scattering point of the middle column asks up its own bent line, which the
-            // sun keeps at x = 0, and a strip a hundred units down and fifty either side of x = 0
-            // covers the whole disc from every one of them — `31` units wide at the nine hundred
-            // units up to it. Asked from where the light met the surface instead, the strip is
-            // under that point and hides nothing. Only the rows below the horizon, whose own rays
-            // run level or down and never meet the strip; what they keep is the sky's share alone.
-            // Eight frames, because a strip that hides the whole disc leaves no noise to average: the
-            // share comes out nought over eight as over 128, where the fault hides nothing.
-            SceneDesc sunken = makeOpenWater(4000.0f);
-            constexpr float strip = 50.0f;
+            // sun keeps at x = 0, across the water's cone, which every point here has crossed enough
+            // water to open to its widest, `WATER_SHADOW_RADIUS`. A strip a hundred units down and
+            // five thousand either side of x = 0 covers that whole cone from every one of them: the
+            // bent line leans 14.9 degrees, so the cone's edge leans 34.9, `2717` units across at the
+            // 3900 up from the bed, and at a cone of thirty, 44.9 and `3882`. Asked from where the light met the
+            // surface instead, the strip is under that point and hides nothing. Only the rows below the horizon, whose
+            // own rays run level or down and never meet the strip; what they keep is the sky's share alone. Eight
+            // frames, because a strip that hides the whole cone leaves no noise to average: the share comes out nought
+            // over eight as over 128, where the fault hides nothing.
+            ASSERT_LE(Shaders::WATER_SHADOW_RADIUS, 0.5236f) << "a cone wider than thirty degrees, past the strip";
+            SceneDesc sunken = makeOpenWater(identities, 4000.0f);
+            constexpr float strip = 5000.0f;
             const std::array<osg::Vec3f, 4> under{ osg::Vec3f(-strip, -wide, -over), osg::Vec3f(strip, -wide, -over),
                 osg::Vec3f(strip, wide, -over), osg::Vec3f(-strip, wide, -over) };
             addQuad(sunken, under);
@@ -1174,7 +1424,8 @@ namespace Rtx::Testing
             constexpr float above = 190.0f;
             constexpr float sky = 0.6f;
 
-            const SceneDesc scene = makeFlooded(4000.0f, depth);
+            SceneIdentities identities;
+            const SceneDesc scene = makeFlooded(identities, 4000.0f, depth);
 
             // Straight down but for the third of a degree `makeCamera` insists on — it refuses a
             // view along the world's up axis, where roll has no answer — so the way out is the
@@ -1191,10 +1442,10 @@ namespace Rtx::Testing
 
             for (std::size_t channel = 0; channel < 3; ++channel)
             {
-                const float down = std::exp(-Shaders::WATER_EXTINCTION[channel] * depth);
-                const float out = std::exp(-Shaders::WATER_EXTINCTION[channel] * above);
+                const float down = std::exp(-Shaders::WATER_EXTINCTION[static_cast<std::int32_t>(channel)] * depth);
+                const float out = std::exp(-Shaders::WATER_EXTINCTION[static_cast<std::int32_t>(channel)] * above);
 
-                EXPECT_NEAR(frame.byte(centre + channel), int{ encodeSrgb(0.5f * sky * down * out) }, 1)
+                EXPECT_NEAR(frame.byte(centre + channel), std::int32_t{ encodeSrgb(0.5f * sky * down * out) }, 1)
                     << "channel " << channel;
             }
         }
@@ -1216,7 +1467,8 @@ namespace Rtx::Testing
             camera.mWaterAmbient = osg::Vec3f(1.0f, 1.0f, 1.0f);
             camera.mAmbientFromSky = 1.0f;
 
-            SceneDesc scene = makeOpenWater(4000.0f);
+            SceneIdentities identities;
+            SceneDesc scene = makeOpenWater(identities, 4000.0f);
             addQuad(scene, sGrazedWall);
 
             const Frame frame = shoot(scene, {}, camera, size, { .mSea = SeaState{ .mSignificantHeight = 0.0f } });
@@ -1249,7 +1501,8 @@ namespace Rtx::Testing
             const float down = osg::DegreesToRadians(10.0f);
             const osg::Vec3f along(0.0f, std::cos(down), -std::sin(down));
 
-            SceneDesc scene = makeOpenWater(4000.0f);
+            SceneIdentities identities;
+            SceneDesc scene = makeOpenWater(identities, 4000.0f);
             addQuad(scene, uprightQuadAt(2000.0f, 2000.0f, osg::Vec2f(0.0f, 500.0f)));
             scene.addLight(Light{ .mPosition = osg::Vec3f(0.0f, 1800.0f, 250.0f),
                 .mIntensity = osg::Vec3f(40000.0f, 40000.0f, 40000.0f),

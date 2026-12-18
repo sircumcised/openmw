@@ -29,7 +29,7 @@
 #include <stdexcept>
 
 #include "reader.hpp"
-//#include "writer.hpp"
+// #include "writer.hpp"
 
 void ESM4::ActorCharacter::load(ESM4::Reader& reader)
 {
@@ -67,7 +67,7 @@ void ESM4::ActorCharacter::load(ESM4::Reader& reader)
                     case 12:
                     {
                         reader.getFormId(mOwner);
-                        std::uint32_t dummy;
+                        std::uint32_t dummy = 0;
                         reader.get(dummy); // Unknown
                         reader.get(dummy); // No crime flag, FO4
                         break;
@@ -115,7 +115,7 @@ void ESM4::ActorCharacter::load(ESM4::Reader& reader)
             case ESM::fourCC("XIBS"): // FO3
             case ESM::fourCC("SCHR"): // FO3
             case ESM::fourCC("TNAM"): // FO3
-            case ESM::fourCC("XATO"): // FONV
+            case ESM::fourCC("XATO"): // FNV
             case ESM::fourCC("MNAM"): // FO4
             case ESM::fourCC("XATP"): // FO4
             case ESM::fourCC("XEMI"): // FO4

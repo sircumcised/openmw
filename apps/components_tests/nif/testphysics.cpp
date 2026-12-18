@@ -1,6 +1,6 @@
-#include <components/nif/physics.hpp>
-
 #include <gtest/gtest.h>
+
+#include <components/nif/physics.hpp>
 
 namespace Nif
 {
@@ -27,7 +27,7 @@ namespace Nif
 
         void writeString(std::string_view value, std::ostream& stream)
         {
-            stream.write(value.data(), value.size());
+            stream.write(value.data(), static_cast<std::streamsize>(value.size()));
         }
 
         void writeUInt8SizedString(std::string_view value, std::ostream& stream)
@@ -159,7 +159,7 @@ namespace Nif
                 EXPECT_EQ(record->mRecordName, "bhkRagdollTemplate");
                 EXPECT_EQ(record->mRecordType, RC_bhkRagdollTemplate);
 
-                const bhkRagdollTemplate* const typed = dynamic_cast<const bhkRagdollTemplate*>(record);
+                const auto* const typed = dynamic_cast<const bhkRagdollTemplate*>(record);
                 ASSERT_NE(typed, nullptr);
                 EXPECT_EQ(typed->mName, "bhkRagdollTemplateName");
                 EXPECT_EQ(typed->mBones.size(), 1);
@@ -173,7 +173,7 @@ namespace Nif
                 EXPECT_EQ(record->mRecordName, "bhkRagdollTemplateData");
                 EXPECT_EQ(record->mRecordType, RC_bhkRagdollTemplateData);
 
-                const bhkRagdollTemplateData* const typed = dynamic_cast<const bhkRagdollTemplateData*>(record);
+                const auto* const typed = dynamic_cast<const bhkRagdollTemplateData*>(record);
                 ASSERT_NE(typed, nullptr);
                 EXPECT_EQ(typed->mName, "bhkRagdollTemplateDataName");
                 EXPECT_EQ(typed->mMass, mass);

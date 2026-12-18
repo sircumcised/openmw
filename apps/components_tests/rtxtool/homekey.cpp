@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -10,20 +12,18 @@
 
 #include <gtest/gtest.h>
 
-#include <osg/Vec3f>
-
+#include <apps/components_tests/rtx/support/pngtext.hpp>
 #include <apps/openmw/mwrender/rtx/framereport.hpp>
 #include <apps/rtxtool/homekey.hpp>
 #include <apps/rtxtool/instruments/png.hpp>
-#include <apps/rtxtool/model/benchrun.hpp>
+#include <apps/rtxtool/keyedge.hpp>
+#include <apps/rtxtool/model/place.hpp>
 #include <apps/rtxtool/model/stopdescription.hpp>
 #include <components/misc/result.hpp>
+#include <components/misc/worldposition.hpp>
 #include <components/rtx/frame/frameextents.hpp>
-#include <components/rtx/renderer/renderer.hpp>
 #include <components/rtx/world/weather.hpp>
 #include <components/testing/util.hpp>
-
-#include "../rtx/support/pngtext.hpp"
 
 namespace RtxTool
 {
@@ -32,11 +32,12 @@ namespace RtxTool
         constexpr std::array<std::uint8_t, 8> sPixels{ 255, 0, 0, 255, 0, 128, 255, 64 };
 
         /// A note that says which frame it was taken on, in its hour.
-        Stop noteOf(const std::uint64_t frame)
+        Place noteOf(const std::uint64_t frame)
         {
-            return Stop{ .mName = "pier",
-                .mStand
-                = { .mCell = CellAddress("-2,-10"), .mEye = osg::Vec3f(1, 2, 3), .mLook = osg::Vec3f(1, 1002, 3) },
+            return Place{ .mName = "pier",
+                .mStand = { .mCell = CellAddress("-2,-10"),
+                    .mEye = Misc::WorldPosition(1, 2, 3),
+                    .mLook = Misc::WorldPosition(1, 1002, 3) },
                 .mSky = { .mHour = static_cast<float>(frame), .mDay = 1, .mWeather = Rtx::Weather::Clear } };
         }
 
@@ -84,6 +85,16 @@ namespace RtxTool
         /// way waits for it rather than taking the note from under it, then keeps the first frame
         /// after; the pictures are numbered in the order of the presses, and each press appends its
         /// own note to the keys.
+        /// **A key held across frames is one press**: it goes down where it was up at the last read, and only there.
+        TEST(RtxToolKeyEdgeTest, aKeyHeldAcrossFramesIsOnePress)
+        {
+            KeyEdge key;
+            const std::array<bool, 7> down{ false, true, true, true, false, true, false };
+            const std::array<bool, 7> pressed{ false, true, false, false, false, true, false };
+            for (std::size_t frame = 0; frame < down.size(); ++frame)
+                EXPECT_EQ(key.wentDown(down[frame]), pressed[frame]) << "frame " << frame;
+        }
+
         TEST(RtxToolHomeKeyTest, aPressKeepsTheFrameItAskedForAndAPressInFlightWaitsForIt)
         {
             const std::filesystem::path dir = TestingOpenMW::currentTestDirPath();
@@ -97,7 +108,7 @@ namespace RtxTool
 
                 home.press();
                 ASSERT_TRUE(home.wantsPicture());
-                Stop note = noteOf(10);
+                Place note = noteOf(10);
                 home.answer(&note, frameOf(10), extents);
                 EXPECT_FALSE(home.wantsPicture()) << "one press, one frame";
 
@@ -122,12 +133,13 @@ namespace RtxTool
             EXPECT_EQ(descriptionOf(pictures / "pier-1.png"), describeStanding(noteOf(10)));
             EXPECT_EQ(descriptionOf(pictures / "pier-2.png"), describeStanding(noteOf(13)));
             EXPECT_FALSE(std::filesystem::exists(pictures / "pier-3.png"));
-            const Misc::Result<PngImage, std::string> first = readPng(pictures / "pier-1.png");
+            const Result<PngImage, std::string> first = readPng(pictures / "pier-1.png");
             ASSERT_TRUE(first.isOk()) << first.error();
             std::vector<std::uint16_t> widened;
+            widened.reserve(sPixels.size());
             for (const std::uint8_t level : sPixels)
                 widened.push_back(static_cast<std::uint16_t>(level * sSamplesPerLevel));
-            EXPECT_EQ(first.value().mSamples, widened);
+            EXPECT_TRUE(std::ranges::equal(first.value().getSamples(), widened));
             EXPECT_EQ(readText(keys), "\n" + describeKey(noteOf(10)) + "\n" + describeKey(noteOf(13)));
         }
 
@@ -145,7 +157,7 @@ namespace RtxTool
 
             {
                 HomeKey home({}, pictures);
-                Stop note = noteOf(5);
+                Place note = noteOf(5);
 
                 home.press();
                 home.answer(&note, frameOf(5), extents);

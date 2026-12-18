@@ -1,5 +1,7 @@
 #include "stepper.hpp"
 
+#include <cstdint>
+
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
 #include <BulletCollision/CollisionDispatch/btCollisionWorld.h>
 
@@ -11,15 +13,18 @@
 
 namespace MWPhysics
 {
-    static bool canStepDown(const ActorTracer& stepper)
+    namespace
     {
-        if (!stepper.mHitObject)
-            return false;
-        static const float sMaxSlopeCos = std::cos(osg::DegreesToRadians(Constants::sMaxSlope));
-        if (stepper.mPlaneNormal.z() <= sMaxSlopeCos)
-            return false;
+        bool canStepDown(const ActorTracer& stepper)
+        {
+            if (!stepper.mHitObject)
+                return false;
+            static const float sMaxSlopeCos = std::cos(osg::DegreesToRadians(Constants::sMaxSlope));
+            if (stepper.mPlaneNormal.z() <= sMaxSlopeCos)
+                return false;
 
-        return stepper.mHitObject->getBroadphaseHandle()->m_collisionFilterGroup != CollisionType_Actor;
+            return stepper.mHitObject->getBroadphaseHandle()->m_collisionFilterGroup != CollisionType_Actor;
+        }
     }
 
     Stepper::Stepper(const btCollisionWorld* colWorld, const btCollisionObject* colObj)
@@ -29,9 +34,9 @@ namespace MWPhysics
     }
 
     bool Stepper::step(
-        osg::Vec3f& position, osg::Vec3f& velocity, float& remainingTime, const bool& onGround, bool firstIteration)
+        osg::Vec3d& position, osg::Vec3f& velocity, float& remainingTime, const bool& onGround, bool firstIteration)
     {
-        if (velocity.x() == 0.0f && velocity.y() == 0.0f)
+        if (velocity.x() == 0.0 && velocity.y() == 0.0)
             return false;
 
         // Stairstepping algorithms work by moving up to avoid the step, moving forwards, then moving back down onto the
@@ -53,9 +58,9 @@ namespace MWPhysics
 
         auto toMove = velocity * remainingTime;
 
-        osg::Vec3f tracerPos = position + osg::Vec3f(0.0f, 0.0f, upDistance);
+        osg::Vec3d tracerPos = position + osg::Vec3f(0.0f, 0.0f, upDistance);
 
-        osg::Vec3f tracerDest;
+        osg::Vec3d tracerDest;
         auto normalMove = toMove;
         auto moveDistance = normalMove.normalize();
         // attempt 1: normal movement
@@ -63,7 +68,7 @@ namespace MWPhysics
         // avoid a glitch attempt 3: further, less tall fixed distance movement, same as above If you're making a full
         // conversion you should purge the logic for attempts 2 and 3. Attempts 2 and 3 just try to work around problems
         // with vanilla Morrowind assets.
-        int attempt = 0;
+        std::int32_t attempt = 0;
         float downStepSize = 0;
         while (attempt < 3)
         {

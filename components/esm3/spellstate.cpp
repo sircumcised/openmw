@@ -1,5 +1,8 @@
 #include "spellstate.hpp"
 
+#include <cmath>
+#include <cstdint>
+
 #include "esmreader.hpp"
 #include "esmwriter.hpp"
 
@@ -17,10 +20,10 @@ namespace ESM
                 SpellParams state;
                 while (esm.isNextSub("INDX"))
                 {
-                    int32_t index;
+                    std::int32_t index = 0;
                     esm.getHT(index);
 
-                    float magnitude;
+                    float magnitude = NAN;
                     esm.getHNT(magnitude, "RAND");
 
                     state.mEffectRands[index] = magnitude;
@@ -28,7 +31,7 @@ namespace ESM
 
                 while (esm.isNextSub("PURG"))
                 {
-                    int32_t index;
+                    std::int32_t index = 0;
                     esm.getHT(index);
                     state.mPurgedEffects.insert(index);
                 }
@@ -56,7 +59,7 @@ namespace ESM
                 if (!esm.isNextSub("EFID"))
                     break;
 
-                PermanentSpellEffectInfo info;
+                PermanentSpellEffectInfo info{};
                 esm.getHT(info.mId);
                 if (esm.isNextSub("BASE"))
                 {
@@ -77,7 +80,7 @@ namespace ESM
         {
             ESM::RefId id = esm.getRefId();
 
-            CorprusStats stats;
+            CorprusStats stats{};
             esm.getHNT(stats.mWorsenings, "WORS");
             stats.mNextWorsening.load(esm);
 
@@ -98,10 +101,10 @@ namespace ESM
         for (const ESM::RefId& spell : mSpells)
             esm.writeHNRefId("SPEL", spell);
 
-        for (auto it = mUsedPowers.begin(); it != mUsedPowers.end(); ++it)
+        for (const auto& usedPower : mUsedPowers)
         {
-            esm.writeHNRefId("USED", it->first);
-            esm.writeHNT("TIME", it->second);
+            esm.writeHNRefId("USED", usedPower.first);
+            esm.writeHNT("TIME", usedPower.second);
         }
 
         if (!mSelectedSpell.empty())

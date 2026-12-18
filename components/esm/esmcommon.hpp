@@ -1,7 +1,7 @@
-#ifndef OPENMW_ESM_COMMON_H
-#define OPENMW_ESM_COMMON_H
+#pragma once
 
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -36,6 +36,8 @@ namespace ESM
         FixedString() = default;
 
         template <std::size_t size>
+        // A record's name converts from the literal that spells it.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         constexpr FixedString(const char (&value)[size]) noexcept
             : mData()
         {
@@ -78,7 +80,7 @@ namespace ESM
         std::uint32_t toInt() const noexcept
         {
             static_assert(capacity == sizeof(std::uint32_t));
-            std::uint32_t value;
+            std::uint32_t value = 0;
             std::memcpy(&value, mData, capacity);
             return value;
         }
@@ -103,6 +105,8 @@ namespace ESM
                 return;
             }
 
+            // The view is handed on with its size beside it.
+            // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
             std::memcpy(mData, value.data(), capacity);
 
             if constexpr (capacity != sizeof(std::uint32_t))
@@ -130,8 +134,9 @@ namespace ESM
         return rhs.size() <= capacity || rhs[capacity] == '\0';
     }
 
-    template <std::size_t capacity, class T, typename = std::enable_if_t<std::is_same_v<T, char>>>
+    template <std::size_t capacity, class T>
     inline bool operator==(const FixedString<capacity>& lhs, const T* const& rhs) noexcept
+        requires(std::is_same_v<T, char>)
     {
         return lhs == std::string_view(rhs, capacity);
     }
@@ -152,8 +157,9 @@ namespace ESM
         return lhs.toInt() == rhs.toInt();
     }
 
-    template <class T, typename = std::enable_if_t<std::is_same_v<T, char>>>
+    template <class T>
     inline bool operator==(const FixedString<4>& lhs, const T* const& rhs) noexcept
+        requires(std::is_same_v<T, char>)
     {
         return lhs == std::string_view(rhs, 5);
     }
@@ -184,24 +190,22 @@ namespace ESM
     struct ESM_Context
     {
         std::filesystem::path filename;
-        std::streamsize leftRec;
-        std::uint32_t leftSub;
-        std::streamsize leftFile;
-        NAME recName, subName;
+        std::streamsize leftRec{};
+        std::uint32_t leftSub{};
+        std::streamsize leftFile{};
+        NAME recName{}, subName{};
         // When working with multiple esX files, we will generate lists of all files that
         //  actually contribute to a specific cell. Therefore, we need to store the index
         //  of the file belonging to this contest. See CellStore::(list/load)refs for details.
-        int index;
-        std::vector<int> parentFileIndices;
+        std::int32_t index{};
+        std::vector<std::int32_t> parentFileIndices;
 
         // True if subName has been read but not used.
-        bool subCached;
+        bool subCached{};
 
         // File position. Only used for stored contexts, not regularly
         // updated within the reader itself.
-        size_t filePos;
+        std::size_t filePos{};
     };
 
 }
-
-#endif

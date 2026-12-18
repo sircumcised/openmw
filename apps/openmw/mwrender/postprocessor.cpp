@@ -1,38 +1,55 @@
 #include "postprocessor.hpp"
 
-#include <SDL3/SDL_opengl_glext.h>
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
+#include <SDL3/SDL_opengl_glext.h>
+#include <osg/FrameBufferObject>
+#include <osg/GLExtensions>
+#include <osg/GraphicsContext>
+#include <osg/Matrix>
+#include <osg/NodeVisitor>
+#include <osg/StateAttribute>
 #include <osg/Texture1D>
 #include <osg/Texture2D>
 #include <osg/Texture2DArray>
-#include <osg/Texture2DMultisample>
 #include <osg/Texture3D>
+#include <osg/Uniform>
+#include <osg/Vec2i>
+#include <osg/ref_ptr>
+#include <osgUtil/CullVisitor>
+#include <osgUtil/RenderBin>
 
-#include <components/crashcatcher/crash.hpp>
-#include <components/files/conversion.hpp>
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwgui/postprocessorhud.hpp>
+#include <components/debug/debuglog.hpp>
+#include <components/fx/stateupdater.hpp>
+#include <components/fx/technique.hpp>
+#include <components/fx/types.hpp>
 #include <components/misc/pathhelpers.hpp>
-#include <components/misc/strings/algorithm.hpp>
-#include <components/misc/strings/lower.hpp>
 #include <components/resource/scenemanager.hpp>
-#include <components/sceneutil/color.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/nodecallback.hpp>
 #include <components/settings/values.hpp>
 #include <components/shader/shadermanager.hpp>
 #include <components/stereo/multiview.hpp>
 #include <components/stereo/stereomanager.hpp>
+#include <components/stereo/types.hpp>
 #include <components/vfs/manager.hpp>
-#include <components/vfs/recursivedirectoryiterator.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/windowmanager.hpp"
-
-#include "../mwgui/postprocessorhud.hpp"
+#include <components/vfs/recursivedirectoryiterator.hpp> // IWYU pragma: keep: the range whole, which a call returns by value
 
 #include "distortion.hpp"
+#include "luminancecalculator.hpp"
 #include "opaqueblit.hpp"
 #include "pingpongcull.hpp"
 #include "renderbin.hpp"
@@ -73,13 +90,13 @@ namespace
         TEXTURE,
     };
 
-    static osg::FrameBufferAttachment createFrameBufferAttachmentFromTemplate(
-        Usage usage, int width, int height, osg::Texture* textureTemplate, int samples)
+    osg::FrameBufferAttachment createFrameBufferAttachmentFromTemplate(
+        Usage usage, std::int32_t width, std::int32_t height, osg::Texture* textureTemplate, std::int32_t samples)
     {
         if (usage == Usage::RENDER_BUFFER && !Stereo::getMultiview())
         {
-            osg::ref_ptr<osg::RenderBuffer> attachment
-                = new osg::RenderBuffer(width, height, textureTemplate->getInternalFormat(), samples);
+            osg::ref_ptr<osg::RenderBuffer> attachment = new osg::RenderBuffer(
+                width, height, static_cast<GLenum>(textureTemplate->getInternalFormat()), samples);
             return osg::FrameBufferAttachment(attachment);
         }
 
@@ -164,7 +181,7 @@ namespace MWRender
 
         // Give the renderbin access to the opaque depth sampler so it can write its occlusion
         // Distorted geometry is drawn with ALWAYS depth function and depths writes disbled.
-        const int unitSoftEffect
+        const std::int32_t unitSoftEffect
             = shaderManager.reserveGlobalTextureUnits(Shader::ShaderManager::Slot::OpaqueDepthTexture);
         distortionRenderBin->getStateSet()->addUniform(new osg::Uniform("opaqueDepthTex", unitSoftEffect));
 
@@ -194,16 +211,12 @@ namespace MWRender
         if (!ext->glDisablei && ext->glDisableIndexedEXT)
             ext->glDisablei = ext->glDisableIndexedEXT;
 
-#ifdef ANDROID
-        ext->glDisablei = nullptr;
-#endif
-
         if (ext->glDisablei)
             mNormalsSupported = true;
         else
             Log(Debug::Error) << "'glDisablei' unsupported, pass normals will not be available to shaders.";
 
-        mGLSLVersion = static_cast<int>(ext->glslLanguageVersion * 100);
+        mGLSLVersion = static_cast<std::int32_t>(ext->glslLanguageVersion * 100);
         mUBO = ext->isUniformBufferObjectSupported && mGLSLVersion >= 330;
         mStateUpdater = new Fx::StateUpdater(mUBO);
 
@@ -242,7 +255,7 @@ namespace MWRender
         if (Stereo::getStereo())
             Stereo::Manager::instance().screenResolutionChanged();
 
-        size_t frameId = frame() % 2;
+        std::size_t frameId = frame() % 2;
 
         createObjectsForFrame(frameId);
 
@@ -280,7 +293,7 @@ namespace MWRender
 
     void PostProcessor::traverse(osg::NodeVisitor& nv)
     {
-        unsigned frameId = nv.getTraversalNumber() % 2;
+        std::uint32_t frameId = nv.getTraversalNumber() % 2;
 
         if (nv.getVisitorType() == osg::NodeVisitor::CULL_VISITOR)
             cull(frameId, static_cast<osgUtil::CullVisitor*>(&nv));
@@ -290,7 +303,7 @@ namespace MWRender
         osg::Group::traverse(nv);
     }
 
-    void PostProcessor::cull(unsigned frameId, osgUtil::CullVisitor* cv)
+    void PostProcessor::cull(std::uint32_t frameId, osgUtil::CullVisitor* cv)
     {
         if (const auto& fbo = getFbo(FBO_Intercept, frameId))
         {
@@ -320,9 +333,9 @@ namespace MWRender
         mDistortionCallback->setFBO(mFbos[frameId][FBO_Distortion], frameId);
         mDistortionCallback->setOriginalFBO(mFbos[frameId][FBO_Primary], frameId);
 
-        size_t frame = cv->getTraversalNumber();
+        std::size_t frame = cv->getTraversalNumber();
 
-        const osg::Viewport* viewport = Crash::notNull(cv->getViewport(), "a cull with no viewport");
+        const osg::Viewport* viewport = cv->getViewport();
         mStateUpdater->setResolution(
             osg::Vec2f(static_cast<float>(viewport->width()), static_cast<float>(viewport->height())));
 
@@ -335,7 +348,7 @@ namespace MWRender
             mStateUpdater->setSimulationTime(static_cast<float>(stamp->getSimulationTime()));
             mStateUpdater->setDeltaSimulationTime(static_cast<float>(stamp->getSimulationTime() - mLastSimulationTime));
             // Use a signed int because 'uint' type is not supported in GLSL 120 without extensions
-            mStateUpdater->setFrameNumber(static_cast<int>(stamp->getFrameNumber()));
+            mStateUpdater->setFrameNumber(static_cast<std::int32_t>(stamp->getFrameNumber()));
             mLastSimulationTime = stamp->getSimulationTime();
 
             for (const auto& dispatchNode : mCanvases[frameId]->getPasses())
@@ -391,7 +404,7 @@ namespace MWRender
         resize();
     }
 
-    void PostProcessor::update(size_t frameId)
+    void PostProcessor::update(std::size_t frameId)
     {
         while (!mQueuedTemplates.empty())
         {
@@ -444,12 +457,12 @@ namespace MWRender
         }
     }
 
-    void PostProcessor::createObjectsForFrame(size_t frameId)
+    void PostProcessor::createObjectsForFrame(std::size_t frameId)
     {
         auto& textures = mTextures[frameId];
 
-        int width = renderWidth();
-        int height = renderHeight();
+        std::int32_t width = renderWidth();
+        std::int32_t height = renderHeight();
 
         for (osg::ref_ptr<osg::Texture>& texture : textures)
         {
@@ -482,14 +495,15 @@ namespace MWRender
         textures[Tex_Distortion]->setSourceFormat(GL_RGB);
         textures[Tex_Distortion]->setInternalFormat(GL_RGB);
 
-        Stereo::setMultiviewCompatibleTextureSize(textures[Tex_Distortion], static_cast<int>(width * DistortionRatio),
-            static_cast<int>(height * DistortionRatio));
+        Stereo::setMultiviewCompatibleTextureSize(textures[Tex_Distortion],
+            static_cast<std::int32_t>(static_cast<float>(width) * DistortionRatio),
+            static_cast<std::int32_t>(static_cast<float>(height) * DistortionRatio));
         textures[Tex_Distortion]->dirtyTextureObject();
 
         auto setupDepth = [](osg::Texture* tex) {
             tex->setSourceFormat(GL_DEPTH_STENCIL_EXT);
             tex->setSourceType(SceneUtil::AutoDepth::depthSourceType());
-            tex->setInternalFormat(SceneUtil::AutoDepth::depthInternalFormat());
+            tex->setInternalFormat(static_cast<GLint>(SceneUtil::AutoDepth::depthInternalFormat()));
             tex->setFilter(osg::Texture2D::MIN_FILTER, osg::Texture::NEAREST);
             tex->setFilter(osg::Texture2D::MAG_FILTER, osg::Texture::NEAREST);
         };
@@ -517,7 +531,7 @@ namespace MWRender
         fbos[FBO_FirstPerson]->setAttachment(osg::FrameBufferObject::BufferComponent::PACKED_DEPTH_STENCIL_BUFFER,
             osg::FrameBufferAttachment(fpDepthRb));
 
-        if (mSamples > 1)
+        if (mSamples > 0)
         {
             fbos[FBO_Multisample] = new osg::FrameBufferObject;
             fbos[FBO_Intercept] = new osg::FrameBufferObject;
@@ -566,7 +580,7 @@ namespace MWRender
 
     void PostProcessor::dirtyTechniques(bool dirtyAttachments)
     {
-        size_t frameId = frame() % 2;
+        std::size_t frameId = frame() % 2;
 
         mDirty = true;
         mDirtyFrameId = !frameId;
@@ -622,17 +636,20 @@ namespace MWRender
 
             node.mRootStateSet->addUniform(new osg::Uniform("omw_SamplerDistortion", Unit_Distortion));
 
-            int texUnit = Unit_NextFree;
+            std::int32_t texUnit = Unit_NextFree;
 
             // user-defined samplers
             for (const osg::Texture* texture : technique->getTextures())
             {
                 if (const auto* tex1D = dynamic_cast<const osg::Texture1D*>(texture))
-                    node.mRootStateSet->setTextureAttribute(texUnit, new osg::Texture1D(*tex1D));
+                    node.mRootStateSet->setTextureAttribute(
+                        static_cast<std::uint32_t>(texUnit), new osg::Texture1D(*tex1D));
                 else if (const auto* tex2D = dynamic_cast<const osg::Texture2D*>(texture))
-                    node.mRootStateSet->setTextureAttribute(texUnit, new osg::Texture2D(*tex2D));
+                    node.mRootStateSet->setTextureAttribute(
+                        static_cast<std::uint32_t>(texUnit), new osg::Texture2D(*tex2D));
                 else if (const auto* tex3D = dynamic_cast<const osg::Texture3D*>(texture))
-                    node.mRootStateSet->setTextureAttribute(texUnit, new osg::Texture3D(*tex3D));
+                    node.mRootStateSet->setTextureAttribute(
+                        static_cast<std::uint32_t>(texUnit), new osg::Texture3D(*tex3D));
 
                 node.mRootStateSet->addUniform(new osg::Uniform(texture->getName().c_str(), texUnit++));
             }
@@ -645,12 +662,12 @@ namespace MWRender
 
                 if (auto type = uniform->getType())
                     uniform->setUniform(node.mRootStateSet->getOrCreateUniform(
-                        uniform->mName, *type, static_cast<unsigned>(uniform->getNumElements())));
+                        uniform->mName, *type, static_cast<std::uint32_t>(uniform->getNumElements())));
             }
 
             for (const auto& pass : technique->getPasses())
             {
-                int subTexUnit = texUnit;
+                std::int32_t subTexUnit = texUnit;
                 Fx::DispatchNode::SubPass subPass;
 
                 pass->prepareStateSet(subPass.mStateSet, technique->getName());
@@ -671,7 +688,8 @@ namespace MWRender
 
                     if (subPass.mMipMap)
                     {
-                        subPass.mRenderTexture->setNumMipmapLevels(osg::Image::computeNumberOfMipmapLevels(w, h));
+                        subPass.mRenderTexture->setNumMipmapLevels(
+                            static_cast<std::uint32_t>(osg::Image::computeNumberOfMipmapLevels(w, h)));
                     }
                     else
                     {
@@ -700,7 +718,8 @@ namespace MWRender
                     }
 
                     auto& renderTarget = technique->getRenderTargetsMap()[name];
-                    subPass.mStateSet->setTextureAttribute(subTexUnit, renderTarget.mTarget);
+                    subPass.mStateSet->setTextureAttribute(
+                        static_cast<std::uint32_t>(subTexUnit), renderTarget.mTarget);
                     subPass.mStateSet->addUniform(new osg::Uniform(name.c_str(), subTexUnit));
 
                     if (std::find_if(attachmentsToDirty.cbegin(), attachmentsToDirty.cend(),
@@ -733,22 +752,24 @@ namespace MWRender
     }
 
     PostProcessor::Status PostProcessor::enableTechnique(
-        std::shared_ptr<Fx::Technique> technique, std::optional<int> location)
+        const std::shared_ptr<Fx::Technique>& technique, std::optional<std::int32_t> location)
     {
         if (technique->getLocked() || (location.has_value() && location.value() < 0))
             return Status_Error;
 
         disableTechnique(technique, false);
 
-        size_t pos = std::min(location.value_or(mTechniques.size()) + mInternalTechniques.size(), mTechniques.size());
+        std::size_t pos
+            = std::min(static_cast<std::size_t>(location.value_or(mTechniques.size())) + mInternalTechniques.size(),
+                mTechniques.size());
 
-        mTechniques.insert(mTechniques.begin() + pos, technique);
+        mTechniques.insert(mTechniques.begin() + static_cast<std::ptrdiff_t>(pos), technique);
         dirtyTechniques(Settings::ShaderManager::get().getMode() == Settings::ShaderManager::Mode::Debug);
 
         return Status_Toggled;
     }
 
-    PostProcessor::Status PostProcessor::disableTechnique(std::shared_ptr<Fx::Technique> technique, bool dirty)
+    PostProcessor::Status PostProcessor::disableTechnique(const std::shared_ptr<Fx::Technique>& technique, bool dirty)
     {
         if (technique->getLocked())
             return Status_Error;
@@ -872,14 +893,14 @@ namespace MWRender
             dirtyTechniques();
     }
 
-    int PostProcessor::renderWidth() const
+    std::int32_t PostProcessor::renderWidth() const
     {
         if (Stereo::getStereo())
             return Stereo::Manager::instance().eyeResolution().x();
         return mWidth;
     }
 
-    int PostProcessor::renderHeight() const
+    std::int32_t PostProcessor::renderHeight() const
     {
         if (Stereo::getStereo())
             return Stereo::Manager::instance().eyeResolution().y();

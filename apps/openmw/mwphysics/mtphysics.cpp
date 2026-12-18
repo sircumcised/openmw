@@ -1,6 +1,10 @@
 #include "mtphysics.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -13,18 +17,15 @@
 #include <LinearMath/btIDebugDraw.h>
 #include <LinearMath/btThreads.h>
 
-#include "components/debug/debuglog.hpp"
-#include "components/misc/convert.hpp"
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwmechanics/creaturestats.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <components/debug/debuglog.hpp>
 #include <components/misc/barrier.hpp>
+#include <components/misc/convert.hpp>
 #include <components/settings/values.hpp>
-
-#include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/creaturestats.hpp"
-
-#include "../mwworld/class.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/world.hpp"
 
 #include "actor.hpp"
 #include "contacttestwrapper.h"
@@ -123,15 +124,23 @@ namespace MWPhysics
 
 namespace
 {
+    struct AnyHitRayResultCallback final : btCollisionWorld::RayResultCallback
+    {
+        btScalar addSingleResult(btCollisionWorld::LocalRayResult& result, bool /*normalInWorldSpace*/) override
+        {
+            m_collisionObject = result.m_collisionObject;
+            // A zero fraction tells Bullet to stop the ray at the first blocker.
+            m_closestHitFraction = 0;
+            return 0;
+        }
+
+    private:
+        using btCollisionWorld::RayResultCallback::m_closestHitFraction;
+    };
+
     bool isUnderWater(const MWPhysics::ActorFrameData& actorData)
     {
         return actorData.mPosition.z() < actorData.mSwimLevel;
-    }
-
-    osg::Vec3f interpolateMovements(const MWPhysics::PtrHolder& ptr, float timeAccum, float physicsDt)
-    {
-        const float interpolationFactor = std::clamp(timeAccum / physicsDt, 0.0f, 1.0f);
-        return ptr.getPosition() * interpolationFactor + ptr.getPreviousPosition() * (1.f - interpolationFactor);
     }
 
     using LockedActorSimulation
@@ -177,12 +186,13 @@ namespace
                 if (frameData.mWaterCollision && frameData.mPosition.z() < frameData.mWaterlevel
                     && actor->canMoveToWaterSurface(frameData.mWaterlevel, mCollisionWorld))
                 {
-                    const auto offset = osg::Vec3f(0, 0, frameData.mWaterlevel - frameData.mPosition.z());
+                    const auto offset
+                        = osg::Vec3f(0, 0, frameData.mWaterlevel - static_cast<float>(frameData.mPosition.z()));
                     MWBase::Environment::get().getWorld()->moveObjectBy(actor->getPtr(), offset, false);
                     frameData.mPosition = actor->applyOffsetChange();
                 }
                 actor->updateCollisionObjectPosition();
-                frameData.mOldHeight = frameData.mPosition.z();
+                frameData.mOldHeight = static_cast<float>(frameData.mPosition.z());
                 const auto rotation = actor->getPtr().getRefData().getPosition().asRotationVec3();
                 frameData.mRotation = osg::Vec2f(rotation.x(), rotation.z());
                 frameData.mInertia = actor->getInertialForce();
@@ -258,7 +268,7 @@ namespace
                 auto ptr = actor->getPtr();
 
                 MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
-                const float heightDiff = frameData.mPosition.z() - frameData.mOldHeight;
+                const float heightDiff = static_cast<float>(frameData.mPosition.z()) - frameData.mOldHeight;
                 const bool isStillOnGround = (mAdvanceSimulation && frameData.mWasOnGround && frameData.mIsOnGround);
 
                 if (isStillOnGround || frameData.mFlying || isUnderWater(frameData) || frameData.mSlowFall < 1)
@@ -266,7 +276,7 @@ namespace
                 else if (heightDiff < 0)
                     stats.addToFallHeight(-heightDiff);
 
-                actor->setSimulationPosition(::interpolateMovements(*actor, mTimeAccum, mPhysicsDt));
+                actor->setSimulationPosition(MWPhysics::interpolateMovements(*actor, mTimeAccum, mPhysicsDt));
                 actor->setLastStuckPosition(frameData.mLastStuckPosition);
                 actor->setStuckFrames(frameData.mStuckFrames);
                 if (mAdvanceSimulation)
@@ -295,7 +305,7 @@ namespace
                 if (!locked.has_value())
                     return;
                 auto& [proj, frameData] = *locked;
-                proj->setSimulationPosition(::interpolateMovements(*proj, mTimeAccum, mPhysicsDt));
+                proj->setSimulationPosition(MWPhysics::interpolateMovements(*proj, mTimeAccum, mPhysicsDt));
             }
         };
     }
@@ -305,11 +315,12 @@ namespace MWPhysics
 {
     namespace
     {
-        unsigned getMaxBulletSupportedThreads()
+        std::uint32_t getMaxBulletSupportedThreads()
         {
             auto broad = std::make_unique<btDbvtBroadphase>();
             assert(BT_MAX_THREAD_COUNT > 0);
-            return std::min<unsigned>(broad->m_rayTestStacks.size(), BT_MAX_THREAD_COUNT - 1);
+            return std::min<std::uint32_t>(
+                static_cast<std::uint32_t>(broad->m_rayTestStacks.size()), BT_MAX_THREAD_COUNT - 1);
         }
 
         LockingPolicy detectLockingPolicy()
@@ -322,7 +333,7 @@ namespace MWPhysics
             return LockingPolicy::ExclusiveLocksOnly;
         }
 
-        unsigned getNumThreads(LockingPolicy lockingPolicy)
+        std::uint32_t getNumThreads(LockingPolicy lockingPolicy)
         {
             switch (lockingPolicy)
             {
@@ -331,8 +342,8 @@ namespace MWPhysics
                 case LockingPolicy::ExclusiveLocksOnly:
                     return 1;
                 case LockingPolicy::AllowSharedLocks:
-                    return static_cast<unsigned>(std::clamp<int>(
-                        Settings::physics().mAsyncNumThreads, 0, static_cast<int>(getMaxBulletSupportedThreads())));
+                    return static_cast<std::uint32_t>(std::clamp<std::int32_t>(Settings::physics().mAsyncNumThreads, 0,
+                        static_cast<std::int32_t>(getMaxBulletSupportedThreads())));
             }
 
             throw std::runtime_error("Unsupported LockingPolicy: "
@@ -352,26 +363,28 @@ namespace MWPhysics
 
         void wakeUpWorkers()
         {
-            const std::lock_guard lock(mHasJobMutex);
+            const std::scoped_lock lock(mHasJobMutex);
             ++mFrameCounter;
             mHasJob.notify_all();
         }
 
         void stopWorkers()
         {
-            const std::lock_guard lock(mHasJobMutex);
+            const std::scoped_lock lock(mHasJobMutex);
             mShouldStop = true;
             mHasJob.notify_all();
         }
 
         void workIsDone()
         {
-            const std::lock_guard lock(mWorkersDoneMutex);
+            const std::scoped_lock lock(mWorkersDoneMutex);
             ++mWorkersFrameCounter;
             mWorkersDone.notify_all();
         }
 
         template <class F>
+        // An exception here ends the process, which is what this function means.
+        // NOLINTNEXTLINE(bugprone-exception-escape)
         void runWorker(F&& f) noexcept
         {
             std::size_t lastFrame = 0;
@@ -396,6 +409,15 @@ namespace MWPhysics
         std::mutex mHasJobMutex;
     };
 
+    Misc::WorldPosition interpolateMovements(const PtrHolder& ptr, float timeAccum, float physicsDt)
+    {
+        const float interpolationFactor = std::clamp(timeAccum / physicsDt, 0.0f, 1.0f);
+        // The step scaled and added, not two weighted places: a float's two weights fall short of one by up to
+        // 2^-25, a thirty-second of a unit a million units from the origin.
+        return Misc::WorldPosition(
+            ptr.getPreviousPosition() + (ptr.getPosition() - ptr.getPreviousPosition()) * interpolationFactor);
+    }
+
     PhysicsTaskScheduler::PhysicsTaskScheduler(float physicsDt, btCollisionWorld* collisionWorld)
         : mDefaultPhysicsDt(physicsDt)
         , mPhysicsDt(physicsDt)
@@ -419,7 +441,7 @@ namespace MWPhysics
         if (mNumThreads >= 1)
         {
             Log(Debug::Info) << "Using " << mNumThreads << " async physics threads";
-            for (unsigned i = 0; i < mNumThreads; ++i)
+            for (std::uint32_t i = 0; i < mNumThreads; ++i)
                 mThreads.emplace_back([&] { worker(); });
         }
         else
@@ -448,10 +470,10 @@ namespace MWPhysics
             thread.join();
     }
 
-    std::tuple<unsigned, float> PhysicsTaskScheduler::calculateStepConfig(float timeAccum) const
+    std::tuple<std::uint32_t, float> PhysicsTaskScheduler::calculateStepConfig(float timeAccum) const
     {
-        unsigned maxAllowedSteps = 2;
-        unsigned numSteps = static_cast<unsigned>(timeAccum / mDefaultPhysicsDt);
+        std::uint32_t maxAllowedSteps = 2;
+        auto numSteps = static_cast<std::uint32_t>(timeAccum / mDefaultPhysicsDt);
 
         // adjust maximum step count based on whether we're likely physics bottlenecked or not
         // if maxAllowedSteps ends up higher than numSteps, we will not invoke delta time
@@ -472,7 +494,7 @@ namespace MWPhysics
             maxAllowedSteps = 1;
         // physics is fairly cheap; limit based on expense
         if (budgetMeasurement < 0.5f)
-            maxAllowedSteps = static_cast<unsigned>(std::ceil(1.f / budgetMeasurement));
+            maxAllowedSteps = static_cast<std::uint32_t>(std::ceil(1.f / budgetMeasurement));
         // limit to a reasonable amount
         maxAllowedSteps = std::min(10u, maxAllowedSteps);
 
@@ -484,7 +506,7 @@ namespace MWPhysics
             // ensure that we do not simulate a frame ahead when doing delta time; this reduces stutter and latency
             // this causes interpolation to 100% use the most recent physics result when true delta time is happening
             // and we deliberately simulate up to exactly the timestamp that we want to render
-            actualDelta = timeAccum / float(numSteps + 1);
+            actualDelta = timeAccum / static_cast<float>(numSteps + 1);
             // actually: if this results in a per-step delta less than the target physics steptime, clamp it
             // this might reintroduce some stutter, but only comes into play in obscure cases
             // (because numSteps is originally based on mDefaultPhysicsDt, this won't cause us to overrun)
@@ -495,7 +517,7 @@ namespace MWPhysics
     }
 
     void PhysicsTaskScheduler::applyQueuedMovements(float& timeAccum, std::vector<Simulation>& simulations,
-        Misc::FrameClock::time_point statsEpoch, unsigned int frameNumber, Misc::FrameStats& stats)
+        Misc::FrameClock::time_point statsEpoch, std::uint32_t frameNumber, Misc::FrameStats& stats)
     {
         assert(mSimulations != &simulations);
 
@@ -506,7 +528,7 @@ namespace MWPhysics
     }
 
     void PhysicsTaskScheduler::prepareWork(float& timeAccum, std::vector<Simulation>& simulations,
-        Misc::FrameClock::time_point statsEpoch, unsigned int frameNumber, Misc::FrameStats& stats)
+        Misc::FrameClock::time_point statsEpoch, std::uint32_t frameNumber, Misc::FrameStats& stats)
     {
         // This function run in the main thread.
         // While the mSimulationMutex is held, background physics threads can't run.
@@ -526,7 +548,7 @@ namespace MWPhysics
         }
 
         auto [numSteps, newDelta] = calculateStepConfig(timeAccum);
-        timeAccum -= numSteps * newDelta;
+        timeAccum -= static_cast<float>(numSteps) * newDelta;
 
         // init
         const Visitors::InitPosition vis{ mCollisionWorld };
@@ -540,7 +562,7 @@ namespace MWPhysics
         mPhysicsDt = newDelta;
         mSimulations = &simulations;
         mAdvanceSimulation = (mRemainingSteps != 0);
-        mNumJobs = static_cast<int>(mSimulations->size());
+        mNumJobs = static_cast<std::int32_t>(mSimulations->size());
         mNextLOS.store(0, std::memory_order_relaxed);
         mNextJob.store(0, std::memory_order_release);
 
@@ -634,14 +656,15 @@ namespace MWPhysics
         obj->getCollisionShape()->getAabb(obj->getWorldTransform(), min, max);
     }
 
-    void PhysicsTaskScheduler::setCollisionFilterMask(btCollisionObject* collisionObject, int collisionFilterMask)
+    void PhysicsTaskScheduler::setCollisionFilterMask(
+        btCollisionObject* collisionObject, std::int32_t collisionFilterMask)
     {
         MaybeExclusiveLock lock(mCollisionWorldMutex, mLockingPolicy);
         collisionObject->getBroadphaseHandle()->m_collisionFilterMask = collisionFilterMask;
     }
 
     void PhysicsTaskScheduler::addCollisionObject(
-        btCollisionObject* collisionObject, int collisionFilterGroup, int collisionFilterMask)
+        btCollisionObject* collisionObject, std::int32_t collisionFilterGroup, std::int32_t collisionFilterMask)
     {
         MaybeExclusiveLock lock(mCollisionWorldMutex, mLockingPolicy);
         mCollisionObjects.insert(collisionObject);
@@ -673,13 +696,16 @@ namespace MWPhysics
     {
         MaybeExclusiveLock lock(mLOSCacheMutex, mLockingPolicy);
 
-        auto req = LOSRequest(actor1, actor2);
-        auto result = std::find(mLOSCache.begin(), mLOSCache.end(), req);
+        assert(actor1 != actor2);
+        // A request and its reverse share a cache entry.
+        const auto [first, second] = std::minmax(actor1, actor2);
+        const std::array<const Actor*, 2> actors{ first.get(), second.get() };
+        auto result = std::ranges::find(mLOSCache, actors, &LOSRequest::mRawActors);
         if (result == mLOSCache.end())
         {
-            req.mResult = hasLineOfSight(actor1.get(), actor2.get());
-            mLOSCache.push_back(req);
-            return req.mResult;
+            const bool visible = hasLineOfSight(first.get(), second.get());
+            mLOSCache.push_back({ .mActors = { first, second }, .mRawActors = actors, .mResult = visible });
+            return visible;
         }
         result->mAge = 0;
         return result->mResult;
@@ -688,11 +714,11 @@ namespace MWPhysics
     void PhysicsTaskScheduler::refreshLOSCache()
     {
         MaybeSharedLock lock(mLOSCacheMutex, mLockingPolicy);
-        int job = 0;
-        int numLOS = static_cast<int>(mLOSCache.size());
+        std::int32_t job = 0;
+        auto numLOS = static_cast<std::int32_t>(mLOSCache.size());
         while ((job = mNextLOS.fetch_add(1, std::memory_order_relaxed)) < numLOS)
         {
-            auto& req = mLOSCache[job];
+            auto& req = mLOSCache[static_cast<std::size_t>(job)];
             auto actorPtr1 = req.mActors[0].lock();
             auto actorPtr2 = req.mActors[1].lock();
 
@@ -761,7 +787,7 @@ namespace MWPhysics
         if ((pos2 - pos1).fuzzyZero())
             return true;
 
-        btCollisionWorld::ClosestRayResultCallback resultCallback(pos1, pos2);
+        AnyHitRayResultCallback resultCallback;
         resultCallback.m_collisionFilterGroup = CollisionType_AnyPhysical;
         resultCallback.m_collisionFilterMask = CollisionType_World | CollisionType_HeightMap | CollisionType_Door;
 
@@ -776,11 +802,11 @@ namespace MWPhysics
         while (mRemainingSteps)
         {
             mPreStepBarrier->wait([this] { afterPreStep(); });
-            int job = 0;
+            std::int32_t job = 0;
             const Visitors::Move impl{ mPhysicsDt, mCollisionWorld, *mWorldFrameData };
             const Visitors::WithLockedPtr<Visitors::Move, MaybeLock> vis{ impl, mCollisionWorldMutex, mLockingPolicy };
             while ((job = mNextJob.fetch_add(1, std::memory_order_relaxed)) < mNumJobs)
-                std::visit(vis, (*mSimulations)[job]);
+                std::visit(vis, (*mSimulations)[static_cast<std::size_t>(job)]);
 
             mPostStepBarrier->wait([this] { afterPostStep(); });
         }
@@ -790,7 +816,7 @@ namespace MWPhysics
     }
 
     void PhysicsTaskScheduler::updateStats(
-        Misc::FrameClock::time_point statsEpoch, unsigned int frameNumber, Misc::FrameStats& stats)
+        Misc::FrameClock::time_point statsEpoch, std::uint32_t frameNumber, Misc::FrameStats& stats)
     {
         if (!stats.collectStats("engine"))
             return;

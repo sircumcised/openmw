@@ -1,11 +1,11 @@
-#include <components/sceneutil/osgacontroller.hpp>
+#include "osgacontroller.hpp"
+
+#include <cstdint>
 
 #include <osg/MatrixTransform>
 #include <osg/Node>
 #include <osg/NodeVisitor>
 #include <osg/ref_ptr>
-
-#include <osgAnimation/Animation>
 #include <osgAnimation/Channel>
 #include <osgAnimation/Sampler>
 #include <osgAnimation/UpdateMatrixTransform>
@@ -13,8 +13,9 @@
 #include <components/misc/strings/algorithm.hpp>
 #include <components/misc/strings/lower.hpp>
 #include <components/resource/animation.hpp>
-#include <components/sceneutil/controller.hpp>
-#include <components/sceneutil/keyframe.hpp>
+#include <components/resource/entrybytes.hpp>
+
+#include "keyframe.hpp"
 
 namespace SceneUtil
 {
@@ -61,7 +62,7 @@ namespace SceneUtil
         osg::Callback* cb = node.getUpdateCallback();
         while (cb)
         {
-            osgAnimation::UpdateMatrixTransform* umt = dynamic_cast<osgAnimation::UpdateMatrixTransform*>(cb);
+            auto* umt = dynamic_cast<osgAnimation::UpdateMatrixTransform*>(cb);
             if (umt)
                 if (Misc::StringUtils::lowerCase(node.getName()) != "bip01")
                     link(umt);
@@ -81,8 +82,7 @@ namespace SceneUtil
         mLinker = nullptr;
         for (const auto& mergedAnimationTrack : copy.mMergedAnimationTracks)
         {
-            Resource::Animation* copiedAnimationTrack
-                = static_cast<Resource::Animation*>(mergedAnimationTrack.get()->clone(copyop));
+            auto* copiedAnimationTrack = static_cast<Resource::Animation*>(mergedAnimationTrack.get()->clone(copyop));
             mMergedAnimationTracks.emplace_back(copiedAnimationTrack);
         }
     }
@@ -116,8 +116,7 @@ namespace SceneUtil
                 if (!Misc::StringUtils::ciEqual(name, channel->getTargetName()) || channel->getName() != "transform")
                     continue;
 
-                if (osgAnimation::MatrixLinearSampler* templateSampler
-                    = dynamic_cast<osgAnimation::MatrixLinearSampler*>(channel->getSampler()))
+                if (auto* templateSampler = dynamic_cast<osgAnimation::MatrixLinearSampler*>(channel->getSampler()))
                 {
                     osg::Matrixf matrix;
                     templateSampler->getValueAt(newTime, matrix);
@@ -184,8 +183,19 @@ namespace SceneUtil
         mEmulatedAnimations = emulatedAnimations;
     }
 
-    void OsgAnimationController::addMergedAnimationTrack(osg::ref_ptr<Resource::Animation> animationTrack)
+    void OsgAnimationController::addMergedAnimationTrack(const osg::ref_ptr<Resource::Animation>& animationTrack)
     {
         mMergedAnimationTracks.emplace_back(animationTrack);
+    }
+
+    std::uint64_t OsgAnimationController::getHeldBytes(Resource::SeenBlocks& /*seen*/) const
+    {
+        std::uint64_t bytes = std::uint64_t{ mEmulatedAnimations.capacity() } * sizeof(EmulatedAnimation)
+            + std::uint64_t{ mMergedAnimationTracks.capacity() } * sizeof(osg::ref_ptr<Resource::Animation>);
+        for (const EmulatedAnimation& animation : mEmulatedAnimations)
+            bytes += Resource::textBytes(animation.mName);
+        for (const osg::ref_ptr<Resource::Animation>& track : mMergedAnimationTracks)
+            bytes += Resource::trackBytes(*track);
+        return bytes;
     }
 }

@@ -1,9 +1,10 @@
 #include "actionequip.hpp"
 
-#include "../mwbase/environment.hpp"
-#include "../mwbase/windowmanager.hpp"
+#include <cstdint>
 
-#include "../mwmechanics/actorutil.hpp"
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
 
 #include "class.hpp"
 #include "inventorystore.hpp"
@@ -46,7 +47,7 @@ namespace MWWorld
         }
 
         // slots that this item can be equipped in
-        std::pair<std::vector<int>, bool> slots = getTarget().getClass().getEquipmentSlots(getTarget());
+        std::pair<std::vector<std::int32_t>, bool> slots = getTarget().getClass().getEquipmentSlots(getTarget());
         if (slots.first.empty())
             return;
 
@@ -64,7 +65,7 @@ namespace MWWorld
             throw std::runtime_error("ActionEquip can't find item " + object.getCellRef().getRefId().toDebugString());
 
         // equip the item in the first free slot
-        std::vector<int>::const_iterator slot = slots.first.begin();
+        auto slot = slots.first.begin();
         for (; slot != slots.first.end(); ++slot)
         {
             // if the item is equipped already, nothing to do

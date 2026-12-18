@@ -24,16 +24,16 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_QUST_H
-#define ESM4_QUST_H
+#pragma once
 
 #include <cstdint>
 #include <string>
 #include <vector>
 
-#include "script.hpp" // TargetCondition, ScriptDefinition
 #include <components/esm/defs.hpp>
 #include <components/esm/formid.hpp>
+
+#include "script.hpp" // TargetCondition, ScriptDefinition
 
 namespace ESM4
 {
@@ -61,14 +61,14 @@ namespace ESM4
         };
 
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
         std::string mQuestName;
         std::string mFileName; // texture file
         ESM::FormId mQuestScript;
 
-        QuestData mData;
+        QuestData mData{};
 
         std::vector<TargetCondition> mTargetConditions;
 
@@ -81,5 +81,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_QUST4;
     };
 }
-
-#endif // ESM4_QUST_H

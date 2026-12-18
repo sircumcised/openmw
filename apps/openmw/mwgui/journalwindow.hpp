@@ -1,11 +1,11 @@
-#ifndef MWGUI_JOURNAL_H
-#define MWGUI_JOURNAL_H
+#pragma once
 
-#include "windowbase.hpp"
+#include <cstddef>
+#include <memory>
 
 #include <components/toutf8/toutf8.hpp>
 
-#include <memory>
+#include "windowbase.hpp"
 
 namespace MWBase
 {
@@ -22,10 +22,10 @@ namespace MWGui
 
         /// construct a new instance of the one JournalWindow implementation
         static std::unique_ptr<JournalWindow> create(
-            std::shared_ptr<JournalViewModel> model, bool questList, ToUTF8::FromType encoding);
+            const std::shared_ptr<JournalViewModel>& model, bool questList, ToUTF8::FromType encoding);
 
         /// destroy this instance of the JournalWindow implementation
-        virtual ~JournalWindow() = default;
+        ~JournalWindow() override = default;
 
         /// show/hide the journal window
         void setVisible(bool newValue) override = 0;
@@ -33,10 +33,8 @@ namespace MWGui
         std::string_view getWindowIdForLua() const override { return "Journal"; }
 
         std::vector<MyGUI::Button*> mButtons;
-        size_t mIndexRowCount = 1;
-        size_t mSelectedQuest = 0;
-        size_t mSelectedIndex = 0;
+        std::size_t mIndexRowCount = 1;
+        std::size_t mSelectedQuest = 0;
+        std::size_t mSelectedIndex = 0;
     };
 }
-
-#endif

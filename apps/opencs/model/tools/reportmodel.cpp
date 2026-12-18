@@ -1,20 +1,19 @@
 #include "reportmodel.hpp"
 
-#include <algorithm>
-#include <memory>
+#include <cstddef>
+#include <cstdint>
 #include <sstream>
 #include <stdexcept>
 
 #include <apps/opencs/model/doc/messages.hpp>
+#include <apps/opencs/model/world/columns.hpp>
 #include <apps/opencs/model/world/universalid.hpp>
-
-#include "../world/columns.hpp"
 
 CSMTools::ReportModel::ReportModel(bool fieldColumn, bool severityColumn)
     : mColumnField(-1)
     , mColumnSeverity(-1)
 {
-    int index = 3;
+    std::int32_t index = 3;
 
     if (severityColumn)
         mColumnSeverity = index++;
@@ -25,15 +24,15 @@ CSMTools::ReportModel::ReportModel(bool fieldColumn, bool severityColumn)
     mColumnDescription = index;
 }
 
-int CSMTools::ReportModel::rowCount(const QModelIndex& parent) const
+std::int32_t CSMTools::ReportModel::rowCount(const QModelIndex& parent) const
 {
     if (parent.isValid())
         return 0;
 
-    return static_cast<int>(mRows.size());
+    return static_cast<std::int32_t>(mRows.size());
 }
 
-int CSMTools::ReportModel::columnCount(const QModelIndex& parent) const
+std::int32_t CSMTools::ReportModel::columnCount(const QModelIndex& parent) const
 {
     if (parent.isValid())
         return 0;
@@ -41,7 +40,7 @@ int CSMTools::ReportModel::columnCount(const QModelIndex& parent) const
     return mColumnDescription + 1;
 }
 
-QVariant CSMTools::ReportModel::data(const QModelIndex& index, int role) const
+QVariant CSMTools::ReportModel::data(const QModelIndex& index, std::int32_t role) const
 {
     if (role != Qt::DisplayRole && role != Qt::UserRole)
         return QVariant();
@@ -51,13 +50,13 @@ QVariant CSMTools::ReportModel::data(const QModelIndex& index, int role) const
         case Column_Type:
 
             if (role == Qt::UserRole)
-                return QString::fromUtf8(mRows.at(index.row()).mId.getTypeName().c_str());
+                return QString::fromUtf8(mRows.at(static_cast<std::size_t>(index.row())).mId.getTypeName().c_str());
             else
-                return static_cast<int>(mRows.at(index.row()).mId.getType());
+                return static_cast<std::int32_t>(mRows.at(static_cast<std::size_t>(index.row())).mId.getType());
 
         case Column_Id:
         {
-            CSMWorld::UniversalId id = mRows.at(index.row()).mId;
+            CSMWorld::UniversalId id = mRows.at(static_cast<std::size_t>(index.row())).mId;
 
             switch (id.getArgumentType())
             {
@@ -76,20 +75,22 @@ QVariant CSMTools::ReportModel::data(const QModelIndex& index, int role) const
 
         case Column_Hint:
 
-            return QString::fromUtf8(mRows.at(index.row()).mHint.c_str());
+            return QString::fromUtf8(mRows.at(static_cast<std::size_t>(index.row())).mHint.c_str());
+        default:
+            break;
     }
 
     if (index.column() == mColumnDescription)
-        return QString::fromUtf8(mRows.at(index.row()).mMessage.c_str());
+        return QString::fromUtf8(mRows.at(static_cast<std::size_t>(index.row())).mMessage.c_str());
 
     if (index.column() == mColumnField)
     {
         std::string field;
 
-        std::istringstream stream(mRows.at(index.row()).mHint);
+        std::istringstream stream(mRows.at(static_cast<std::size_t>(index.row())).mHint);
 
-        char type, ignore;
-        int fieldIndex;
+        char type = 0, ignore = 0;
+        std::int32_t fieldIndex = 0;
 
         if ((stream >> type >> ignore >> fieldIndex) && (type == 'r' || type == 'R'))
         {
@@ -101,13 +102,14 @@ QVariant CSMTools::ReportModel::data(const QModelIndex& index, int role) const
 
     if (index.column() == mColumnSeverity)
     {
-        return QString::fromUtf8(CSMDoc::Message::toString(mRows.at(index.row()).mSeverity).c_str());
+        return QString::fromUtf8(
+            CSMDoc::Message::toString(mRows.at(static_cast<std::size_t>(index.row())).mSeverity).c_str());
     }
 
     return QVariant();
 }
 
-QVariant CSMTools::ReportModel::headerData(int section, Qt::Orientation orientation, int role) const
+QVariant CSMTools::ReportModel::headerData(std::int32_t section, Qt::Orientation orientation, std::int32_t role) const
 {
     if (role != Qt::DisplayRole)
         return QVariant();
@@ -121,6 +123,8 @@ QVariant CSMTools::ReportModel::headerData(int section, Qt::Orientation orientat
             return "Type";
         case Column_Id:
             return "ID";
+        default:
+            break;
     }
 
     if (section == mColumnDescription)
@@ -135,7 +139,7 @@ QVariant CSMTools::ReportModel::headerData(int section, Qt::Orientation orientat
     return "-";
 }
 
-bool CSMTools::ReportModel::removeRows(int row, int count, const QModelIndex& parent)
+bool CSMTools::ReportModel::removeRows(std::int32_t row, std::int32_t count, const QModelIndex& parent)
 {
     if (parent.isValid())
         return false;
@@ -154,16 +158,16 @@ bool CSMTools::ReportModel::removeRows(int row, int count, const QModelIndex& pa
 
 void CSMTools::ReportModel::add(const CSMDoc::Message& message)
 {
-    beginInsertRows(QModelIndex(), static_cast<int>(mRows.size()), static_cast<int>(mRows.size()));
+    beginInsertRows(QModelIndex(), static_cast<std::int32_t>(mRows.size()), static_cast<std::int32_t>(mRows.size()));
 
     mRows.push_back(message);
 
     endInsertRows();
 }
 
-void CSMTools::ReportModel::flagAsReplaced(int index)
+void CSMTools::ReportModel::flagAsReplaced(std::int32_t index)
 {
-    CSMDoc::Message& line = mRows.at(index);
+    CSMDoc::Message& line = mRows.at(static_cast<std::size_t>(index));
     std::string hint = line.mHint;
 
     if (hint.empty() || hint[0] != 'R')
@@ -176,33 +180,33 @@ void CSMTools::ReportModel::flagAsReplaced(int index)
     emit dataChanged(this->index(index, 0), this->index(index, columnCount()));
 }
 
-const CSMWorld::UniversalId& CSMTools::ReportModel::getUniversalId(int row) const
+const CSMWorld::UniversalId& CSMTools::ReportModel::getUniversalId(std::int32_t row) const
 {
-    return mRows.at(row).mId;
+    return mRows.at(static_cast<std::size_t>(row)).mId;
 }
 
-std::string CSMTools::ReportModel::getHint(int row) const
+std::string CSMTools::ReportModel::getHint(std::int32_t row) const
 {
-    return mRows.at(row).mHint;
+    return mRows.at(static_cast<std::size_t>(row)).mHint;
 }
 
 void CSMTools::ReportModel::clear()
 {
     if (!mRows.empty())
     {
-        beginRemoveRows(QModelIndex(), 0, static_cast<int>(mRows.size()) - 1);
+        beginRemoveRows(QModelIndex(), 0, static_cast<std::int32_t>(mRows.size()) - 1);
         mRows.clear();
         endRemoveRows();
     }
 }
 
-int CSMTools::ReportModel::countErrors() const
+std::int32_t CSMTools::ReportModel::countErrors() const
 {
-    int count = 0;
+    std::int32_t count = 0;
 
-    for (std::vector<CSMDoc::Message>::const_iterator iter(mRows.begin()); iter != mRows.end(); ++iter)
-        if (iter->mSeverity == CSMDoc::Message::Severity_Error
-            || iter->mSeverity == CSMDoc::Message::Severity_SeriousError)
+    for (const auto& message : mRows)
+        if (message.mSeverity == CSMDoc::Message::Severity_Error
+            || message.mSeverity == CSMDoc::Message::Severity_SeriousError)
             ++count;
 
     return count;

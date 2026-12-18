@@ -1,5 +1,4 @@
-#ifndef GAME_MWWORLD_ACTIONALCHEMY_H
-#define GAME_MWWORLD_ACTIONALCHEMY_H
+#pragma once
 
 #include "action.hpp"
 
@@ -11,8 +10,6 @@ namespace MWWorld
         void executeImp(const Ptr& actor) override;
 
     public:
-        ActionAlchemy(bool force = false);
+        explicit ActionAlchemy(bool force = false);
     };
 }
-
-#endif

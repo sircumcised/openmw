@@ -4,12 +4,15 @@
 #include <bit>
 #include <cassert>
 #include <cstdint>
+#include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 
 #include <volk.h>
 
+#include <components/crashcatcher/crash.hpp>
 #include <components/rtx/common/error.hpp>
 #include <components/rtxvulkan/device/device.hpp>
 #include <components/rtxvulkan/device/graveyard.hpp>
@@ -20,7 +23,9 @@
 // function is looked up through, because no program links the loader: volk loads it, and its
 // pointers are not the prototypes the header's static path would name.
 #define VMA_IMPLEMENTATION
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): the library reads its configuration as macros ahead of its code
 #define VMA_STATIC_VULKAN_FUNCTIONS 0
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): as above
 #define VMA_DYNAMIC_VULKAN_FUNCTIONS 1
 #include <vk_mem_alloc.h>
 
@@ -28,12 +33,6 @@ namespace Rtx
 {
     namespace
     {
-        /// The block a memory type is grown by. Sixty-four megabytes: what this fork's own allocator
-        /// settled on before the library took over, against the library's quarter of a gigabyte,
-        /// which on a card whose host-visible video memory is a couple of hundred megabytes is the
-        /// heap in one block.
-        constexpr VkDeviceSize sBlockBytes = 64 * 1024 * 1024;
-
         /// A request for memory of `properties` in the types `memoryTypesFor` names on `memory`,
         /// for `use`. The priority is read only for an allocation of its own; one in a block has
         /// the block's, which `memoryPriorityOf` keeps equal to the use's.
@@ -49,34 +48,18 @@ namespace Rtx
 
             return create;
         }
-
-        /// What the library answered, as this renderer's errors: a memory type nobody offers is a
-        /// wrong request on hardware that qualifies, and everything else is the device's.
-        void checkAllocated(const VkResult result, const VkMemoryPropertyFlags properties)
-        {
-            if (result == VK_ERROR_FEATURE_NOT_PRESENT)
-                throw Unsupported(
-                    "no memory type has properties " + std::to_string(properties) + " among those this device offers");
-
-            checkVk(result, "vmaAllocateMemory");
-        }
-
-        /// Why `tryTake` refused: the one reason, because what stands in does not depend on
-        /// which use ran out first.
-        constexpr std::string_view sNoRoom = "no device memory is left for it";
     }
 
     DeviceMemory::DeviceMemory(MemoryAllocator* const owner, VmaAllocation_T* const allocation,
         const VkDeviceMemory handle, const VkDeviceSize offset, void* const mapped, const VkDeviceSize size,
-        const std::uint32_t heap, const MemoryUse use)
+        const Standing& standing)
         : mOwner(owner)
         , mAllocation(allocation)
         , mHandle(handle)
         , mOffset(offset)
         , mMapped(mapped)
         , mSize(size)
-        , mHeap(heap)
-        , mUse(use)
+        , mStanding(standing)
     {
     }
 
@@ -92,8 +75,8 @@ namespace Rtx
         , mOffset(std::exchange(other.mOffset, 0))
         , mMapped(std::exchange(other.mMapped, nullptr))
         , mSize(std::exchange(other.mSize, 0))
-        , mHeap(other.mHeap)
-        , mUse(other.mUse)
+        , mStanding(other.mStanding)
+        , mBuried(other.mBuried)
     {
     }
 
@@ -109,8 +92,8 @@ namespace Rtx
             mOffset = std::exchange(other.mOffset, 0);
             mMapped = std::exchange(other.mMapped, nullptr);
             mSize = std::exchange(other.mSize, 0);
-            mHeap = other.mHeap;
-            mUse = other.mUse;
+            mStanding = other.mStanding;
+            mBuried = other.mBuried;
         }
 
         return *this;
@@ -128,8 +111,8 @@ namespace Rtx
             std::exchange(mOwner, nullptr)->give(*this);
     }
 
-    MemoryAllocator::Library::Library(const VkInstance instance, const VkPhysicalDevice physicalDevice,
-        const VkDevice device, const bool budget, const bool priority)
+    MemoryAllocator::Library::Library(const Device& device, const VkInstance instance,
+        const VkPhysicalDevice physicalDevice, const MemoryExtensions extensions)
     {
         VmaVulkanFunctions functions{};
         functions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
@@ -138,58 +121,38 @@ namespace Rtx
         // Every allocation may back a buffer that is addressed, so every one carries the flag.
         VmaAllocatorCreateInfo create{};
         create.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
-        if (budget)
+        if (extensions.mBudget)
             create.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
-        if (priority)
+        if (extensions.mPriority)
             create.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_PRIORITY_BIT;
+        // The library leaves AMD's device-coherent types out unless told they may be used.
+        if (extensions.mDeviceCoherent)
+            create.flags |= VMA_ALLOCATOR_CREATE_AMD_DEVICE_COHERENT_MEMORY_BIT;
         create.physicalDevice = physicalDevice;
-        create.device = device;
+        create.device = device.getHandle();
         create.instance = instance;
         create.vulkanApiVersion = sApiVersion;
-        create.preferredLargeHeapBlockSize = sBlockBytes;
+        create.preferredLargeHeapBlockSize = sContentBlockBytes;
         create.pVulkanFunctions = &functions;
 
-        checkVk(vmaCreateAllocator(&create, &mAllocator), "vmaCreateAllocator");
+        checkVk(device, vmaCreateAllocator(&create, &mAllocator), "vmaCreateAllocator");
     }
 
     MemoryAllocator::Library::~Library()
     {
-        for (VmaPool_T* const pool : mPools)
-            if (pool != nullptr)
-                vmaDestroyPool(mAllocator, pool);
-
         vmaDestroyAllocator(mAllocator);
     }
 
-    void MemoryAllocator::Library::makePool(const std::uint32_t type)
-    {
-        const VmaPoolCreateInfo pool{ .memoryTypeIndex = type,
-            .flags = 0,
-            .blockSize = sBlockBytes,
-            .minBlockCount = 0,
-            .maxBlockCount = 0,
-            .priority = memoryPriorityOf(MemoryUse::Texture),
-            .minAllocationAlignment = 0,
-            .pMemoryAllocateNext = nullptr };
-        checkVk(vmaCreatePool(mAllocator, &pool, &mPools[type]), "vmaCreatePool");
-    }
-
     MemoryAllocator::MemoryAllocator(const Device& device, const VkInstance instance,
-        const VkPhysicalDevice physicalDevice, const VkPhysicalDeviceMemoryProperties& memory, const bool budget,
-        const bool priority)
+        const VkPhysicalDevice physicalDevice, const VkPhysicalDeviceMemoryProperties& memory,
+        const MemoryExtensions extensions)
         : mDevice(device)
         , mMemory(memory)
-        , mBudget(budget)
+        , mBudget(extensions.mBudget)
         , mContent(contentTypesOf(memory))
-        , mLibrary(instance, physicalDevice, device.getHandle(), budget, priority)
+        , mLibrary(device, instance, physicalDevice, extensions)
     {
-        // Made now and not when first asked for, so no thread ever makes one: a pool with no block
-        // holds nothing. One over each type content may be placed in, which leaves out AMD's
-        // device-coherent types: the library refuses a pool over one, and a pool asked of each
-        // stopped RADV's and AMD's cards at start-up.
-        for (std::uint32_t type = 0; type < mMemory.memoryTypeCount; ++type)
-            if ((mContent.mTypes & (1u << type)) != 0)
-                mLibrary.makePool(type);
+        mUnified = device.getPhysicalDevice().isUnified();
     }
 
     std::uint32_t memoryTypesFor(const VkPhysicalDeviceMemoryProperties& memory, const VkMemoryPropertyFlags required)
@@ -197,9 +160,11 @@ namespace Rtx
         constexpr VkMemoryPropertyFlags placement = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
             | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
             | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-        constexpr VkMemoryPropertyFlags never = VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD
+        // AMD's device-coherent types only where asked for by name, as the markers' are.
+        constexpr VkMemoryPropertyFlags unasked = VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD
             | VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD | VK_MEMORY_PROPERTY_PROTECTED_BIT
             | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT;
+        const VkMemoryPropertyFlags never = unasked & ~required;
 
         std::uint32_t exact = 0;
         std::uint32_t having = 0;
@@ -233,81 +198,128 @@ namespace Rtx
         assert(getLiveCount() == 0 && "a device allocation was still standing a resource when the device went");
     }
 
-    DeviceMemory MemoryAllocator::take(const VkBuffer buffer, const VkMemoryPropertyFlags properties,
-        const VkDeviceSize alignment, const MemoryUse use)
+    std::string_view nameOf(const MemoryUse use)
     {
-        assert(isNeverRefused(use) && "content taken as though nothing could stand in for it");
-        assert(alignment > 0 && (alignment & (alignment - 1)) == 0 && "an alignment is a power of two");
+        switch (use)
+        {
+            case MemoryUse::Frame:
+                return "frame";
+            case MemoryUse::Essential:
+                return "essential";
+            case MemoryUse::Content:
+                return "content";
+        }
+        Crash::fatal("a memory use with no name");
+    }
+
+    std::string describeRefusedTake(const VkResult result, const VkDeviceSize bytes, const MemoryUse use,
+        const std::string_view name, const MemoryReport& report)
+    {
+        return std::format("vmaAllocateMemory answered {} for {} bytes of {} memory for \"{}\"; video memory:\n{}",
+            resultName(result), bytes, nameOf(use), name, describeMemory(report));
+    }
+
+    void MemoryAllocator::checkTaken(const VkResult result, const VkMemoryPropertyFlags properties,
+        const VkDeviceSize bytes, const MemoryUse use, const std::string_view name) const
+    {
+        // A memory type nobody offers is a wrong request on hardware that qualifies, and everything
+        // else is the device's.
+        if (result == VK_ERROR_FEATURE_NOT_PRESENT)
+            throw Unsupported(
+                "no memory type has properties " + std::to_string(properties) + " among those this device offers");
+        if (result != VK_SUCCESS)
+            throw DeviceError(describeRefusedTake(result, bytes, use, name, reportHeaps()));
+    }
+
+    DeviceMemory MemoryAllocator::take(const VkBuffer buffer, const VkMemoryPropertyFlags properties,
+        const VkDeviceSize alignment, const MemoryUse use, const std::string_view name)
+    {
+        assert(use != MemoryUse::Content && "content taken as though nothing could stand in for it");
+        assert(alignment > 0 && "an alignment is a power of two");
+        assert((alignment & (alignment - 1)) == 0 && "an alignment is a power of two");
 
         VmaAllocationCreateInfo create = askingFor(mMemory, properties, use);
         create.minAlignment = alignment;
         VmaAllocation allocation = nullptr;
         VmaAllocationInfo placed{};
-        checkAllocated(vmaAllocateMemoryForBuffer(mLibrary.get(), buffer, &create, &allocation, &placed), properties);
+        if (const VkResult result = vmaAllocateMemoryForBuffer(mLibrary.get(), buffer, &create, &allocation, &placed);
+            result != VK_SUCCESS)
+            checkTaken(result, properties,
+                requirementsOf<vkGetBufferMemoryRequirements2>(
+                    VkBufferMemoryRequirementsInfo2{ .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2,
+                        .pNext = nullptr,
+                        .buffer = buffer })
+                    .mMemory.size,
+                use, name);
 
         return hold(
             allocation, placed.deviceMemory, placed.offset, placed.pMappedData, placed.size, placed.memoryType, use);
     }
 
-    DeviceMemory MemoryAllocator::take(const VkImage image, const VkMemoryPropertyFlags properties, const MemoryUse use)
+    DeviceMemory MemoryAllocator::take(
+        const VkImage image, const VkMemoryPropertyFlags properties, const MemoryUse use, const std::string_view name)
     {
-        assert(isNeverRefused(use) && "content taken as though nothing could stand in for it");
+        assert(use != MemoryUse::Content && "content taken as though nothing could stand in for it");
 
         const VmaAllocationCreateInfo create = askingFor(mMemory, properties, use);
         VmaAllocation allocation = nullptr;
         VmaAllocationInfo placed{};
-        checkAllocated(vmaAllocateMemoryForImage(mLibrary.get(), image, &create, &allocation, &placed), properties);
+        if (const VkResult result = vmaAllocateMemoryForImage(mLibrary.get(), image, &create, &allocation, &placed);
+            result != VK_SUCCESS)
+            checkTaken(result, properties,
+                requirementsOf<vkGetImageMemoryRequirements2>(
+                    VkImageMemoryRequirementsInfo2{
+                        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, .pNext = nullptr, .image = image })
+                    .mMemory.size,
+                use, name);
 
         return hold(
             allocation, placed.deviceMemory, placed.offset, placed.pMappedData, placed.size, placed.memoryType, use);
     }
 
-    DeviceMemory MemoryAllocator::take(const VkMemoryRequirements& requirements, const MemoryUse use)
+    DeviceMemory MemoryAllocator::take(
+        const VkMemoryRequirements& requirements, const MemoryUse use, const std::string_view name)
     {
-        assert(isNeverRefused(use) && "content taken as though nothing could stand in for it");
+        assert(use != MemoryUse::Content && "content taken as though nothing could stand in for it");
 
         const VmaAllocationCreateInfo create = askingFor(mMemory, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, use);
         VmaAllocation allocation = nullptr;
         VmaAllocationInfo placed{};
-        checkAllocated(vmaAllocateMemory(mLibrary.get(), &requirements, &create, &allocation, &placed),
-            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        checkTaken(vmaAllocateMemory(mLibrary.get(), &requirements, &create, &allocation, &placed),
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, requirements.size, use, name);
 
         return hold(
             allocation, placed.deviceMemory, placed.offset, placed.pMappedData, placed.size, placed.memoryType, use);
     }
 
-    Misc::Result<DeviceMemory, std::string_view> MemoryAllocator::tryTake(const VkBuffer buffer,
-        const VkMemoryPropertyFlags properties, const VkDeviceSize alignment, const MemoryUse use)
+    std::optional<DeviceMemory> MemoryAllocator::takeBlock(const std::uint32_t type, const VkDeviceSize bytes)
     {
-        if (isNeverRefused(use))
-            return take(buffer, properties, alignment, use);
+        assert(type < mMemory.memoryTypeCount && "a block of a memory type the device has not");
+        assert((mContent.mTypes & (1u << type)) != 0 && "a block of a type content does not stand in");
+        VmaAllocationCreateInfo create = askingFor(mMemory, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, MemoryUse::Content);
+        create.memoryTypeBits = 1u << type;
+        create.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+        const VkMemoryRequirements requirements{ .size = bytes, .alignment = 1, .memoryTypeBits = 1u << type };
+        if (heldOn(mMemory.memoryTypes[type].heapIndex) + bytes > mBlockLimit)
+            return std::nullopt;
 
-        assert(alignment > 0 && (alignment & (alignment - 1)) == 0 && "an alignment is a power of two");
-
-        const Requirements requirements
-            = requirementsOf<vkGetBufferMemoryRequirements2>(VkBufferMemoryRequirementsInfo2{
-                .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2, .pNext = nullptr, .buffer = buffer });
-
-        return tryAllocate(requirements, alignment, properties, use,
-            [&](const VmaAllocationCreateInfo& create, VmaAllocation* allocation, VmaAllocationInfo* placed) {
-                return vmaAllocateMemoryForBuffer(mLibrary.get(), buffer, &create, allocation, placed);
-            });
+        VmaAllocation allocation = nullptr;
+        VmaAllocationInfo placed{};
+        const VkResult result = vmaAllocateMemory(mLibrary.get(), &requirements, &create, &allocation, &placed);
+        // Either answer for no memory leaves nothing half made, and the frame goes on from it: lowered, not ended.
+        if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY)
+            return std::nullopt;
+        checkTaken(result, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, bytes, MemoryUse::Content, "a content block");
+        return hold(allocation, placed.deviceMemory, placed.offset, placed.pMappedData, placed.size, placed.memoryType,
+            MemoryUse::Content);
     }
 
-    Misc::Result<DeviceMemory, std::string_view> MemoryAllocator::tryTake(
-        const VkImage image, const VkMemoryPropertyFlags properties, const MemoryUse use)
+    void MemoryAllocator::giveBlock(DeviceMemory&& block)
     {
-        if (isNeverRefused(use))
-            return take(image, properties, use);
-
-        const Requirements requirements = requirementsOf<vkGetImageMemoryRequirements2>(VkImageMemoryRequirementsInfo2{
-            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, .pNext = nullptr, .image = image });
-
-        // At the driver's alignment alone, which a minimum of nought leaves it.
-        return tryAllocate(requirements, 0, properties, use,
-            [&](const VmaAllocationCreateInfo& create, VmaAllocation* allocation, VmaAllocationInfo* placed) {
-                return vmaAllocateMemoryForImage(mLibrary.get(), image, &create, allocation, placed);
-            });
+        assert(
+            block.mStanding.mUse == MemoryUse::Content && "a range that is no content block freed under what reads it");
+        DeviceMemory gone = std::move(block);
+        gone.releaseNow();
     }
 
     template <auto& Query, class Info>
@@ -325,62 +337,6 @@ namespace Rtx
             .mOwn = dedicated.requiresDedicatedAllocation == VK_TRUE };
     }
 
-    template <class Allocate>
-    Misc::Result<DeviceMemory, std::string_view> MemoryAllocator::tryAllocate(const Requirements& requirements,
-        const VkDeviceSize alignment, const VkMemoryPropertyFlags properties, const MemoryUse use, Allocate&& allocate)
-    {
-        VmaAllocationCreateInfo create = askingFor(mMemory, properties, use);
-        create.minAlignment = alignment;
-        std::uint32_t type = 0;
-        checkAllocated(
-            vmaFindMemoryTypeIndex(mLibrary.get(), requirements.mMemory.memoryTypeBits, &create, &type), properties);
-        assert(mLibrary.poolOf(type) != nullptr && "content asked for memory that is not video memory");
-
-        // Larger than half a block, an allocation of its own, as the library gives one outside a
-        // pool: a block past half full with one resource is a block the next one does not fit.
-        const VkDeviceSize size = requirements.mMemory.size;
-        const bool own = requirements.mOwn || size > sBlockBytes / 2;
-
-        VmaAllocation allocation = nullptr;
-        VmaAllocationInfo placed{};
-        if (own)
-            create.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
-        else
-        {
-            // Room in a block content already holds costs the heap nothing, so it is weighed
-            // against nothing: a use at its ceiling still fills the gaps its own departures left.
-            create.pool = mLibrary.poolOf(type);
-            create.flags |= VMA_ALLOCATION_CREATE_NEVER_ALLOCATE_BIT;
-            const VkResult inBlock = allocate(create, &allocation, &placed);
-            if (inBlock == VK_SUCCESS)
-                return hold(allocation, placed.deviceMemory, placed.offset, placed.pMappedData, placed.size,
-                    placed.memoryType, use);
-
-            if (inBlock != VK_ERROR_OUT_OF_DEVICE_MEMORY)
-                checkAllocated(inBlock, properties);
-
-            create.flags &= ~VmaAllocationCreateFlags{ VMA_ALLOCATION_CREATE_NEVER_ALLOCATE_BIT };
-        }
-
-        // New memory, which is exactly a block or exactly the resource.
-        const std::uint32_t heap = mMemory.memoryTypes[type].heapIndex;
-        VmaBudget budgets[VK_MAX_MEMORY_HEAPS]{};
-        vmaGetHeapBudgets(mLibrary.get(), budgets);
-        const VmaBudget& budget = budgets[heap];
-        if (budget.usage + (own ? size : sBlockBytes) > ceilingOf(heap, use, budget.budget))
-            return Misc::Err{ sNoRoom };
-
-        // A driver refusing what its budget said it had is the same answer, and the one `tryTake`
-        // exists to give.
-        const VkResult result = allocate(create, &allocation, &placed);
-        if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY)
-            return Misc::Err{ sNoRoom };
-
-        checkAllocated(result, properties);
-        return hold(
-            allocation, placed.deviceMemory, placed.offset, placed.pMappedData, placed.size, placed.memoryType, use);
-    }
-
     DeviceMemory MemoryAllocator::hold(VmaAllocation_T* const allocation, const VkDeviceMemory handle,
         const VkDeviceSize offset, void* const mapped, const VkDeviceSize size, const std::uint32_t type,
         const MemoryUse use)
@@ -388,59 +344,48 @@ namespace Rtx
         const std::uint32_t heap = mMemory.memoryTypes[type].heapIndex;
         mHeld[heap][static_cast<std::size_t>(use)] += size;
 
-        return DeviceMemory(this, allocation, handle, offset, mapped, size, heap, use);
+        VmaAllocationInfo2 placed{};
+        vmaGetAllocationInfo2(mLibrary.get(), allocation, &placed);
+        return DeviceMemory(this, allocation, handle, offset, mapped, size,
+            DeviceMemory::Standing{ .mHeap = heap, .mUse = use, .mOwnBlock = placed.dedicatedMemory == VK_TRUE });
+    }
+
+    VkDeviceSize MemoryAllocator::heldOn(const std::uint32_t heap) const
+    {
+        VkDeviceSize held = 0;
+        for (const std::atomic<VkDeviceSize>& use : mHeld[heap])
+            held += use;
+        return held;
     }
 
     void MemoryAllocator::retire(DeviceMemory&& memory)
     {
+        assert(
+            memory.mStanding.mUse != MemoryUse::Content && "a content block buried, whose one way out is `giveBlock`");
+        if (memory.mStanding.mOwnBlock)
+        {
+            memory.mBuried = true;
+            mBuriedOwn[memory.mStanding.mHeap] += memory.mSize;
+        }
         mDevice.getGraveyard().bury(std::move(memory));
     }
 
     void MemoryAllocator::give(DeviceMemory& memory)
     {
-        mHeld[memory.mHeap][static_cast<std::size_t>(memory.mUse)] -= memory.mSize;
+        if (memory.mBuried)
+            mBuriedOwn[memory.mStanding.mHeap] -= memory.mSize;
+        mHeld[memory.mStanding.mHeap][static_cast<std::size_t>(memory.mStanding.mUse)] -= memory.mSize;
         vmaFreeMemory(mLibrary.get(), memory.mAllocation);
     }
 
-    VkDeviceSize MemoryAllocator::ceilingOf(
-        const std::uint32_t heap, const MemoryUse use, const VkDeviceSize budget) const
-    {
-        VkDeviceSize owed = 0;
-        const VkDeviceSize frame = mHeld[heap][static_cast<std::size_t>(MemoryUse::Frame)];
-        if (heap == mContent.mHeap && mFrameReserve > frame)
-            owed += mFrameReserve - frame;
-        for (std::size_t before = static_cast<std::size_t>(MemoryUse::Essential);
-             before < static_cast<std::size_t>(use); ++before)
-            owed += mHeld[heap][before];
-
-        const VkDeviceSize heldTo = std::min(budget, mBudgetLimit.value_or(budget));
-        return heldTo > owed ? heldTo - owed : 0;
-    }
-
-    VkDeviceSize MemoryAllocator::getRoom(const MemoryUse use) const
+    MemoryAllocator::VideoHeap MemoryAllocator::readVideoHeap() const
     {
         VmaBudget budgets[VK_MAX_MEMORY_HEAPS]{};
         vmaGetHeapBudgets(mLibrary.get(), budgets);
-        const VmaBudget& budget = budgets[mContent.mHeap];
-
-        // Every pool on the heap, because the library places each resource in whichever of
-        // content's types its requirements allow: on RADV a structure and a texture stand in two.
-        VkDeviceSize free = 0;
-        for (std::uint32_t type = 0; type < mMemory.memoryTypeCount; ++type)
-        {
-            if ((mContent.mTypes & (1u << type)) == 0 || mMemory.memoryTypes[type].heapIndex != mContent.mHeap)
-                continue;
-
-            VmaStatistics content{};
-            vmaGetPoolStatistics(mLibrary.get(), mLibrary.poolOf(type), &content);
-            free += content.blockBytes - content.allocationBytes;
-        }
-
-        const VkDeviceSize ceiling = ceilingOf(mContent.mHeap, use, budget.budget);
-        const VkDeviceSize above = ceiling > budget.usage ? ceiling - budget.usage : 0;
-
-        // Whole blocks, because that is what the small resources `tryAllocate` places are placed in.
-        return free + above / sBlockBytes * sBlockBytes;
+        const VmaBudget& heap = budgets[mContent.mHeap];
+        return VideoHeap{
+            .mBudgetBytes = heap.budget, .mUsedBytes = heap.usage, .mLetGoBytes = mBuriedOwn[mContent.mHeap]
+        };
     }
 
     VkDeviceSize MemoryAllocator::getHeld(const std::uint32_t heap, const MemoryUse use) const
@@ -449,27 +394,14 @@ namespace Rtx
         return mHeld[heap][static_cast<std::size_t>(use)];
     }
 
-    void MemoryAllocator::reserveFrame(const VkDeviceSize bytes)
-    {
-        mFrameReserve = bytes;
-    }
-
-    bool MemoryAllocator::contentFits() const
-    {
-        VmaBudget budgets[VK_MAX_MEMORY_HEAPS]{};
-        vmaGetHeapBudgets(mLibrary.get(), budgets);
-        const VmaBudget& budget = budgets[mContent.mHeap];
-        return budget.usage <= ceilingOf(mContent.mHeap, MemoryUse::Texture, budget.budget);
-    }
-
-    void MemoryAllocator::limitBudget(const std::optional<VkDeviceSize> bytes)
-    {
-        mBudgetLimit = bytes;
-    }
-
     void MemoryAllocator::refreshBudget(const std::uint64_t frame)
     {
         vmaSetCurrentFrameIndex(mLibrary.get(), static_cast<std::uint32_t>(frame));
+    }
+
+    void MemoryAllocator::owe(const VkDeviceSize was, const VkDeviceSize bytes) noexcept
+    {
+        mOwed.change(was, bytes);
     }
 
     std::size_t MemoryAllocator::getLiveCount() const
@@ -496,7 +428,7 @@ namespace Rtx
         return blocks;
     }
 
-    MemoryReport MemoryAllocator::report() const
+    MemoryReport MemoryAllocator::reportHeaps() const
     {
         MemoryReport out;
         static_assert(
@@ -519,37 +451,10 @@ namespace Rtx
             // tells a driver that would not say from one that said none by the columns' absence.
             if (mBudget)
             {
-                use.mBudget = std::min(budgets[heap].budget, mBudgetLimit.value_or(budgets[heap].budget));
+                use.mBudget = budgets[heap].budget;
                 use.mHeld = budgets[heap].usage;
             }
         }
-
-        // The host-written figures are per memory type, which the budgets do not split, so this is
-        // the walk over every allocation the header says a report is.
-        VmaTotalStatistics statistics{};
-        vmaCalculateStatistics(mLibrary.get(), &statistics);
-
-        for (std::uint32_t type = 0; type < mMemory.memoryTypeCount; ++type)
-        {
-            if ((mMemory.memoryTypes[type].propertyFlags & sHostWritten) != sHostWritten)
-                continue;
-
-            const std::uint32_t heap = mMemory.memoryTypes[type].heapIndex;
-            if (heap < out.mHeapCount)
-                out.mHeaps[heap].mHostVisible = true;
-
-            out.mHostWrittenReserved += statistics.memoryType[type].statistics.blockBytes;
-            out.mHostWrittenLive += statistics.memoryType[type].statistics.allocationBytes;
-        }
-
-        out.mUses = MemoryUses{ .mFrame = getHeld(mContent.mHeap, MemoryUse::Frame),
-            .mFrameReserve = mFrameReserve,
-            .mEssential = getHeld(mContent.mHeap, MemoryUse::Essential),
-            .mStructures = getHeld(mContent.mHeap, MemoryUse::Structure),
-            .mStructureRoom = getRoom(MemoryUse::Structure),
-            .mTextures = getHeld(mContent.mHeap, MemoryUse::Texture),
-            .mTextureRoom = getRoom(MemoryUse::Texture) };
-
         return out;
     }
 }

@@ -1,11 +1,15 @@
 #include "file.hpp"
 
 #include <cassert>
-#include <errno.h>
-#include <fcntl.h>
-#include <stdexcept>
-#include <string.h>
+#include <cerrno>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <string>
+#include <system_error>
+
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -14,33 +18,21 @@
 namespace Platform::File
 {
 
-    static auto getNativeHandle(Handle handle)
+    namespace
     {
-        assert(handle != Handle::Invalid);
+        auto getNativeHandle(Handle handle)
+        {
+            assert(handle != Handle::Invalid);
 
-        return static_cast<int>(handle);
-    }
-
-    static int getNativeSeekType(SeekType seek)
-    {
-        if (seek == SeekType::Begin)
-            return SEEK_SET;
-        if (seek == SeekType::Current)
-            return SEEK_CUR;
-        if (seek == SeekType::End)
-            return SEEK_END;
-        return -1;
+            return static_cast<std::int32_t>(handle);
+        }
     }
 
     Handle open(const std::filesystem::path& filename)
     {
-#ifdef O_BINARY
-        static const int openFlags = O_RDONLY | O_BINARY;
-#else
-        static const int openFlags = O_RDONLY;
-#endif
-
-        auto handle = ::open(filename.c_str(), openFlags, 0);
+        // Closed in a child that execs: an archive is held open for the session, and the crash reporter and every
+        // tool the game starts would inherit each of them.
+        auto handle = ::open(filename.c_str(), O_RDONLY | O_CLOEXEC, 0);
         if (handle == -1)
         {
             throw std::system_error(errno, std::generic_category(),
@@ -56,51 +48,43 @@ namespace Platform::File
         ::close(nativeHandle);
     }
 
-    void seek(Handle handle, size_t position, SeekType type /*= SeekType::Begin*/)
+    std::size_t size(Handle handle)
+    {
+        // One call, and the handle's position left alone, which other threads read through at once.
+        struct stat status{};
+        if (::fstat(getNativeHandle(handle), &status) == -1)
+            throw std::system_error(errno, std::generic_category(), "An fstat() call failed");
+        return static_cast<std::size_t>(status.st_size);
+    }
+
+    Result<std::size_t, std::error_code> readAt(
+        Handle handle, std::uint64_t offset, void* data, std::size_t size) noexcept
     {
         const auto nativeHandle = getNativeHandle(handle);
-        const auto nativeSeekType = getNativeSeekType(type);
 
-        if (::lseek(nativeHandle, position, nativeSeekType) == -1)
+        std::size_t done = 0;
+        while (done < size)
         {
-            throw std::system_error(errno, std::generic_category(), "An lseek() call failed");
+            const ssize_t amount = ::pread(
+                nativeHandle, static_cast<char*>(data) + done, size - done, static_cast<off_t>(offset + done));
+            if (amount == -1)
+            {
+                if (errno == EINTR)
+                    continue;
+                return Err{ std::error_code(errno, std::generic_category()) };
+            }
+            if (amount == 0)
+                break;
+            done += static_cast<std::size_t>(amount);
         }
+        return done;
     }
 
-    size_t size(Handle handle)
+    void makeStandardErrorBinary() {}
+
+    bool namesIgnoreCase()
     {
-        const auto oldPos = tell(handle);
-
-        seek(handle, 0, SeekType::End);
-        const auto fileSize = tell(handle);
-        seek(handle, oldPos, SeekType::Begin);
-
-        return static_cast<size_t>(fileSize);
-    }
-
-    size_t tell(Handle handle)
-    {
-        auto nativeHandle = getNativeHandle(handle);
-
-        size_t position = ::lseek(nativeHandle, 0, SEEK_CUR);
-        if (position == size_t(-1))
-        {
-            throw std::system_error(errno, std::generic_category(), "An lseek() call failed");
-        }
-        return position;
-    }
-
-    size_t read(Handle handle, void* data, size_t size)
-    {
-        auto nativeHandle = getNativeHandle(handle);
-
-        int amount = ::read(nativeHandle, data, size);
-        if (amount == -1)
-        {
-            throw std::system_error(
-                errno, std::generic_category(), "An attempt to read " + std::to_string(size) + " bytes failed");
-        }
-        return amount;
+        return false;
     }
 
 }

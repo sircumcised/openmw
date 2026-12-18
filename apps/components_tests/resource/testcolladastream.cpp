@@ -14,7 +14,6 @@
 #include <components/resource/scenemanager.hpp>
 #include <components/testing/util.hpp>
 #include <components/toutf8/toutf8.hpp>
-#include <components/vfs/manager.hpp>
 #include <components/vfs/pathutil.hpp>
 
 namespace
@@ -92,7 +91,7 @@ namespace
         const ToUTF8::Utf8Encoder encoder(ToUTF8::WINDOWS_1252);
         Resource::ResourceSystem resources(vfs.get(), 1.0, &encoder.getStatelessEncoder());
         Resource::SceneManager& scenes = *resources.getSceneManager();
-        scenes.setShadersEnabled(false);
+        scenes.setModelPrograms(Resource::ModelPrograms::Omitted);
 
         EXPECT_EQ(vertexCount(*scenes.getTemplate(largePath, false)), 3u);
         EXPECT_EQ(vertexCount(*scenes.getTemplate(smallPath, false)), 3u)

@@ -24,15 +24,15 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_SCPT_H
-#define ESM4_SCPT_H
+#pragma once
 
 #include <cstdint>
 #include <string>
 
-#include "script.hpp"
 #include <components/esm/defs.hpp>
 #include <components/esm/formid.hpp>
+
+#include "script.hpp"
 
 namespace ESM4
 {
@@ -42,7 +42,7 @@ namespace ESM4
     struct Script
     {
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
 
         std::string mEditorId;
 
@@ -55,5 +55,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_SCPT4;
     };
 }
-
-#endif // ESM4_SCPT_H

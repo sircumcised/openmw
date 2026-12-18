@@ -1,8 +1,10 @@
 #include "viewdata.hpp"
 
-#include "quadtreenode.hpp"
-
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+
+#include "quadtreenode.hpp"
 
 namespace Terrain
 {
@@ -32,7 +34,7 @@ namespace Terrain
 
     void ViewData::add(QuadTreeNode* node)
     {
-        unsigned int index = mNumEntries++;
+        std::uint32_t index = mNumEntries++;
 
         if (index + 1 > mEntries.size())
             mEntries.resize(index + 1);
@@ -56,7 +58,7 @@ namespace Terrain
     void ViewData::reset()
     {
         // clear any unused entries
-        for (unsigned int i = mNumEntries; i < mEntries.size(); ++i)
+        for (std::uint32_t i = mNumEntries; i < mEntries.size(); ++i)
             mEntries[i].set(nullptr);
 
         // reset index for next frame
@@ -67,8 +69,8 @@ namespace Terrain
 
     void ViewData::clear()
     {
-        for (unsigned int i = 0; i < mEntries.size(); ++i)
-            mEntries[i].set(nullptr);
+        for (auto& entry : mEntries)
+            entry.set(nullptr);
         mNumEntries = 0;
         mLastUsageTimeStamp = 0;
         mChanged = false;
@@ -129,7 +131,7 @@ namespace Terrain
     ViewData* ViewDataMap::getViewData(
         osg::Object* viewer, const osg::Vec3f& viewPoint, const osg::Vec4i& activeGrid, bool& needsUpdate)
     {
-        ViewerMap::const_iterator found = mViewers.find(viewer);
+        auto found = mViewers.find(viewer);
         ViewData* vd = nullptr;
         if (found == mViewers.end())
         {
@@ -167,7 +169,7 @@ namespace Terrain
             {
                 if (vd->getWorldUpdateRevision() != mWorldUpdateRevision)
                 {
-                    vd->setWorldUpdateRevision(mWorldUpdateRevision);
+                    vd->setWorldUpdateRevision(static_cast<std::int32_t>(mWorldUpdateRevision));
                     vd->clear();
                 }
                 vd->setViewPoint(viewPoint);
@@ -181,7 +183,7 @@ namespace Terrain
     ViewData* ViewDataMap::createOrReuseView()
     {
         ViewData* vd = nullptr;
-        if (mUnusedViews.size())
+        if (!mUnusedViews.empty())
         {
             vd = mUnusedViews.front();
             mUnusedViews.pop_front();
@@ -192,29 +194,29 @@ namespace Terrain
             vd = &mViewVector.back();
         }
         mUsedViews.push_back(vd);
-        vd->setWorldUpdateRevision(mWorldUpdateRevision);
+        vd->setWorldUpdateRevision(static_cast<std::int32_t>(mWorldUpdateRevision));
         return vd;
     }
 
     std::unique_ptr<ViewData> ViewDataMap::createIndependentView() const
     {
         auto vd = std::make_unique<ViewData>();
-        vd->setWorldUpdateRevision(mWorldUpdateRevision);
+        vd->setWorldUpdateRevision(static_cast<std::int32_t>(mWorldUpdateRevision));
         return vd;
     }
 
     void ViewDataMap::clearUnusedViews(double referenceTime)
     {
-        for (ViewerMap::iterator it = mViewers.begin(); it != mViewers.end();)
+        for (auto it = mViewers.begin(); it != mViewers.end();)
         {
-            if (it->second->getLastUsageTimeStamp() + static_cast<double>(mExpiryDelay) < referenceTime)
+            if (it->second->getLastUsageTimeStamp() + mExpiryDelay < referenceTime)
                 mViewers.erase(it++);
             else
                 ++it;
         }
-        for (std::deque<ViewData*>::iterator it = mUsedViews.begin(); it != mUsedViews.end();)
+        for (auto it = mUsedViews.begin(); it != mUsedViews.end();)
         {
-            if ((*it)->getLastUsageTimeStamp() + static_cast<double>(mExpiryDelay) < referenceTime)
+            if ((*it)->getLastUsageTimeStamp() + mExpiryDelay < referenceTime)
             {
                 (*it)->clear();
                 mUnusedViews.push_back(*it);

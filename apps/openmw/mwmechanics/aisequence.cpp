@@ -1,15 +1,16 @@
 #include "aisequence.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwworld/class.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/actoridconverter.hpp>
 #include <components/esm3/aisequence.hpp>
 
-#include "../mwbase/environment.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwworld/class.hpp"
 #include "actorutil.hpp"
 #include "aiactivate.hpp"
 #include "aicombat.hpp"
@@ -115,11 +116,11 @@ namespace MWMechanics
 
     bool AiSequence::getCombatTargets(std::vector<MWWorld::Ptr>& targetActors) const
     {
-        for (auto it = mPackages.begin(); it != mPackages.end(); ++it)
+        for (const auto& package : mPackages)
         {
-            if ((*it)->getTypeId() == MWMechanics::AiPackageTypeId::Combat)
+            if (package->getTypeId() == MWMechanics::AiPackageTypeId::Combat)
             {
-                const MWWorld::Ptr target = (*it)->getTarget();
+                const MWWorld::Ptr target = package->getTarget();
                 if (!target.isEmpty())
                     targetActors.push_back(target);
             }
@@ -161,11 +162,11 @@ namespace MWMechanics
         if (!isInCombat())
             return false;
 
-        for (auto it = mPackages.begin(); it != mPackages.end(); ++it)
+        for (const auto& package : mPackages)
         {
-            if ((*it)->getTypeId() == AiPackageTypeId::Combat)
+            if (package->getTypeId() == AiPackageTypeId::Combat)
             {
-                MWWorld::Ptr target2 = (*it)->getTarget();
+                MWWorld::Ptr target2 = package->getTarget();
                 if (!target2.isEmpty() && target2.getClass().isNpc())
                     return true;
             }
@@ -497,10 +498,10 @@ namespace MWMechanics
             if (esmPackage.mType == ESM::AI_Wander)
             {
                 ESM::AIWander data = esmPackage.mWander;
-                std::vector<unsigned char> idles;
+                std::vector<std::uint8_t> idles;
                 idles.reserve(8);
-                for (int i = 0; i < 8; ++i)
-                    idles.push_back(data.mIdle[i]);
+                for (std::uint8_t i : data.mIdle)
+                    idles.push_back(i);
                 package = std::make_unique<MWMechanics::AiWander>(
                     data.mDistance, data.mDuration, data.mTimeOfDay, idles, data.mShouldRepeat != 0);
             }
@@ -538,7 +539,7 @@ namespace MWMechanics
         for (const auto& package : mPackages)
             package->writeState(sequence);
 
-        sequence.mLastAiPackage = static_cast<int>(mLastAiPackage);
+        sequence.mLastAiPackage = static_cast<std::int32_t>(mLastAiPackage);
     }
 
     void AiSequence::readState(const ESM::AiSequence::AiSequence& sequence)
@@ -561,8 +562,7 @@ namespace MWMechanics
                 }
                 case ESM::AiSequence::Ai_Travel:
                 {
-                    const ESM::AiSequence::AiTravel& source
-                        = static_cast<const ESM::AiSequence::AiTravel&>(*container.mPackage);
+                    const auto& source = static_cast<const ESM::AiSequence::AiTravel&>(*container.mPackage);
                     if (source.mHidden)
                         package = std::make_unique<AiInternalTravel>(&source);
                     else
@@ -610,7 +610,8 @@ namespace MWMechanics
             if (!package.get())
                 continue;
             if (hasTarget && sequence.mActorIdConverter)
-                sequence.mActorIdConverter->convert(package->mTargetActor, package->mTargetActor.mIndex);
+                sequence.mActorIdConverter->convert(
+                    package->mTargetActor, static_cast<std::int32_t>(package->mTargetActor.mIndex));
 
             onPackageAdded(*package);
             mPackages.push_back(std::move(package));

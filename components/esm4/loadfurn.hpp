@@ -24,14 +24,14 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_FURN_H
-#define ESM4_FURN_H
+#pragma once
 
 #include <cstdint>
 #include <string>
 
 #include <components/esm/defs.hpp>
 #include <components/esm/formid.hpp>
+#include <components/esm/gameformat.hpp>
 #include <components/esm/path.hpp>
 
 namespace ESM4
@@ -42,23 +42,24 @@ namespace ESM4
     struct Furniture
     {
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
+        ESM::GameFormat mGameFormat = ESM::GameFormat::Unknown; // assumed per-file from context clues
 
         std::string mEditorId;
         std::string mFullName;
         ESM::Path mModel;
 
-        float mBoundRadius;
+        float mBoundRadius{};
 
         ESM::FormId mScriptId;
-        std::uint32_t mActiveMarkerFlags;
+        std::uint32_t mActiveMarkerFlags{};
 
         void load(ESM4::Reader& reader);
         // void save(ESM4::Writer& writer) const;
+
+        bool isFlaggedMarker() const;
 
         // void blank();
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_FURN4;
     };
 }
-
-#endif // ESM4_FURN_H

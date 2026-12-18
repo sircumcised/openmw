@@ -1,5 +1,7 @@
 #include "scenetoolmode.hpp"
 
+#include <utility>
+
 #include <QContextMenuEvent>
 #include <QEvent>
 #include <QFrame>
@@ -7,15 +9,11 @@
 #include <QIcon>
 #include <QMenu>
 
-#include <apps/opencs/view/widget/pushbutton.hpp>
-#include <apps/opencs/view/widget/scenetool.hpp>
-
 #include <components/misc/scalableicon.hpp>
 
-#include <type_traits>
-#include <utility>
-
 #include "modebutton.hpp"
+#include "pushbutton.hpp"
+#include "scenetool.hpp"
 #include "scenetoolbar.hpp"
 
 void CSVWidget::SceneToolMode::contextMenuEvent(QContextMenuEvent* event)
@@ -49,7 +47,7 @@ void CSVWidget::SceneToolMode::adjustToolTip(const ModeButton* activeMode)
 
 void CSVWidget::SceneToolMode::setButton(std::map<ModeButton*, std::string>::iterator iter)
 {
-    for (std::map<ModeButton*, std::string>::const_iterator iter2 = mButtons.begin(); iter2 != mButtons.end(); ++iter2)
+    for (auto iter2 = mButtons.cbegin(); iter2 != mButtons.end(); ++iter2)
         iter2->first->setChecked(iter2 == iter);
 
     setIcon(iter->first->icon());
@@ -67,11 +65,11 @@ void CSVWidget::SceneToolMode::setButton(std::map<ModeButton*, std::string>::ite
     emit modeChanged(iter->second);
 }
 
-CSVWidget::SceneToolMode::SceneToolMode(SceneToolbar* parent, const QString& toolTip)
+CSVWidget::SceneToolMode::SceneToolMode(SceneToolbar* parent, QString toolTip)
     : SceneTool(parent)
     , mButtonSize(parent->getButtonSize())
     , mIconSize(parent->getIconSize())
-    , mToolTip(toolTip)
+    , mToolTip(std::move(toolTip))
     , mFirst(nullptr)
     , mCurrent(nullptr)
     , mToolbar(parent)
@@ -96,7 +94,7 @@ void CSVWidget::SceneToolMode::showPanel(const QPoint& position)
 
 void CSVWidget::SceneToolMode::addButton(const std::string& icon, const std::string& id, const QString& tooltip)
 {
-    ModeButton* button = new ModeButton(Misc::ScalableIcon::load(icon.c_str()), tooltip, mPanel);
+    auto* button = new ModeButton(Misc::ScalableIcon::load(icon.c_str()), tooltip, mPanel);
     addButton(button, id);
 }
 
@@ -138,7 +136,7 @@ std::string CSVWidget::SceneToolMode::getCurrentId() const
 
 void CSVWidget::SceneToolMode::setButton(const std::string& id)
 {
-    for (std::map<ModeButton*, std::string>::iterator iter = mButtons.begin(); iter != mButtons.end(); ++iter)
+    for (auto iter = mButtons.begin(); iter != mButtons.end(); ++iter)
         if (iter->second == id)
         {
             setButton(iter);
@@ -158,7 +156,7 @@ bool CSVWidget::SceneToolMode::event(QEvent* event)
 
 void CSVWidget::SceneToolMode::selected()
 {
-    std::map<ModeButton*, std::string>::iterator iter = mButtons.find(dynamic_cast<ModeButton*>(sender()));
+    auto iter = mButtons.find(dynamic_cast<ModeButton*>(sender()));
 
     if (iter != mButtons.end())
     {

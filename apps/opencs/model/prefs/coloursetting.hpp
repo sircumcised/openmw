@@ -1,13 +1,12 @@
-#ifndef CSM_PREFS_COLOURSETTING_H
-#define CSM_PREFS_COLOURSETTING_H
-
-#include "setting.hpp"
-
-#include <QColor>
+#pragma once
 
 #include <string>
 #include <string_view>
 #include <utility>
+
+#include <QColor>
+
+#include "setting.hpp"
 
 class QMutex;
 class QObject;
@@ -45,5 +44,3 @@ namespace CSMPrefs
         void valueChanged();
     };
 }
-
-#endif

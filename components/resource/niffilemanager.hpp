@@ -1,5 +1,6 @@
-#ifndef OPENMW_COMPONENTS_RESOURCE_NIFFILEMANAGER_H
-#define OPENMW_COMPONENTS_RESOURCE_NIFFILEMANAGER_H
+#pragma once
+
+#include <cstdint>
 
 #include <components/nif/niffile.hpp>
 
@@ -15,22 +16,20 @@ namespace Resource
 
     /// @brief Handles caching of NIFFiles.
     /// @note May be used from any thread.
-    class NifFileManager : public ResourceManager<Nif::NIFFilePtr>
+    class NifFileManager : public BudgetedResourceManager<Nif::NIFFilePtr>
     {
         const ToUTF8::StatelessUtf8Encoder* mEncoder;
 
     public:
-        NifFileManager(const VFS::Manager* vfs, const ToUTF8::StatelessUtf8Encoder* encoder);
-        ~NifFileManager();
+        NifFileManager(const VFS::Manager* vfs, CacheBudget& budget, const ToUTF8::StatelessUtf8Encoder* encoder);
+        ~NifFileManager() override;
 
         /// Retrieve a NIF file from the cache, or load it from the VFS if not cached yet.
         /// @note For performance reasons the NifFileManager does not handle case folding, needs
         /// to be done in advance by other managers accessing the NifFileManager.
         Nif::NIFFilePtr get(VFS::Path::NormalizedView name);
 
-        void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
+        void reportStats(std::uint32_t frameNumber, osg::Stats* stats) const override;
     };
 
 }
-
-#endif

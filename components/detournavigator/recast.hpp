@@ -1,10 +1,9 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_RECAST_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_RECAST_H
-
-#include <Recast.h>
+#pragma once
 
 #include <cstddef>
 #include <type_traits>
+
+#include <Recast.h>
 
 namespace DetourNavigator
 {
@@ -67,5 +66,3 @@ namespace DetourNavigator
 
     void copyPolyMeshDetail(const rcPolyMeshDetail& src, rcPolyMeshDetail& dst);
 }
-
-#endif

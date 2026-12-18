@@ -1,8 +1,10 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include <SDL3/SDL_video.h>
@@ -11,6 +13,7 @@
 #include <osg/Vec3f>
 #include <osg/ref_ptr>
 
+#include <components/rtx/frame/upscale.hpp>
 #include <components/sdlutil/graphicslistener.hpp>
 #include <components/sdlutil/vsyncmode.hpp>
 #include <components/settings/categories.hpp>
@@ -81,7 +84,7 @@ namespace MWRender
     /// **The rasterizer is gathered and not rewritten.** Every threading, realize and traversal
     /// decision here is upstream's, moved rather than rewritten, which is what makes "does the other
     /// renderer do this correctly" answerable by comparison. Its picture is upstream's but for the
-    /// changes `AGENTS.md` accepts: four the ray tracer needs, the frame shown scaled into the window
+    /// changes `.notes/UPSTREAM.md` records: four the ray tracer needs, the frame shown scaled into the window
     /// (`applyPresentation`), and the gamma its canvas applies in its last draw.
     class GlRenderer final : public Renderer
     {
@@ -98,8 +101,8 @@ namespace MWRender
 
         /// The scene manager's GLSL and the chain's, both from source; and the chain's live reload,
         /// beside the shader manager's. Upstream's `debug` package did both by hand.
-        void reloadShaders() override;
-        void setLiveShaderReload(bool enabled) override;
+        std::string_view reloadShaders() override;
+        std::string_view setLiveShaderReload(bool enabled) override;
 
         /// `PostProcessor::disableDynamicShaders`: the techniques scripts enabled are dropped.
         void forgetScriptState() override;
@@ -108,7 +111,6 @@ namespace MWRender
         void eventTraversal() override;
         void updateTraversal() override;
         void describeFrame(const SceneFrame& frame) override;
-        void renderFrame(const SceneFrame& frame) override;
 
         std::unique_ptr<Ground> createGround(const GroundSpec& spec) override;
         std::unique_ptr<OffscreenView> createWorldView(const OffscreenViewSpec& spec) override;
@@ -120,7 +122,7 @@ namespace MWRender
         void beginLoading() override;
         void endLoading() override;
 
-        void capture(osg::Image& image, int width, int height) override;
+        void capture(osg::Image& image, std::int32_t width, std::int32_t height) override;
         void saveScreenshot() override;
 
         void suspendDraw() override;
@@ -130,12 +132,10 @@ namespace MWRender
 
         void setVSync(SDLUtil::VSyncMode mode) override;
         const RenderSupport& support() const override;
+        std::span<const Rtx::UpscalerChoice> getUpscalers() const override;
 
         void addCell(const MWWorld::CellStore* cell) override;
         void removeCell(const MWWorld::CellStore* cell) override;
-        void addWaterRippleEmitter(const MWWorld::Ptr& ptr) override;
-        void removeWaterRippleEmitter(const MWWorld::Ptr& ptr) override;
-        void emitWaterRipple(const osg::Vec3f& position) override;
         void notifyWorldspaceChanged() override;
         void listAssetsToPreload(
             std::vector<VFS::Path::Normalized>& models, std::vector<VFS::Path::Normalized>& textures) override;
@@ -148,8 +148,8 @@ namespace MWRender
         /// Into the viewer's queue, for the handlers it carries: the stats overlay's keys, and
         /// the resize its own handlers reposition by. The graphics context follows the window too.
         void beginEvents() override;
-        void functionKey(int index, SDLUtil::KeyChange change) override;
-        void windowResized(int x, int y, int width, int height) override;
+        std::string_view functionKey(std::int32_t index, SDLUtil::KeyChange change) override;
+        void windowResized(std::int32_t x, std::int32_t y, std::int32_t width, std::int32_t height) override;
 
         /// Upstream's camera blit for the world map's overlay, hung under the traversal root.
         std::unique_ptr<MapOverlay> createMapOverlay(const MapOverlaySpec& spec) override;
@@ -161,6 +161,7 @@ namespace MWRender
         void setMapOverlay(GlMapOverlay* overlay) { mMapOverlay = overlay; }
 
     protected:
+        void drawFrame(const SceneFrame& frame, const AsideSpan& aside) override;
         void configureResources(Resource::ResourceSystem& resources) override;
         void onAttachWorld(RenderingManager& world, osg::Group& worldRoot, SceneUtil::UnrefQueue& released) override;
         void onDetachWorld() override;
@@ -168,7 +169,7 @@ namespace MWRender
         void applyViewMask() override;
         void applyWorldShown() override;
         bool toggleOwnRenderMode(RenderMode mode) override;
-        void applyChangedSettings(const Settings::CategorySettingVector& honoured) override;
+        void applyChangedSettings(const Settings::CategorySettingVector& changed) override;
         void applyLoadingBudget(double targetFrameRate) override;
 
         /// The post-processor at the frame's size, the frame remade where its size moved, and the
@@ -181,7 +182,7 @@ namespace MWRender
         void installStatsOverlay(const VFS::Manager& vfs);
 
         /// One frame of the dump, into `mStatsFile`.
-        void reportStats(unsigned frameNumber);
+        void reportStats(std::uint32_t frameNumber);
 
         /// Makes the SDL window and the OpenGL context in it, retrying at half the antialiasing
         /// each time the driver refuses. Upstream's loop, unchanged.
@@ -205,14 +206,14 @@ namespace MWRender
         /// question**: a ray tracer builds no OpenGL objects and keeps none.
         void compileIncrementally();
 
-        int mMaxTextureUnits = 0;
+        std::int32_t mMaxTextureUnits = 0;
 
         /// Where `OPENMW_OSG_STATS_FILE` is written, or closed where nothing asked for it.
         std::ofstream mStatsFile;
 
         /// How many frames behind the dump runs: the draw thread reports a frame's figures after the
         /// main thread has moved on, and three frames is where they have all landed.
-        static constexpr unsigned sStatsReportDelay = 3;
+        static constexpr std::uint32_t sStatsReportDelay = 3;
 
         /// Before the viewer, so it goes after it. The base holds the camera and is destroyed last,
         /// so releasing the viewer does not on its own release the context the camera points at.
@@ -222,14 +223,14 @@ namespace MWRender
 
         /// What the update traversal runs with while the world is shown: the viewer's own, read
         /// once, because nothing but a cover ever writes it.
-        unsigned int mShownUpdateMask = 0;
+        std::uint32_t mShownUpdateMask = 0;
 
         /// What the compiler was given per frame before a loading screen took the whole of it.
         double mLoadingIcoMin = 0.0;
-        unsigned int mLoadingIcoMax = 0;
+        std::uint32_t mLoadingIcoMax = 0;
 
         /// Writes `mask` to the master camera and to the stereo pair, which are no-ops in mono.
-        void cull(unsigned int mask);
+        void cull(std::uint32_t mask);
 
         osg::ref_ptr<SceneUtil::SelectDepthFormatOperation> mSelectDepthFormatOperation;
         osg::ref_ptr<SceneUtil::Color::SelectColorFormatOperation> mSelectColorFormatOperation;

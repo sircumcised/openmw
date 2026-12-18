@@ -53,17 +53,16 @@ namespace Rtx::Testing
         std::uint32_t mHeight = 768;
 
         /// The size the fonts are set at, in points: `[GUI] font size`'s default.
-        int mFontSize = 16;
+        std::int32_t mFontSize = 16;
 
         /// Files that stand over `files/data`'s under their paths, which the test owns.
         VFS::FileMap mOverrides = {};
     };
 
-    /// MyGUI over the ray tracer's GUI backend and a renderer that records what it is handed, with
-    /// the fork's own fonts, layers and text skins out of `files/data`, stood up in the order the
-    /// window manager stands the game's up: the platform, MyGUI, the fonts, the factories, the
-    /// resources. What a test of the interface's fonts and texts drives, since only a real MyGUI
-    /// says what a widget draws against.
+    /// MyGUI over the ray tracer's GUI backend and a renderer that records what it is handed, with the
+    /// fork's own fonts, layers and text skins out of `files/data`, stood up in the order the window
+    /// manager stands the game's up. What a test of the interface's fonts and texts drives, since only
+    /// a real MyGUI says what a widget draws against.
     ///
     /// **One at a time**: MyGUI's managers are singletons, and a second instance asserts.
     ///
@@ -79,10 +78,9 @@ namespace Rtx::Testing
 
         GuiInstance(const GuiInstance&) = delete;
         GuiInstance& operator=(const GuiInstance&) = delete;
-        GuiInstance(GuiInstance&&) = delete;
-        GuiInstance& operator=(GuiInstance&&) = delete;
 
         CountingRenderer& getRenderer() { return mRenderer; }
+        MyGUIRtx::RenderManager& getRenderManager() { return *mRenderManager; }
         Gui::InterfaceFonts& getFonts() { return *mFonts; }
 
         /// How many files the interface opened from the VFS since it was made.
@@ -96,6 +94,7 @@ namespace Rtx::Testing
 
         std::uint32_t mVfsReads = 0;
         VFS::Manager mVfs;
+        Resource::CacheBudget mBudget{ Resource::CacheBudget::sUnbounded };
         Resource::ImageManager mImages;
         CountingRenderer mRenderer;
         MyGUIRtx::RenderManager* mRenderManager = nullptr;

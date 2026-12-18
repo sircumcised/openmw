@@ -2,8 +2,11 @@
 
 #include <cctype>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <format>
+#include <limits>
 
 #include <components/misc/strings/algorithm.hpp>
 
@@ -135,9 +138,9 @@ namespace Fx
             mColumn++;
         }
 
-        unsigned char Lexer::head()
+        std::uint8_t Lexer::head()
         {
-            return *mHead;
+            return static_cast<std::uint8_t>(*mHead);
         }
 
         bool Lexer::peekChar(char c)
@@ -291,7 +294,7 @@ namespace Fx
 
         Token Lexer::scanNumber()
         {
-            double buffer;
+            double buffer = NAN;
             char* endPtr = nullptr;
             buffer = std::strtod(mHead, &endPtr);
             if (endPtr == nullptr || endPtr == mHead)
@@ -318,13 +321,17 @@ namespace Fx
             constexpr std::string_view floatCharacters = ".eE";
             if (!isDefinitelyAFloat && literal.find_first_of(floatCharacters) == std::string_view::npos)
             {
-                // This is supposed to be an int, but that doesn't mean it can fit in one
-                int intValue = static_cast<int>(buffer);
+                // This is supposed to be an int, but that doesn't mean it can fit in one. A double past int's range
+                // converts to no int at all, which Clang assumes never happens, so the range is held first.
+                if (buffer < std::numeric_limits<std::int32_t>::min()
+                    || buffer > std::numeric_limits<std::int32_t>::max())
+                    error("number out of range");
+                auto intValue = static_cast<std::int32_t>(buffer);
                 if (intValue != buffer)
                     error("number out of range");
                 return Integer{ intValue };
             }
-            float floatValue = static_cast<float>(buffer);
+            auto floatValue = static_cast<float>(buffer);
             if (!std::isfinite(floatValue))
                 error("number out of range");
             return Float{ floatValue };

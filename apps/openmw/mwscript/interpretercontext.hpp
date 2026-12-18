@@ -1,15 +1,14 @@
-#ifndef GAME_SCRIPT_INTERPRETERCONTEXT_H
-#define GAME_SCRIPT_INTERPRETERCONTEXT_H
+#pragma once
 
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 
+#include <apps/openmw/mwworld/ptr.hpp>
 #include <components/esm/refid.hpp>
 #include <components/interpreter/context.hpp>
 
 #include "globalscripts.hpp"
-
-#include "../mwworld/ptr.hpp"
 
 namespace MWScript
 {
@@ -29,7 +28,7 @@ namespace MWScript
 
         /// If \a id is empty, a reference the script is run from is returned or in case
         /// of a non-local script the reference derived from the target ID.
-        const MWWorld::Ptr getReferenceImp(
+        MWWorld::Ptr getReferenceImp(
             const ESM::RefId& id = ESM::RefId(), bool activeOnly = false, bool doThrow = true) const;
 
         const Locals& getMemberLocals(bool global, ESM::RefId& id) const;
@@ -39,27 +38,27 @@ namespace MWScript
         ///< \a id is changed to the respective script ID, if \a id wasn't a script ID before
 
         /// Throws an exception if local variable can't be found.
-        int findLocalVariableIndex(const ESM::RefId& scriptId, std::string_view name, char type) const;
+        std::int32_t findLocalVariableIndex(const ESM::RefId& scriptId, std::string_view name, char type) const;
 
     public:
-        InterpreterContext(std::shared_ptr<GlobalScriptDesc> globalScriptDesc);
+        explicit InterpreterContext(std::shared_ptr<GlobalScriptDesc> globalScriptDesc);
 
         InterpreterContext(MWScript::Locals* locals, const MWWorld::Ptr& reference);
         ///< The ownership of \a locals is not transferred. 0-pointer allowed.
 
         ESM::RefId getTarget() const override;
 
-        int getLocalShort(int index) const override;
+        std::int32_t getLocalShort(std::int32_t index) const override;
 
-        int getLocalLong(int index) const override;
+        std::int32_t getLocalLong(std::int32_t index) const override;
 
-        float getLocalFloat(int index) const override;
+        float getLocalFloat(std::int32_t index) const override;
 
-        void setLocalShort(int index, int value) override;
+        void setLocalShort(std::int32_t index, std::int32_t value) override;
 
-        void setLocalLong(int index, int value) override;
+        void setLocalLong(std::int32_t index, std::int32_t value) override;
 
-        void setLocalFloat(int index, float value) override;
+        void setLocalFloat(std::int32_t index, float value) override;
 
         using Interpreter::Context::messageBox;
 
@@ -68,15 +67,15 @@ namespace MWScript
         void report(const std::string& message) override;
         ///< By default, do nothing.
 
-        int getGlobalShort(std::string_view name) const override;
+        std::int32_t getGlobalShort(std::string_view name) const override;
 
-        int getGlobalLong(std::string_view name) const override;
+        std::int32_t getGlobalLong(std::string_view name) const override;
 
         float getGlobalFloat(std::string_view name) const override;
 
-        void setGlobalShort(std::string_view name, int value) override;
+        void setGlobalShort(std::string_view name, std::int32_t value) override;
 
-        void setGlobalLong(std::string_view name, int value) override;
+        void setGlobalLong(std::string_view name, std::int32_t value) override;
 
         void setGlobalFloat(std::string_view name, float value) override;
 
@@ -106,22 +105,22 @@ namespace MWScript
 
         std::string_view getPCNextRank() const override;
 
-        int getPCBounty() const override;
+        std::int32_t getPCBounty() const override;
 
         std::string_view getCurrentCellName() const override;
 
         void executeActivation(const MWWorld::Ptr& ptr, const MWWorld::Ptr& actor);
         ///< Execute the activation action for this ptr. If ptr is mActivated, mark activation as handled.
 
-        int getMemberShort(ESM::RefId id, std::string_view name, bool global) const override;
+        std::int32_t getMemberShort(ESM::RefId id, std::string_view name, bool global) const override;
 
-        int getMemberLong(ESM::RefId id, std::string_view name, bool global) const override;
+        std::int32_t getMemberLong(ESM::RefId id, std::string_view name, bool global) const override;
 
         float getMemberFloat(ESM::RefId id, std::string_view name, bool global) const override;
 
-        void setMemberShort(ESM::RefId id, std::string_view name, int value, bool global) override;
+        void setMemberShort(ESM::RefId id, std::string_view name, std::int32_t value, bool global) override;
 
-        void setMemberLong(ESM::RefId id, std::string_view name, int value, bool global) override;
+        void setMemberLong(ESM::RefId id, std::string_view name, std::int32_t value, bool global) override;
 
         void setMemberFloat(ESM::RefId id, std::string_view name, float value, bool global) override;
 
@@ -133,5 +132,3 @@ namespace MWScript
         ///< been moved to a new cell.
     };
 }
-
-#endif

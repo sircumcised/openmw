@@ -1,10 +1,11 @@
-#ifndef OPENMW_COMPONENTS_FILES_QTCONFIGPATH_H
-#define OPENMW_COMPONENTS_FILES_QTCONFIGPATH_H
+#pragma once
+
+#include <cstdint>
+
+#include <QString>
 
 #include "configurationmanager.hpp"
 #include "qtconversion.hpp"
-
-#include <QString>
 
 namespace Files
 {
@@ -17,11 +18,9 @@ namespace Files
     {
         const auto& activePaths = cfgMgr.getActiveConfigPaths();
         QStringList result;
-        result.reserve(static_cast<int>(activePaths.size()));
+        result.reserve(static_cast<std::int32_t>(activePaths.size()));
         for (const auto& path : activePaths)
             result.append(Files::pathToQString(path / openmwCfgFile));
         return result;
     }
 }
-
-#endif // OPENMW_COMPONENTS_FILES_QTCONFIGPATH_H

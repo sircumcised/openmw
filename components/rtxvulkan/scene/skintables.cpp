@@ -3,33 +3,37 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <span>
+#include <type_traits>
+#include <variant>
 #include <vector>
 
 #include <osg/Vec3f>
 
+#include <components/rtx/common/rowspan.hpp>
 #include <components/rtx/common/runs.hpp>
 #include <components/rtx/scene/deformertable.hpp>
 #include <components/rtx/scene/mesh.hpp>
 #include <components/rtx/shaders/skinning.h>
-#include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
+#include <components/rtxvulkan/device/memory/batch.hpp>
 #include <components/rtxvulkan/device/memory/buffer.hpp>
 #include <components/rtxvulkan/device/memory/bufferusage.hpp>
+#include <components/rtxvulkan/device/memory/uploads.hpp>
 
 namespace Rtx
 {
     SkinTables::SkinTables(const Device& device, Batch& batch, const SceneDesc& scene,
-        const std::span<const Index> everyMesh, const std::uint32_t slots, const SceneRoom& room)
+        const std::span<const MeshIndex> everyMesh, const std::uint32_t slots, const SceneRoom& room)
         : mBindPositions(device, BufferKind::DeviceLocal, sTableKeptUsage, "bind positions")
         , mBindNormals(device, BufferKind::DeviceLocal, sTableKeptUsage, "bind normals")
         , mBindTangents(device, BufferKind::DeviceLocal, sTableKeptUsage, "bind tangents")
         , mRuns(device, BufferKind::DeviceLocal, sTableKeptUsage, "rig runs")
         , mInfluences(device, BufferKind::DeviceLocal, sTableKeptUsage, "rig influences")
         , mMorphOffsets(device, BufferKind::DeviceLocal, sTableKeptUsage, "morph offsets")
-        , mPoses([&](FrameSlot) { return GrowableBuffer(device, BufferKind::HostWritten, sTableFilledUsage, "poses"); })
+        , mPoses(slots,
+              [&](FrameSlot) { return GrowableBuffer(device, BufferKind::HostWritten, sTableFilledUsage, "poses"); })
     {
-        mPoses.open(slots);
-
         // Every table exists from here, whether or not anything is written to it: a table made
         // empty is a byte, so a scene with no actor in it still has a buffer at every address a
         // dispatch could be handed. At the room or what the scene reaches, so nothing is copied.
@@ -42,17 +46,19 @@ namespace Rtx
                 .mBindVertices = std::max(room.mBindVertices, reach.mBindVertices) });
 
         // Whole: the arrivals since the last clear are not every row a world made again holds.
-        std::vector<Index> everyDeformer;
-        everyIndexBelow(scene.deformers().getRows().size(), everyDeformer);
-        write(batch, scene, everyMesh, everyDeformer, scene.meshes().getArrived());
-        orderStagedWrites(batch);
+        std::vector<DeformerIndex> everyDeformer;
+        everyRowInto(scene.deformers().getRows().size(), everyDeformer);
+        Uploads uploads(batch);
+        write(uploads, scene, everyMesh, everyDeformer, scene.meshes().getArrived());
+        uploads.order();
     }
 
     void SkinTables::extend(Batch& batch, const SceneDesc& scene)
     {
         grow(batch, reachOf(scene.deformers()));
-        write(batch, scene, scene.meshes().getArrived(), scene.deformers().getArrived(), scene.meshes().getArrived());
-        orderStagedWrites(batch);
+        Uploads uploads(batch);
+        write(uploads, scene, scene.meshes().getArrived(), scene.deformers().getArrived(), scene.meshes().getArrived());
+        uploads.order();
     }
 
     SceneRoom SkinTables::reachOf(const DeformerTable& deformers)
@@ -67,64 +73,65 @@ namespace Rtx
     void SkinTables::grow(Batch& batch, const SceneRoom& reach)
     {
         const VkDeviceSize bindVertices = reach.mBindVertices;
-        mBindPositions.outgrowKeeping(batch, bindVertices * sizeof(osg::Vec3f));
-        mBindNormals.outgrowKeeping(batch, bindVertices * sizeof(osg::Vec3f));
-        mBindTangents.outgrowKeeping(batch, bindVertices * sizeof(std::uint32_t));
-        mRuns.outgrowKeeping(batch, VkDeviceSize{ reach.mRigRuns } * sizeof(std::uint32_t));
-        mInfluences.outgrowKeeping(batch, VkDeviceSize{ reach.mInfluences } * sizeof(Shaders::GpuInfluence));
-        mMorphOffsets.outgrowKeeping(batch, VkDeviceSize{ reach.mOffsets } * sizeof(osg::Vec3f));
+        mBindPositions.ensureKeeping(batch, bindVertices * sizeof(osg::Vec3f));
+        mBindNormals.ensureKeeping(batch, bindVertices * sizeof(std::uint32_t));
+        mBindTangents.ensureKeeping(batch, bindVertices * sizeof(std::uint32_t));
+        mRuns.ensureKeeping(batch, VkDeviceSize{ reach.mRigRuns } * sizeof(std::uint32_t));
+        mInfluences.ensureKeeping(batch, VkDeviceSize{ reach.mInfluences } * sizeof(Shaders::GpuInfluence));
+        mMorphOffsets.ensureKeeping(batch, VkDeviceSize{ reach.mOffsets } * sizeof(osg::Vec3f));
 
         // Every other pose of a copy reaches it in the placement that dispatches over it, so a pose
         // table is not kept across a growth.
         for (GrowableBuffer& poses : mPoses.live())
-            poses.outgrow(VkDeviceSize{ reach.mPoseWords } * sizeof(PoseWord));
+            poses.ensure(VkDeviceSize{ reach.mPoseWords } * sizeof(PoseWord));
     }
 
-    void SkinTables::write(Batch& batch, const SceneDesc& scene, const std::span<const Index> meshes,
-        const std::span<const Index> deformers, const std::span<const Index> posed)
+    void SkinTables::write(Uploads& uploads, const SceneDesc& scene, const std::span<const MeshIndex> meshes,
+        const std::span<const DeformerIndex> deformers, const std::span<const MeshIndex> posed)
     {
-        const std::span<const MeshRange> ranges = scene.meshes().getRows();
-        for (const Index index : meshes)
+        const auto ranges = scene.meshes().getRows();
+        for (const MeshIndex index : meshes)
         {
             const MeshRange& mesh = ranges[index];
-            if (!mesh.deforms() || mesh.mVertices.mCount == 0)
+            if (!mesh.mDeformed.has_value() || mesh.mVertices.mCount == 0)
                 continue;
 
-            const VkDeviceSize at = VkDeviceSize{ mesh.mBindOffset } * sizeof(osg::Vec3f);
-            stageInto(batch, mBindPositions.get(), at, std::as_bytes(scene.meshes().getMeshPositions(index)));
-            stageInto(batch, mBindNormals.get(), at, std::as_bytes(mesh.mVertices.in(scene.meshes().getNormals())));
-            stageInto(batch, mBindTangents.get(), VkDeviceSize{ mesh.mBindOffset } * sizeof(std::uint32_t),
-                std::as_bytes(mesh.mVertices.in(scene.meshes().getTangents())));
+            const VkDeviceSize bind = mesh.mDeformed->mBindOffset;
+            const MeshGeometry geometry = scene.meshes().getArrival(index);
+            uploads.write(mBindPositions.get(), bind * sizeof(osg::Vec3f), std::as_bytes(geometry.mPositions));
+            uploads.write(mBindNormals.get(), bind * sizeof(std::uint32_t), std::as_bytes(geometry.mNormals));
+            uploads.write(mBindTangents.get(), bind * sizeof(std::uint32_t), std::as_bytes(geometry.mTangents));
         }
 
-        // A freed slot deforms nothing and holds no run to write.
         const DeformerTable& table = scene.deformers();
-        const std::span<const Deformer> rows = table.getRows();
-        for (const Index index : deformers)
-        {
-            const Deformer& deformer = rows[index];
-            if (!deformer.mRuns.empty())
-                stageInto(batch, mRuns.get(), VkDeviceSize{ deformer.mRuns.mOffset } * sizeof(std::uint32_t),
-                    std::as_bytes(deformer.mRuns.in(table.getRuns())));
-            if (!deformer.mInfluences.empty())
-                stageInto(batch, mInfluences.get(),
-                    VkDeviceSize{ deformer.mInfluences.mOffset } * sizeof(Shaders::GpuInfluence),
-                    std::as_bytes(deformer.mInfluences.in(table.getInfluences())));
-            if (!deformer.mOffsets.empty())
-                stageInto(batch, mMorphOffsets.get(), VkDeviceSize{ deformer.mOffsets.mOffset } * sizeof(osg::Vec3f),
-                    std::as_bytes(deformer.mOffsets.in(table.getMorphOffsets())));
-        }
+        const auto rows = table.getRows();
+        for (const DeformerIndex index : deformers)
+            std::visit(
+                [&]<class By>(const By& by) {
+                    if constexpr (std::is_same_v<By, Rig>)
+                    {
+                        uploads.write(mRuns.get(), VkDeviceSize{ by.mRuns.mOffset } * sizeof(std::uint32_t),
+                            std::as_bytes(by.mRuns.in(table.getRuns())));
+                        uploads.write(mInfluences.get(),
+                            VkDeviceSize{ by.mInfluences.mOffset } * sizeof(Shaders::GpuInfluence),
+                            std::as_bytes(by.mInfluences.in(table.getInfluences())));
+                    }
+                    else
+                        uploads.write(mMorphOffsets.get(), VkDeviceSize{ by.mOffsets.mOffset } * sizeof(osg::Vec3f),
+                            std::as_bytes(by.mOffsets.in(table.getMorphOffsets())));
+                },
+                rows[index].mBy);
 
         // The arrivals' poses into the first copy alone. Every other pose of a copy reaches it in the
         // placement that dispatches over it, and the other copies owe the arrivals theirs.
-        for (const Index index : posed)
+        for (const MeshIndex index : posed)
         {
             const MeshRange& mesh = ranges[index];
-            if (!mesh.deforms())
+            if (!mesh.mDeformed.has_value())
                 continue;
 
-            stageInto(batch, mPoses.at(FrameSlot{}).get(), VkDeviceSize{ mesh.mPoseOffset } * sizeof(PoseWord),
-                std::as_bytes(scene.getMeshPose(index)));
+            uploads.write(mPoses.at(FrameSlot{}).get(), VkDeviceSize{ mesh.mDeformed->mPoseOffset } * sizeof(PoseWord),
+                std::as_bytes(scene.deformers().getMeshPose(*mesh.mDeformed)));
         }
     }
 
@@ -133,15 +140,33 @@ namespace Rtx
         mPoses.at(slot).get().waitIdle("an arrival's pose over the poses a placement writes");
     }
 
-    VkDeviceAddress SkinTables::writePose(const SceneDesc& scene, const FrameSlot slot, const Index mesh)
+    void SkinTables::writePoses(
+        const SceneDesc& scene, const FrameSlot slot, const std::span<const MeshIndex> meshes, Uploads& uploads)
     {
-        const MeshRange& range = scene.meshes().getRows()[mesh];
-        mPoses.at(slot).get().writeAt(VkDeviceSize{ range.mPoseOffset } * sizeof(PoseWord), scene.getMeshPose(mesh));
+        const auto rows = scene.meshes().getRows();
+        mPoseRuns.clear();
+        for (const MeshIndex mesh : meshes)
+        {
+            const DeformedBy& deformed = rows[mesh].mDeformed.value();
+            const VkDeviceSize at = VkDeviceSize{ deformed.mPoseOffset } * sizeof(PoseWord);
+            mPoseRuns.push_back(
+                CopyRun{ .mFrom = at, .mTo = at, .mSize = scene.deformers().getMeshPose(deformed).size_bytes() });
+        }
 
-        return getPose(range, slot);
+        // In the order they stand, so neighbours meet: the meshes come in the order they are posed.
+        std::ranges::sort(mPoseRuns, {}, &CopyRun::mFrom);
+        mJoinedRuns.clear();
+        for (const CopyRun& run : mPoseRuns)
+        {
+            assert((mJoinedRuns.empty() || run.mFrom >= mJoinedRuns.back().mFrom + mJoinedRuns.back().mSize)
+                && "two meshes posed into one pose's words, or one mesh named twice");
+            appendRun(mJoinedRuns, run);
+        }
+
+        uploads.writeRuns(mPoses.at(slot).get(), std::as_bytes(scene.deformers().getPoses()), mJoinedRuns);
     }
 
-    VkDeviceAddress SkinTables::getPose(const MeshRange& mesh, const FrameSlot slot) const
+    VkDeviceAddress SkinTables::getPose(const DeformedBy& mesh, const FrameSlot slot) const
     {
         const VkDeviceAddress address
             = mPoses.at(slot).get().addressFor() + VkDeviceSize{ mesh.mPoseOffset } * sizeof(PoseWord);
@@ -150,32 +175,32 @@ namespace Rtx
         return address;
     }
 
-    VkDeviceAddress SkinTables::getBindPositions(const MeshRange& mesh) const
+    VkDeviceAddress SkinTables::getBindPositions(const DeformedBy& mesh) const
     {
         return mBindPositions.get().addressFor() + VkDeviceSize{ mesh.mBindOffset } * sizeof(osg::Vec3f);
     }
 
-    VkDeviceAddress SkinTables::getBindNormals(const MeshRange& mesh) const
+    VkDeviceAddress SkinTables::getBindNormals(const DeformedBy& mesh) const
     {
-        return mBindNormals.get().addressFor() + VkDeviceSize{ mesh.mBindOffset } * sizeof(osg::Vec3f);
+        return mBindNormals.get().addressFor() + VkDeviceSize{ mesh.mBindOffset } * sizeof(std::uint32_t);
     }
 
-    VkDeviceAddress SkinTables::getBindTangents(const MeshRange& mesh) const
+    VkDeviceAddress SkinTables::getBindTangents(const DeformedBy& mesh) const
     {
         return mBindTangents.get().addressFor() + VkDeviceSize{ mesh.mBindOffset } * sizeof(std::uint32_t);
     }
 
-    VkDeviceAddress SkinTables::getRuns(const Deformer& rig) const
+    VkDeviceAddress SkinTables::getRuns(const Rig& rig) const
     {
         return mRuns.get().addressFor() + VkDeviceSize{ rig.mRuns.mOffset } * sizeof(std::uint32_t);
     }
 
-    VkDeviceAddress SkinTables::getInfluences(const Deformer& rig) const
+    VkDeviceAddress SkinTables::getInfluences(const Rig& rig) const
     {
         return mInfluences.get().addressFor() + VkDeviceSize{ rig.mInfluences.mOffset } * sizeof(Shaders::GpuInfluence);
     }
 
-    VkDeviceAddress SkinTables::getMorphOffsets(const Deformer& morph) const
+    VkDeviceAddress SkinTables::getMorphOffsets(const Morph& morph) const
     {
         return mMorphOffsets.get().addressFor() + VkDeviceSize{ morph.mOffsets.mOffset } * sizeof(osg::Vec3f);
     }

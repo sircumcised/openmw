@@ -7,7 +7,6 @@
 //                                   checks the log and the dump each left; nought where all hold
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -18,7 +17,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iostream>
-#include <iterator>
+#include <latch>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -37,10 +36,10 @@
 #include <components/files/conversion.hpp>
 #include <components/platform/process.hpp>
 #include <components/platform/thread.hpp>
-
-#include "zipreader.hpp"
+#include <components/platform/wholefile.hpp>
 
 #include "crashtestssystem.hpp"
+#include "zipreader.hpp"
 
 namespace CrashTests
 {
@@ -49,6 +48,10 @@ namespace CrashTests
         /// **What the crashing frame was working on**, as the RTX 2060 crash's texture was: an object
         /// on the heap, which a dump of the stacks alone names the address of and nothing else.
         constexpr std::string_view sHeapMarker = "crash-tests: this text lies on the heap, pointed at from the stack";
+
+        /// **The monitor's last word on a session that left a dump**, which it writes once every line
+        /// before it is on disk (`MonitorLog::flush`), and only once the game is gone.
+        constexpr std::string_view sPackaged = "Crash package: ";
 
         std::vector<Mode> modesOfThisSystem()
         {
@@ -63,18 +66,15 @@ namespace CrashTests
                 { "terminate", "Crash: std::terminate on an uncaught exception: crash-tests threw", {} },
                 { "fatal", "Crash: crash-tests gave up", {}, "crash-tests: what the reason leaves out", true, crashed },
                 { "two-threads", "Crash: ", raised.mFault },
-                { .mName = "fault-under-report",
-                    .mHeadline = "Crash: ",
-                    .mRaised = raised.mFault,
-                    .mFollows = "which crashed: faulting under a report",
-                    .mAlso = "Report: crash-tests asked under a fault" },
-                { "report", "Report: crash-tests asked", {}, "crash-tests lived on", true, ", which asked" },
-                { "hang", "Hang: no frame for", {}, "Hang: frames again after", true, draws },
+                // **A thread past the note table is counted**, and the crash's summary says how many:
+                // the main thread and 70 more, of which the table's 64 slots hold 64.
+                { "note-table-full", "Crash: ", raised.mFault, "7 threads found the note table full", true, crashed },
+                { "hang", "Hang: no frame for", {}, "W] Hang: frames again after", true, draws },
                 { "slow-end", "", {}, "crash-tests lived on", false },
                 { "hang-after-pause", "Hang: no frame for", {}, "crash-tests lived on", true, draws },
-                { "recovers-before-end", "Hang: no frame for", {}, "Hang: the game drew again before End was answered",
-                    true, draws },
-                { "ends-before-end", "Hang: no frame for", {}, "Hang: the game ended before End was answered", true,
+                { "recovers-before-end", "Hang: no frame for", {},
+                    "W] Hang: the game drew again before End was answered", true, draws },
+                { "ends-before-end", "Hang: no frame for", {}, "W] Hang: the game ended before End was answered", true,
                     draws },
                 { .mName = "fatal-error",
                     .mHeadline = "",
@@ -87,33 +87,37 @@ namespace CrashTests
             return modes;
         }
 
-        int readAt(const volatile int* at)
+        std::int32_t readAt(const volatile std::int32_t* at)
         {
             return *at;
         }
 
-        int recurse(int depth);
+        std::int32_t recurse(std::int32_t depth);
 
         // **Called through pointers the compiler must read afresh**, so no call to either is inlined:
         // the fault stands in a frame of its own, and the recursion is not folded into a loop. Standard,
         // where an attribute that says `noinline` is each compiler's own spelling.
-        int (*volatile sReadAt)(const volatile int*) = readAt;
-        int (*volatile sRecurse)(int) = recurse;
+        std::int32_t (*volatile sReadAt)(const volatile std::int32_t*) = readAt;
+        std::int32_t (*volatile sRecurse)(std::int32_t) = recurse;
 
-        int recurse(int depth)
+        std::int32_t recurse(std::int32_t depth)
         {
             // A way out no call takes, so the compiler does not call the recursion endless and fold it.
             if (depth < 0)
                 return 0;
+            // Every byte written, top down, so the frame is the whole page and each page under it is touched
+            // in turn: Clang kept the one byte a single write reached, the frames were 48 bytes, and under
+            // ThreadSanitizer the 65 536 calls its shadow stack holds were spent before the stack was.
             volatile char frame[4096];
-            frame[0] = static_cast<char>(depth);
+            for (std::size_t i = sizeof(frame); i-- > 0;)
+                frame[i] = static_cast<char>(depth);
             return sRecurse(depth + 1) + frame[0];
         }
 
         /// A tenth of a second a frame, as a game that draws slowly.
-        void frames(int count)
+        void frames(std::int32_t count)
         {
-            for (int i = 0; i < count; ++i)
+            for (std::int32_t i = 0; i < count; ++i)
             {
                 Crash::heartbeat();
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -128,22 +132,19 @@ namespace CrashTests
             frames(20);
         }
 
-        /// How long after the hang report the modes that answer End late wait before they answer:
-        /// long enough that the game has drawn again, or ended, by then. **After the report, and
-        /// not after the ask** (`Crash::EndAfter::From::Report`): the report holds the game for as
-        /// long as its dump takes, and under AddressSanitizer one took four seconds, which a delay
-        /// from the ask spent and then ended a game that was ending by itself.
+        /// How long after the ask the modes that answer End late wait before they answer: long
+        /// enough that the game has drawn again, or ended, by then. The ask follows the hang's dump,
+        /// which held the game for as long as it took.
         constexpr std::chrono::milliseconds sLateEnd{ 5000 };
 
         /// When a mode's monitor answers End, or nothing for one nobody answers: late for the modes
-        /// that recover or end before it, and at once for the one that tests an End landing on its
-        /// report.
+        /// that recover or end before it, and at once for the one the monitor ends.
         std::optional<Crash::EndAfter> endAfterOf(std::string_view mode)
         {
             if (mode == "recovers-before-end" || mode == "ends-before-end")
-                return Crash::EndAfter{ sLateEnd, Crash::EndAfter::From::Report };
-            if (mode == "ended-in-report")
-                return Crash::EndAfter{ std::chrono::milliseconds(1), Crash::EndAfter::From::Ask };
+                return Crash::EndAfter{ sLateEnd };
+            if (mode == "ended-at-once")
+                return Crash::EndAfter{ std::chrono::milliseconds(1) };
             return std::nullopt;
         }
 
@@ -178,13 +179,13 @@ namespace CrashTests
         }
 
         /// **Started the way the game starts**: `wrapApplication` starts the catcher with its reports in
-        /// `<folder>/user data/crashes`, and `setupLogging` opens the log and hands it over, so what a mode writes
-        /// afterwards goes through the stream the game writes its log with, the one the monitor's
-        /// summaries have to survive.
-        int run(std::string_view mode, const std::filesystem::path& folder)
+        /// `<folder>/user data/crashes`, and `setupLogging` opens the log and hands it over with the configured
+        /// folder, `<folder>/configured`, so what a mode writes afterwards goes through the stream the game writes its
+        /// log with, the one the monitor's summaries have to survive.
+        std::int32_t run(std::string_view mode, const std::filesystem::path& folder)
         {
             std::filesystem::create_directories(folder);
-            Debug::setupLogging(folder, "crash-tests");
+            Debug::setupLogging(folder, folder / "configured", "crash-tests");
             Crash::setHangLimit(std::chrono::seconds(2));
             Crash::annotate("mode", mode);
             const Crash::NoteScope noted("running the mode \"{}\"", mode);
@@ -195,7 +196,7 @@ namespace CrashTests
                 // stack scan the catcher turns on, not the registers every dump reads around.
                 const char* volatile onTheStack = (new std::string(sHeapMarker))->data();
                 (void)onTheStack;
-                return sReadAt(reinterpret_cast<const volatile int*>(static_cast<std::uintptr_t>(0x10)));
+                return sReadAt(reinterpret_cast<const volatile std::int32_t*>(static_cast<std::uintptr_t>(0x10)));
             }
             if (mode == "stack-overflow")
                 return sRecurse(0);
@@ -223,43 +224,27 @@ namespace CrashTests
             if (mode == "two-threads")
             {
                 std::thread other(
-                    [] { sReadAt(reinterpret_cast<const volatile int*>(static_cast<std::uintptr_t>(0x10))); });
-                sReadAt(reinterpret_cast<const volatile int*>(static_cast<std::uintptr_t>(0x10)));
+                    [] { sReadAt(reinterpret_cast<const volatile std::int32_t*>(static_cast<std::uintptr_t>(0x10))); });
+                sReadAt(reinterpret_cast<const volatile std::int32_t*>(static_cast<std::uintptr_t>(0x10)));
                 other.join();
                 return 0;
             }
-            if (mode == "fault-under-report")
+            if (mode == "note-table-full")
             {
-                // **A fault on a second thread while the main thread's report is being written**,
-                // which the report's dump took for its own: two dumps are due, each of its own kind
-                // on its own thread. Ordered for a busy machine: a run whose report ended before the
-                // fault came says so, and the matrix runs it again.
-                std::atomic<bool> waiting{ false };
-                std::atomic<bool> ended{ false };
-                Platform::Thread faulter("crash-tests", [&] {
-                    const Crash::NoteScope faulting("faulting under a report");
-                    waiting.store(true, std::memory_order_release);
-                    while (!Crash::isReporting())
-                    {
-                        if (ended.load(std::memory_order_acquire))
-                            return;
-                        std::this_thread::yield();
-                    }
-                    sReadAt(reinterpret_cast<const volatile int*>(static_cast<std::uintptr_t>(0x10)));
-                });
-
-                while (!waiting.load(std::memory_order_acquire))
-                    std::this_thread::yield();
-                Crash::report("crash-tests asked under a fault");
-                ended.store(true, std::memory_order_release);
-                faulter.stop();
-                Log(Debug::Warning) << "crash-tests: the fault missed the report";
-                return sInconclusive;
-            }
-            if (mode == "report")
-            {
-                Crash::report("crash-tests asked");
-                return livedOn();
+                // Each holds a note until the crash, which ends them all.
+                constexpr std::int32_t sCrowd = 70;
+                std::latch crowded(sCrowd);
+                std::vector<std::jthread> crowd;
+                crowd.reserve(sCrowd);
+                for (std::int32_t i = 0; i < sCrowd; ++i)
+                    crowd.push_back(Platform::startThread("crash-tests", [&crowded, i] {
+                        const Crash::NoteScope note("crowding the table as thread {}", i);
+                        crowded.count_down();
+                        for (;;)
+                            std::this_thread::sleep_for(std::chrono::seconds(1));
+                    }));
+                crowded.wait();
+                return sReadAt(reinterpret_cast<const volatile std::int32_t*>(static_cast<std::uintptr_t>(0x10)));
             }
             if (mode == "hang")
             {
@@ -300,10 +285,10 @@ namespace CrashTests
                 // as the late End waits, past the two seconds of them before it, so it still finds the
                 // game drawing.
                 stopUntilHangLogged(folder);
-                frames(20 + sLateEnd / std::chrono::milliseconds(100));
+                frames(20 + static_cast<std::int32_t>(sLateEnd / std::chrono::milliseconds(100)));
                 return livedOn();
             }
-            if (mode == "ended-in-report")
+            if (mode == "ended-at-once")
             {
                 // Frames, and then none ever again: the monitor ends it.
                 frames(5);
@@ -326,7 +311,7 @@ namespace CrashTests
                 stopUntilHangLogged(folder);
                 return livedOn();
             }
-            if (const std::optional<int> ended = runModeOfThisSystem(mode))
+            if (const std::optional<std::int32_t> ended = runModeOfThisSystem(mode))
                 return *ended;
             std::cerr << "crash-tests: no mode " << mode << '\n';
             return 2;
@@ -335,7 +320,10 @@ namespace CrashTests
         /// The summary stream of a minidump, or nothing where it has none.
         std::optional<std::string> summaryOf(const std::filesystem::path& dump)
         {
-            const std::string bytes = contentsOf(dump);
+            const std::optional<std::string> read = contentsOf(dump);
+            if (!read.has_value())
+                return std::nullopt;
+            const std::string& bytes = *read;
             const auto word = [&](std::size_t at) {
                 std::uint32_t value = 0;
                 if (at + 4 <= bytes.size())
@@ -343,7 +331,7 @@ namespace CrashTests
                 return value;
             };
 
-            if (bytes.size() < 32 || bytes.compare(0, 4, "MDMP") != 0)
+            if (bytes.size() < 32 || !bytes.starts_with("MDMP"))
                 return std::nullopt;
 
             const std::uint32_t streams = word(8);
@@ -386,7 +374,7 @@ namespace CrashTests
         {
             // Written once the game is gone, which the monitor outlives: the line that names the
             // package follows the package.
-            if (!follows(folder, "Crash package: "))
+            if (!follows(folder, sPackaged))
                 return "no package was written";
 
             const std::vector<std::filesystem::path> packages = filesIn(folder, { "user data/crashes" }, ".zip");
@@ -412,24 +400,16 @@ namespace CrashTests
                     return "the package's " + name + " is not the dump";
             }
 
-            const std::string named = "Crash package: " + Files::pathToUnicodeString(packages.front());
+            const std::string named = std::string(sPackaged) + Files::pathToUnicodeString(packages.front());
             if (!follows(folder, named))
                 return "the log does not name the package";
             return std::nullopt;
-        }
-
-        /// Whether a run of a mode ended saying it was not given the case it tests, `sInconclusive`.
-        bool inconclusive(const Platform::Process::CommandEnd& ended)
-        {
-            return ended.mSignal == 0 && ended.mExitCode == static_cast<std::uint32_t>(sInconclusive);
         }
 
         /// Whether `mode` left what it must in `folder`, and what it did not where it did not.
         std::optional<std::string> check(
             const Mode& mode, const std::filesystem::path& folder, const Platform::Process::CommandEnd& ended)
         {
-            if (inconclusive(ended))
-                return "no run of " + std::to_string(sInconclusiveRuns) + " gave it the case it tests";
             if (mode.mEndsBy != 0)
             {
                 if (ended.mSignal != mode.mEndsBy && ended.mExitCode != 128u + static_cast<std::uint32_t>(mode.mEndsBy))
@@ -445,6 +425,12 @@ namespace CrashTests
             // Read before anything that waits for the monitor.
             if (mode.mKept && mode.mReports && filesIn(folder, { "user data/crashes" }, ".zip").empty())
                 return "the run ended before its monitor packaged the session";
+            // **Read once the monitor is done with it**: it outlives the game and writes on a thread of
+            // its own, so a game ended the moment its report returned, as `ended-at-once` is, is gone
+            // with the summary still queued, and a log read then has none. A mode that leaves no
+            // package fails below, after the wait, on whatever it lacks.
+            if (mode.mReports)
+                follows(folder, sPackaged);
 
             std::vector<std::string> lines;
             {
@@ -456,21 +442,14 @@ namespace CrashTests
             // A summary line is stamped as the log's are; the part after the stamp is what it says.
             std::vector<std::string> said;
             for (const std::string& line : lines)
-                if (const std::size_t at = line.find("] "); line.starts_with("[") && at != std::string::npos)
+                if (const std::size_t at = line.find("] "); line.starts_with('[') && at != std::string::npos)
                     said.push_back(line.substr(at + 2));
                 else
                     said.push_back(line);
 
-            const auto headed = [](const std::string& line) {
-                return line.starts_with("Crash: ") || line.starts_with("Hang: ") || line.starts_with("Report: ");
-            };
-            // The mode's own summary is the first of its kind: a report it leaves beside it, of
-            // another kind, may come first.
-            const auto kindOf = [](std::string_view line) { return line.substr(0, line.find(": ") + 2); };
-            const auto own = [&](const std::string& line) {
-                return headed(line) && (mode.mAlso.empty() || kindOf(line) != kindOf(mode.mAlso));
-            };
-            const auto first = std::find_if(said.begin(), said.end(), own);
+            const auto headed
+                = [](const std::string& line) { return line.starts_with("Crash: ") || line.starts_with("Hang: "); };
+            const auto first = std::find_if(said.begin(), said.end(), headed);
 
             // `setupLogging` says so in the log and carries on, as the game does, where a mode that
             // reports nothing would then pass without a catcher to have kept quiet.
@@ -486,48 +465,60 @@ namespace CrashTests
                     claimed != said.end())
                     return "the log says a catcher works: " + *claimed;
             }
-            else if (missing != said.end())
-                return *missing;
+            else
+            {
+                if (missing != said.end())
+                    return *missing;
+                // A catcher that started says where its reports go once the log is open: the folder
+                // `OPENMW_CRASH_REPORTS` names, which stands over the configured one `run` hands `setupLogging`.
+                const bool started = std::ranges::any_of(said, [](const std::string& line) {
+                    return line.starts_with("The crash catcher's monitor is process ");
+                });
+                const std::string reports = "Crash reports go to "
+                    + Files::pathToUnicodeString(std::filesystem::absolute(folder)
+                        / (mode.mConfigured ? "configured" : "user data") / "crashes");
+                if (started && std::ranges::find(said, reports) == said.end())
+                    return "the log does not say \"" + reports + "\"";
+            }
 
             if (!mode.mReports)
             {
-                if (first != said.end())
+                // A summary has a thread; the lines the monitor writes of a crash it has no dump of
+                // name none.
+                if (first != said.end() && first->find(" in thread ") != std::string::npos)
                     return "reported what it should not: " + *first;
-                if (!filesIn(folder, { "user data/crashes" }, ".zip").empty())
+                if (!mode.mLogAlone && !filesIn(folder, { "user data/crashes" }, ".zip").empty())
                     return "packaged a session that reported nothing";
+                if (mode.mLogAlone)
+                    if (const std::optional<std::string> wrong = checkPackage(folder, {}, {}))
+                        return wrong;
             }
             else
             {
                 if (first == said.end())
                     return "no summary in the log";
-                if (first->find(mode.mHeadline) != 0)
+                if (!first->starts_with(mode.mHeadline))
                     return "the summary begins \"" + *first + "\", not \"" + std::string(mode.mHeadline) + "\"";
+                // An error in the log, as the game's own are, where a hang the game recovers from is a warning.
+                if (const std::string& stamped = lines[static_cast<std::size_t>(first - said.begin())];
+                    stamped.find(" E] ") == std::string::npos)
+                    return "the summary is not logged as an error: " + stamped;
                 if (!mode.mRaised.empty()
                     && std::none_of(mode.mRaised.begin(), mode.mRaised.end(),
                         [&](std::string_view raised) { return first->find(raised) != std::string::npos; }))
                     return "the summary names none of the exceptions this mode raises: " + *first;
-                const std::size_t due = mode.mAlso.empty() ? 1 : 2;
+                const std::size_t due = 1;
                 if (std::count_if(said.begin(), said.end(),
                         [&](const std::string& line) {
                             return headed(line) && line.find("in thread") != std::string::npos;
                         })
                     != static_cast<std::ptrdiff_t>(due))
-                    return mode.mAlso.empty() ? "not one summary but several" : "not two summaries";
+                    return "not one summary but several";
 
-                // The headline up to its thread, which a dump's own summary carries, and the thread.
+                // The headline up to its thread, which a dump's own summary carries.
                 const auto threadAt
                     = [](const std::string& line) { return std::min(line.find(" in thread"), line.size()); };
-                std::vector<std::string> headlines{ first->substr(0, threadAt(*first)) };
-                if (!mode.mAlso.empty())
-                {
-                    const auto also = std::find_if(said.begin(), said.end(),
-                        [&](const std::string& line) { return line.starts_with(mode.mAlso); });
-                    if (also == said.end())
-                        return "no summary begins \"" + std::string(mode.mAlso) + "\"";
-                    if (also->substr(threadAt(*also)) == first->substr(threadAt(*first)))
-                        return "the two summaries name one thread: " + *first;
-                    headlines.push_back(also->substr(0, threadAt(*also)));
-                }
+                const std::vector<std::string> headlines{ first->substr(0, threadAt(*first)) };
                 const std::string note = "running the mode \"" + std::string(mode.mName) + "\"";
                 const auto noted = std::find_if(said.begin(), said.end(),
                     [&](const std::string& line) { return line.find(note) != std::string::npos; });
@@ -554,7 +545,8 @@ namespace CrashTests
 
                 if (mode.mHeap)
                 {
-                    if (contentsOf(dumps.front()).find(sHeapMarker) == std::string::npos)
+                    const std::optional<std::string> dumped = contentsOf(dumps.front());
+                    if (!dumped.has_value() || dumped->find(sHeapMarker) == std::string::npos)
                         return "the heap the crashing stack points at is not in the dump";
                 }
 
@@ -581,7 +573,7 @@ namespace CrashTests
         {
             std::filesystem::path mFolder;
             std::optional<std::string> mWrong;
-            std::chrono::milliseconds mTook;
+            std::chrono::milliseconds mTook{};
         };
 
         Outcome runMode(const std::filesystem::path& self, const std::filesystem::path& root, const Mode& mode)
@@ -592,17 +584,11 @@ namespace CrashTests
             };
 
             const auto start = std::chrono::steady_clock::now();
-            Platform::Process::CommandEnd ended;
-            for (int run = 0; run < sInconclusiveRuns; ++run)
-            {
-                std::filesystem::remove_all(folder);
-                std::filesystem::create_directories(folder);
-                ended = Platform::Process::runShell(word(self) + " " + std::string(mode.mName) + " " + word(folder)
-                    + " <" + std::string(nullDevice()) + " >" + word(folder / "stdout.txt") + " 2>"
-                    + word(errorsIn(folder)));
-                if (!inconclusive(ended))
-                    break;
-            }
+            std::filesystem::remove_all(folder);
+            std::filesystem::create_directories(folder);
+            const Platform::Process::CommandEnd ended
+                = Platform::Process::runShell(word(self) + " " + std::string(mode.mName) + " " + word(folder) + " <"
+                    + std::string(nullDevice()) + " >" + word(folder / "stdout.txt") + " 2>" + word(errorsIn(folder)));
 
             const auto took
                 = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
@@ -610,20 +596,19 @@ namespace CrashTests
             return Outcome{ .mFolder = folder, .mWrong = check(mode, folder, ended), .mTook = took };
         }
 
-        int matrix(const std::filesystem::path& self, const std::filesystem::path& root)
+        std::int32_t matrix(const std::filesystem::path& self, const std::filesystem::path& root)
         {
-            // **Side by side, because the modes wait rather than work.** Each is a process with a
-            // folder of its own, and six of them stand still for seconds while a hang limit passes:
-            // one after another the matrix took 36 s, and side by side it takes its longest mode's 8.
-            // `runShell` is `std::system`, which glibc and the MSVC runtime make safe to call from
-            // several threads; POSIX does not promise it, and where a libc locks it, this is serial.
+            // **Side by side, because the modes wait rather than work.** Each is a process with its own folder, and
+            // six of them stand still for seconds while a hang limit passes: serially the matrix took 36 s, side by
+            // side its longest mode's 8. `runShell` is `std::system`, which glibc and the MSVC runtime make safe
+            // to call from several threads; POSIX does not promise it, and where a libc locks it, this is serial.
             const std::vector<Mode> modes = modesOfThisSystem();
             std::vector<Outcome> outcomes(modes.size());
             {
-                std::vector<Platform::Thread> running;
+                std::vector<std::jthread> running;
                 running.reserve(modes.size());
                 for (std::size_t at = 0; at < modes.size(); ++at)
-                    running.emplace_back("crash mode", [&, at] {
+                    running.push_back(Platform::startThread("crash mode", [&, at] {
                         // **A check that throws fails its mode, and says what threw**: on a thread of
                         // its own it would end the matrix with an abort that names nothing, which a
                         // gate once saw and no run since has shown.
@@ -637,10 +622,10 @@ namespace CrashTests
                                 .mWrong = std::string("the check threw: ") + thrown.what(),
                                 .mTook = {} };
                         }
-                    });
+                    }));
             }
 
-            int failed = 0;
+            std::int32_t failed = 0;
             for (std::size_t at = 0; at < modes.size(); ++at)
             {
                 const Mode& mode = modes[at];
@@ -665,22 +650,25 @@ namespace CrashTests
         }
     }
 
-    int livedOn()
+    std::int32_t livedOn()
     {
         Log(Debug::Info) << "crash-tests lived on";
         return 0;
     }
 
-    std::string contentsOf(const std::filesystem::path& path)
+    std::optional<std::string> contentsOf(const std::filesystem::path& path)
     {
-        std::ifstream file(path, std::ios::binary);
-        return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        std::string contents;
+        if (!Platform::readWhole(path, contents, Platform::sUnbounded).isOk())
+            return std::nullopt;
+        return contents;
     }
 }
 
-int main(int argc, char* argv[])
+int main(std::int32_t argc, char* argv[])
 {
-    Crash::runMonitorIfAsked(argc, argv);
+    if (const std::optional<std::int32_t> monitored = Crash::runMonitorIfAsked(argc, argv))
+        return *monitored;
 
     if (argc == 3 && std::string_view(argv[1]) == "--matrix")
         return CrashTests::matrix(std::filesystem::absolute(argv[0]), std::filesystem::absolute(argv[2]));
@@ -698,8 +686,8 @@ int main(int argc, char* argv[])
             Platform::Process::setEnvironment("OPENMW_CRASH_END", after->spell().c_str());
         CrashTests::prepareModeOfThisSystem(mode);
 
-        const int ended = Debug::wrapApplication(
-            [](int, char* arguments[]) {
+        const std::int32_t ended = Debug::wrapApplication(
+            [](std::int32_t, char* arguments[]) {
                 return CrashTests::run(arguments[1], std::filesystem::absolute(arguments[2]));
             },
             argc, argv, "crash-tests");

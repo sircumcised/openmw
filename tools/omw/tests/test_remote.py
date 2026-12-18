@@ -1,7 +1,23 @@
+import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from unittest import mock
 
-from omw.remote import build_refusal, fetch_note, lacking, linked, remote_line, remote_script, sonames
+from omw.remote import (
+    EnvSplit,
+    build_refusal,
+    lacking,
+    linked,
+    make_parents,
+    remote_line,
+    remote_script,
+    sonames,
+    split_env,
+)
+from omw import remotewindows
+from omw.exitstatus import ExitStatus
+from omw.remoteended import Fetched, RemoteEnded, fetched, remove_files
+from omw.remotewindows import WindowsRun, cmd_quote, is_windows, task_definition, windows_args, windows_script
 from omw.system import WINDOWS, Refusal
 
 
@@ -43,13 +59,69 @@ class BuildFolderTest(unittest.TestCase):
                          "remote: ssh reached no shell on user@host, as it says above")
         self.assertEqual(build_refusal("user@host", parent, 1),
                          "user@host cannot write /home/user/Projects/openmw, where the build goes: make it once there "
-                         "with `sudo mkdir -p /home/user/Projects/openmw && sudo chown $USER: /home/user/Projects/openmw`")
+                         "with `sudo mkdir -p /home/user/Projects/openmw && "
+                         "sudo chown $USER: /home/user/Projects/openmw`")
 
-    def test_a_file_the_run_did_not_write_is_told_from_a_copy_that_failed(self):
-        self.assertEqual(fetch_note(0), "")
-        self.assertEqual(fetch_note(23), " was not written there")
-        self.assertEqual(fetch_note(255), " could not be brought back: rsync exited 255")
-        self.assertEqual(fetch_note(12), " could not be brought back: rsync exited 12")
+    def test_the_folders_the_outputs_come_back_into_are_made_before_the_run_and_one_that_cannot_be_is_refused(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            make_parents([root / "a" / "b" / "tour", root / "c" / "shot.png", root / "flat"])
+            self.assertTrue((root / "a" / "b").is_dir())
+            self.assertTrue((root / "c").is_dir())
+            self.assertFalse((root / "a" / "b" / "tour").exists(), "the output itself is the run's to write")
+            (root / "file").write_text("")
+            with self.assertRaisesRegex(Refusal, "where tour comes back to, cannot be made here"):
+                make_parents([root / "file" / "deeper" / "tour"])
+
+    def test_a_file_the_run_did_not_write_is_asked_of_the_host_and_never_read_off_the_copy(self):
+        copies: list[int] = []
+
+        def copy(status: int):
+            def run() -> int:
+                copies.append(status)
+                return status
+            return run
+
+        self.assertIs(fetched(0, copy(0)), Fetched.BROUGHT)
+        # rsync's 23 was once read as "not written": a partial transfer of a file that is there is a copy that failed.
+        self.assertIs(fetched(0, copy(23)), Fetched.FAILED)
+        self.assertEqual(copies, [0, 23])
+        self.assertIs(fetched(1, copy(0)), Fetched.ABSENT)
+        self.assertIs(fetched(255, copy(0)), Fetched.FAILED, "ssh could not ask")
+        self.assertEqual(copies, [0, 23], "nothing is copied that the host did not say is there")
+
+    def test_a_run_that_passed_there_fails_here_where_what_it_wrote_did_not_come_back(self):
+        # Whatever the line names: the words are checked with a path as this system spells it.
+        record, pictures = Path("/desk/out/record.jsonl"), Path("/desk/out/shots")
+        whole = RemoteEnded(ExitStatus.PASSED, ((record, Fetched.BROUGHT), (pictures, Fetched.ABSENT)))
+        self.assertEqual(whole.code(), ExitStatus.PASSED, "what the run wrote none of is no failure of the copy")
+        self.assertEqual(whole.said(), "remote: /desk/out/record.jsonl\n"
+                                       "remote: /desk/out/shots was not written there")
+
+        lost = RemoteEnded(ExitStatus.PASSED, ((record, Fetched.FAILED), (pictures, Fetched.BROUGHT)))
+        self.assertEqual(lost.code(), ExitStatus.FAILED)
+        self.assertEqual(lost.said(), "remote: /desk/out/record.jsonl could not be brought back\n"
+                                      "remote: /desk/out/shots\n"
+                                      "remote: the run passed there and fails here, for what it wrote and this "
+                                      "machine lacks")
+
+        # A run that ended otherwise keeps its own class, a signal's among them.
+        for status in (ExitStatus.DIFFERED, ExitStatus.REFUSED, ExitStatus.FAILED, 139):
+            with self.subTest(status=status):
+                ended = RemoteEnded(status, ((record, Fetched.FAILED),))
+                self.assertEqual(ended.code(), status)
+                self.assertEqual(ended.said(), "remote: /desk/out/record.jsonl could not be brought back")
+        self.assertEqual(RemoteEnded(ExitStatus.PASSED, ()).said(), "")
+
+    def test_a_file_of_the_run_before_is_removed_before_the_run_and_a_folder_is_left(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            (root / "record.jsonl").write_text("the run before\n")
+            (root / "shots").mkdir()
+            (root / "shots" / "kept.png").write_text("another run's\n")
+            remove_files([root / "record.jsonl", root / "shots", root / "never-written.txt"])
+            self.assertFalse((root / "record.jsonl").exists())
+            self.assertTrue((root / "shots" / "kept.png").is_file())
 
 
 # The two machines' paths are one Linux path, and `remote` refuses on Windows: there `Path` spells
@@ -75,6 +147,11 @@ class RemoteLineTest(unittest.TestCase):
         self.assertEqual(remote_line(["--keys=../keys.txt"], "film", Path("/desk/tree/sub")).inputs,
                          [Path("/desk/tree/keys.txt")])
 
+    def test_a_folder_of_shaders_is_carried_as_what_the_run_reads(self):
+        line = remote_line(["--shaders", "cand/shaders"], "bench", Path("/desk/tree"))
+        self.assertEqual(line.inputs, [Path("/desk/tree/cand/shaders")])
+        self.assertEqual(line.args, ["--shaders=/desk/tree/cand/shaders", "--window=false"])
+
     def test_a_switch_that_names_no_path_or_a_path_only_this_machine_has_is_refused(self):
         for line in (["--json"], ["--perf-control=/tmp/fifo"]):
             with self.subTest(line=line), self.assertRaises(Refusal):
@@ -84,15 +161,22 @@ class RemoteLineTest(unittest.TestCase):
 @unittest.skipIf(WINDOWS, "remote is Linux's")
 class RemoteScriptTest(unittest.TestCase):
     def test_the_run_is_the_harness_under_its_libraries_and_a_measured_one_holds_the_clock(self):
-        folder = Path("/home/me/tree/build-release")
+        folder = Path("/home/me/tree/out/release")
         script = remote_script(folder, "bench", ["--views=a b"], measured=True)
         lines = script.splitlines()
-        self.assertEqual(lines[1], "cd /home/me/tree/build-release")
-        self.assertIn("LD_LIBRARY_PATH=/home/me/tree/build-release/remote-lib", lines[2])
+        self.assertEqual(lines[1], "cd /home/me/tree/out/release")
+        self.assertIn("LD_LIBRARY_PATH=/home/me/tree/out/release/remote-lib", lines[2])
         self.assertIn("WAYLAND_DISPLAY=wayland-0 SDL_VIDEO_DRIVER=wayland", lines[3])
         self.assertIn("else export SDL_VIDEO_DRIVER=offscreen", lines[3])
         self.assertEqual(lines[-1], "./openmw-rtxtool bench '--views=a b'")
         self.assertIn("GpuPerformanceLevel s manual", script)
+        # Said held only where both properties were set, and said not to be where either was refused.
+        held = lines.index('  if gpu set-property GpuPerformanceLevel s manual && gpu set-property ManualGpuClock '
+                           'u "$top"; then')
+        self.assertIn("the GPU clock held at $top MHz", lines[held + 1])
+        self.assertEqual(lines[held + 2], "  else")
+        self.assertIn("the GPU clock was NOT held", lines[held + 3])
+        self.assertEqual(lines[held + 4:held + 6], ["  fi", "fi"])
         # Put back on the way out, which an exec would never reach.
         self.assertIn("trap 'gpu set-property GpuPerformanceLevel s \"$level\"; [ \"$level\" = manual ]", script)
         self.assertNotIn("exec ", script)
@@ -100,6 +184,175 @@ class RemoteScriptTest(unittest.TestCase):
         unmeasured = remote_script(folder, "shot", [], measured=False)
         self.assertNotIn("steamos", unmeasured.lower())
         self.assertEqual(unmeasured.splitlines()[-1], "./openmw-rtxtool shot")
+
+
+class EnvironmentTest(unittest.TestCase):
+    def test_the_environment_ahead_of_the_verb_is_split_off_in_either_form_and_a_bad_word_refused(self):
+        split = split_env(["--env", "GLIBC_TUNABLES=glibc.malloc.mmap_threshold=262144", "--env=A=", "tour", "--env=x"])
+        self.assertEqual(split.env, [("GLIBC_TUNABLES", "glibc.malloc.mmap_threshold=262144"), ("A", "")])
+        self.assertEqual(split.words, ["tour", "--env=x"])
+        self.assertEqual(split_env(["bench"]), EnvSplit(env=[], words=["bench"]))
+        for bad in (["--env"], ["--env", "NOVALUE", "tour"], ["--env", "1A=b", "tour"], ["--env", "A-B=c", "tour"]):
+            with self.subTest(bad=bad), self.assertRaises(Refusal):
+                split_env(bad)
+
+    @unittest.skipIf(WINDOWS, "remote is the desk's")
+    def test_a_linux_run_exports_the_environment_quoted(self):
+        script = remote_script(Path("/t/out/release"), "tour", [], measured=False, env=[("A", "x y"), ("B", "")])
+        self.assertIn("export A='x y'", script.splitlines())
+        self.assertIn("export B=''", script.splitlines())
+
+
+class WindowsHostTest(unittest.TestCase):
+    def test_cmd_echoes_windows_and_a_posix_shell_echoes_the_word(self):
+        self.assertTrue(is_windows("Windows_NT\r\n"))
+        self.assertFalse(is_windows("%OS%\n"))
+        self.assertFalse(is_windows(""))
+
+    def test_a_word_is_quoted_only_where_cmd_would_split_or_read_it(self):
+        self.assertEqual(cmd_quote("--frames=200"), "--frames=200")
+        self.assertEqual(cmd_quote("C:\\Users\\me\\My Games"), '"C:\\Users\\me\\My Games"')
+        self.assertEqual(cmd_quote('a"b'), '"a""b"')
+        self.assertEqual(cmd_quote("100%"), '"100%%"')
+        self.assertEqual(cmd_quote(""), '""')
+
+    @unittest.skipIf(WINDOWS, "the line's paths are this desk's")
+    def test_the_lines_paths_are_mapped_into_the_runs_folder_and_the_script_ends_in_its_status(self):
+        run = WindowsRun(PureWindowsPath("C:/Users/me/.cache/omw-remote/abc"))
+        out = Path("/home/me/runs/deck/pbr")
+        self.assertEqual(windows_args(["--out=/home/me/runs/deck/pbr", "--window=false", "--out-x=/y"], [out], run),
+                         ["--out=C:\\Users\\me\\.cache\\omw-remote\\abc\\files\\pbr", "--window=false",
+                          "--out-x=/y"])
+        script = windows_script(PureWindowsPath("C:/Users/me/Projects/openmw/out/release"), run, "tour",
+                                ["--config=C:\\My Games\\pbr"], [("GLIBC_TUNABLES", "x=1")]).split("\r\n")
+        self.assertEqual(script[0], "@echo off")
+        self.assertEqual(script[1], "cd /d C:\\Users\\me\\Projects\\openmw\\out\\release")
+        self.assertEqual(script[2], 'set "GLIBC_TUNABLES=x=1"')
+        self.assertEqual(script[3], 'openmw-rtxtool.exe tour "--config=C:\\My Games\\pbr" > '
+                                    "C:\\Users\\me\\.cache\\omw-remote\\abc\\log.txt 2>&1")
+        self.assertEqual(script[4], "echo %ERRORLEVEL% > C:\\Users\\me\\.cache\\omw-remote\\abc\\done.txt")
+        self.assertEqual(script[5], "")
+
+    def test_a_commit_the_clone_holds_is_checked_out_with_no_bundle_and_one_it_lacks_comes_as_one(self):
+        # An ancestor of what the clone stands at is held there, and its bundle would be empty, which git refuses.
+        class Host:
+            host = "win"
+            profile = PureWindowsPath("C:/Users/me")
+
+            def __init__(self, held):
+                self.held = held
+                self.lines = []
+
+            def cmd(self, line):
+                self.lines.append(line)
+                return "" if "status" in line else "b" * 40
+
+            def call(self, line):
+                self.lines.append(line)
+                return 0 if self.held else 1
+
+            def put(self, local, remote):
+                self.lines.append("put")
+
+        def git(command):
+            return "a" * 40 if command == ["rev-parse", "HEAD"] else ""
+
+        tree = PureWindowsPath("C:/Users/me/Projects/openmw")
+        holding = Host(held=True)
+        with mock.patch.object(remotewindows, "run") as bundled:
+            self.assertEqual(remotewindows.bring_commit(holding, tree, git), "a" * 40)
+        bundled.assert_not_called()
+        self.assertNotIn("put", holding.lines)
+        self.assertTrue(holding.lines[-1].endswith(f"git checkout -q --detach {'a' * 40}"))
+
+        lacking = Host(held=False)
+        with (mock.patch.object(remotewindows, "run") as bundled,
+              mock.patch.object(remotewindows.subprocess, "run", return_value=mock.Mock(returncode=0)),
+              mock.patch.object(Path, "unlink")):
+            remotewindows.bring_commit(lacking, tree, git)
+        bundled.assert_called_once()
+        self.assertIn("put", lacking.lines)
+        # Forced, as the ref stands at whatever another tree brought last, which need not be an ancestor.
+        self.assertTrue(any(line.endswith(" +HEAD:refs/omw/remote") for line in lacking.lines))
+        self.assertTrue(lacking.lines[-1].endswith(f"git checkout -q --detach {'a' * 40}"))
+
+    def test_the_task_runs_its_script_in_the_logged_on_session_at_an_interactive_programs_priority(self):
+        # Priority 4 is the normal class at normal I/O and memory priority, where the scheduler's default 7 is a
+        # background task's; a path's ampersand is escaped, and no declaration names an encoding.
+        self.assertEqual(task_definition(PureWindowsPath("C:/Users/me/a & b/run.cmd")),
+                         '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n'
+                         "  <Principals>\n"
+                         '    <Principal id="Author">\n'
+                         "      <LogonType>InteractiveToken</LogonType>\n"
+                         "    </Principal>\n"
+                         "  </Principals>\n"
+                         "  <Settings>\n"
+                         "    <Priority>4</Priority>\n"
+                         "  </Settings>\n"
+                         '  <Actions Context="Author">\n'
+                         "    <Exec>\n"
+                         "      <Command>C:\\Users\\me\\a &amp; b\\run.cmd</Command>\n"
+                         "    </Exec>\n"
+                         "  </Actions>\n"
+                         "</Task>\n")
+
+    def test_the_task_is_made_from_its_definition_and_deleted_however_the_wait_ends(self):
+        lines = []
+        written = {}
+
+        class Host:
+            host = "win"
+            profile = PureWindowsPath("C:/Users/me")
+
+            def __init__(self, *_):
+                pass
+
+            def cmd(self, line):
+                lines.append(line)
+                return ""
+
+            def call(self, _line):
+                return 0
+
+            def exists(self, path):
+                return path.name == ".git"
+
+            def write(self, remote, text):
+                written[remote.name] = (remote, text)
+
+        with (mock.patch.object(remotewindows, "WindowsHost", Host),
+              mock.patch.object(remotewindows, "bring_commit", return_value="0" * 40),
+              mock.patch.object(remotewindows, "RUN_LIMIT_S", 0),
+              mock.patch("builtins.print"),
+              self.assertRaises(Refusal)):
+            remotewindows.remote_windows("ssh", "scp", "win", "release", "tour", [], [], [], [], lambda _: "")
+        task, definition = written["task.xml"]
+        script, _ = written["run.cmd"]
+        self.assertEqual(definition, task_definition(script))
+        self.assertEqual(lines[-3:], [f"schtasks /create /tn omw-remote /xml {task} /f",
+                                      "schtasks /run /tn omw-remote",
+                                      "schtasks /delete /tn omw-remote /f"])
+
+    def test_each_tree_builds_in_a_clone_of_its_folders_name_and_one_the_host_lacks_is_refused(self):
+        asked = []
+
+        class Host:
+            host = "win"
+            profile = PureWindowsPath("C:/Users/me")
+
+            def __init__(self, *_):
+                pass
+
+            def exists(self, path):
+                asked.append(path)
+                return False
+
+        with (mock.patch.object(remotewindows, "WindowsHost", Host),
+              mock.patch.object(remotewindows, "ROOT", Path("/home/me/Projects/openmw-base")),
+              self.assertRaises(Refusal) as refused):
+            remotewindows.remote_windows("ssh", "scp", "win", "release", "bench", [], [], [], [], lambda _: "")
+        self.assertEqual(asked, [PureWindowsPath("C:/Users/me/Projects/openmw-base/.git")])
+        self.assertIn("C:\\Users\\me\\Projects\\openmw-base", str(refused.exception))
 
 
 if __name__ == "__main__":

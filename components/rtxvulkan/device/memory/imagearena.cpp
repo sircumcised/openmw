@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <numeric>
-#include <utility>
 
 #include <components/rtx/common/error.hpp>
 #include <components/rtxvulkan/device/device.hpp>
@@ -53,7 +52,7 @@ namespace Rtx
             return;
 
         const Laid laid = layOutOn(device, declared);
-        mMemory = device.getMemory().take(laid.mWhole, MemoryUse::Frame);
+        mMemory = device.getMemory().take(laid.mWhole, MemoryUse::Frame, "the frame's image arena");
 
         mImages.reserve(declared.size());
         mFirstUses.reserve(declared.size());

@@ -1,10 +1,12 @@
 #include "loadbook.hpp"
 
+#include <cstdint>
+
+#include <components/misc/concepts.hpp>
+
 #include "esmreader.hpp"
 #include "esmwriter.hpp"
-
-#include <components/esm3/loadskil.hpp>
-#include <components/misc/concepts.hpp>
+#include "loadskil.hpp"
 
 namespace ESM
 {
@@ -13,7 +15,7 @@ namespace ESM
         struct EsmBKDTstruct
         {
             float mWeight;
-            int32_t mValue, mIsScroll, mSkillId, mEnchant;
+            std::int32_t mValue, mIsScroll, mSkillId, mEnchant;
         };
 
         void toBinary(const Book::BKDTstruct& src, EsmBKDTstruct& dst)
@@ -35,17 +37,20 @@ namespace ESM
         }
     }
 
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
     template <Misc::SameAsWithoutCvref<EsmBKDTstruct> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         f(v.mWeight, v.mValue, v.mIsScroll, v.mSkillId, v.mEnchant);
     }
 
     template <Misc::SameAsWithoutCvref<Book::BKDTstruct> T>
-    void decompose(T&& v, const auto& f)
+    static void decompose(T&& v, const auto& f)
     {
         f(v.mWeight, v.mValue, v.mIsScroll, v.mEnchant);
     }
+    // NOLINTEND(misc-use-anonymous-namespace)
 
     void Book::load(ESMReader& esm, bool& isDeleted)
     {
@@ -73,7 +78,7 @@ namespace ESM
                 {
                     if (esm.getFormatVersion() <= MaxFixedStatsFormatVersion)
                     {
-                        EsmBKDTstruct data;
+                        EsmBKDTstruct data{};
                         esm.getSubComposite(data);
                         fromBinary(data, mData);
                     }
@@ -126,7 +131,7 @@ namespace ESM
         esm.writeHNOCString("FNAM", mName);
         if (esm.getFormatVersion() <= MaxFixedStatsFormatVersion)
         {
-            EsmBKDTstruct data;
+            EsmBKDTstruct data{};
             toBinary(mData, data);
             esm.writeNamedComposite("BKDT", data);
         }

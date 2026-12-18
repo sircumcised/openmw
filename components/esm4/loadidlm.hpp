@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_IDLM_H
-#define ESM4_IDLM_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -44,15 +43,15 @@ namespace ESM4
     struct IdleMarker
     {
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
         ESM::GameFormat mGameFormat = ESM::GameFormat::Unknown; // assumed per-file from context clues
 
         std::string mEditorId;
         ESM::Path mModel;
 
-        std::uint8_t mIdleFlags;
-        std::uint8_t mIdleCount;
-        float mIdleTimer;
+        std::uint8_t mIdleFlags{};
+        std::uint8_t mIdleCount{};
+        float mIdleTimer{};
         std::vector<ESM::FormId> mIdleAnim;
 
         void load(ESM4::Reader& reader);
@@ -62,5 +61,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_IDLM4;
     };
 }
-
-#endif // ESM4_IDLM_H

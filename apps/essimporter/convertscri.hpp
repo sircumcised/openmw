@@ -1,9 +1,8 @@
-#ifndef OPENMW_ESSIMPORT_CONVERTSCRI_H
-#define OPENMW_ESSIMPORT_CONVERTSCRI_H
-
-#include "importscri.hpp"
+#pragma once
 
 #include <components/esm3/locals.hpp>
+
+#include "importscri.hpp"
 
 namespace ESSImport
 {
@@ -12,5 +11,3 @@ namespace ESSImport
     void convertSCRI(const SCRI& scri, ESM::Locals& locals);
 
 }
-
-#endif

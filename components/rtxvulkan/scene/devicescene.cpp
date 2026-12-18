@@ -4,9 +4,11 @@
 #include <cstdint>
 #include <vector>
 
+#include <components/rtx/renderer/scenestats.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
 #include <components/rtx/shaders/scene.h>
-#include <components/rtxvulkan/device/commands.hpp>
+#include <components/rtxvulkan/device/memory/batch.hpp>
+#include <components/rtxvulkan/device/memory/uploads.hpp>
 
 #include "placing.hpp"
 #include "scenepasses.hpp"
@@ -18,70 +20,56 @@ namespace Rtx
     {
         /// The rows both halves are built from, made before either: `makeInstanceRecords` fills a
         /// vector, and a member is initialised from a value.
-        std::vector<InstanceRecord> recordsOf(const SceneDesc& scene)
+        RowVector<InstanceRecord, PlacementIndex> recordsOf(const SceneDesc& scene)
         {
-            std::vector<InstanceRecord> records;
+            RowVector<InstanceRecord, PlacementIndex> records;
             makeInstanceRecords(scene, records);
             return records;
         }
 
-        std::vector<Index> everyMeshOf(const SceneDesc& scene)
+        std::vector<MeshIndex> everyMeshOf(const SceneDesc& scene)
         {
-            std::vector<Index> every;
-            everyIndexBelow(scene.meshes().getRows().size(), every);
+            std::vector<MeshIndex> every;
+            everyRowInto(scene.meshes().getRows().size(), every);
             return every;
         }
     }
 
     DeviceScene::DeviceScene(const Device& device, Batch& batch, const ScenePasses& passes, TextureArrival& arrival,
-        const SceneDesc& scene, std::span<const TextureData> textures, const std::uint32_t anisotropy,
-        const SceneRoom& room)
+        const SceneDesc& scene, const std::uint32_t anisotropy, const SceneRoom& room)
         : mPasses(passes)
         , mRecords(recordsOf(scene))
         , mEveryMesh(everyMeshOf(scene))
         , mAcceleration(device, batch, scene, mEveryMesh, sFrameSlots, room.mPlacements)
-        , mBuffers(device, batch, scene, mEveryMesh, mRecords, sFrameSlots, room)
+        , mBuffers(device, batch, scene, mEveryMesh, mRecords.rows(), sFrameSlots, room)
         , mSkinTables(device, batch, scene, mEveryMesh, sFrameSlots, room)
         , mTextures(device, batch, passes.mTextureLayout, passes.mTextures, arrival,
               static_cast<std::uint32_t>(scene.textures().getRows().size()), anisotropy)
     {
-        // Posed before it is built. The structures are built over the first copy of the
-        // positions, and a skinned body's bind pose is not where the body is; the pass writes the
-        // pose into that copy and the build then reads it. **And into every other copy**, which the
-        // trace reads a body's motion against: a copy left in the bind pose until a placement wrote
-        // it threw every body from its bind pose on the first frame traced off the first copy.
-        //
-        // **Every body owed, and not the walk's deformed ones alone**: the walk names a pose only
-        // where it changed, so a scene built again while its bodies stand still — the world a change
-        // of mode let go — named none, and every body stood in its bind pose in both copies.
+        // Posed before it is built: the structures are built over the first copy of the positions
+        // and a skinned body's bind pose is not where the body is. Into every other copy as well,
+        // which the trace reads a body's motion against, or every body would be thrown from its bind
+        // pose on the first frame traced off the first copy. Every body owed, not the walk's deformed
+        // ones alone: the walk names a pose only where it changed, so a scene built again while its
+        // bodies stand still would name none.
+        Uploads uploads(batch);
         mAcceleration.getPoses().write(mEveryMesh);
         for (std::uint32_t copy = 0; copy < mAcceleration.getPoses().count(); ++copy)
-            mPasses.mSkin.record(batch.getCommands(), skinning(scene, FrameSlot{ copy }));
-        mAcceleration.build(
-            batch, scene, mEveryMesh, mRecords, mBuffers.getPositions(), mPasses.mTopLevelPack, mRefusals);
-        mTextures.write(batch, mPasses.mTextures, arrival, textures, mRefusals);
+            mPasses.mSkin.record(batch.getCommands(), skinning(scene, FrameSlot{ copy }), uploads);
+        mAcceleration.build(batch, uploads, scene, mRecords.rows(), mPasses.mTopLevelPack);
+
         mBuiltMeshes = scene.meshes().getRevision();
-        mReleasedFreed = scene.meshes().getFreedCount();
         mBuiltStructure = scene.getStructureRevision();
         mBuiltFrom = scene.getIdentity();
         mCounts = scene.placements().getCounts();
+        mOrigin = scene.getOrigin();
 
         // The first copy's set, which the first frame binds before any placement pays it.
-        mTextures.sync(FrameSlot{});
+        mTextures.sync(FrameSlot{}, uploads);
 
         // And the ground that arrived flattened, off that copy: a scene built from nothing is
         // traced before any placement, and a composite stood empty is undefined until baked.
-        bakeGround(batch.getCommands(), FrameSlot{}, nullptr);
-    }
-
-    void DeviceScene::releaseFreed(const SceneDesc& scene)
-    {
-        const std::uint64_t freed = scene.meshes().getFreedCount();
-        if (freed == mReleasedFreed)
-            return;
-
-        mAcceleration.release(scene.meshes().getFreed());
-        mReleasedFreed = freed;
+        bakeGround(batch.getCommands(), FrameSlot{}, nullptr, uploads);
     }
 
     Skinning DeviceScene::skinning(const SceneDesc& scene, const FrameSlot slot, GpuTimer* const timer)
@@ -106,24 +94,31 @@ namespace Rtx
         tables.mTextureTexels = mTextures.getTexelsAddress(slot);
     }
 
-    bool DeviceScene::bakeGround(const VkCommandBuffer commands, const FrameSlot slot, GpuTimer* const timer)
+    bool DeviceScene::bakeGround(
+        const VkCommandBuffer commands, const FrameSlot slot, GpuTimer* const timer, Uploads& uploads)
     {
+        // The tables the bake reads, written ahead of it.
+        uploads.order();
+
         Shaders::GpuTables tables{};
         describeTables(slot, tables);
         return mTextures.bakeComposites(commands, mPasses.mGround, slot, tables, timer);
     }
 
-    void DeviceScene::extend(Batch& batch, TextureArrival& arrival, const SceneDesc& scene,
-        std::span<const TextureData> arrived, GpuTimer* const timer)
+    void DeviceScene::extend(const Extending& extending, const SceneDesc& scene, std::span<const ResidencyOp> ops)
     {
         assert(scene.getIdentity() == mBuiltFrom && "an extension of a scene this slot was not built from");
 
-        mRefusals.clear();
-        releaseFreed(scene);
-
-        if (scene.meshes().getRevision() != mBuiltMeshes)
-        {
+        // **The buffers stage both kinds of arrival**: a material's layer and mask runs arrive without a mesh where
+        // the mesh it stands on is one the scene holds already — a cell's flat ground, which one geometry is one mesh
+        // of (`SceneDesc::addMesh`).
+        Batch& batch = extending.mBatch;
+        GpuTimer* const timer = extending.mTimer;
+        const bool meshesArrived = scene.meshes().getRevision() != mBuiltMeshes;
+        if (meshesArrived || scene.materials().getRunRevision() != mBuiltStructure.mMaterialRuns)
             mBuffers.extend(batch, scene);
+        if (meshesArrived)
+        {
             mSkinTables.extend(batch, scene);
             mAcceleration.extend(batch, scene);
 
@@ -131,11 +126,18 @@ namespace Rtx
             // the build reads — and only the meshes that arrived, over the rows `SkinTables::extend`
             // staged. `SkinPass::recordArrived` says why it may not be every mesh the copy owes.
             mPasses.mSkin.recordArrived(batch.getCommands(), skinning(scene, FrameSlot{}), scene.meshes().getArrived());
-            mAcceleration.buildArrived(batch, scene, mBuffers.getPositions(), timer, mRefusals);
             mBuiltMeshes = scene.meshes().getRevision();
         }
+        mAcceleration.standStructures(batch, extending.mArena, scene, mBuffers.getPositions(), timer, ops);
 
-        mTextures.write(batch, mPasses.mTextures, arrival, arrived, mRefusals);
+        // Every slot the table took since draws the stand-in, and then residency's operations.
+        mTextures.reserve(scene.textures().getRows().size());
+        mTextures.execute(TextureArray::Executing{ .mBatch = batch,
+                              .mPasses = mPasses.mTextures,
+                              .mArrival = extending.mArrival,
+                              .mArena = extending.mArena,
+                              .mTimer = timer },
+            ops);
 
         mBuiltStructure = scene.getStructureRevision();
     }
@@ -144,43 +146,41 @@ namespace Rtx
     {
         assert(scene.getIdentity() == mBuiltFrom && "a placement of a scene this slot was not built from");
 
-        // What the scene let go of, given back here too: walking away from a ring frees its meshes
-        // and nothing arrives to take them over until the next ring, so a frame that only places
-        // is the one that must not hold their structures.
-        releaseFreed(scene);
-
         // Once, for the slots that changed, and both halves read it: a nine-by-nine exterior is
         // fifty thousand rows with a matrix inverse apiece, and a frame changes a hundred.
         updateInstanceRecords(scene, mRecords, mChangedRecords);
 
         // The descriptors this copy's set owes, now that nothing on the queue reads it.
-        mTextures.sync(placing.mSlot);
+        mTextures.sync(placing.mSlot, placing.mUploads);
 
         // The pose first, because the refit reads it. Every skinned body and morphed face this
         // copy owes is computed into it here, and the barrier the pass ends in is what the refit
         // and the trace wait on.
-        const bool posed = mPasses.mSkin.record(placing.mCommands, skinning(scene, placing.mSlot, placing.mTimer));
+        const bool posed
+            = mPasses.mSkin.record(placing.mCommands, skinning(scene, placing.mSlot, placing.mTimer), placing.mUploads);
 
-        const bool built = mAcceleration.place(scene, mRecords, mChangedRecords, mPasses.mTopLevelPack, placing);
+        const bool built = mAcceleration.place(scene, mRecords.rows(), mChangedRecords, mPasses.mTopLevelPack, placing);
 
-        // Nothing to report, because nothing here is recorded: the tables are host-visible and the
-        // submit that follows makes them visible. Only what a moving world changed — rebuilding all
-        // of it is tens of milliseconds on a nine-by-nine region.
-        mBuffers.place(scene, mRecords, mChangedRecords, placing.mSlot);
+        // Nothing to report, because nothing here is recorded into the placement: the tables are
+        // host-written, and the uploads' order ahead of the trace makes them visible to it. Only
+        // what a moving world changed — rebuilding all of it is tens of milliseconds on a
+        // nine-by-nine region.
+        mBuffers.place(scene, mRecords.rows(), mChangedRecords, placing.mSlot, placing.mUploads);
 
         // The ground that arrived flattened here, after the tables its stack is in are written
         // and the set its layers are in is synced: the trace behind this samples it as a file.
-        const bool baked = bakeGround(placing.mCommands, placing.mSlot, placing.mTimer);
+        const bool baked = bakeGround(placing.mCommands, placing.mSlot, placing.mTimer, placing.mUploads);
 
         mCounts = scene.placements().getCounts();
+        mOrigin = scene.getOrigin();
 
         return posed || built || baked;
     }
 
     void DeviceScene::measureStars(Shaders::StarField& stars) const
     {
-        stars.mExtent
-            = stars.mTexture == Shaders::NO_TEXTURE ? Shaders::uvec2(0, 0) : mTextures.getExtent(stars.mTexture);
+        stars.mExtent = stars.mTexture == Shaders::NO_TEXTURE ? Shaders::uvec2(0, 0)
+                                                              : mTextures.getExtent(TextureIndex(stars.mTexture));
     }
 
     void DeviceScene::finishReads(const FrameSlot slot) const
@@ -196,32 +196,34 @@ namespace Rtx
         return SceneHeld{
             .mIdentity = mBuiltFrom,
             .mStructureRevision = mBuiltStructure,
+            .mOrigin = mOrigin,
         };
     }
 
-    void DeviceScene::readStats(SceneStats& stats) const
+    SceneStats DeviceScene::getStats() const
     {
+        SceneStats stats;
         stats.mInstances = mCounts;
         stats.mInstanceSlots = mAcceleration.getInstanceSlots();
-        stats.mTableBytes = mBuffers.getBytes() + mSkinTables.getBytes() + mAcceleration.getIndexBytes();
+        stats.mTableBytes = mBuffers.getBytes() + mSkinTables.getBytes();
+        stats.mGeometryBytes = mBuffers.getGeometryBytes() + mAcceleration.getIndexBytes();
         stats.mWorkBytes = mAcceleration.getWorkBytes();
 
-        // Read every placement and not with the rest of the report, because a placement is
-        // where the answer lands: the queries a build wrote are read some placements later, so a
-        // pair read at the build would be the nought that stands between the question and its
-        // answer. `BottomLevelStore::getCompactableBytes` says why it is not asked for sooner.
+        // As the placements so far left it: the queries a build wrote are read some placements later
+        // (`BottomLevelStore::getCompactableBytes`).
         stats.mCompactableBytes = mAcceleration.getCompactableBytes();
         stats.mCompactableNowBytes = mAcceleration.getCompactableNowBytes();
+        stats.mTightness = mAcceleration.getTightness();
+        stats.mStructureMovedBytes = mAcceleration.getMovedOutBytes();
         stats.mRebuilt = mAcceleration.getRebuildCount();
 
         stats.mStructureBytes = mAcceleration.getStructureBytes();
-        stats.mStructureLiveBytes = mAcceleration.getStructureLiveBytes();
 
         const TexturesHeld& textures = mTextures.getHeld();
         stats.mTextureCount = textures.mCount;
         stats.mTextureBytes = textures.mBytes + textures.mCanvasBytes;
         stats.mTextureBytesBySource = textures.mBySource;
         stats.mTextureBytesBySource.mGroundComposites += textures.mCanvasBytes;
-        stats.mReducedTextureCount = textures.mReduced;
+        return stats;
     }
 }

@@ -2,11 +2,10 @@
 
 #include <chrono>
 #include <cstdint>
-#include <span>
+#include <limits>
 #include <string>
 
 #include <components/rtx/common/clock.hpp>
-#include <components/rtx/common/index.hpp>
 #include <components/rtx/scene/compositequeue.hpp>
 #include <components/rtx/scene/refusal.hpp>
 #include <components/rtx/scene/refusals.hpp>
@@ -21,125 +20,101 @@ namespace Rtx
 {
     namespace
     {
-        /// Hands over the texture slots the scene has given up, and says how many there were.
-        std::size_t dropFreed(SceneHolder& scenes, SceneSlot slot, const SceneDesc& scene)
+        /// What a composite's queue asks of residency of a layer: whether its texture stands at all, or failed and
+        /// never will.
+        class ResidentLayers final : public LayerStanding
         {
-            const std::span<const Index> freed = scene.textures().getFreed();
-            if (!freed.empty())
-                scenes.dropTextures(slot, freed);
+        public:
+            ResidentLayers(const Residency& residency, const SceneSlot slot)
+                : mResidency(residency)
+                , mSlot(slot)
+            {
+            }
 
-            return freed.size();
-        }
+            bool stands(const TextureIndex texture) const override
+            {
+                return mResidency.standsFrom(mSlot, texture, std::numeric_limits<std::uint8_t>::max())
+                    || mResidency.hasFailed(mSlot, texture);
+            }
+
+        private:
+            const Residency& mResidency;
+            SceneSlot mSlot;
+        };
     }
 
-    SceneUpload SceneUploader::hand(SceneHolder& scenes, const Handing& handing)
+    SceneUpload handScene(SceneHolder& scenes, const SceneHanding& handing)
     {
         const SceneSlot slot = handing.mSlot;
         SceneDesc& scene = handing.mScene;
-        CompositeQueue* const composites = handing.mComposites;
-        FrameSpend* const spend = handing.mSpend;
+        Residency& residency = handing.mResidency;
 
-        // Timed into a row nobody reads where the caller handed none, so the three stretches below
-        // are written once each rather than guarded three times.
+        // Timed into a row nobody reads where the caller handed none, so the stretches below are written once each
+        // rather than guarded.
         FrameSpend unread;
-        FrameSpend& timed = spend != nullptr ? *spend : unread;
+        FrameSpend& timed = handing.mSpend != nullptr ? *handing.mSpend : unread;
 
-        // Whether the backend holds this scene in this slot: appending onto a slot something else
-        // filled would begin the descriptions past the end of this scene's own table.
+        // Whether the backend holds this scene in this slot: appending onto a slot something else filled would begin
+        // past the end of this scene's own tables.
         const SceneHeld held = scenes.describeHeld(slot);
         const bool mine = held.mIdentity == scene.getIdentity();
 
-        // Here rather than where a walk ends, because a scene can be walked more than once. The
-        // game walks its precipitation beside its world, and a light met by the second walk would be
-        // outside an order the first had settled. This is the one point every path passes and the
-        // last before anything reads them. `SceneDesc::orderLights` says what depends on it.
+        // Here rather than where a walk ends, because a scene can be walked more than once: the game walks its
+        // precipitation beside its world, and a light met by the second walk would be outside an order the first had
+        // settled. `SceneDesc::orderLights` says what depends on it.
         scene.orderLights();
 
-        SceneUpload done;
-
-        // The three halves of the hand-over are timed apart, because a frame that stalls stalls
-        // in one of them and the profile cannot say which: an arrival frame's time is in the driver,
-        // which carries no frame pointer. `Rtx::Timing::Bake` says the rest.
+        // The halves of the hand-over are timed apart, because a frame that stalls stalls in one of them and the
+        // profile cannot say which.
         const std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
-
-        const std::size_t baked = composites != nullptr ? composites->advance(scene) : 0;
-
+        const std::size_t baked
+            = handing.mComposites != nullptr ? handing.mComposites->advance(scene, ResidentLayers(residency, slot)) : 0;
         const std::chrono::steady_clock::time_point gathered = std::chrono::steady_clock::now();
         timed.at(Timing::Bake) = since(began, gathered);
 
-        // After the two calls above, because both rewrite what the spans reach.
+        // **A slot built anew holds nothing residency stood of the scene before**, so nothing rests on it and nothing
+        // of it stands; one that stands keeps what rests within its bound.
+        if (!mine)
+            scene.standNothing();
+        else
+            scene.boundResting();
+
+        // After the call above, because it rewrites what the spans reach.
         scene.compact();
         const SceneDesc& tables = scene;
 
-        // Geometry the walk has not met before has no bottom-level structure and no uploaded
-        // texture, which is a cell change and not a frame. A revision and not a set of table sizes,
-        // because a crossing loses one cell as it gains another. A frame that only finished a bake
-        // is an arrival for everything below even though nothing was walked.
+        SceneUpload done;
         const bool arrived = !mine || tables.getStructureRevision() != held.mStructureRevision || baked > 0;
+        done.mKind = !mine ? SceneUpload::Kind::Rebuilt
+            : arrived      ? SceneUpload::Kind::Extended
+                           : SceneUpload::Kind::Placed;
+        done.mArrivedMeshes = static_cast<std::uint32_t>(!mine ? tables.meshes().getLiveCount()
+                : arrived                                      ? tables.meshes().getArrived().size()
+                                                               : 0);
+        done.mDropped = tables.textures().getFreed().size();
 
-        if (!arrived)
+        // **A slot built anew holds nothing residency stood of the scene before**: what stood went with the old build,
+        // so residency forgets it, and every texture draws the stand-in until it stands again.
+        if (!mine)
         {
-            const std::chrono::steady_clock::time_point told = std::chrono::steady_clock::now();
-
-            // A departure with nothing arriving is the ordinary way to leave a region, and it is
-            // the frame that must not wait for an arrival to give the memory back: walking away from
-            // a ring frees its slots and nothing takes them over until the walk reaches the far side
-            // of the next one.
-            done.mDropped = dropFreed(scenes, slot, tables);
-
-            // Placed before the lists are forgotten, because placing is what consumes the meshes
-            // that went: their structures are destroyed and their storage given back there. Clearing
-            // first would hand the renderer an empty list and hold a departed ring's structures
-            // until something arrived to take the slots over.
-            scenes.placeScene(slot, tables);
-
-            timed.at(Timing::Upload) = since(told, std::chrono::steady_clock::now());
-            done.mKind = SceneUpload::Kind::Placed;
-        }
-        else
-        {
-            // Read only across the call below: `TextureData` carries spans into `mTextures`. The
-            // whole table where there is nothing to append to, and the arrivals otherwise.
-            if (!mine)
-                mTextures.describeAll(tables);
-            else
-                mTextures.describe(tables, tables.textures().getArrived());
-            scene.refusals().refuse(mTextures.getRefusals());
-
-            const std::chrono::steady_clock::time_point described = std::chrono::steady_clock::now();
-            timed.at(Timing::Textures) = since(gathered, described);
-
-            done.mDescribed = mTextures.getDescriptions().size();
-            done.mArrivedMeshes = static_cast<std::uint32_t>(
-                mine ? tables.meshes().getArrived().size() : tables.meshes().getLiveCount());
-
-            if (!mine)
-            {
-                scenes.setScene(slot, tables, mTextures.getDescriptions());
-                done.mKind = SceneUpload::Kind::Rebuilt;
-            }
-            else
-            {
-                // Order against the arrivals is free — `SceneDesc` keeps the two lists disjoint —
-                // and first is where the memory is given back soonest. A build from nothing needs
-                // none of this: the array holds no image of what went.
-                done.mDropped = dropFreed(scenes, slot, tables);
-                scenes.extendScene(slot, tables, mTextures.getDescriptions());
-                scenes.placeScene(slot, tables);
-                done.mKind = SceneUpload::Kind::Extended;
-            }
-
-            // What the device could not stand, reported as what the describe could not: the scene
-            // is written here, and the backend holds it const.
-            scene.refusals().refuse(scenes.getRefusals(slot));
-
-            timed.at(Timing::Upload) = since(described, std::chrono::steady_clock::now());
+            if (residency.holds(slot))
+                residency.forgetScene(slot, handing.mFeed, scenes);
+            residency.addScene(slot);
+            scenes.standScene(slot, tables);
         }
 
-        // **The array's own limit, met where a texture was added and not where one is described**:
-        // one refusal for what this hand-over could not take, on whichever branch it went, since
-        // an add the table refused arrives nowhere and a placement describes nothing. The text
-        // built once, and not on every hand-over of a table full for the session.
+        // **What arrived appended, residency's operations done, and the scene placed: one submit.**
+        const Residency::HandedOver handed = residency.handOver(Residency::HandOver{
+            .mDevice = scenes, .mSlot = slot, .mScene = tables, .mFeed = handing.mFeed, .mShares = handing.mShares });
+        scene.refusals().refuse(handed.mRefused);
+        for (const Residency::StandingChange& change : handed.mTextures)
+            scene.standTexture(change.mTexture, change.mStands);
+        for (const Residency::StructureStandingChange& change : handed.mMeshes)
+            scene.standMesh(change.mMesh, change.mStands);
+        timed.at(Timing::Upload) = since(gathered, std::chrono::steady_clock::now());
+
+        // **The array's own limit, met where a texture was added and not where one stands**: one refusal for what
+        // this hand-over could not take, the text built once.
         if (tables.textures().getRefusedArrivals() > 0)
         {
             static const std::string past
@@ -147,15 +122,11 @@ namespace Rtx
             scene.refusals().refuse(Refused::Texture, {}, past);
         }
 
-        // One tail, because all three hand-overs end the same way: each has uploaded, so each is
-        // done with the scene's arrivals. Said per branch instead, it is owed by no one branch in
-        // particular, so a branch written without it looks finished.
+        // Every hand-over has read the scene's arrivals.
         scene.clearArrivals();
 
-        // Last, after every branch has read what moved: a walk that handed nothing over keeps its
-        // lists for the hand-over that will. Every hand-over, a picture's too, whose scene would
-        // otherwise hold every change it ever had; a picture reads no motion, because its trace
-        // has no past to reproject.
+        // Last, after everything has read what moved: every hand-over, a picture's too, whose scene would otherwise
+        // hold every change it ever had.
         scene.placements().advance();
 
         return done;

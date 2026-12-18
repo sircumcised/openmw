@@ -10,26 +10,25 @@
 
 #include <osg/Drawable>
 #include <osg/FrameStamp>
-#include <osg/Group>
 #include <osg/Matrix>
 #include <osg/Matrixd>
 #include <osg/NodeVisitor>
 #include <osg/Sequence>
 #include <osg/StateSet>
-#include <osg/Vec3d>
 #include <osg/ref_ptr>
 #include <osgParticle/Particle>
 #include <osgParticle/ParticleProcessor>
 #include <osgParticle/ParticleSystem>
 #include <osgParticle/ParticleSystemUpdater>
 
+#include <components/crashcatcher/crashnote.hpp>
 #include <components/misc/result.hpp>
+#include <components/misc/worldposition.hpp>
 #include <components/nifosg/autotransform.hpp>
 #include <components/rtx/common/finite.hpp>
-#include <components/rtx/common/runs.hpp>
-#include <components/rtx/mirror/cells/cellring.hpp>
-#include <components/rtx/mirror/lightbuilder.hpp>
+#include <components/rtx/mirror/cells/cellstreamer.hpp>
 #include <components/rtx/scene/light.hpp>
+#include <components/rtx/scene/placementkey.hpp>
 #include <components/rtx/scene/refusal.hpp>
 #include <components/rtx/scene/refusals.hpp>
 #include <components/sceneutil/lampbody.hpp>
@@ -37,6 +36,8 @@
 #include <components/sceneutil/skeleton.hpp>
 #include <components/sceneutil/stableidentity.hpp>
 
+#include "billboardfacing.hpp"
+#include "lightbuilder.hpp"
 #include "meshreader.hpp"
 #include "mirroridentity.hpp"
 #include "nodekind.hpp"
@@ -59,14 +60,13 @@ namespace Rtx
                 system.setFreezeOnCull(false);
         }
 
-        /// What identifies one placement from one frame to the next: the anchor a walk starts from
-        /// and the node's place under it, folded on the way down so the prefix every sibling shares
-        /// is worked out once. The place is structural — which child of which child — from the
-        /// nearest node the engine stamped a `SceneUtil::StableIdentity` on, and that stamp
-        /// restarts the fold: a reference root is known by what it stands and not by what is
-        /// stood before it in the cell. A hundred crates share one geometry and, walked from a
-        /// shared template node, one structure as well, which the anchor and the stamps tell apart.
-        /// Nothing here reads an address, so nothing here has to be kept alive to keep it true.
+        /// What identifies one placement from one frame to the next: the anchor a walk starts from and the node's place
+        /// under it, folded on the way down so the prefix every sibling shares is worked out once. The place is
+        /// structural (which child of which child) from the nearest node the engine stamped a
+        /// `SceneUtil::StableIdentity` on, and that stamp restarts the fold: a reference root is known by what it
+        /// stands and not by what is stood before it in the cell. A hundred crates share one geometry and, walked from
+        /// a shared template node, one structure as well, which the anchor and the stamps tell apart. Nothing here
+        /// reads an address.
         std::size_t identityWith(std::size_t key, const std::size_t part)
         {
             return (key ^ part) * 0x100000001b3ull;
@@ -84,40 +84,41 @@ namespace Rtx
             return identityWith(identityWith(seed, 0x9e3779b97f4a7c15ull), static_cast<std::size_t>(id));
         }
 
-    }
-
-    /// Runs an `osg::Sequence`'s clock, and reaches nothing. A visitor of its own, because
-    /// `Sequence::traverse` moves its clock only for an update traversal in
-    /// `TRAVERSE_ACTIVE_CHILDREN`, and neither claim is true of the mirror.
-    struct SequenceClock : osg::NodeVisitor
-    {
-        SequenceClock()
-            : osg::NodeVisitor(UPDATE_VISITOR, TRAVERSE_ACTIVE_CHILDREN)
+        /// Runs an `osg::Sequence`'s clock, and reaches nothing. A visitor of its own, because
+        /// `Sequence::traverse` moves its clock only for an update traversal in
+        /// `TRAVERSE_ACTIVE_CHILDREN`, and neither claim is true of the mirror.
+        struct SequenceClock : osg::NodeVisitor
         {
-        }
+            SequenceClock()
+                : osg::NodeVisitor(UPDATE_VISITOR, TRAVERSE_ACTIVE_CHILDREN)
+            {
+            }
 
-        /// The frame the sequence settles on is walked by the mirror afterwards, not by this —
-        /// which is what keeps a flipbook's subtree from being reached twice a frame.
-        void apply(osg::Node&) override {}
-    };
+            /// The frame the sequence settles on is walked by the mirror afterwards, not by this —
+            /// which is what keeps a flipbook's subtree from being reached twice a frame.
+            void apply(osg::Node&) override {}
+        };
+    }
 
     class SceneExtractor::Traversal : public osg::NodeVisitor
     {
     public:
         Traversal(SceneExtractor& extractor, const NodeKinds& kinds);
 
-        /// Points the walk at a root, at where it stands, and at the frame it is mirroring, and
-        /// reads what the extractor was told for the walks that follow — the eye, the stamp depth
-        /// and the traversal mask — once, here.
+        /// Points the walk at a root, at where it stands, and at the frame it is mirroring, and reads what the
+        /// extractor was told for the walks that follow (the eye, the stamp depth and the traversal mask) once, here.
         ///
-        /// @param freezes whether the reference roots this walk meets may be frozen and passed —
-        ///        the world walk's, which is the one walked again every frame over the same graph.
-        void begin(
-            const osg::Matrixf& root, std::size_t frame, unsigned int traversal, std::size_t identity, bool freezes);
+        /// @param freezes whether the reference roots this walk meets may be frozen and passed: the world walk's, which
+        ///        is the one walked again every frame over the same graph.
+        void begin(const osg::Matrixd& root, const WalkTold& told, std::uint32_t traversal, std::size_t identity,
+            bool freezes);
+
+        /// Lets go of what `begin` borrowed, once the walk is over.
+        void forgetTold() { mJumped = {}; }
 
         /// Stands the world's clock at `seconds` and moves the emitter clock on by the gap since
-        /// the last call. See `SceneExtractor::setSimulationTime`.
-        void setSimulationTime(double seconds, double step);
+        /// the last call. See `SceneExtractor::stepClock`.
+        void stepClock(double seconds, double step);
 
         void apply(osg::Node& node) override;
         void apply(osg::Transform& node) override;
@@ -145,23 +146,30 @@ namespace Rtx
         void descend(osg::Node& node, NodeKind kind);
 
         /// Puts `stateSet` at the near end of the chain, with the fade resolved through it.
-        void pushShading(const osg::StateSet& stateSet, bool animated);
+        void pushShading(const osg::StateSet& stateSet, const Shading::Controlled& controlled);
 
         /// A node's or a drawable's own state set, or where a controller rewrites it, the mirror's
         /// copy `animated` in its place: what a rasterizing cull would apply over what is above.
-        void pushOwnShading(const osg::StateSet* own, const osg::StateSet* animated);
+        void pushOwnShading(const osg::StateSet* own, const StateSetAnimator::Animation& animated);
 
         /// Runs one node of an `osgParticle` simulation, if that is what this node is. See below.
         bool stepParticles(osg::Node& node, NodeKind kind);
 
-        /// Where the node being visited stands in the world, narrowed to single precision here and
-        /// not before, so a placement lands on the bits `computeLocalToWorld` would have landed it.
-        osg::Matrixf placed() const { return osg::Matrixf(mHere) * mRoot; }
+        /// Where the node being visited stands in the world, in the doubles the graph composes it in: what
+        /// outlives the frame keeps it so (`WorldTransform`), and what the frame describes anew narrows it about
+        /// the scene's origin (`SceneOrigin::about`), each once.
+        osg::Matrixd placed() const { return mHere * mRoot; }
 
-        /// Whether `node` jumped, or stands under a node that did.
+        /// Whether `node` jumped, or stands under a node that did: asked of its identity where
+        /// the game stamped one, and of nothing while nothing jumped.
         bool jumps(const osg::Node& node) const
         {
-            return mJumping || std::ranges::find(mJumped, &node) != mJumped.end();
+            if (mJumping)
+                return true;
+            if (mJumped.empty())
+                return false;
+            const SceneUtil::StableIdentity* const stamped = SceneUtil::StableIdentity::find(node);
+            return stamped != nullptr && std::ranges::binary_search(mJumped, stamped->getId());
         }
 
         SceneExtractor& mExtractor;
@@ -178,16 +186,15 @@ namespace Rtx
         /// A member for the reason the walk is: made once, and a frame allocates none of it.
         SequenceClock mSequenceClock;
 
-        /// The emitters' own stamp, stepped by the world's step: `osgParticle` integrates the
-        /// difference between one frame stamp and the last. Its own and not the world's for that
-        /// reason, and for its frame number, the sequence `ParticleProcessor` keeps its
-        /// once-per-frame guard against, which is why nothing else in this renderer may drive a
-        /// particle system.
+        /// The emitters' own stamp, stepped by the world's step: `osgParticle` integrates the difference between one
+        /// frame stamp and the last. Its own and not the world's for that reason, and for its frame number, the
+        /// sequence `ParticleProcessor` keeps its once-per-frame guard against, which is why nothing else in this
+        /// renderer may drive a particle system.
         osg::ref_ptr<osg::FrameStamp> mEmitterStamp = new osg::FrameStamp;
         double mEmitterSeconds = 0.0;
-        unsigned int mEmitterFrame = 0;
+        std::uint32_t mEmitterFrame = 0;
 
-        /// Whether a `setSimulationTime` started the emitters' clock, which the first one does
+        /// Whether a `stepClock` started the emitters' clock, which the first one does
         /// rather than step it.
         bool mStarted = false;
 
@@ -205,19 +212,16 @@ namespace Rtx
         /// down from the group the game marked (`SceneUtil::LampBody`) as the class is.
         bool mLampBody = false;
 
-        /// `SceneExtractor::setJumped`, read once at `begin`.
-        std::span<const osg::Node* const> mJumped;
+        /// `WalkTold::mJumped`, borrowed from `begin` to `forgetTold`.
+        std::span<const std::uint64_t> mJumped;
 
-        /// The effect the walk is inside, as an index into the extractor's glows, or nothing.
-        /// Opened where the class first turns `Effect` and carried down as the class is: an effect
-        /// stated anywhere under an effect is the outer one's.
-        std::optional<std::size_t> mGlow;
+        WalkGlows mInside;
 
-        osg::Matrixf mRoot;
+        osg::Matrixd mRoot;
         std::size_t mFrame = 0;
 
         /// The last number this walk posed at, so a caller handing back a stale one is caught.
-        unsigned int mTraversal = 0;
+        std::uint32_t mTraversal = 0;
 
         /// The local-to-world of the node being visited, above `mRoot`.
         osg::Matrix mHere;
@@ -231,15 +235,15 @@ namespace Rtx
 
         /// Which child of its parent the node being entered is. Set by the loop that descends,
         /// which is why every descent here is a loop of this walk's own and never `traverse`.
-        unsigned int mChildIndex = 0;
+        std::uint32_t mChildIndex = 0;
 
         /// How many nodes are above the one being entered; nought at the root.
-        unsigned int mDepth = 0;
+        std::uint32_t mDepth = 0;
 
         /// `SceneExtractor::setStampDepth`, read once at `begin`.
-        unsigned int mStampDepth = 0;
+        std::uint32_t mStampDepth = 0;
 
-        /// `SceneExtractor::setEye`, read once at `begin`.
+        /// `WalkTold::mEye`, read once at `begin`.
         std::optional<ViewBasis> mEye;
 
         /// Whether this walk freezes, and whether what the reference root being walked holds
@@ -273,9 +277,10 @@ namespace Rtx
         mSequenceClock.setFrameStamp(mStamp);
     }
 
-    void SceneExtractor::Traversal::begin(
-        const osg::Matrixf& root, std::size_t frame, unsigned int traversal, std::size_t identity, const bool freezes)
+    void SceneExtractor::Traversal::begin(const osg::Matrixd& root, const WalkTold& told, const std::uint32_t traversal,
+        const std::size_t identity, const bool freezes)
     {
+        const std::size_t frame = told.mFrame;
         // The whole of what a traversal number promises. A state-set controller and an
         // `osg::Sequence` each keep the last number they ran at and do nothing for one they have
         // already seen, so a walk that handed back a number is a walk whose fires stand still — and
@@ -296,15 +301,15 @@ namespace Rtx
         // A walk that threw left the class and the effect it was inside where the throw found
         // them.
         mClass = InstanceClass::Static;
-        mGlow.reset();
+        mInside = {};
         mJumping = false;
         mLampBody = false;
         mFreezes = freezes;
         mChangeable = false;
 
         mStampDepth = mExtractor.mStampDepth;
-        mEye = mExtractor.mEye;
-        mJumped = mExtractor.mJumped;
+        mEye = told.mEye;
+        mJumped = told.mJumped;
         setTraversalMask(mExtractor.mTraversalMask);
 
         // The mirror's own sequence and never the game's. What this walk runs — the controllers
@@ -353,7 +358,14 @@ namespace Rtx
             mChangeable = jumped;
         }
 
-        enterWalked(node, identity, kind);
+        // **A reference walked, and not one passed frozen**, so the note is paid where the walk is.
+        if (root)
+        {
+            const Crash::NoteScope walking("walking the reference \"{}\"", node.getName());
+            enterWalked(node, identity, kind);
+        }
+        else
+            enterWalked(node, identity, kind);
 
         if (root)
             mExtractor.mFrozen.end(node, face, mChangeable, mExtractor.mWorldWalk, mExtractor.frozenHolders(),
@@ -375,12 +387,12 @@ namespace Rtx
         // The frame and not this walk's own number, because the update traversal is what compares.
         if (auto* skeleton = as<SceneUtil::Skeleton>(kind, NodeKind::Skeleton, node))
         {
-            skeleton->markReached(static_cast<unsigned int>(mFrame));
+            skeleton->markReached(static_cast<std::uint32_t>(mFrame));
             mChangeable = true;
         }
         else if (auto* source = as<SceneUtil::LightSource>(kind, NodeKind::LightSource, node))
         {
-            mExtractor.addLight(*source, placed(), mStamp->getSimulationTime(), mGlow, mClass);
+            mExtractor.addLight(*source, placed(), mStamp->getSimulationTime(), mInside, mClass);
             mChangeable = true;
         }
         else if (stepParticles(node, kind))
@@ -414,7 +426,7 @@ namespace Rtx
             mKeyUnderRoot = keyInForce();
 
         const InstanceClass outerClass = mClass;
-        const std::optional<std::size_t> outerGlow = mGlow;
+        const std::optional<std::size_t> outerEffect = mInside.mEffect;
         const bool outerJumping = mJumping;
         const bool outerLampBody = mLampBody;
         mJumping = jumps(node);
@@ -432,17 +444,20 @@ namespace Rtx
         if (stated.has_value() && mClass != InstanceClass::FirstPerson)
             mClass = *stated;
 
+        if (mClass == InstanceClass::Actor && outerClass != InstanceClass::Actor)
+            mInside.mActor.reset();
+
         // The root of a magic effect, whose sheets and flames light the world as one lamp, on the
         // arms as anywhere. Whatever is stated under it is still inside it.
-        if ((mClass == InstanceClass::Effect || stated == InstanceClass::Effect) && !mGlow.has_value())
-            mGlow = mExtractor.openGlow(mClass);
-        if (mGlow.has_value() || mClass == InstanceClass::FirstPerson)
+        if ((mClass == InstanceClass::Effect || stated == InstanceClass::Effect) && !mInside.mEffect.has_value())
+            mInside.mEffect = mExtractor.openGlow(mClass);
+        if (mInside.mEffect.has_value() || mClass == InstanceClass::FirstPerson)
             mChangeable = true;
 
         descend(node, kind);
 
         mClass = outerClass;
-        mGlow = outerGlow;
+        mInside.mEffect = outerEffect;
         mJumping = outerJumping;
         mLampBody = outerLampBody;
         mPathHash = above;
@@ -450,28 +465,25 @@ namespace Rtx
         mShading.resize(held);
     }
 
-    /// Descends into the children of `node` that are in the world, and runs a flipbook's clock on
-    /// the way past, because that clock lives in a traversal this renderer does not run:
-    /// `SequenceClock` makes the claim it wants, and the frame it settled on is walked by the
-    /// mirror. Unlike a particle step, a sequence step may be taken twice, because `Sequence`
-    /// reads the simulation time outright. A branch that is off is off for its emitters too, and a
-    /// system that comes back on after an hour is handed the hour in one step, as under a cull.
+    /// Descends into the children of `node` that are in the world, and runs a flipbook's clock on the way past, because
+    /// that clock lives in a traversal this renderer does not run: `SequenceClock` makes the claim it wants, and the
+    /// frame it settled on is walked by the mirror. Unlike a particle step, a sequence step may be taken twice, because
+    /// `Sequence` reads the simulation time outright. A branch that is off is off for its emitters too, and a system
+    /// that comes back on after an hour is handed the hour in one step, as under a cull.
     void SceneExtractor::Traversal::descend(osg::Node& node, const NodeKind kind)
     {
         descendInWorld(
             node, kind, *this, [this](osg::Sequence& frames) { frames.traverse(mSequenceClock); },
-            [this](const unsigned int child) { mChildIndex = child; });
+            [this](const std::uint32_t child) { mChildIndex = child; });
     }
 
-    /// Runs one node of an `osgParticle` simulation, and says whether that is what this node was.
-    /// The whole of `osgParticle` hangs off the cull traversal — `ParticleProcessor::traverse` and
-    /// `ParticleSystemUpdater::traverse` both open by asking whether the visitor is a cull visitor
-    /// — and a ray tracer culls nothing, so this walk says it is one, to these two nodes and for
-    /// the length of one call. Safe because neither casts: both only compare the type, and both
-    /// derive from a plain `osg::Node` whose `traverse` is empty, so the claim cannot reach the
-    /// three that would take it badly (`SceneUtil::RigGeometry`, `MorphGeometry`,
-    /// `MWRender::CameraRelativeTransform`). This walk and not a cull of its own, because a
-    /// processor reads its world transform off the visitor's node path.
+    /// Runs one node of an `osgParticle` simulation, and says whether that is what this node was. The whole of
+    /// `osgParticle` hangs off the cull traversal (`ParticleProcessor::traverse` and `ParticleSystemUpdater::traverse`
+    /// both open by asking whether the visitor is a cull visitor) and a ray tracer culls nothing, so this walk says it
+    /// is one, to these two nodes and for the length of one call. Safe because neither casts: both only compare the
+    /// type, and both derive from a plain `osg::Node` whose `traverse` is empty, so the claim cannot reach
+    /// `SceneUtil::RigGeometry`, `MorphGeometry` or `MWRender::CameraRelativeTransform`, which would take it badly.
+    /// This walk and not a cull of its own, because a processor reads its world transform off the visitor's node path.
     bool SceneExtractor::Traversal::stepParticles(osg::Node& node, const NodeKind kind)
     {
         if (auto* processor = as<osgParticle::ParticleProcessor>(kind, NodeKind::ParticleProcessor, node))
@@ -481,7 +493,7 @@ namespace Rtx
         }
         else if (auto* updater = as<osgParticle::ParticleSystemUpdater>(kind, NodeKind::ParticleUpdater, node))
         {
-            for (unsigned int at = 0; at < updater->getNumParticleSystems(); ++at)
+            for (std::uint32_t at = 0; at < updater->getNumParticleSystems(); ++at)
                 keepRunning(*updater->getParticleSystem(at));
         }
         else
@@ -503,7 +515,7 @@ namespace Rtx
         return true;
     }
 
-    void SceneExtractor::Traversal::setSimulationTime(const double seconds, const double step)
+    void SceneExtractor::Traversal::stepClock(const double seconds, const double step)
     {
         mStamp->setSimulationTime(seconds);
         mStamp->setReferenceTime(seconds);
@@ -516,33 +528,20 @@ namespace Rtx
         mEmitterStamp->setFrameNumber(++mEmitterFrame);
     }
 
-    /// Accumulated on the way down rather than recomputed on the way up: `osg::computeLocalToWorld`
-    /// walks a drawable's whole path back to the root, O(depth) per drawable, and
-    /// `computeLocalToWorldMatrix` is what it calls on each transform, so the answer is the same.
-    /// The visitor goes with it and not the null pointer `computeLocalToWorld` passes, because the
-    /// sky's `MWRender::CameraRelativeTransform` dereferences it without checking; a visitor that is
-    /// not a cull visitor takes the branch a null one would have.
+    /// Accumulated on the way down rather than recomputed on the way up: `osg::computeLocalToWorld` walks a drawable's
+    /// whole path back to the root, O(depth) per drawable. The visitor goes with it and not the null pointer
+    /// `computeLocalToWorld` passes, because the sky's `MWRender::CameraRelativeTransform` dereferences it without
+    /// checking; a visitor that is not a cull visitor takes the branch a null one would have.
     void SceneExtractor::Traversal::enterTransform(
         osg::Transform& node, const std::size_t identity, const NodeKind kind)
     {
         const osg::Matrix above = mHere;
 
-        // **A billboard is turned here, toward the eye this walk was told**, because the node
-        // turns only under a cull visitor and this walk is none: handed itself, `computeMatrix`
-        // keeps whatever rotation a cull last left, which in this renderer is the one the file was
-        // authored with. The three vectors go in the node's own frame, which is what a cull stack
-        // hands it too. A walk told no eye leaves the billboard where it stands, and so does a frame
-        // with no inverse — a scale of nought above it — which has no way into the node's own.
-        osg::Matrixd toLocal;
-        if (auto* billboard = as<NifOsg::AutoTransform>(kind, NodeKind::Billboard, node); billboard != nullptr
-            && mEye.has_value() && toLocal.invert(osg::Matrixd(above) * osg::Matrixd(mRoot)) && toLocal.valid())
-        {
-            const osg::Vec3d eyeLocal = osg::Vec3d(mEye->mOrigin) * toLocal;
-            const osg::Vec3d lookLocal = osg::Matrixd::transform3x3(osg::Vec3d(mEye->mForward), toLocal);
-            const osg::Vec3d upLocal = osg::Matrixd::transform3x3(osg::Vec3d(mEye->mUp), toLocal);
-
-            mHere.preMult(billboard->computeMatrixForFrame(eyeLocal, lookLocal, upLocal));
-        }
+        // **A billboard is turned here, toward the eye this walk was told** (`facingEye`), because the node turns only
+        // under a cull visitor and this walk is none: `computeMatrix` would keep whatever rotation a cull last left,
+        // which here is the one the file was authored with.
+        if (const auto* billboard = as<NifOsg::AutoTransform>(kind, NodeKind::Billboard, node); billboard != nullptr)
+            mHere.preMult(facingEye(*billboard, above * mRoot, mEye));
         else
             node.computeLocalToWorldMatrix(mHere, this);
 
@@ -556,20 +555,22 @@ namespace Rtx
         enterTransform(node, identityOf(node), mKinds.of(node));
     }
 
-    void SceneExtractor::Traversal::pushShading(const osg::StateSet& stateSet, const bool animated)
+    void SceneExtractor::Traversal::pushShading(const osg::StateSet& stateSet, const Shading::Controlled& controlled)
     {
-        mShading.push_back(Shading::under(mShading, stateSet, animated, &mExtractor.mChainKeys));
+        mShading.push_back(Shading::under(mShading, stateSet, controlled, &mExtractor.mChainKeys));
     }
 
-    void SceneExtractor::Traversal::pushOwnShading(const osg::StateSet* const own, const osg::StateSet* const animated)
+    void SceneExtractor::Traversal::pushOwnShading(
+        const osg::StateSet* const own, const StateSetAnimator::Animation& animated)
     {
-        if (animated != nullptr)
+        if (animated.mStateSet != nullptr)
         {
-            pushShading(*animated, true);
+            pushShading(
+                *animated.mStateSet, Shading::Controlled{ .mRewritten = true, .mFlipbooks = animated.mFlipbooks });
             mChangeable = true;
         }
         else if (own != nullptr)
-            pushShading(*own, false);
+            pushShading(*own, {});
     }
 
     void SceneExtractor::Traversal::apply(osg::Drawable& drawable)
@@ -592,17 +593,19 @@ namespace Rtx
             pushOwnShading(own, mExtractor.animate(drawable, placement));
 
         mChangeable |= mExtractor.addDrawable(
-            drawable, placement, mShading, placed(), mClass, mGlow, mJumping, mLampBody, getNodePath());
+            drawable, placement, mShading, placed(), mClass, mInside, mJumping, mLampBody, getNodePath());
 
         mShading.resize(held);
     }
 
     /// Every node, until the owner states a mask — `setTraversalMask`, which says why the default
     /// is not the narrower answer it looks like it should be.
-    SceneExtractor::SceneExtractor(SceneDesc& scene, WalkContext& context, const ExtractorRoom& room)
+    SceneExtractor::SceneExtractor(
+        SceneDesc& scene, WalkContext& context, const ExtractorRoom& room, const HoldTier placed)
         : mScene(scene)
         , mWalk(std::make_unique<Traversal>(*this, mKinds))
         , mContext(context)
+        , mPlaced(placed)
         , mTraversalMask(~0u)
     {
         // Reserved once, so no frame rehashes a map. A cell's drawables arriving grow every
@@ -612,6 +615,7 @@ namespace Rtx
         mFrozen.reserve(room.mFrozen);
         mMeshes.reserve(room.mMeshes, room.mDeformers);
         mMaterials.reserve(room.mMaterials, room.mTextures, room.mAnimated);
+        mAnimator.reserve(room.mAnimated);
         mChainKeys.reserve(room.mMaterials);
         mEmitters.reserve(room.mEmitters);
         mGlows.reserve(room.mEffects);
@@ -624,63 +628,65 @@ namespace Rtx
         // The placements before the resolvers go, each giving back what its own maps hold, so a
         // scene that outlives its extractor — a picture's, whose subject is replaced — holds
         // nothing of it.
-        mPlacements.clear([this](const Known& stood) { mScene.dropInstance(stood.mIndex, Stander::Walk); });
+        mPlacements.clear(
+            [this](const Known<PlacementIndex>& stood) { mScene.dropInstance(stood.mIndex, Stander::Walk); });
     }
 
-    void SceneExtractor::setSimulationTime(double seconds, double step)
+    void SceneExtractor::stepClock(double seconds, double step)
     {
-        mWalk->setSimulationTime(seconds, step);
+        mWalk->stepClock(seconds, step);
     }
 
     ExtractionStats SceneExtractor::extract(
-        const osg::Node& node, const osg::Matrixf& transform, std::size_t anchor, std::size_t frame)
+        const osg::Node& node, const osg::Matrixd& transform, std::size_t anchor, const WalkTold& told)
     {
-        return walk(node, transform, anchor, frame, nullptr, false);
+        return walk(node, transform, anchor, told, nullptr, Placed::Standing);
     }
 
     ExtractionStats SceneExtractor::extractWorld(
-        const osg::Node& root, std::size_t anchor, std::size_t frame, CellRing& ring)
+        const osg::Node& root, std::size_t anchor, const WalkTold& told, CellStreamer& ring)
     {
         assert(ring.adoptsThrough(*this) && "a ring made on another extractor adopts into its scene");
 
-        return walk(root, osg::Matrixf::identity(), anchor, frame, &ring, false);
+        return walk(root, osg::Matrixd::identity(), anchor, told, &ring, Placed::Standing);
     }
 
     ExtractionStats SceneExtractor::extractPrecipitation(
-        const osg::Node* fall, const osg::Vec3f& eye, const std::size_t anchor, const std::size_t frame)
+        const osg::Node* fall, const Misc::WorldPosition& eye, const std::size_t anchor, const WalkTold& told)
     {
         if (fall == nullptr)
             return {};
 
-        return walk(*fall, osg::Matrixf::translate(eye), anchor, frame, nullptr, true);
+        return walk(*fall, osg::Matrixd::translate(eye.fromOrigin()), anchor, told, nullptr, Placed::Falling);
     }
 
-    SceneExtractor::WalkGuard::WalkGuard(
-        MirrorPass& pass, Stepped<Phase>& phase, ExtractionStats& stats, const bool falls, FrozenRoots& frozen)
-        : mPass(pass)
-        , mPhase(phase)
-        , mFrozen(frozen)
+    SceneExtractor::WalkGuard::WalkGuard(SceneExtractor& extractor, ExtractionStats& stats, const Placed placed)
+        : mExtractor(extractor)
     {
-        mPhase.step(Phase::Walking, Phase::Between);
-        mPass.mStats = &stats;
-        mPass.mFalls = falls;
+        mExtractor.mPhase.step(Phase::Walking, Phase::Between);
+        mExtractor.mPass.mStats = &stats;
+        mExtractor.mPass.mFalls = placed == Placed::Falling;
     }
 
     SceneExtractor::WalkGuard::~WalkGuard()
     {
         // So that a resolver reached outside a walk fails where it is, rather than counting into a
         // report that has gone.
-        mPass.mStats = nullptr;
-        mPass.mFalls = false;
-        mFrozen.abandon();
-        mPhase.step(Phase::Between, Phase::Walking);
+        mExtractor.mPass.mStats = nullptr;
+        mExtractor.mPass.mFalls = false;
+        mExtractor.mFrozen.abandon();
+        // What the walk borrowed of its caller (`WalkTold`) is let go of however it ended.
+        mExtractor.mWalk->forgetTold();
+        mExtractor.mPhase.step(Phase::Between, Phase::Walking);
     }
 
-    ExtractionStats SceneExtractor::walk(const osg::Node& node, const osg::Matrixf& transform, std::size_t anchor,
-        std::size_t frame, CellRing* const ring, const bool falls)
+    ExtractionStats SceneExtractor::walk(const osg::Node& node, const osg::Matrixd& transform, std::size_t anchor,
+        const WalkTold& told, CellStreamer* const ring, const Placed placed)
     {
+        assert(std::ranges::is_sorted(told.mJumped) && "the jumps told out of order");
+
         ExtractionStats stats;
-        const WalkGuard walking(mPass, mPhase, stats, falls, mFrozen);
+        const WalkGuard walking(*this, stats, placed);
 
         // Before anything is placed, so a walk that threw has still marked the scene: what it
         // stamped before the throw is standing, and the sweep is owed for the rest.
@@ -689,7 +695,7 @@ namespace Rtx
         // **The world walk freezes**, which is the one walked again every frame over the same
         // graph; what it froze under another mask is another view of every subtree.
         const bool freezes = ring != nullptr;
-        const unsigned int traversal = mContext.mTraversals.next();
+        const std::uint32_t traversal = mContext.mTraversals.next();
         if (freezes)
         {
             if (mFrozenMask != mTraversalMask)
@@ -698,7 +704,7 @@ namespace Rtx
             mWorldWalk = traversal;
         }
 
-        mWalk->begin(transform, frame, traversal, identitySeed(anchor), freezes);
+        mWalk->begin(transform, told, traversal, identitySeed(anchor), freezes);
 
         // The glows a walk that threw opened were never made.
         mGlows.clear();
@@ -713,7 +719,7 @@ namespace Rtx
         // everything else — the same epoch, the same stats, the same sweep — and a second `begin`
         // would date it apart from the rest.
         if (ring != nullptr)
-            ring->collect(frame);
+            ring->collect(told.mFrame, told.mEye);
 
         if (freezes)
             mFrozen.thawUnmet(mWorldWalk, frozenHolders());
@@ -726,7 +732,7 @@ namespace Rtx
         // And the effects' lamps after the emitters, because a burst's flames are in them.
         for (const Glow& glow : mGlows)
         {
-            const Misc::Result<std::optional<Light>, std::string_view> made = glow.makeLight();
+            const Result<std::optional<Light>, std::string_view> made = glow.makeLight();
             if (!made.isOk())
                 mScene.refusals().refuse(Refused::Lamp, {}, made.error());
             else if (made.value().has_value())
@@ -739,7 +745,7 @@ namespace Rtx
         return stats;
     }
 
-    Retirement SceneExtractor::detach(CellRing& ring)
+    Retirement SceneExtractor::detach(CellStreamer& ring)
     {
         mPhase.expect(Phase::Between);
 
@@ -757,15 +763,19 @@ namespace Rtx
     {
         mPhase.expect(Phase::Between);
 
-        // What each map stops holding is dropped on the scene, and a row goes with its last hold,
-        // wherever that is: freed and not compacted, because a slot index is the custom index a
-        // hit reads back and closing the gaps would renumber every bottom-level acceleration
-        // structure in the world on every crossing. The order does not matter, because a
-        // placement holds what it stands on. Each map skips its walk where every entry was
-        // reached (`Kept::whole`), which is a world that stands still.
-        mPlacements.retire(mReleased, [this](const Known& gone) { mScene.dropInstance(gone.mIndex, Stander::Walk); });
+        // What each map stops holding is dropped on the scene, and a row goes with its last hold, wherever that is:
+        // freed and not compacted, because a slot index is the custom index a hit reads back and closing the gaps would
+        // renumber every bottom-level acceleration structure in the world on every crossing. The order does not matter,
+        // because a placement holds what it stands on. Each map skips its walk where every entry was reached
+        // (`Kept::whole`).
+        mPlacements.retire(
+            mReleased, [this](const Known<PlacementIndex>& gone) { mScene.dropInstance(gone.mIndex, Stander::Walk); });
         mMeshes.retire(mReleased);
         mMaterials.retire(mReleased);
+
+        // Beside the materials because it is keyed on a node the graph can drop, and after them, as the materials'
+        // own sweep ended on it.
+        mAnimator.retire(mReleased);
 
         // Counted off the tables rather than off the maps, because a row a ground cell or an
         // abandoned identity let go of since the last retire was in no map to be counted here.
@@ -776,14 +786,14 @@ namespace Rtx
         mMeshesFreed = mScene.meshes().getFreedCount();
         mMaterialsFreed = mScene.materials().getFreedCount();
 
-        // A key goes once no material is held under it, so only a sweep that let a material go
-        // can have left one held by nothing else.
-        if (went.mMaterials > 0)
-            mChainKeys.retire(mReleased);
-
         // Swept whatever the two tables above did, because a sprite's texture goes stale on a frame
         // where no material died at all.
-        mEmitters.retire(mReleased);
+        const std::uint32_t emitterKeysGone = mEmitters.retire(mReleased);
+
+        // A key goes once neither a material nor an emitter is held under it, so only a sweep where one of them let
+        // a key go can have left one held by nothing else: after both, which hold a key each.
+        if (went.mMaterials > 0 || emitterKeysGone > 0)
+            mChainKeys.retire(mReleased);
 
         // After the sweep and not before it, so that the walk which fills the next epoch is the
         // one this is measured against. Every entry that survived is still carrying the old stamp
@@ -800,8 +810,8 @@ namespace Rtx
         return went;
     }
 
-    MaterialResolver::Resolved SceneExtractor::adoptMaterial(
-        const MaterialReading& reading, const std::span<const osg::StateSet* const> chain)
+    MaterialResolver::Resolved SceneExtractor::adoptMaterial(const MaterialReading& reading,
+        const std::span<const osg::StateSet* const> chain, const std::span<const FlippedMap> flipped)
     {
         mPhase.expect(Phase::Walking);
 
@@ -809,29 +819,30 @@ namespace Rtx
         if (key != nullptr && reading.mGroundcover)
             key = mChainKeys.join(key, *mGroundcoverOverride, false, true);
 
-        return MaterialResolver::Resolved{ .mIndex = mMaterials.adopt(key, reading), .mKey = key };
+        return MaterialResolver::Resolved{ .mIndex = mMaterials.adopt(key, reading, flipped), .mKey = key };
     }
 
-    const osg::StateSet* SceneExtractor::animate(osg::Node& node, const std::size_t placement)
+    StateSetAnimator::Animation SceneExtractor::animate(osg::Node& node, const std::size_t placement)
     {
-        return mMaterials.animate(node, placement, mWalk.get());
+        return mAnimator.animate(node, placement, mWalk.get());
     }
 
-    void SceneExtractor::addLight(const SceneUtil::LightSource& source, const osg::Matrixf& place,
-        double simulationTime, const std::optional<std::size_t> glow, const InstanceClass owner)
+    void SceneExtractor::addLight(const SceneUtil::LightSource& source, const osg::Matrixd& place,
+        double simulationTime, WalkGlows& glows, const InstanceClass owner)
     {
+        const osg::Vec3f position = mScene.getOrigin().about(Misc::WorldPosition(place.getTrans()));
+
         // The recorded colours and this frame's scalars, never the colours the rasterizer draws
-        // from (`lightColour`). `LightSource::getEmpty` is not asked: it means the model this light
+        // from (`lightColour`). `LightSource::getEmpty` drops no light: it means the model this light
         // hangs on has no geometry, which is a rasterizer's reason to skip a light, and a `LIGH`
-        // whose mesh is empty still burns.
+        // whose mesh is empty still burns, as a lamp with no body.
         const osg::Vec3f colour = lightColour(source, simulationTime);
 
         // The radius the content states, and not the cut-off the rasterizer widened it to: a
         // bolt's is its spell's area, which `ProjectileManager` writes there.
         const float radius = source.getSourceRadius();
-        const Misc::Result<std::optional<Light>, std::string_view> made = isSpellLight(source)
-            ? makeSpellLight(colour, radius, place.getTrans())
-            : makeLight(colour, radius, place.getTrans());
+        const Result<std::optional<Light>, std::string_view> made
+            = isSpellLight(source) ? makeSpellLight(colour, radius, position) : makeLight(colour, radius, position);
         if (!made.isOk())
         {
             mScene.refusals().refuse(Refused::Lamp, source.getName(), made.error());
@@ -843,11 +854,12 @@ namespace Rtx
         // A light the game hung on an effect is the effect's light — `Glow::mLit`. Whether the
         // light stood before or after the sheets under the same root does not matter, because
         // the glow is made after the walk.
-        if (glow.has_value())
+        if (const std::optional<std::size_t> glow = flameGlow(glows, owner))
             mGlows[*glow].mLit = true;
 
         Light lamp = *made.value();
-        lamp.mTraits = Shaders::lightTraits(false, classBit(owner));
+        lamp.mTraits
+            = Shaders::lightTraits(source.getEmpty() ? Shaders::LIGHT_BODILESS : Shaders::LIGHT_LAMP, classBit(owner));
         mScene.addLight(lamp);
         ++mPass.getStats().mLights;
     }
@@ -859,12 +871,27 @@ namespace Rtx
         return mGlows.size() - 1;
     }
 
+    std::optional<std::size_t> SceneExtractor::flameGlow(WalkGlows& glows, const InstanceClass what)
+    {
+        if (glows.mEffect.has_value())
+            return glows.mEffect;
+        if (what != InstanceClass::Actor)
+            return std::nullopt;
+        if (!glows.mActor.has_value())
+            glows.mActor = openGlow(what);
+        return glows.mActor;
+    }
+
     bool SceneExtractor::addDrawable(const osg::Drawable& drawable, const std::size_t who,
-        const std::span<const Shading> shading, const osg::Matrixf& place, const InstanceClass what,
-        const std::optional<std::size_t> glow, const bool jumped, const bool lampBody,
-        const std::span<osg::Node* const> path)
+        const std::span<const Shading> shading, const osg::Matrixd& place, const InstanceClass what, WalkGlows& glows,
+        const bool jumped, const bool lampBody, const std::span<osg::Node* const> path)
     {
         ExtractionStats& stats = mPass.getStats();
+
+        // What the frame describes anew of this drawable — its sprites, its sheet's glow — is described about the
+        // scene's origin; a placement keeps the world's place.
+        const WorldTransform stands(place);
+        const osg::Matrixf about = mScene.getOrigin().about(stands);
 
         // Asked before the geometry, because a particle system is an `osg::Drawable` with no
         // triangles in it at all: its sprites *are* the drawing, and they leave here as a run of
@@ -872,11 +899,11 @@ namespace Rtx
         const NodeKind kind = mKinds.of(drawable);
         if (const auto* particles = as<const osgParticle::ParticleSystem>(kind, NodeKind::ParticleSystem, drawable))
         {
-            mEmitters.add(*particles, shading, place, glow);
+            mEmitters.add(*particles, shading, about, flameGlow(glows, what), what == InstanceClass::FirstPerson);
             return true;
         }
 
-        const DrawableRead read = readDrawable(drawable, kind);
+        const DrawableRead read = readDrawable(drawable, kind, shading);
         if (read.mGeometry == nullptr)
         {
             ++stats.mSkippedUnknown;
@@ -886,7 +913,7 @@ namespace Rtx
         // **A place that is not finite stands nothing**, as a sprite's and a lamp's do not: a NaN
         // in the top level is a structure the trace walks to no answer, every frame it stands. No
         // frozen key, because no resolver met the drawable and a freeze has nothing of it to hold.
-        if (!isFinite(place))
+        if (!isFinite(about))
         {
             mScene.refusals().refuse(Refused::Mesh, drawable.getName(), "its place is not a finite number");
             return false;
@@ -902,8 +929,8 @@ namespace Rtx
 
         // The mesh first: a surface nothing places has no material, and one resolved ahead of a
         // refused mesh held its textures and uploaded them for nothing.
-        const Index mesh = mMeshes.resolve(drawable, read, path);
-        if (mesh == sNoIndex)
+        const MeshIndex mesh = mMeshes.resolve(drawable, read, path);
+        if (mesh == sNoRow)
         {
             mFrozen.note(FrozenRoots::Key{ .mDrawable = &drawable });
             return changes;
@@ -922,13 +949,16 @@ namespace Rtx
         const float fade = shading.empty() ? 1.0f : shading.back().mFade.mPlacement;
 
         const MeshInstance resolved{
-            .mTransform = place,
+            .mTransform = stands,
             .mMesh = mesh,
             .mMaterial = material.mIndex,
+            .mTier = mPlaced,
             .mOpacity = fade,
             .mClass = what,
-            .mClockwise = !shading.empty() && shading.back().mClockwise,
+            .mClockwise = clockwiseThrough(shading),
             .mLampBody = lampBody,
+            .mKey = placementKeyOf(PlacementKeyKind::Walked,
+                { static_cast<std::uint32_t>(who), static_cast<std::uint32_t>(std::uint64_t{ who } >> 32) }),
         };
 
         ++stats.mInstances;
@@ -939,9 +969,9 @@ namespace Rtx
         // What the sheet adds to the effect's lamp, read off the rows the placement stands on
         // this frame: a controller may have rewritten the material on the way here, and
         // `resolve` rewrote the row before this read.
-        if (glow.has_value() && material.mIndex != sNoIndex)
-            mGlows[*glow].addSheet(
-                mScene.materials().getRows()[material.mIndex], mScene.meshes().getRows()[mesh].mBounds, place, fade);
+        if (glows.mEffect.has_value() && material.mIndex != sNoRow)
+            mGlows[*glows.mEffect].addSheet(
+                mScene.materials().getRows()[material.mIndex], mScene.meshes().getRows()[mesh].mBounds, about, fade);
 
         if (held == mPlacements.end())
         {
@@ -951,12 +981,11 @@ namespace Rtx
 
         mPlacements.stamp(held);
 
-        // A slot stands what the walk resolved this frame, or it is stood again: a deforming
-        // drawable whose source geometry was replaced, a state set a controller rewrote into
-        // another material, or a sibling that shifted into this place when the one before it went,
-        // is mirrored afresh under the identity it kept. Moved, the slot would carry the old
-        // surface at the new place, and hold the old row, for as long as it stood.
-        Index& slot = held->second.mIndex;
+        // A slot stands what the walk resolved this frame, or it is stood again: a deforming drawable whose source
+        // geometry was replaced, a state set a controller rewrote into another material, or a sibling that shifted into
+        // this place is mirrored afresh under the identity it kept. Moved, the slot would carry the old surface at the
+        // new place, and hold the old row, for as long as it stood.
+        PlacementIndex& slot = held->second.mIndex;
         const MeshInstance& standing = mScene.placements().getRows()[slot].mInstance;
         if (standing.mMesh != resolved.mMesh || standing.mMaterial != resolved.mMaterial
             || standing.mClass != resolved.mClass || standing.mClockwise != resolved.mClockwise
@@ -969,9 +998,9 @@ namespace Rtx
         }
 
         if (jumped)
-            mScene.placements().jump(slot, place);
+            mScene.placements().jump(slot, stands);
         else
-            mScene.placements().move(slot, place);
+            mScene.placements().move(slot, stands, Stander::Walk);
         mScene.placements().fade(slot, fade);
         return changes;
     }

@@ -9,10 +9,12 @@
 
 #include <volk.h>
 
+#include <components/crashcatcher/crashnote.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/rtx/common/index.hpp>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
+#include <components/rtxvulkan/device/memory/batch.hpp>
 #include <components/rtxvulkan/device/memory/buffer.hpp>
 #include <components/rtxvulkan/device/memory/image.hpp>
 #include <components/rtxvulkan/device/memory/imageuse.hpp>
@@ -29,13 +31,14 @@ namespace Rtx
 
     GuiTextures::~GuiTextures()
     {
-        assert((std::uncaught_exceptions() > 0 || std::none_of(mImages.begin(), mImages.end(), [](const Image& image) {
-            return !image.isEmpty();
+        assert((std::uncaught_exceptions() > 0 || std::ranges::all_of(mEntries, [](const Entry& entry) {
+            return entry.mImage.isEmpty();
         })) && "a renderer taken apart with an interface texture's slot still out");
     }
 
     GuiSlot GuiTextures::add(std::uint32_t width, std::uint32_t height)
     {
+        const Crash::NoteScope noted("making an interface texture of {}x{}", width, height);
         // **A size no image takes fails that one texture**, as the GL backend's does, and not the
         // game: a mod's interface image past the device's side, or a widget made at nought.
         const std::uint32_t side = mDevice.getPhysicalDevice().getTextureSide();
@@ -43,7 +46,7 @@ namespace Rtx
         {
             Log(Debug::Warning) << "An interface texture of " << width << "x" << height
                                 << " is not made: this device's textures are 1 to " << side << " pixels a side";
-            return GuiSlot::none();
+            return GuiSlot();
         }
 
         Image image(MemoryUse::Essential, mDevice,
@@ -59,31 +62,32 @@ namespace Rtx
         // memory held — and the pass never has to ask whether a texture is ready.
         image.clear(mBatch.getCommands(), Use::sUndefined, VkClearColorValue{}, Use::sFragmentSample);
 
-        if (const Index taken = mFree.take(); taken != sNoIndex)
+        if (const auto taken = mFree.take(); !taken.isNone())
         {
-            mImages[taken] = std::move(image);
-            mForms[taken] = AlphaForm::Straight;
-            return GuiSlot::at(taken);
+            Entry& entry = mEntries[taken.at()];
+            entry.mImage = std::move(image);
+            entry.mForm = AlphaForm::Straight;
+            return GuiSlot(taken.at());
         }
 
-        mImages.push_back(std::move(image));
-        mForms.push_back(AlphaForm::Straight);
-        mCopies.push_back(Copy{ .mBuffer
-            = GrowableBuffer(mDevice, BufferKind::ReadBack, VK_BUFFER_USAGE_TRANSFER_DST_BIT, "gui read back") });
-        return GuiSlot::at(static_cast<std::uint32_t>(mImages.size() - 1));
+        mEntries.push_back(Entry{ .mImage = std::move(image),
+            .mForm = AlphaForm::Straight,
+            .mCopy = Copy{ .mBuffer = GrowableBuffer(mDevice, BufferKind::ReadBack, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                               "gui read back", GrowableBuffer::Exact{}) } });
+        return GuiSlot(static_cast<std::uint32_t>(mEntries.size() - 1));
     }
 
     std::span<std::uint8_t> GuiTextures::lend(const GuiSlot slot, const GuiRegion& region)
     {
         assert(mLentSlot.isNone() && "a second lend before the first was sent");
         assert(holds(slot) && "a write to a slot nothing holds");
-        assert(mForms[slot.get()] == AlphaForm::Straight && "host bytes into a slot a trace fills");
-        assert(region.mX + region.mWidth <= mImages[slot.get()].getWidth()
-            && region.mY + region.mHeight <= mImages[slot.get()].getHeight()
-            && "a region past the edge of the texture");
+        [[maybe_unused]] const Entry& entry = mEntries[slot.at()];
+        assert(entry.mForm == AlphaForm::Straight && "host bytes into a slot a trace fills");
+        assert(region.mX + region.mWidth <= entry.mImage.getWidth() && "a region past the texture's right edge");
+        assert(region.mY + region.mHeight <= entry.mImage.getHeight() && "a region past the texture's bottom edge");
 
         const VkDeviceSize bytes = VkDeviceSize{ region.mWidth } * region.mHeight * 4;
-        const StagingLend lent = mBatch.reserve(bytes);
+        const StagingLend lent = mBatch.reserve(bytes, StagedFor::Image);
 
         mLentSlot = slot;
         mLentRegion = region;
@@ -97,7 +101,7 @@ namespace Rtx
         assert(mLentSlot == slot && "a send of a slot nothing was lent for");
 
         const GuiRegion region = mLentRegion;
-        mLentSlot = GuiSlot::none();
+        mLentSlot = GuiSlot();
 
         if (region.mWidth == 0 || region.mHeight == 0)
             return;
@@ -105,7 +109,7 @@ namespace Rtx
         // The two transitions are what order this against the write before it: copies into one
         // image are otherwise unordered within a submit, and a picture written twice in a frame
         // would land in whichever order the device chose.
-        const Image& image = mImages[slot.get()];
+        const Image& image = mEntries[slot.at()].mImage;
         const VkCommandBuffer commands = mBatch.getCommands();
 
         image.transition(commands, Use::sFragmentSample, Use::sCopyWrite);
@@ -149,24 +153,27 @@ namespace Rtx
         // may not have run, and the batch is what knows which submit it rides; and not flushed,
         // because that would put a round trip on every window that closes. The draw two frames
         // back that sampled it is before that submit either way.
-        mBatch.keep(std::move(mImages[slot.get()]));
-        mFree.free(slot.get());
+        mBatch.keep(std::move(mEntries[slot.at()].mImage));
+        mFree.free(RowIndex<struct GuiTextureRows>(slot.at()));
 
-        // The buffer stays for whatever takes the slot next; what was in it is nobody's now.
-        mCopies[slot.get()].mRides = Copy::sNever;
+        // **The read-back buffer goes with the texture**, on the batch as the image does, which a copy recorded against
+        // it may still ride: a slot nothing takes again held its last picture's bytes for the session.
+        Copy& copy = mEntries[slot.at()].mCopy;
+        copy.mBuffer.letGo(mBatch);
+        copy.mRides = Copy::sNever;
     }
 
     void GuiTextures::readBackWith(const GuiSlot slot, const VkCommandBuffer commands)
     {
         assert(holds(slot) && "a read back of a slot nothing holds");
 
-        const Image& image = mImages[slot.get()];
+        const Image& image = mEntries[slot.at()].mImage;
         const VkDeviceSize bytes = image.getReadBytes();
 
         // Buried and not destroyed where it has to grow: a batch recorded against it may not have
         // run.
-        Copy& copy = mCopies[slot.get()];
-        copy.mBuffer.growTo(bytes);
+        Copy& copy = mEntries[slot.at()].mCopy;
+        copy.mBuffer.ensure(bytes);
 
         image.recordRead(commands, Use::sFragmentSample, Use::sFragmentSample, copy.mBuffer.get());
 
@@ -177,7 +184,7 @@ namespace Rtx
     {
         assert(holds(slot) && "a copy of a slot nothing holds");
 
-        const Copy& copy = mCopies[slot.get()];
+        const Copy& copy = mEntries[slot.at()].mCopy;
         if (copy.mRides == Copy::sNever || !mDevice.getTimeline().hasFinished(copy.mRides))
             return false;
 
@@ -194,16 +201,12 @@ namespace Rtx
         // its own copy — so the bytes it takes off the device are the ones just written.
         handOver();
 
-        mImages[slot.get()].read(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, pixels);
+        mEntries[slot.at()].mImage.read(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, pixels);
     }
 
-    VkImageView GuiTextures::getView(const GuiSlot slot)
+    VkImageView GuiTextures::getView(const GuiSlot slot) const
     {
-        handOver();
-
-        if (!holds(slot))
-            return VK_NULL_HANDLE;
-
-        return mImages[slot.get()].getView();
+        assert(holds(slot) && "the view of a slot nothing holds");
+        return mEntries[slot.at()].mImage.getView();
     }
 }

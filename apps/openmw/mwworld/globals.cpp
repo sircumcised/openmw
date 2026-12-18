@@ -1,5 +1,7 @@
 #include "globals.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 
 #include <components/esm3/esmreader.hpp>
@@ -11,7 +13,7 @@ namespace MWWorld
 {
     Globals::Collection::const_iterator Globals::find(std::string_view name) const
     {
-        Collection::const_iterator iter = mVariables.find(name);
+        auto iter = mVariables.find(name);
 
         if (iter == mVariables.end())
             throw std::runtime_error("unknown global variable: " + std::string{ name });
@@ -21,7 +23,7 @@ namespace MWWorld
 
     Globals::Collection::iterator Globals::find(std::string_view name)
     {
-        Collection::iterator iter = mVariables.find(name);
+        auto iter = mVariables.find(name);
 
         if (iter == mVariables.end())
             throw std::runtime_error("unknown global variable: " + std::string{ name });
@@ -53,7 +55,7 @@ namespace MWWorld
 
     char Globals::getType(GlobalVariableName name) const
     {
-        Collection::const_iterator iter = mVariables.find(name.getValue());
+        auto iter = mVariables.find(name.getValue());
 
         if (iter == mVariables.end())
             return ' ';
@@ -72,7 +74,7 @@ namespace MWWorld
         }
     }
 
-    size_t Globals::countSavedGameRecords() const
+    std::size_t Globals::countSavedGameRecords() const
     {
         return mVariables.size();
     }
@@ -87,7 +89,7 @@ namespace MWWorld
         }
     }
 
-    bool Globals::readRecord(ESM::ESMReader& reader, uint32_t type)
+    bool Globals::readRecord(ESM::ESMReader& reader, std::uint32_t type)
     {
         if (type == ESM::REC_GLOB)
         {

@@ -1,16 +1,15 @@
 #include "aifollow.hpp"
 
+#include <algorithm>
+#include <cstdint>
+
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/datetimemanager.hpp>
 #include <components/esm3/aisequence.hpp>
-#include <components/esm3/loadcell.hpp>
-#include <components/misc/algorithm.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/class.hpp"
-#include "../mwworld/datetimemanager.hpp"
 
 #include "character.hpp"
 #include "creaturestats.hpp"
@@ -28,7 +27,7 @@ namespace
 
 namespace MWMechanics
 {
-    int AiFollow::mFollowIndexCounter = 0;
+    std::int32_t AiFollow::mFollowIndexCounter = 0;
 
     AiFollow::AiFollow(
         ESM::RefNum actor, std::string_view cellId, float duration, float x, float y, float z, bool repeat)
@@ -79,7 +78,7 @@ namespace MWMechanics
 
     AiFollow::AiFollow(const ESM::AiSequence::AiFollow* follow)
         : TypedAiPackage<AiFollow>(
-            makeDefaultOptions().withShouldCancelPreviousAi(!follow->mCommanded).withRepeat(follow->mRepeat))
+              makeDefaultOptions().withShouldCancelPreviousAi(!follow->mCommanded).withRepeat(follow->mRepeat))
         , mAlwaysFollow(follow->mAlwaysFollow)
         , mDuration(follow->mData.mDuration)
         , mRemainingDuration(follow->mRemainingDuration)
@@ -106,7 +105,7 @@ namespace MWMechanics
 
         actor.getClass().getCreatureStats(actor).setDrawState(DrawState::Nothing);
 
-        AiFollowStorage& storage = state.get<AiFollowStorage>();
+        auto& storage = state.get<AiFollowStorage>();
 
         bool& rotate = storage.mTurnActorToTarget;
         if (rotate)
@@ -130,14 +129,13 @@ namespace MWMechanics
             for (auto& follower : followers)
             {
                 auto halfExtent = getHalfExtents(follower.second);
-                if (halfExtent > floatingDistance)
-                    floatingDistance = halfExtent;
+                floatingDistance = std::max(halfExtent, floatingDistance);
             }
             floatingDistance += 128;
         }
         floatingDistance += getHalfExtents(target) + 64;
         floatingDistance += getHalfExtents(actor) * 2;
-        short followDistance = static_cast<short>(floatingDistance);
+        auto followDistance = static_cast<std::int16_t>(floatingDistance);
 
         // AiFollow requires the target to be in range and within sight for the initial activation
         if (!mActive)
@@ -146,7 +144,7 @@ namespace MWMechanics
 
             if (storage.mTimer < 0)
             {
-                float activeRange = followDistance + 384.f;
+                float activeRange = static_cast<float>(followDistance) + 384.f;
                 if (targetDir.length2() < activeRange * activeRange
                     && MWBase::Environment::get().getWorld()->getLOS(actor, target))
                     mActive = true;
@@ -172,7 +170,8 @@ namespace MWMechanics
             }
 
             osg::Vec3f finalPos(mX, mY, mZ);
-            if ((actorPos - finalPos).length2() < followDistance * followDistance) // Close-ish to final position
+            if ((actorPos - finalPos).length2()
+                < static_cast<float>(followDistance * followDistance)) // Close-ish to final position
             {
                 if (actor.getCell()->isExterior()) // Outside?
                 {
@@ -190,14 +189,14 @@ namespace MWMechanics
             }
         }
 
-        short baseFollowDistance = followDistance;
-        short threshold = 30; // to avoid constant switching between moving/stopping
+        std::int16_t baseFollowDistance = followDistance;
+        std::int16_t threshold = 30; // to avoid constant switching between moving/stopping
         if (storage.mMoving)
-            followDistance -= threshold;
+            followDistance = static_cast<std::int16_t>(followDistance - threshold);
         else
-            followDistance += threshold;
+            followDistance = static_cast<std::int16_t>(followDistance + threshold);
 
-        if (targetDir.length2() <= followDistance * followDistance)
+        if (targetDir.length2() <= static_cast<float>(followDistance * followDistance))
         {
             float faceAngleRadians = std::atan2(targetDir.x(), targetDir.y());
 
@@ -246,7 +245,7 @@ namespace MWMechanics
         follow->mData.mX = mX;
         follow->mData.mY = mY;
         follow->mData.mZ = mZ;
-        follow->mData.mDuration = static_cast<int16_t>(mDuration);
+        follow->mData.mDuration = static_cast<std::int16_t>(mDuration);
         follow->mTargetId = mTargetActorRefId;
         follow->mTargetActor = mTargetActor;
         follow->mRemainingDuration = mRemainingDuration;
@@ -262,7 +261,7 @@ namespace MWMechanics
         sequence.mPackages.push_back(std::move(package));
     }
 
-    int AiFollow::getFollowIndex() const
+    std::int32_t AiFollow::getFollowIndex() const
     {
         return mFollowIndex;
     }

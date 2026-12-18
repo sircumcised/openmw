@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <new>
-#include <numeric>
+#include <optional>
 #include <span>
 #include <type_traits>
 #include <vector>
@@ -15,17 +15,42 @@
 
 namespace Rtx
 {
-    /// `into`, refilled with every index below `count`: a whole table walked through the path a list
-    /// of arrivals takes.
-    inline std::span<const Index> everyIndexBelow(std::size_t count, std::vector<Index>& into)
+    /// Splits the items below `count` into runs whose bytes fit `room`, in order, each run worked over the room the
+    /// one before used: an item that would carry its run past the room starts the next, and one larger than the room
+    /// is a run of its own, whose room is then what it needs. `bytesOf(item)` is an item's bytes, or nothing for an
+    /// item that takes no part; `place(item, offset)` is told where in its run's room each item that does starts.
+    /// `ends` is refilled with where each run ends, nothing where no item takes part, and what is answered is the
+    /// largest run's bytes, which the room is grown to.
+    template <class BytesOf, class Place>
+    std::uint64_t splitIntoRuns(const std::size_t count, const std::uint64_t room, BytesOf&& bytesOf, Place&& place,
+        std::vector<std::size_t>& ends)
     {
-        into.resize(count);
-        std::iota(into.begin(), into.end(), Index{ 0 });
-        return into;
-    }
+        ends.clear();
+        std::uint64_t run = 0;
+        std::uint64_t most = 0;
+        bool holds = false;
+        for (std::size_t at = 0; at < count; ++at)
+        {
+            const std::optional<std::uint64_t> bytes = bytesOf(at);
+            if (!bytes.has_value())
+                continue;
 
-    template <class T>
-    class BlockedValues;
+            if (holds && run + *bytes > room)
+            {
+                ends.push_back(at);
+                run = 0;
+            }
+
+            place(at, run);
+            run += *bytes;
+            holds = true;
+            most = std::max(most, run);
+        }
+
+        if (holds)
+            ends.push_back(count);
+        return most;
+    }
 
     /// A run inside a buffer: where it starts, and how many elements it holds. A mesh's vertices,
     /// a material's layers, a layer's mask weights and an emitter's sprites are all runs.
@@ -42,12 +67,6 @@ namespace Rtx
         std::span<T> in(std::span<T> all) const
         {
             return all.subspan(mOffset, mCount);
-        }
-
-        template <class T>
-        std::span<const T> in(const BlockedValues<T>& all) const
-        {
-            return all.in(*this);
         }
 
         bool operator==(const Run& other) const = default;
@@ -109,93 +128,6 @@ namespace Rtx
 
         std::uint32_t mEnd = 0;
         std::uint32_t mBlock = 0;
-    };
-
-    /// The host's side of a buffer in blocks, the shape the device's has: whole blocks that never
-    /// move, so a growth allocates one block and copies nothing, and the frame that adopts a cell
-    /// pays for its own geometry and not for every vertex before it. Element `at` is the flat
-    /// buffer's `at` — `at % block` of block `at / block` — so the offsets a `RunAllocator` of the
-    /// same block hands out name the same elements here as on the device, and a run is inside one
-    /// block because the allocator never lets one straddle.
-    ///
-    /// **A block is storage until it is reached**, and `reach` value-initialises only what it
-    /// reaches: a scene with a handful of meshes holds a few pages of each block and not the whole
-    /// of it, and the holes a block's tail leaves are nought, as a vector's growth left them.
-    template <class T>
-    class BlockedValues
-    {
-        static_assert(std::is_trivially_copyable_v<T> && std::is_trivially_destructible_v<T>,
-            "a block is raw storage, copied and dropped as bytes");
-        static_assert(alignof(T) <= __STDCPP_DEFAULT_NEW_ALIGNMENT__, "a block is aligned as new aligns it");
-
-    public:
-        explicit BlockedValues(std::uint32_t block)
-            : mBlock(block)
-        {
-            assert(block > 0 && "a buffer in blocks of nothing");
-        }
-
-        /// Makes the buffer `end` long, allocating whole blocks until `end` is inside them. Never
-        /// moves a block and never shrinks, like the allocator's buffer it follows.
-        void reach(std::uint32_t end)
-        {
-            if (end <= mEnd)
-                return;
-
-            while (static_cast<std::uint64_t>(mBlocks.size()) * mBlock < end)
-                mBlocks.push_back(std::unique_ptr<std::byte[]>(new std::byte[std::size_t{ mBlock } * sizeof(T)]));
-
-            for (std::uint32_t at = mEnd; at < end;)
-            {
-                const std::uint32_t upTo = std::min(end, (at / mBlock + 1) * mBlock);
-                std::uninitialized_value_construct_n(blockAt(at / mBlock) + at % mBlock, upTo - at);
-                at = upTo;
-            }
-
-            mEnd = end;
-        }
-
-        /// How far the buffer has been reached, which is how much of it is uploaded.
-        std::uint32_t size() const { return mEnd; }
-
-        T& operator[](std::uint32_t at) { return *elementAt(at); }
-        const T& operator[](std::uint32_t at) const { return *elementAt(at); }
-
-        /// One run's elements, which lie in one block.
-        std::span<T> in(Run run) { return std::span<T>(startOf(run), run.mCount); }
-        std::span<const T> in(Run run) const { return std::span<const T>(startOf(run), run.mCount); }
-
-        /// Hands `visit` each block's reached part, in order: the whole buffer, for a reader of all
-        /// of it such as the scene digest.
-        template <class Visit>
-        void forEachBlock(Visit&& visit) const
-        {
-            for (std::uint32_t at = 0; at < mEnd; at += mBlock)
-                visit(std::span<const T>(blockAt(at / mBlock), std::min(mBlock, mEnd - at)));
-        }
-
-    private:
-        T* blockAt(std::size_t block) const { return std::launder(reinterpret_cast<T*>(mBlocks[block].get())); }
-
-        T* elementAt(std::uint32_t at) const
-        {
-            assert(at < mEnd);
-            return blockAt(at / mBlock) + at % mBlock;
-        }
-
-        T* startOf(Run run) const
-        {
-            if (run.empty())
-                return nullptr;
-
-            assert(run.getEnd() <= mEnd && run.mOffset / mBlock == (run.getEnd() - 1) / mBlock
-                && "a run past the buffer's end, or across a block");
-            return elementAt(run.mOffset);
-        }
-
-        std::vector<std::unique_ptr<std::byte[]>> mBlocks;
-        std::uint32_t mBlock;
-        std::uint32_t mEnd = 0;
     };
 
     /// A `RunAllocator` and the buffer its runs name, so the buffer reaches the allocator's end

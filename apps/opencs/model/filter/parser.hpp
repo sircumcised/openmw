@@ -1,6 +1,6 @@
-#ifndef CSM_FILTER_PARSER_H
-#define CSM_FILTER_PARSER_H
+#pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -22,7 +22,7 @@ namespace CSMFilter
     {
         std::shared_ptr<Node> mFilter;
         std::string mInput;
-        int mIndex;
+        std::int32_t mIndex;
         bool mError;
         const CSMWorld::Data& mData;
 
@@ -47,7 +47,7 @@ namespace CSMFilter
         void error();
 
     public:
-        Parser(const CSMWorld::Data& data);
+        explicit Parser(const CSMWorld::Data& data);
 
         bool parse(const std::string& filter, bool allowPredefined = true);
         ///< Discards any previous calls to parse
@@ -58,5 +58,3 @@ namespace CSMFilter
         ///< Throws an exception if the last call to parse did not return true.
     };
 }
-
-#endif

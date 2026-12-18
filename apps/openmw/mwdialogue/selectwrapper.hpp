@@ -1,5 +1,6 @@
-#ifndef GAME_MWDIALOGUE_SELECTWRAPPER_H
-#define GAME_MWDIALOGUE_SELECTWRAPPER_H
+#pragma once
+
+#include <cstdint>
 
 #include <components/esm3/loadinfo.hpp>
 
@@ -20,15 +21,17 @@ namespace MWDialogue
         };
 
     public:
+        // A condition is read through its wrapper wherever one is asked for.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         SelectWrapper(const ESM::DialogueCondition& select);
 
         ESM::DialogueCondition::Function getFunction() const;
 
-        int getArgument() const;
+        std::int32_t getArgument() const;
 
         Type getType() const;
 
-        bool selectCompare(int value) const;
+        bool selectCompare(std::int32_t value) const;
 
         bool selectCompare(float value) const;
 
@@ -42,5 +45,3 @@ namespace MWDialogue
         ESM::RefId getId() const;
     };
 }
-
-#endif

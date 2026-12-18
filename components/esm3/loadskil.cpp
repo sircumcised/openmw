@@ -1,13 +1,13 @@
 #include "loadskil.hpp"
 
-#include "esmreader.hpp"
-#include "esmwriter.hpp"
+#include <cstddef>
+#include <cstdint>
 
 #include <components/esm/attr.hpp>
 #include <components/misc/concepts.hpp>
-#include <components/misc/strings/algorithm.hpp>
 
-#include <cstdint>
+#include "esmreader.hpp"
+#include "esmwriter.hpp"
 
 namespace ESM
 {
@@ -43,8 +43,8 @@ namespace ESM
     {
         struct EsmSKDTstruct
         {
-            int32_t mAttribute;
-            int32_t mSpecialization;
+            std::int32_t mAttribute;
+            std::int32_t mSpecialization;
             float mUseValue[4];
         };
 
@@ -63,12 +63,12 @@ namespace ESM
             for (std::size_t i = 0; i < std::size(dst.mUseValue); ++i)
                 dst.mUseValue[i] = src.mUseValue[i];
         }
-    }
 
-    template <Misc::SameAsWithoutCvref<EsmSKDTstruct> T>
-    void decompose(T&& v, const auto& f)
-    {
-        f(v.mAttribute, v.mSpecialization, v.mUseValue);
+        template <Misc::SameAsWithoutCvref<EsmSKDTstruct> T>
+        void decompose(T&& v, const auto& f)
+        {
+            f(v.mAttribute, v.mSpecialization, v.mUseValue);
+        }
     }
 
     void Skill::load(ESMReader& esm, bool& isDeleted)
@@ -78,7 +78,7 @@ namespace ESM
 
         bool hasIndex = false;
         bool hasData = false;
-        int32_t index = -1;
+        std::int32_t index = -1;
         while (esm.hasMoreSubs())
         {
             esm.getSubName();
@@ -90,7 +90,7 @@ namespace ESM
                     break;
                 case fourCC("SKDT"):
                 {
-                    EsmSKDTstruct data;
+                    EsmSKDTstruct data{};
                     esm.getSubComposite(data);
                     hasData = true;
                     fromBinary(data, mData);
@@ -116,7 +116,7 @@ namespace ESM
     void Skill::save(ESMWriter& esm, bool /*isDeleted*/) const
     {
         esm.writeHNT("INDX", refIdToIndex(mId));
-        EsmSKDTstruct data;
+        EsmSKDTstruct data{};
         toBinary(mData, data);
         esm.writeNamedComposite("SKDT", data);
         esm.writeHNOString("DESC", mDescription);
@@ -161,16 +161,16 @@ namespace ESM
         Skill::HandToHand,
     };
 
-    RefId Skill::indexToRefId(int index)
+    RefId Skill::indexToRefId(std::int32_t index)
     {
         if (index < 0 || index >= Length)
             return RefId();
         return sSkills[index];
     }
 
-    int Skill::refIdToIndex(RefId id)
+    std::int32_t Skill::refIdToIndex(RefId id)
     {
-        for (int i = 0; i < Length; ++i)
+        for (std::int32_t i = 0; i < Length; ++i)
         {
             if (sSkills[i] == id)
                 return i;
@@ -187,19 +187,19 @@ namespace ESM
         Skill::Restoration,
     };
 
-    RefId MagicSchool::indexToSkillRefId(int index)
+    RefId MagicSchool::indexToSkillRefId(std::int32_t index)
     {
         if (index < 0 || index >= Length)
             return {};
-        return sMagicSchools[index];
+        return sMagicSchools[static_cast<std::size_t>(index)];
     }
 
-    int MagicSchool::skillRefIdToIndex(RefId id)
+    std::int32_t MagicSchool::skillRefIdToIndex(RefId id)
     {
-        for (size_t i = 0; i < sMagicSchools.size(); ++i)
+        for (std::size_t i = 0; i < sMagicSchools.size(); ++i)
         {
             if (id == sMagicSchools[i])
-                return static_cast<int>(i);
+                return static_cast<std::int32_t>(i);
         }
         return -1;
     }

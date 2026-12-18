@@ -1,9 +1,10 @@
-#ifndef OPENMW_APPS_OPENMW_MWWORLD_MOVEMENTDIRECTION_H
-#define OPENMW_APPS_OPENMW_MWWORLD_MOVEMENTDIRECTION_H
+#pragma once
+
+#include <cstdint>
 
 namespace MWWorld
 {
-    using MovementDirectionFlags = unsigned char;
+    using MovementDirectionFlags = std::uint8_t;
 
     enum MovementDirectionFlag : MovementDirectionFlags
     {
@@ -13,5 +14,3 @@ namespace MWWorld
         MovementDirectionFlag_Right = 1 << 3,
     };
 }
-
-#endif

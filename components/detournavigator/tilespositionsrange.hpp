@@ -1,9 +1,8 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_TILESPOSITIONSRANGE_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_TILESPOSITIONSRANGE_H
-
-#include "tileposition.hpp"
+#pragma once
 
 #include <tuple>
+
+#include "tileposition.hpp"
 
 namespace DetourNavigator
 {
@@ -23,5 +22,3 @@ namespace DetourNavigator
         return tie(lhs) == tie(rhs);
     }
 }
-
-#endif

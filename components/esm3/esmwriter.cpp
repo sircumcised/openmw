@@ -1,14 +1,14 @@
 #include "esmwriter.hpp"
 
 #include <cassert>
-#include <fstream>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <stdexcept>
 
-#include <components/debug/debuglog.hpp>
-#include <components/esm3/cellid.hpp>
-#include <components/misc/notnullptr.hpp>
 #include <components/toutf8/toutf8.hpp>
 
+#include "cellid.hpp"
 #include "formatversion.hpp"
 
 namespace ESM
@@ -77,22 +77,21 @@ namespace ESM
         , mHeaderPos()
         , mEncoder(nullptr)
         , mRecordCount(0)
-        , mCounting(true)
         , mHeader()
     {
     }
 
-    unsigned int ESMWriter::getVersion() const
+    std::uint32_t ESMWriter::getVersion() const
     {
         return mHeader.mData.version.ui;
     }
 
-    void ESMWriter::setVersion(unsigned int ver)
+    void ESMWriter::setVersion(std::uint32_t ver)
     {
         mHeader.mData.version.ui = ver;
     }
 
-    void ESMWriter::setType(int type)
+    void ESMWriter::setType(std::int32_t type)
     {
         mHeader.mData.type = type;
     }
@@ -107,7 +106,7 @@ namespace ESM
         mHeader.mData.desc = desc;
     }
 
-    void ESMWriter::setRecordCount(int count)
+    void ESMWriter::setRecordCount(std::int32_t count)
     {
         mHeader.mData.records = count;
     }
@@ -122,7 +121,7 @@ namespace ESM
         mHeader.mMaster.clear();
     }
 
-    void ESMWriter::addMaster(std::string_view name, uint64_t size)
+    void ESMWriter::addMaster(std::string_view name, std::uint64_t size)
     {
         Header::MasterData d;
         d.name = name;
@@ -134,7 +133,7 @@ namespace ESM
     {
         mRecordCount = 0;
         mRecords.clear();
-        mCounting = true;
+        mBuffer.clear();
         mStream = &file;
 
         startRecord("TES3", 0);
@@ -150,24 +149,20 @@ namespace ESM
             throw std::runtime_error("Unclosed record remaining");
     }
 
-    void ESMWriter::startRecord(NAME name, uint32_t flags)
+    void ESMWriter::startRecord(NAME name, std::uint32_t flags)
     {
         mRecordCount++;
 
+        // Opened before the header is written: without an open record write() goes straight to the stream.
+        const std::size_t sizeOffset = mBuffer.size() + NAME::sCapacity;
+        mRecords.push_back({ name, sizeOffset, sizeOffset + 3 * sizeof(std::uint32_t) });
         writeName(name);
-        RecordData rec;
-        rec.name = name;
-        rec.position = mStream->tellp();
-        rec.size = 0;
-        writeT<uint32_t>(0); // Size goes here
-        writeT<uint32_t>(0); // Unused header?
+        writeT<std::uint32_t>(0); // Size goes here
+        writeT<std::uint32_t>(0); // Unused header?
         writeT(flags);
-        mRecords.push_back(rec);
-
-        assert(mRecords.back().size == 0);
     }
 
-    void ESMWriter::startRecord(uint32_t name, uint32_t flags)
+    void ESMWriter::startRecord(std::uint32_t name, std::uint32_t flags)
     {
         startRecord(NAME(name), flags);
     }
@@ -177,33 +172,30 @@ namespace ESM
         // Sub-record hierarchies are not properly supported in ESMReader. This should be fixed later.
         assert(mRecords.size() <= 1);
 
+        // Opened before the header is written, as in startRecord.
+        const std::size_t sizeOffset = mBuffer.size() + NAME::sCapacity;
+        mRecords.push_back({ name, sizeOffset, sizeOffset + sizeof(std::uint32_t) });
         writeName(name);
-        RecordData rec;
-        rec.name = name;
-        rec.position = mStream->tellp();
-        rec.size = 0;
-        writeT<uint32_t>(0); // Size goes here
-        mRecords.push_back(rec);
-
-        assert(mRecords.back().size == 0);
+        writeT<std::uint32_t>(0); // Size goes here
     }
 
     void ESMWriter::endRecord(NAME name)
     {
-        RecordData rec = mRecords.back();
-        assert(rec.name == name);
+        const RecordData rec = mRecords.back();
+        assert(rec.mName == name);
         mRecords.pop_back();
 
-        mStream->seekp(rec.position);
+        const auto size = static_cast<std::uint32_t>(mBuffer.size() - rec.mDataOffset);
+        std::memcpy(mBuffer.data() + rec.mSizeOffset, &size, sizeof(size));
 
-        mCounting = false;
-        write(reinterpret_cast<const char*>(&rec.size), sizeof(uint32_t));
-        mCounting = true;
-
-        mStream->seekp(0, std::ios::end);
+        if (mRecords.empty())
+        {
+            mStream->write(mBuffer.data(), static_cast<std::streamsize>(mBuffer.size()));
+            mBuffer.clear();
+        }
     }
 
-    void ESMWriter::endRecord(uint32_t name)
+    void ESMWriter::endRecord(std::uint32_t name)
     {
         endRecord(NAME(name));
     }
@@ -215,7 +207,7 @@ namespace ESM
         endRecord(name);
     }
 
-    void ESMWriter::writeHNString(NAME name, std::string_view data, size_t size)
+    void ESMWriter::writeHNString(NAME name, std::string_view data, std::size_t size)
     {
         assert(data.size() <= size);
         startSubRecord(name);
@@ -223,7 +215,7 @@ namespace ESM
 
         if (data.size() < size)
         {
-            for (size_t i = data.size(); i < size; ++i)
+            for (std::size_t i = data.size(); i < size; ++i)
                 write("\0", 1);
         }
 
@@ -294,7 +286,7 @@ namespace ESM
     void ESMWriter::writeHCString(std::string_view data)
     {
         writeHString(data);
-        if (data.size() > 0 && data[data.size() - 1] != '\0')
+        if (!data.empty() && data[data.size() - 1] != '\0')
             write("\0", 1);
     }
 
@@ -329,15 +321,12 @@ namespace ESM
         write(name.mData, NAME::sCapacity);
     }
 
-    void ESMWriter::write(const char* data, size_t size)
+    void ESMWriter::write(const char* data, std::size_t size)
     {
-        if (mCounting && !mRecords.empty())
-        {
-            for (std::list<RecordData>::iterator it = mRecords.begin(); it != mRecords.end(); ++it)
-                it->size += static_cast<uint32_t>(size);
-        }
-
-        mStream->write(data, size);
+        if (mRecords.empty())
+            mStream->write(data, static_cast<std::streamsize>(size));
+        else
+            mBuffer.insert(mBuffer.end(), data, data + size);
     }
 
     void ESMWriter::writeFormId(const FormId& formId, bool wide, NAME tag)

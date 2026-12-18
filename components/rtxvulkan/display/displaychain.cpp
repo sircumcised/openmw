@@ -6,12 +6,9 @@
 #include <span>
 #include <variant>
 
-#include <osg/Vec2f>
-#include <osg/Vec3f>
-
 #include <components/rtx/frame/camera.hpp>
+#include <components/rtx/frame/exposurerule.hpp>
 #include <components/rtx/renderer/channel.hpp>
-#include <components/rtx/renderer/framezone.hpp>
 #include <components/rtx/shaders/camera.h>
 #include <components/rtx/shaders/hosttypes.h>
 #include <components/rtxvulkan/device/gputimer.hpp>
@@ -19,34 +16,35 @@
 #include <components/rtxvulkan/device/memory/buffer.hpp>
 #include <components/rtxvulkan/device/memory/image.hpp>
 #include <components/rtxvulkan/device/memory/imageuse.hpp>
+#include <components/rtxvulkan/device/memory/uploads.hpp>
+#include <components/rtxvulkan/frame/gbuffer.hpp>
 #include <components/rtxvulkan/scene/devicescene.hpp>
 #include <components/rtxvulkan/shaders/shared/tone.h>
-#include <components/rtxvulkan/trace/gbuffer.hpp>
+#include <components/rtxvulkan/trace/spritetraces.hpp>
+#include <components/rtxvulkan/trace/traceinputs.hpp>
 #include <components/rtxvulkan/trace/tracerecording.hpp>
-#include <components/rtxvulkan/trace/visibilitypass.hpp>
 
 namespace Rtx
 {
     namespace
     {
         /// The display pass's own description of the frame, on the picture's grid. The alpha
-        /// carries the puffs' transmittance, and where the puffs' composite drew nothing the pass
-        /// finds out for itself from what it is handed here.
+        /// carries the puffs' transmittance.
         ///
-        /// **The traced extent is the trace's camera's, and not the channels' own size.** A picture
-        /// is traced into a chain grown to the largest one asked for, so a smaller picture fills a
-        /// corner of its channels: read at the channels' size, the pass looked for a pixel's backdrop
-        /// and its sprite tile under another pixel altogether.
+        /// The traced extent is the trace's camera's, not the channels' own size: a picture is
+        /// traced into a chain grown to the largest one asked for, so a smaller picture fills a
+        /// corner of its channels.
         ///
         /// @param look the frame's, or null for a picture inside the interface, which takes no glare,
-        ///        no gamma, no Night-Eye and no dither: the interface draws it as it draws its own.
+        ///        no gamma and no dither: the interface draws it as it draws its own.
         Shaders::ToneConstants toneFor(const Shaders::VisibilityConstants& frame, const FrameLook* look,
-            const bool upscaled, const SpriteTables& sprites, const VkDeviceAddress textureTexels,
-            const VkDeviceAddress blueNoise, std::uint32_t width, std::uint32_t height)
+            const SpriteTables& sprites, const VkDeviceAddress textureTexels, const VkDeviceAddress blueNoise,
+            std::uint32_t width, std::uint32_t height)
         {
             const SunGlare fader = look != nullptr ? look->mGlare : SunGlare{};
 
-            assert(sprites.mTileList != 0 && sprites.mPresence != 0 && "a curve told no tiles to test the puffs by");
+            assert(sprites.mTileList != 0 && "a curve told no tiles to test the puffs by");
+            assert(sprites.mPresence != 0 && "a curve told no tiles to test the puffs by");
             assert(textureTexels != 0 && "a curve told no texel counts to test the star sheet by");
 
             return Shaders::ToneConstants{
@@ -62,8 +60,6 @@ namespace Rtx
                 .mGlareColour = fader.mFader.mColour,
                 .mGlareAmount = fader.amountFor(frame),
                 .mInverseGamma = look != nullptr ? look->mInverseGamma : 1.0f,
-                .mNightEye = look != nullptr ? look->mNightEye : osg::Vec3f(),
-                .mLiftOffset = upscaled ? -frame.mEyes.mWorld.mJitter : osg::Vec2f(),
                 .mFrame = frame.mFrame,
                 .mDitherStep = look != nullptr && look->mDither ? Shaders::TONE_DITHER_STEP : 0.0f,
                 .mPuffs = sprites.mPuffs ? 1u : 0u,
@@ -71,8 +67,10 @@ namespace Rtx
         }
     }
 
-    DisplayChain::DisplayChain(const Device& device, const VisibilityPass& puffs, const SetLayout& textureLayout)
-        : mPuffs(puffs)
+    DisplayChain::DisplayChain(
+        const Device& device, const TraceKernels& kernels, const TraceInputs& inputs, const SetLayout& textureLayout)
+        : mKernels(kernels)
+        , mInputs(inputs)
         , mBloom(device)
         , mExposure(device)
         , mSunGlare(device)
@@ -93,6 +91,13 @@ namespace Rtx
         mSunGlare.begin(commands);
     }
 
+    void DisplayChain::recordFixedExposure(
+        const VkCommandBuffer commands, const ExposureRule& exposure, GpuTimer* const timer) const
+    {
+        if (const auto* fixed = std::get_if<FixedExposure>(&exposure); fixed != nullptr)
+            mExposure.recordFixed(commands, fixed->mScale, timer);
+    }
+
     const Image& DisplayChain::record(const VkCommandBuffer commands, const Display& what)
     {
         const VisibilityInputs& inputs = what.mTrace.mInputs;
@@ -109,14 +114,12 @@ namespace Rtx
         const GBuffer& channels = inputs.mChannels;
 
         //
-        // **None in a frame no puff can be met in**, where the composite would write every pixel back
-        // as it found it and the curve reads none of its alpha (`ToneConstants::mPuffs`). **Never
-        // over the trace's own frame**, which a read back and the digest hold to as the trace's
-        // answer (`readComposite`) whether or not something upscales: over a copy of it in the
-        // chain's canvas, since the composite writes only the pixels a puff covers. The upscaler's
-        // image, which nothing reads back, takes them in place.
+        // None in a frame no puff can be met in (`ToneConstants::mPuffs`). Never over the trace's own
+        // frame, which a read back and the digest hold to as the trace's answer (`RendererProbe::readComposite`):
+        // over a copy of it in the chain's canvas, since the composite writes only the pixels a puff
+        // covers. The upscaler's image, which nothing reads back, takes them in place.
         const Image* shownImage = &what.mShown.mImage;
-        const bool puffs = what.mTrace.mSprites.mPuffs;
+        const bool puffs = inputs.mSprites.mPuffs;
         const bool ontoCanvas = puffs && shownImage == &what.mTrace.mColour.mImage;
         const Image& canvas = what.mTrace.mCanvas.mImage;
         {
@@ -146,7 +149,14 @@ namespace Rtx
                 shownImage = &canvas;
             }
 
-            mPuffs.recordSpriteComposite(commands, inputs, *shownImage, what.mSampled.mEyes, what.mExtent, timer);
+            recordSpriteComposite(commands,
+                PuffComposite{ .mKernels = mKernels,
+                    .mInputs = mInputs,
+                    .mTrace = inputs,
+                    .mShown = *shownImage,
+                    .mEyes = what.mSampled.mEyes,
+                    .mExtent = what.mExtent,
+                    .mTimer = timer });
             shownImage->transition(commands, Use::sTraceReadWrite, Use::sComputeReadOrSample);
         }
         const Image& shown = *shownImage;
@@ -158,20 +168,22 @@ namespace Rtx
         const Buffer* exposure = &mExposure.getPictureExposure();
         if (look != nullptr)
         {
-            if (const auto* fixed = std::get_if<FixedExposure>(&look->mExposure); fixed != nullptr)
-                mExposure.recordFixed(commands, fixed->mScale, timer);
-            else if (std::holds_alternative<HeldExposure>(look->mExposure))
+            if (std::holds_alternative<MeasuredExposure>(look->mExposure))
             {
-                // Nothing recorded: the buffer holds what the last write left, and the head barrier
-                // `CommandPool::begin` records orders this frame's curve after it.
-            }
-            else
-            {
-                const MeasuredExposure& measured = std::get<MeasuredExposure>(look->mExposure);
-                mExposure.record(commands, shown, look->mSeconds,
-                    mExposureStale ? std::optional(measured.mStart) : std::nullopt, look->mExposureBias, timer);
+                mExposure.record(commands,
+                    ExposurePass::Metering{ .mFrame = shown,
+                        .mLift = channels.get(Channel::Lift),
+                        .mTracedWidth = what.mSampled.mEyes.mWorld.mWidth,
+                        .mTracedHeight = what.mSampled.mEyes.mWorld.mHeight,
+                        .mFrameNumber = what.mSampled.mFrame,
+                        .mElapsedSeconds = look->mSeconds,
+                        .mPast = mExposureStale ? ExposurePass::EyePast::Lost : ExposurePass::EyePast::Kept,
+                        .mBias = look->mExposureBias },
+                    timer);
                 mExposureStale = false;
             }
+            // A fixed one was written ahead of the trace (`recordFixedExposure`), and a held one is what the last
+            // write left, which the head barrier `CommandPool::begin` records orders this frame's curve after.
             exposure = &mExposure.getExposure();
         }
 
@@ -193,8 +205,8 @@ namespace Rtx
             share = &mSunGlare.getShare();
         }
 
-        const Shaders::ToneConstants constants = toneFor(what.mSampled, look, what.mUpscaled, what.mTrace.mSprites,
-            inputs.mSubject.mScene->getTextureTexels(), mPuffs.getBlueNoise(), what.mExtent.width, what.mExtent.height);
+        const Shaders::ToneConstants constants = toneFor(what.mSampled, look, inputs.mSprites,
+            inputs.mSubject.mScene.getTextureTexels(), mInputs.getBlueNoise(), what.mExtent.width, what.mExtent.height);
         const auto toneInto = [&](const Image& target, const Shaders::ToneConstants& into) {
             mTone.record(commands,
                 Tone{
@@ -203,9 +215,8 @@ namespace Rtx
                     .mSunGlare = *share,
                     .mBackdrop = channels.get(Channel::Backdrop),
                     .mSurface = channels.get(Channel::Surface),
-                    .mLift = channels.get(Channel::Lift),
                     .mBloom = look != nullptr ? mBloom.getPyramid() : nullptr,
-                    .mTextures = inputs.mSubject.mScene->getTextures(),
+                    .mTextures = inputs.mSubject.mScene.getTextures(),
                     .mTarget = target,
                     .mConstants = into,
                 },
@@ -255,11 +266,13 @@ namespace Rtx
         // The lines first and the triangles after them, in the slot's own buffer: the frame
         // behind read its own slot's, so nothing here is written under a submit.
         const std::size_t count = debug.mLines.size() + debug.mTriangles.size();
-        look.mDebugVertices.outgrow(count * sizeof(DebugVertex));
+        look.mDebugVertices.ensure(count * sizeof(DebugVertex));
 
-        const std::span<DebugVertex> written = look.mDebugVertices.get().writable<DebugVertex>(0, count);
+        const std::span<std::byte> lent = look.mUploads.lend(look.mDebugVertices.get(), 0, count * sizeof(DebugVertex));
+        const std::span<DebugVertex> written(reinterpret_cast<DebugVertex*>(lent.data()), count);
         std::copy(debug.mLines.begin(), debug.mLines.end(), written.begin());
-        std::copy(debug.mTriangles.begin(), debug.mTriangles.end(), written.begin() + debug.mLines.size());
+        std::copy(debug.mTriangles.begin(), debug.mTriangles.end(),
+            written.begin() + static_cast<std::ptrdiff_t>(debug.mLines.size()));
 
         // Drawn over what the curve wrote, and left where the curve left it, for the chain's last
         // transition to take it from.

@@ -1,37 +1,41 @@
 #include "skeleton.hpp"
 
+#include <algorithm>
+#include <cstdint>
+
 #include <osg/MatrixTransform>
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/strings/lower.hpp>
 
-#include <algorithm>
-
 namespace SceneUtil
 {
 
-    class InitBoneCacheVisitor : public osg::NodeVisitor
+    namespace
     {
-    public:
-        typedef std::vector<osg::MatrixTransform*> TransformPath;
-        InitBoneCacheVisitor(std::unordered_map<std::string, TransformPath>& cache)
-            : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
-            , mCache(cache)
+        class InitBoneCacheVisitor : public osg::NodeVisitor
         {
-        }
+        public:
+            typedef std::vector<osg::MatrixTransform*> TransformPath;
+            explicit InitBoneCacheVisitor(std::unordered_map<std::string, TransformPath>& cache)
+                : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+                , mCache(cache)
+            {
+            }
 
-        void apply(osg::MatrixTransform& node) override
-        {
-            mPath.push_back(&node);
-            mCache.emplace(Misc::StringUtils::lowerCase(node.getName()), mPath);
-            traverse(node);
-            mPath.pop_back();
-        }
+            void apply(osg::MatrixTransform& node) override
+            {
+                mPath.push_back(&node);
+                mCache.emplace(Misc::StringUtils::lowerCase(node.getName()), mPath);
+                traverse(node);
+                mPath.pop_back();
+            }
 
-    private:
-        TransformPath mPath;
-        std::unordered_map<std::string, TransformPath>& mCache;
-    };
+        private:
+            TransformPath mPath;
+            std::unordered_map<std::string, TransformPath>& mCache;
+        };
+    }
 
     Skeleton::Skeleton()
         : mBoneCacheInit(false)
@@ -61,7 +65,7 @@ namespace SceneUtil
             mBoneCacheInit = true;
         }
 
-        BoneCache::iterator found = mBoneCache.find(Misc::StringUtils::lowerCase(name));
+        auto found = mBoneCache.find(Misc::StringUtils::lowerCase(name));
         if (found == mBoneCache.end())
             return nullptr;
 
@@ -92,7 +96,7 @@ namespace SceneUtil
         return bone;
     }
 
-    void Skeleton::updateBoneMatrices(unsigned int traversalNumber)
+    void Skeleton::updateBoneMatrices(std::uint32_t traversalNumber)
     {
         if (traversalNumber != mLastFrameNumber)
             mNeedToUpdateBoneMatrices = true;
@@ -143,12 +147,12 @@ namespace SceneUtil
         osg::Group::traverse(nv);
     }
 
-    void Skeleton::childInserted(unsigned int)
+    void Skeleton::childInserted(std::uint32_t)
     {
         markDirty();
     }
 
-    void Skeleton::childRemoved(unsigned int, unsigned int)
+    void Skeleton::childRemoved(std::uint32_t, std::uint32_t)
     {
         markDirty();
     }

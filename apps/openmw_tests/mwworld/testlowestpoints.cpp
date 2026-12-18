@@ -1,9 +1,10 @@
-#include <apps/openmw/mwworld/lowestpoints.hpp>
-
 #include <array>
+#include <cstdint>
 #include <limits>
 
 #include <gtest/gtest.h>
+
+#include <apps/openmw/mwworld/lowestpoints.hpp>
 
 namespace MWWorld
 {
@@ -11,11 +12,12 @@ namespace MWWorld
     {
         constexpr float nothingHeld = std::numeric_limits<float>::max();
 
-        // Elements of one array, since MSVC's identical data folding may give equal constants one address.
-        const std::array<int, 3> objects{};
-        const void* const a = &objects[0];
-        const void* const b = &objects[1];
-        const void* const c = &objects[2];
+        // Elements of one array, since MSVC's identical data folding may give equal constants one address. Cast,
+        // as the points tell objects apart by their address alone and never read one.
+        const std::array<std::int32_t, 3> objects{};
+        const auto* const a = reinterpret_cast<const MWPhysics::Object*>(objects.data());
+        const auto* const b = reinterpret_cast<const MWPhysics::Object*>(&objects[1]);
+        const auto* const c = reinterpret_cast<const MWPhysics::Object*>(&objects[2]);
 
         TEST(LowestPointsTest, HoldsNothingAtFirstAndAfterClear)
         {

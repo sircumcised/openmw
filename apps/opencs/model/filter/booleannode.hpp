@@ -1,6 +1,6 @@
-#ifndef CSM_FILTER_BOOLEANNODE_H
-#define CSM_FILTER_BOOLEANNODE_H
+#pragma once
 
+#include <cstdint>
 #include <map>
 #include <string>
 
@@ -23,7 +23,8 @@ namespace CSMFilter
         {
         }
 
-        bool test(const CSMWorld::IdTableBase& table, int row, const std::map<int, int>& columns) const override
+        bool test(const CSMWorld::IdTableBase& table, std::int32_t row,
+            const std::map<std::int32_t, std::int32_t>& columns) const override
         {
             return mTrue;
         }
@@ -36,5 +37,3 @@ namespace CSMFilter
         /// \param numericColumns Use numeric IDs instead of string to represent columns.
     };
 }
-
-#endif

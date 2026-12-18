@@ -16,10 +16,8 @@ namespace RtxTool
 {
     void MemoryKey::listen()
     {
-        const bool down = SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_END];
-        if (down && !mHeld)
+        if (mEnd.wentDown(SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_END]))
             mAsked = true;
-        mHeld = down;
     }
 
     void MemoryKey::answer(const MWRender::FrameContext& context)
@@ -28,7 +26,8 @@ namespace RtxTool
             return;
 
         mAsked = false;
-        Debug::getRawStdout() << "# memory\n  scene  " << describeSceneHeld(context.mBackend.getSceneStats()) << '\n'
+        Debug::getRawStdout() << "# memory\n  scene  " << Rtx::describeSceneHeld(context.mBackend.getSceneStats())
+                              << '\n'
                               << Rtx::describeMemory(context.mBackend.getMemoryReport())
                               << describeHostHeld(context.mMirror.getContentMemory()) << std::flush;
     }

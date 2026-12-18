@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -18,6 +19,7 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/result.hpp>
+#include <components/rtx/image/blockdecode.hpp>
 #include <components/rtx/image/imagedescription.hpp>
 #include <components/rtx/image/texturedata.hpp>
 #include <components/rtx/image/textureformat.hpp>
@@ -31,7 +33,7 @@ namespace MyGUIRtx
         struct ByteLayout
         {
             std::size_t mBytes = 0;
-            std::array<int, 4> mFrom{};
+            std::array<std::int32_t, 4> mFrom{};
         };
 
         /// The byte formats the game hands a picture in, each read as GL samples it: the colour as
@@ -74,7 +76,7 @@ namespace MyGUIRtx
         drop();
     }
 
-    void SlotTexture::take(const int width, const int height)
+    void SlotTexture::take(const std::int32_t width, const std::int32_t height)
     {
         drop();
 
@@ -88,7 +90,7 @@ namespace MyGUIRtx
         if (!mSlot.isNone())
             mRenderer.dropGuiTexture(mSlot);
 
-        mSlot = Rtx::GuiSlot::none();
+        mSlot = Rtx::GuiSlot();
         mWidth = 0;
         mHeight = 0;
     }
@@ -107,7 +109,7 @@ namespace MyGUIRtx
 
     void SlotTexture::fillWith(const osg::Image& image, std::uint8_t* into) const
     {
-        const std::size_t bytes = static_cast<std::size_t>(mWidth) * mHeight * 4;
+        const std::size_t bytes = static_cast<std::size_t>(mWidth) * static_cast<std::size_t>(mHeight) * 4;
         const Rtx::TextureFormat format = Rtx::readFormat(image, Rtx::TextureEncoding::Colour);
         if (format == Rtx::TextureFormat::Rgba8Srgb && image.isDataContiguous() && image.getTotalSizeInBytes() == bytes)
             std::memcpy(into, image.data(), bytes);
@@ -115,10 +117,10 @@ namespace MyGUIRtx
         {
             // Byte by byte, a row at a time for a row the image pads: `getColor` is a call and a
             // conversion through floats a pixel, half a second for the global map's 33 million.
-            for (int y = 0; y < mHeight; ++y)
+            for (std::int32_t y = 0; y < mHeight; ++y)
             {
-                const std::uint8_t* from = image.data(0, y);
-                for (int x = 0; x < mWidth; ++x, into += 4, from += layout->mBytes)
+                const std::uint8_t* from = image.data(0, static_cast<std::uint32_t>(y));
+                for (std::int32_t x = 0; x < mWidth; ++x, into += 4, from += layout->mBytes)
                     for (std::size_t channel = 0; channel < 4; ++channel)
                         into[channel] = layout->mFrom[channel] < 0 ? 0xFF : from[layout->mFrom[channel]];
             }
@@ -130,8 +132,7 @@ namespace MyGUIRtx
             // packed ones and draws them white. RGBA8, rows tight, as the slot holds them.
             std::vector<Rtx::MipLevel> levels;
             std::vector<std::byte> texels;
-            const Misc::Result<Rtx::TextureData, std::string> described
-                = Rtx::describeFinestLevel(image, levels, texels);
+            const Result<Rtx::TextureData, std::string> described = Rtx::describeFinestLevel(image, levels, texels);
             if (described.isOk() && described.value().mBytes.size() >= bytes)
                 std::memcpy(into, described.value().mBytes.data(), bytes);
             else
@@ -142,16 +143,33 @@ namespace MyGUIRtx
                                     << (described.isOk() ? "its finest level is short" : described.error());
             }
         }
+        else if (const Rtx::TextureFormat blocked
+            = format != Rtx::TextureFormat::Unnamed ? format : Rtx::readFormat(image, Rtx::TextureEncoding::Data);
+            blocked != Rtx::TextureFormat::Unnamed
+            && Rtx::decodeBlocks(blocked,
+                std::as_bytes(std::span(image.data(),
+                    Rtx::layoutOf(blocked).levelBytes(
+                        static_cast<std::uint32_t>(mWidth), static_cast<std::uint32_t>(mHeight)))),
+                static_cast<std::uint32_t>(mWidth), static_cast<std::uint32_t>(mHeight), std::span(into, bytes)))
+        {
+            // **Blocks decoded as the core reads them**: `getColor` decodes the three DXT kinds a
+            // block a texel, sixteen times over, and draws a BC4 or BC5 image as whatever its bytes
+            // read as.
+        }
         else
         {
-            for (int y = 0; y < mHeight; ++y)
-                for (int x = 0; x < mWidth; ++x, into += 4)
+            if (image.isCompressed())
+                Log(Debug::Warning) << "The interface texture \"" << mName
+                                    << "\" is in a compressed format this backend does not decode, and may show wrong";
+            for (std::int32_t y = 0; y < mHeight; ++y)
+                for (std::int32_t x = 0; x < mWidth; ++x, into += 4)
                 {
-                    const osg::Vec4f colour = image.getColor(x, y);
-                    into[0] = static_cast<std::uint8_t>(std::clamp(colour.r(), 0.f, 1.f) * 255.f + 0.5f);
-                    into[1] = static_cast<std::uint8_t>(std::clamp(colour.g(), 0.f, 1.f) * 255.f + 0.5f);
-                    into[2] = static_cast<std::uint8_t>(std::clamp(colour.b(), 0.f, 1.f) * 255.f + 0.5f);
-                    into[3] = static_cast<std::uint8_t>(std::clamp(colour.a(), 0.f, 1.f) * 255.f + 0.5f);
+                    const osg::Vec4f colour
+                        = image.getColor(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
+                    into[0] = static_cast<std::uint8_t>(std::lround(std::clamp(colour.r(), 0.f, 1.f) * 255.f));
+                    into[1] = static_cast<std::uint8_t>(std::lround(std::clamp(colour.g(), 0.f, 1.f) * 255.f));
+                    into[2] = static_cast<std::uint8_t>(std::lround(std::clamp(colour.b(), 0.f, 1.f) * 255.f));
+                    into[3] = static_cast<std::uint8_t>(std::lround(std::clamp(colour.a(), 0.f, 1.f) * 255.f));
                 }
         }
     }

@@ -1,15 +1,11 @@
 #include "skybuilder.hpp"
 
-#include <algorithm>
 #include <cassert>
-#include <cmath>
-#include <cstddef>
 #include <string>
 #include <string_view>
 #include <utility>
 
 #include <osg/Image>
-#include <osg/Vec2f>
 #include <osg/ref_ptr>
 
 #include <components/misc/resourcehelpers.hpp>
@@ -22,9 +18,6 @@
 #include <components/rtx/scene/refusals.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
 #include <components/rtx/shaders/colour.h>
-#include <components/rtx/shaders/look.h>
-#include <components/rtx/shaders/scene.h>
-#include <components/rtx/shaders/sky.h>
 #include <components/vfs/manager.hpp>
 #include <components/vfs/pathutil.hpp>
 
@@ -36,7 +29,7 @@
 namespace Rtx
 {
     std::uint32_t addCloudSheet(SceneDesc& scene, Resource::SceneManager& scenes, ThreadContent& thread,
-        std::vector<TextureHold>& holds, std::string_view name, SkyContent& content)
+        std::vector<ReadingHold>& holds, std::string_view name, SkyContent& content)
     {
         const auto at = static_cast<std::uint32_t>(content.mSheets.size());
         CloudSheet& sheet = content.mSheets.emplace_back(CloudSheet{ .mName = std::string(name) });
@@ -55,10 +48,14 @@ namespace Rtx
 
         // Opened here, where the deck's mean and cover are read off the image anyway: a sheet the
         // upload cannot take takes no slot, which the device reads as no deck.
-        const Misc::Result<osg::ref_ptr<const osg::Image>, std::string> image
-            = openImage(*scenes.getImageManager(), path);
-        TextureHold deck = takeSkySheet(scene, path, image);
-        if (deck.get() == sNoIndex)
+        const Result<osg::ref_ptr<const osg::Image>, std::string> image = openImage(*scenes.getImageManager(), path);
+        if (!image.isOk())
+        {
+            scene.refusals().refuse(Refused::SkyLayer, path.value(), image.error());
+            return at;
+        }
+        ReadingHold deck = takeSkySheet(scene, path, *image.value());
+        if (deck.get() == sNoRow)
             return at;
 
         sheet.mTexture = deck.get();
@@ -66,13 +63,13 @@ namespace Rtx
 
         // Averaging a 512-square sheet is a quarter of a million texels; the image is the one the
         // upload is about to take out of the same cache.
-        const MeanTexel& painted = thread.meanOf(*image.value());
+        const MeanTexel& painted = thread.factsOf(*image.value()).mMean;
         sheet.mMean = painted.opaque() * Shaders::LUMINANCE_WEIGHTS;
         return at;
     }
 
     SkyContent addSkyContent(SceneDesc& scene, Resource::SceneManager& scenes, const SkySources& sources,
-        ThreadContent& thread, std::vector<TextureHold>& holds)
+        ThreadContent& thread, std::vector<ReadingHold>& holds)
     {
         SkyContent loaded;
 
@@ -85,13 +82,13 @@ namespace Rtx
 
         // The shape the deck hangs on is the mesh's, both of its numbers: how high the layer is
         // in tiles of its own sheet, and how far it falls away over the ground it covers.
-        if (const Misc::Result<CloudShell, std::string> shell = readCloudShell(scenes, sources.mClouds); shell.isOk())
+        if (const Result<CloudShell, std::string> shell = readCloudShell(scenes, sources.mClouds); shell.isOk())
             loaded.mShell = shell.value();
         else
             scene.refusals().refuse(Refused::SkyLayer, sources.mClouds.value(), shell.error());
 
         // Where the fog colour fades to the sky colour is the atmosphere mesh's.
-        if (const Misc::Result<Atmosphere, std::string> atmosphere = readAtmosphere(scenes, sources.mAtmosphere);
+        if (const Result<Atmosphere, std::string> atmosphere = readAtmosphere(scenes, sources.mAtmosphere);
             atmosphere.isOk())
             loaded.mAtmosphere = atmosphere.value();
         else
@@ -99,7 +96,7 @@ namespace Rtx
 
         // The night sky is the mesh's, every number of it: which sheet the field wears, how much
         // sky a tile of it covers, where it fades out, and where the six patches sit.
-        if (const Misc::Result<NightSky, std::string> night
+        if (const Result<NightSky, std::string> night
             = readNightSky(scene, scenes, sources.mStars, sources.mStarsFallback, thread, holds);
             night.isOk())
             loaded.mNight = night.value();

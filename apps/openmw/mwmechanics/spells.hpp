@@ -1,13 +1,12 @@
-#ifndef GAME_MWMECHANICS_SPELLS_H
-#define GAME_MWMECHANICS_SPELLS_H
+#pragma once
 
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "../mwworld/timestamp.hpp"
-
+#include <apps/openmw/mwworld/timestamp.hpp>
 #include <components/esm3/loadspel.hpp>
 
 #include "spelllist.hpp"
@@ -55,9 +54,11 @@ namespace MWMechanics
 
         Spells(const Spells&);
 
-        Spells(Spells&& spells);
+        Spells(Spells&& spells) noexcept;
 
         ~Spells();
+        Spells& operator=(const Spells&) = delete;
+        Spells& operator=(Spells&&) = delete;
 
         static bool hasCorprusEffect(const ESM::Spell* spell);
 
@@ -101,8 +102,8 @@ namespace MWMechanics
         bool hasBlightDisease() const;
 
         /// Iteration methods for lua
-        size_t count() const { return mSpells.size(); }
-        const ESM::Spell* at(size_t index) const { return mSpells.at(index); }
+        std::size_t count() const { return mSpells.size(); }
+        const ESM::Spell* at(std::size_t index) const { return mSpells.at(index); }
 
         void readState(const ESM::SpellState& state, CreatureStats* creatureStats);
         void writeState(ESM::SpellState& state) const;
@@ -113,5 +114,3 @@ namespace MWMechanics
         void addAutoCalc(const std::vector<const ESM::Spell*>& spells);
     };
 }
-
-#endif

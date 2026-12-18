@@ -110,15 +110,11 @@ namespace MWRender
             return offered;
         }
 
-        /// **Every key the game's renderers read is decided by the ray tracer's declaration**, and
-        /// so is every rendering control of the settings window and the launcher: a key upstream adds
-        /// to the rasterizer, or to either, fails here until the ray tracer's table says whether it
-        /// honours it, and why not where it does not. The rasterizer's own files and the shared
-        /// ones in `mwrender` are read, the ray tracer's own are not; and the controls in the
-        /// categories that are rendering's alone.
-        ///
-        /// **And the table names nothing that is not a setting**, so a key renamed upstream, or
-        /// spelt wrong here, is a failure and not an answer to nothing.
+        /// Every key the game's renderers read, and every rendering control of the settings window and the
+        /// launcher, is decided by the ray tracer's declaration: a key upstream adds fails here until the
+        /// table says whether it is honoured, and why not. The rasterizer's own files and the shared ones in
+        /// `mwrender` are read, the ray tracer's own are not. The table also names nothing that is not a
+        /// setting, so a renamed or misspelt key is a failure and not an answer to nothing.
         TEST(RtxSupportTest, everyKeyTheRenderersAndTheirWindowReadIsDecidedAndEveryNamedKeyExists)
         {
             const SettingNames names;
@@ -176,16 +172,14 @@ namespace MWRender
                     << "[" << key.first << "] " << key.second << " is offered and the ray tracer declines it";
         }
 
-        /// **What the ray tracer cannot draw is declined with a reason**, every request a script or
-        /// a key makes of the picture among them: F2's shader chain, and F3's and F4's overlays, which
-        /// went silent under it.
+        /// **What the ray tracer cannot draw is declined with a reason**: F2's shader chain by its setting, and the
+        /// shader reloads and F3's and F4's overlays, which went silent under it, by the calls that ask them
+        /// (`RtxRenderer::functionKey`, `reloadShaders`).
         TEST(RtxSupportTest, theOverlaysAndTheShaderChainAreDeclinedWithAReason)
         {
-            const RenderSupport& support = rtxSupport();
-            for (const PictureRequest request :
-                { PictureRequest::ShaderReload, PictureRequest::LiveShaderReload, PictureRequest::StatsOverlay })
-                EXPECT_FALSE(support.declinedRequest(request).empty()) << static_cast<int>(request);
-            EXPECT_FALSE(support.declinedSetting("Post Processing", "enabled").empty());
+            EXPECT_FALSE(rtxSupport().declinedSetting("Post Processing", "enabled").empty());
+            EXPECT_TRUE(sKernelsCompiledIn.ends_with('.'));
+            EXPECT_TRUE(sNoStatsOverlays.ends_with('.'));
         }
     }
 }

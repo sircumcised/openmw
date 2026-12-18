@@ -1,14 +1,15 @@
-#ifndef OPENMW_ESM_ACTIVESPELLS_H
-#define OPENMW_ESM_ACTIVESPELLS_H
+#pragma once
 
-#include "cellref.hpp"
-#include "components/esm/defs.hpp"
-#include "components/esm/refid.hpp"
-#include "timestamp.hpp"
-
+#include <cstdint>
 #include <string>
 #include <variant>
 #include <vector>
+
+#include <components/esm/defs.hpp>
+#include <components/esm/refid.hpp>
+
+#include "cellref.hpp"
+#include "timestamp.hpp"
 
 namespace ESM
 {
@@ -32,14 +33,14 @@ namespace ESM
         };
 
         RefId mEffectId;
-        float mMagnitude;
-        float mMinMagnitude;
-        float mMaxMagnitude;
+        float mMagnitude{};
+        float mMinMagnitude{};
+        float mMaxMagnitude{};
         std::variant<RefId, RefNum> mArg; // skill, attribute, or summon
-        float mDuration;
-        float mTimeLeft;
-        int32_t mEffectIndex;
-        int32_t mFlags;
+        float mDuration{};
+        float mTimeLeft{};
+        std::int32_t mEffectIndex{};
+        std::int32_t mFlags{};
 
         RefId getSkillOrAttribute() const;
         RefNum getActor() const;
@@ -48,16 +49,17 @@ namespace ESM
     // format 0, saved games only
     struct ActiveSpells
     {
-        enum Flags : uint32_t
+        enum Flags : std::uint32_t
         {
+            Flag_None = 0,
             Flag_Temporary = 1 << 0, //!< Effect will end automatically once its duration ends.
             Flag_Equipment = 1 << 1, //!< Effect will end automatically if item is unequipped.
             Flag_SpellStore = 1 << 2, //!< Effect will end automatically if removed from the actor's spell store.
             Flag_AffectsBaseValues = 1 << 3, //!< Effects will affect base values instead of current values.
-            Flag_Stackable
-            = 1 << 4, //!< Effect can stack. If this flag is not set, spells from the same caster and item cannot stack.
-            Flag_Lua
-            = 1 << 5, //!< Effect was added via Lua. Should not do any vfx/sound as this is handled by Lua scripts.
+            Flag_Stackable = 1
+                << 4, //!< Effect can stack. If this flag is not set, spells from the same caster and item cannot stack.
+            Flag_Lua = 1
+                << 5, //!< Effect was added via Lua. Should not do any vfx/sound as this is handled by Lua scripts.
         };
 
         struct ActiveSpellParams
@@ -68,9 +70,9 @@ namespace ESM
             std::string mDisplayName;
             RefNum mCaster;
             RefNum mItem;
-            Flags mFlags;
-            int32_t mWorsenings;
-            TimeStamp mNextWorsening;
+            Flags mFlags{};
+            std::int32_t mWorsenings{};
+            TimeStamp mNextWorsening{};
         };
 
         std::vector<ActiveSpellParams> mSpells;
@@ -104,5 +106,3 @@ namespace ESM
         }
     }
 }
-
-#endif

@@ -1,15 +1,20 @@
 #include "shadercode.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <format>
 #include <utility>
 
 #include <components/crashcatcher/crash.hpp>
+#include <components/rtx/common/error.hpp>
+#include <components/rtx/renderer/shaderset.hpp>
 #include <components/rtxvulkan/device/bindingtable.hpp>
 #include <components/rtxvulkan/device/device.hpp>
+#include <components/rtxvulkan/device/driverprofile.hpp>
+#include <components/rtxvulkan/device/physicaldevice.hpp>
 #include <components/rtxvulkan/shaders/shared/counts.h>
 #include <components/rtxvulkan/shaders/shared/sets.h>
-#include <components/rtxvulkan/spirv/spirvfile.hpp>
+#include <components/rtxvulkan/spirv/spirvpin.hpp>
 
 namespace Rtx
 {
@@ -62,7 +67,7 @@ namespace Rtx
                     "binding {} of set {} is in the module and not in the layout", bound.mBinding, bound.mSet);
             if (!bindsAs(bound.mKind, stated->descriptorType))
                 return std::format("binding {} of set {} is descriptor type {} in the layout and another in the module",
-                    bound.mBinding, bound.mSet, static_cast<int>(stated->descriptorType));
+                    bound.mBinding, bound.mSet, static_cast<std::int32_t>(stated->descriptorType));
             if ((stated->stageFlags & stage) == 0)
                 return std::format(
                     "binding {} of set {} is declared for stages {:#x}, which leave out the module's {:#x}",
@@ -149,7 +154,7 @@ namespace Rtx
             const std::optional<std::uint32_t> components = componentsOf(fed->format);
             if (!components.has_value())
                 return std::format("the attribute at location {} is of format {}, whose components this does not count",
-                    input.mLocation, static_cast<int>(fed->format));
+                    input.mLocation, static_cast<std::int32_t>(fed->format));
             if (*components < input.mComponents)
                 return std::format("the input at location {} reads {} components of an attribute of {}",
                     input.mLocation, input.mComponents, *components);
@@ -186,6 +191,11 @@ namespace Rtx
         return known.mStage;
     }
 
+    std::span<const ModuleSpecConstant> ShaderCode::specConstantsOf(const std::string_view module) const
+    {
+        return readOf(module).mInterface.mSpecConstants;
+    }
+
     void ShaderCode::feed(
         const std::string_view module, const std::span<const VkVertexInputAttributeDescription> attributes) const
     {
@@ -196,11 +206,23 @@ namespace Rtx
 
     void ShaderCode::readModule(const std::string_view module)
     {
-        // Both read before the entry is made, so a module either refuses leaves none behind.
-        std::vector<std::uint32_t> words = readSpirv(mDevice.getShaderDirectory() / module);
-        ModuleInterface interface = readInterface(words);
+        const ShaderModule* const found = mDevice.getShaders().find(module);
+        if (found == nullptr)
+            throw InputError(std::format("no shader module {} in the device's shaders", module));
+
+        // Read before the entry is made, so a module that refuses leaves none behind.
+        ModuleInterface interface = readInterface(found->mWords);
         Read& read = mRead.emplace_back(
-            Read{ .mModule = std::string(module), .mWords = std::move(words), .mInterface = std::move(interface) });
+            Read{ .mModule = std::string(module), .mWords = found->mWords, .mInterface = std::move(interface) });
+        if (!mDevice.getPhysicalDevice().getDriver().mReconvergesRayQueries)
+        {
+            std::vector<std::uint32_t> rewritten = withoutRayQueryReconvergence(found->mWords);
+            if (rewritten.size() != found->mWords.size())
+            {
+                read.mRewritten = std::move(rewritten);
+                read.mWords = read.mRewritten;
+            }
+        }
 
         read.mCreate = VkShaderModuleCreateInfo{
             .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
@@ -210,7 +232,7 @@ namespace Rtx
             .pCode = read.mWords.data(),
         };
         // Named through the stage, since there is no module object to name: a validation message
-        // about a stage then says which file it came from.
+        // about a stage then says which module it came from.
         read.mNamed = VkDebugUtilsObjectNameInfoEXT{
             .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT,
             .pNext = &read.mCreate,

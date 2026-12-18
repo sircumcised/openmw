@@ -1,5 +1,6 @@
 #include <cfloat>
 #include <cstdint>
+#include <utility>
 
 #include <gtest/gtest.h>
 
@@ -7,6 +8,7 @@
 #include <osg/Vec3f>
 #include <vulkan/vulkan_core.h>
 
+#include <components/rtx/frame/upscale.hpp>
 #include <components/rtx/shaders/camera.h>
 #include <components/rtx/shaders/hosttypes.h>
 #include <components/rtx/shaders/scene.h>
@@ -71,7 +73,7 @@ namespace Rtx
             EXPECT_FLOAT_EQ(first.mTanHalfFov, 0.75f);
             EXPECT_FLOAT_EQ(first.mViewSpaceToMetres, 1.0f / Shaders::UNITS_PER_METRE);
             EXPECT_EQ(first.mDeviceToViewDepth.x(), -FLT_EPSILON);
-            EXPECT_EQ(first.mDeviceToViewDepth.y(), FsrFrame::sNear);
+            EXPECT_EQ(first.mDeviceToViewDepth.y(), sUpscaleNear);
             EXPECT_FLOAT_EQ(first.mDeviceToViewDepth.z(), 0.75f);
             EXPECT_FLOAT_EQ(first.mDeviceToViewDepth.w(), 0.5f);
             EXPECT_FALSE(state.readsSecond()) << "the SDK's first frame reads the first of each pair";
@@ -123,9 +125,9 @@ namespace Rtx
 
             for (const float z : { 1.0f, 30.0f, 700.0f, 20000.0f })
             {
-                const float device = FsrFrame::sNear / z;
+                const float device = sUpscaleNear / z;
                 const float view = constants.mDeviceToViewDepth.y() / (device - constants.mDeviceToViewDepth.x());
-                EXPECT_NEAR(view, z, z * (z * FLT_EPSILON / FsrFrame::sNear + 1e-6f)) << z;
+                EXPECT_NEAR(view, z, z * (z * FLT_EPSILON / sUpscaleNear + 1e-6f)) << z;
             }
         }
 
@@ -164,6 +166,22 @@ namespace Rtx
             EXPECT_EQ(pyramid.mConstants.mWorkGroups, 510u);
             EXPECT_EQ(pyramid.mConstants.mMips, 10u);
             EXPECT_EQ(pyramid.mConstants.mRenderSize, Shaders::uvec2(1920, 1080));
+        }
+
+        /// **The half grid keeps a texel where a side halves to none**: 1921 / 2 = 960 and 1081 / 2 =
+        /// 540 in whole, and ultra performance's one traced pixel at the smallest frame, 1 / 2 = 0,
+        /// rounds up to one, as does either side alone.
+        TEST(RtxFsrFrameTest, theHalfGridKeepsATexelWhereASideHalvesToNone)
+        {
+            const auto half = [](std::uint32_t width, std::uint32_t height) {
+                const VkExtent2D extent = FsrFrame::halfOf({ width, height });
+                return std::pair(extent.width, extent.height);
+            };
+            EXPECT_EQ(half(1921, 1081), std::pair(960u, 540u));
+            EXPECT_EQ(half(2, 2), std::pair(1u, 1u));
+            EXPECT_EQ(half(1, 1), std::pair(1u, 1u));
+            EXPECT_EQ(half(1, 64), std::pair(1u, 32u));
+            EXPECT_EQ(half(64, 1), std::pair(32u, 1u));
         }
     }
 }

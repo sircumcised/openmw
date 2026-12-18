@@ -1,7 +1,6 @@
-#ifndef OPENMW_COMPONENTS_NIFOSG_AUTOTRANSFORM_H
-#define OPENMW_COMPONENTS_NIFOSG_AUTOTRANSFORM_H
+#pragma once
 
-#include <components/nifosg/matrixtransform.hpp>
+#include "matrixtransform.hpp"
 
 namespace NifOsg
 {
@@ -15,9 +14,11 @@ namespace NifOsg
             RigidFaceCamera
         };
 
-        AutoTransform(Mode mode = Mode::RigidFaceCamera);
-        AutoTransform(const Nif::NiTransform& transform, Mode mode = Mode::RigidFaceCamera);
+        explicit AutoTransform(Mode mode = Mode::RigidFaceCamera);
+        explicit AutoTransform(const Nif::NiTransform& transform, Mode mode = Mode::RigidFaceCamera);
         AutoTransform(const AutoTransform& copy, const osg::CopyOp& copyop = osg::CopyOp::SHALLOW_COPY);
+        ~AutoTransform() override = default;
+        AutoTransform& operator=(const AutoTransform&) = delete;
 
         META_Node(NifOsg, AutoTransform)
 
@@ -39,5 +40,3 @@ namespace NifOsg
         mutable osg::Quat mRotation;
     };
 }
-
-#endif

@@ -1,16 +1,15 @@
 #include "modifiersetting.hpp"
 
+#include <cstdint>
+
 #include <QEvent>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPushButton>
 
-#include <components/settings/settings.hpp>
-
-#include <apps/opencs/model/prefs/category.hpp>
-#include <apps/opencs/model/prefs/setting.hpp>
-
+#include "category.hpp"
+#include "setting.hpp"
 #include "shortcutmanager.hpp"
 #include "state.hpp"
 
@@ -29,13 +28,13 @@ namespace CSMPrefs
 
     SettingWidgets ModifierSetting::makeWidgets(QWidget* parent)
     {
-        int modifier = 0;
+        std::int32_t modifier = 0;
         State::get().getShortcutManager().getModifier(getKey(), modifier);
 
         QString text = QString::fromUtf8(State::get().getShortcutManager().convertToString(modifier).c_str());
 
-        QLabel* label = new QLabel(getLabel(), parent);
-        QPushButton* widget = new QPushButton(text, parent);
+        auto* label = new QLabel(getLabel(), parent);
+        auto* widget = new QPushButton(text, parent);
 
         widget->setCheckable(true);
         widget->installEventFilter(this);
@@ -56,7 +55,7 @@ namespace CSMPrefs
         {
             const std::string& shortcut = getValue();
 
-            int modifier;
+            std::int32_t modifier = 0;
             State::get().getShortcutManager().convertFromString(shortcut, modifier);
             State::get().getShortcutManager().setModifier(getKey(), modifier);
             resetState();
@@ -67,20 +66,20 @@ namespace CSMPrefs
     {
         if (event->type() == QEvent::KeyPress)
         {
-            QKeyEvent* keyEvent = static_cast<QKeyEvent*>(event);
+            auto* keyEvent = static_cast<QKeyEvent*>(event);
             if (keyEvent->isAutoRepeat())
                 return true;
 
-            int mod = keyEvent->modifiers();
-            int key = keyEvent->key();
+            std::int32_t mod = static_cast<std::int32_t>(keyEvent->modifiers());
+            std::int32_t key = keyEvent->key();
 
             return handleEvent(target, mod, key);
         }
         else if (event->type() == QEvent::MouseButtonPress)
         {
-            QMouseEvent* mouseEvent = static_cast<QMouseEvent*>(event);
-            int mod = mouseEvent->modifiers();
-            int button = mouseEvent->button();
+            auto* mouseEvent = static_cast<QMouseEvent*>(event);
+            std::int32_t mod = static_cast<std::int32_t>(mouseEvent->modifiers());
+            auto button = static_cast<std::int32_t>(mouseEvent->button());
 
             return handleEvent(target, mod, button);
         }
@@ -92,19 +91,17 @@ namespace CSMPrefs
         return false;
     }
 
-    bool ModifierSetting::handleEvent(QObject* target, int mod, int value)
+    bool ModifierSetting::handleEvent(QObject* target, std::int32_t mod, std::int32_t value)
     {
         // For potential future exceptions
-        const int blacklist[] = { 0 };
-
-        const size_t blacklistSize = std::size(blacklist);
+        const std::int32_t blacklist[] = { 0 };
 
         if (!mEditorActive)
         {
             if (value == Qt::RightButton)
             {
                 // Clear modifier
-                int modifier = 0;
+                std::int32_t modifier = 0;
                 storeValue(modifier);
 
                 resetState();
@@ -114,14 +111,14 @@ namespace CSMPrefs
         }
 
         // Handle blacklist
-        for (size_t i = 0; i < blacklistSize; ++i)
+        for (std::int32_t i : blacklist)
         {
-            if (value == blacklist[i])
+            if (value == i)
                 return true;
         }
 
         // Update modifier
-        int modifier = value;
+        std::int32_t modifier = value;
         storeValue(modifier);
 
         resetState();
@@ -129,7 +126,7 @@ namespace CSMPrefs
         return true;
     }
 
-    void ModifierSetting::storeValue(int modifier)
+    void ModifierSetting::storeValue(std::int32_t modifier)
     {
         State::get().getShortcutManager().setModifier(getKey(), modifier);
         setValue(State::get().getShortcutManager().convertToString(modifier));
@@ -142,7 +139,7 @@ namespace CSMPrefs
         mEditorActive = false;
 
         // Button text
-        int modifier = 0;
+        std::int32_t modifier = 0;
         State::get().getShortcutManager().getModifier(getKey(), modifier);
 
         QString text = QString::fromUtf8(State::get().getShortcutManager().convertToString(modifier).c_str());

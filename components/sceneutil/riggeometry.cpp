@@ -1,7 +1,9 @@
 #include "riggeometry.hpp"
 
-#include <osg/MatrixTransform>
+#include <cstddef>
+#include <cstdint>
 
+#include <osg/MatrixTransform>
 #include <osgUtil/CullVisitor>
 
 #include <components/debug/debuglog.hpp>
@@ -27,16 +29,20 @@ namespace SceneUtil
         setNumChildrenRequiringUpdateTraversal(1);
     }
 
-    void RigGeometry::setSourceGeometry(osg::ref_ptr<osg::Geometry> sourceGeometry)
+    void RigGeometry::setSourceGeometry(const osg::ref_ptr<osg::Geometry>& sourceGeometry)
     {
-        for (unsigned int i = 0; i < 2; ++i)
-            mGeometry[i] = nullptr;
+        for (auto& entry : mGeometry)
+            entry = nullptr;
 
         mSourceGeometry = sourceGeometry;
+        mSourceTangents = dynamic_cast<const osg::Vec4Array*>(sourceGeometry->getTexCoordArray(7));
+    }
 
-        for (unsigned int i = 0; i < 2; ++i)
+    void RigGeometry::makePoseGeometries()
+    {
+        for (auto& entry : mGeometry)
         {
-            const osg::Geometry& from = *sourceGeometry;
+            const osg::Geometry& from = *mSourceGeometry;
 
             // DO NOT COPY AND PASTE THIS CODE. Cloning osg::Geometry without also cloning its contained Arrays is
             // generally unsafe. In this specific case the operation is safe under the following two assumptions:
@@ -44,15 +50,20 @@ namespace SceneUtil
             // outlive the cloned geometry regardless. (ensured by mSourceGeometry)
             // - Arrays that we add or replace in the cloned geometry must be explicitely forbidden from reusing
             // BufferObjects of the original geometry. (ensured by vbo below)
-            mGeometry[i] = new osg::Geometry(from, osg::CopyOp::SHALLOW_COPY);
-            mGeometry[i]->getOrCreateUserDataContainer()->addUserObject(mSourceGeometry.get());
+            entry = new osg::Geometry(from, osg::CopyOp::SHALLOW_COPY);
+            entry->getOrCreateUserDataContainer()->addUserObject(mSourceGeometry.get());
 
-            osg::Geometry& to = *mGeometry[i];
+            osg::Geometry& to = *entry;
             to.setSupportsDisplayList(false);
             to.setUseVertexBufferObjects(true);
             to.setCullingActive(false); // make sure to disable culling since that's handled by this class
-            to.setComputeBoundingBoxCallback(new CopyBoundingBoxCallback());
-            to.setComputeBoundingSphereCallback(new CopyBoundingSphereCallback());
+            // The bounds `updateBounds` last wrote, which it writes again only once they change.
+            osg::ref_ptr<CopyBoundingBoxCallback> box = new CopyBoundingBoxCallback();
+            box->boundingBox = _boundingBox;
+            to.setComputeBoundingBoxCallback(box);
+            osg::ref_ptr<CopyBoundingSphereCallback> sphere = new CopyBoundingSphereCallback();
+            sphere->boundingSphere = _boundingSphere;
+            to.setComputeBoundingSphereCallback(sphere);
 
             // vertices and normals are modified every frame, so we need to deep copy them.
             // assign a dedicated VBO to make sure that modifications don't interfere with source geometry's VBO.
@@ -78,16 +89,13 @@ namespace SceneUtil
                 }
             }
 
-            if (const osg::Vec4Array* tangents = dynamic_cast<const osg::Vec4Array*>(from.getTexCoordArray(7)))
+            if (mSourceTangents)
             {
-                mSourceTangents = tangents;
                 osg::ref_ptr<osg::Array> tangentArray
-                    = static_cast<osg::Array*>(tangents->clone(osg::CopyOp::DEEP_COPY_ALL));
+                    = static_cast<osg::Array*>(mSourceTangents->clone(osg::CopyOp::DEEP_COPY_ALL));
                 tangentArray->setVertexBufferObject(vbo);
                 to.setTexCoordArray(7, tangentArray, osg::Array::BIND_PER_VERTEX);
             }
-            else
-                mSourceTangents = nullptr;
         }
     }
 
@@ -99,12 +107,12 @@ namespace SceneUtil
     bool RigGeometry::initFromParentSkeleton(osg::NodeVisitor* nv)
     {
         const osg::NodePath& path = nv->getNodePath();
-        for (osg::NodePath::const_reverse_iterator it = path.rbegin() + 1; it != path.rend(); ++it)
+        for (auto it = path.rbegin() + 1; it != path.rend(); ++it)
         {
             osg::Node* node = *it;
             if (node->asTransform())
                 continue;
-            if (Skeleton* skel = dynamic_cast<Skeleton*>(node))
+            if (auto* skel = dynamic_cast<Skeleton*>(node))
             {
                 mSkeleton = skel;
                 break;
@@ -145,7 +153,10 @@ namespace SceneUtil
                 return;
         }
 
-        unsigned int traversalNumber = nv->getTraversalNumber();
+        if (mGeometry[0] == nullptr)
+            makePoseGeometries();
+
+        std::uint32_t traversalNumber = nv->getTraversalNumber();
         if (mLastFrameNumber == traversalNumber || (mLastFrameNumber != 0 && !mSkeleton->getActive()))
         {
             osg::Geometry& geom = *getGeometry(mLastFrameNumber);
@@ -164,13 +175,13 @@ namespace SceneUtil
         const osg::Vec3Array* normalSrc = static_cast<osg::Vec3Array*>(mSourceGeometry->getNormalArray());
         const osg::Vec4Array* tangentSrc = mSourceTangents;
 
-        osg::Vec3Array* positionDst = static_cast<osg::Vec3Array*>(geom.getVertexArray());
-        osg::Vec3Array* normalDst = static_cast<osg::Vec3Array*>(geom.getNormalArray());
-        osg::Vec4Array* tangentDst = static_cast<osg::Vec4Array*>(geom.getTexCoordArray(7));
+        auto* positionDst = static_cast<osg::Vec3Array*>(geom.getVertexArray());
+        auto* normalDst = static_cast<osg::Vec3Array*>(geom.getNormalArray());
+        auto* tangentDst = static_cast<osg::Vec4Array*>(geom.getTexCoordArray(7));
 
         std::vector<osg::Matrixf> boneMatrices(mNodes.size());
-        std::vector<Bone*>::const_iterator bone = mNodes.begin();
-        std::vector<BoneInfo>::const_iterator boneInfo = mData->mBones.begin();
+        auto bone = mNodes.begin();
+        auto boneInfo = mData->mBones.begin();
         for (osg::Matrixf& boneMat : boneMatrices)
         {
             if (*bone != nullptr)
@@ -195,14 +206,14 @@ namespace SceneUtil
                     continue;
                 const float* boneMatPtr = boneMatrices[index].ptr();
                 float* resultMatPtr = resultMat.ptr();
-                for (int i = 0; i < 16; ++i, ++resultMatPtr, ++boneMatPtr)
+                for (std::int32_t i = 0; i < 16; ++i, ++resultMatPtr, ++boneMatPtr)
                     if (i % 4 != 3)
                         *resultMatPtr += *boneMatPtr * weight;
             }
 
             resultMat *= transform;
 
-            for (unsigned short vertex : vertices)
+            for (std::uint16_t vertex : vertices)
             {
                 (*positionDst)[vertex] = resultMat.preMult((*positionSrc)[vertex]);
                 if (normalDst)
@@ -254,7 +265,7 @@ namespace SceneUtil
         else
             transform = mData->mTransform;
 
-        size_t index = 0;
+        std::size_t index = 0;
         for (const BoneInfo& info : mData->mBones)
         {
             const Bone* bone = mNodes[index++];
@@ -271,12 +282,14 @@ namespace SceneUtil
             _boundingBox = box;
             _boundingSphere = osg::BoundingSphere(_boundingBox);
             _boundingSphereComputed = true;
-            for (unsigned int i = 0; i < getNumParents(); ++i)
+            for (std::uint32_t i = 0; i < getNumParents(); ++i)
                 getParent(i)->dirtyBound();
 
-            for (unsigned int i = 0; i < 2; ++i)
+            for (const auto& entry : mGeometry)
             {
-                osg::Geometry& geom = *mGeometry[i];
+                if (entry == nullptr)
+                    continue;
+                osg::Geometry& geom = *entry;
                 static_cast<CopyBoundingBoxCallback*>(geom.getComputeBoundingBoxCallback())->boundingBox = _boundingBox;
                 static_cast<CopyBoundingSphereCallback*>(geom.getComputeBoundingSphereCallback())->boundingSphere
                     = _boundingSphere;
@@ -336,7 +349,7 @@ namespace SceneUtil
             mData = std::make_shared<InfluenceData>();
 
         std::map<BoneWeights, VertexList> influencesToVertices;
-        for (size_t i = 0; i < influences.size(); i++)
+        for (std::size_t i = 0; i < influences.size(); i++)
             influencesToVertices[influences[i]].emplace_back(static_cast<VertexList::value_type>(i));
         influencesToVertices.erase(BoneWeights());
 
@@ -370,7 +383,7 @@ namespace SceneUtil
             // The cull visitor won't be applied to the node itself,
             // but we want to use its state to render the child geometry.
             osg::StateSet* stateset = getStateSet();
-            osgUtil::CullVisitor* cv = static_cast<osgUtil::CullVisitor*>(&nv);
+            auto* cv = static_cast<osgUtil::CullVisitor*>(&nv);
             if (stateset)
                 cv->pushStateSet(stateset);
 
@@ -388,10 +401,12 @@ namespace SceneUtil
 
     void RigGeometry::accept(osg::PrimitiveFunctor& func) const
     {
-        getGeometry(mLastFrameNumber)->accept(func);
+        // No cull posed it yet: the bind pose, which is the source.
+        const osg::Geometry* const posed = getGeometry(mLastFrameNumber);
+        (posed == nullptr ? mSourceGeometry.get() : posed)->accept(func);
     }
 
-    osg::Geometry* RigGeometry::getGeometry(unsigned int frame) const
+    osg::Geometry* RigGeometry::getGeometry(std::uint32_t frame) const
     {
         return mGeometry[frame % 2].get();
     }

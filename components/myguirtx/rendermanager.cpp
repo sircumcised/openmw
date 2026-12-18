@@ -1,9 +1,10 @@
 #include "rendermanager.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <span>
 
 #include <MyGUI_Diagnostic.h>
@@ -34,21 +35,30 @@ namespace MyGUIRtx
         /// **No double buffering, unlike the other backend's.** That one hands its arrays to a draw
         /// thread that runs a frame behind; here the whole frame is gathered, copied and submitted
         /// between `collectDrawCalls` and its return, so there is never a second reader.
+        ///
+        /// **Made at the size MyGUI states when a draw fills it**, as the other backend makes its arrays: MyGUI
+        /// sizes a buffer for every render item it makes, and the map window's entries made 40,718 of them, 369 MiB,
+        /// hidden nearly always (`research/2026-11-16-host-memory-holders-repack.md`).
         class VertexBuffer final : public MyGUI::IVertexBuffer
         {
         public:
-            void setVertexCount(size_t count) override { mVertices.resize(count); }
-            size_t getVertexCount() const override { return mVertices.size(); }
+            void setVertexCount(std::size_t count) override { mCount = count; }
+            std::size_t getVertexCount() const override { return mCount; }
 
-            MyGUI::Vertex* lock() override { return mVertices.data(); }
+            MyGUI::Vertex* lock() override
+            {
+                mVertices.resize(mCount);
+                return mVertices.data();
+            }
             void unlock() override {}
 
-            std::span<const MyGUI::Vertex> get(size_t count) const
+            std::span<const MyGUI::Vertex> get(std::size_t count) const
             {
                 return std::span(mVertices).first(std::min(count, mVertices.size()));
             }
 
         private:
+            std::size_t mCount = 0;
             std::vector<MyGUI::Vertex> mVertices;
         };
     }
@@ -70,7 +80,7 @@ namespace MyGUIRtx
         mUpdate = false;
 
         const Rtx::FrameExtents extents = mRenderer.getExtents();
-        setViewSize(static_cast<int>(extents.mOutputWidth), static_cast<int>(extents.mOutputHeight));
+        setViewSize(static_cast<std::int32_t>(extents.mOutputWidth), static_cast<std::int32_t>(extents.mOutputHeight));
 
         mIsInitialise = true;
     }
@@ -195,7 +205,7 @@ namespace MyGUIRtx
         return std::make_unique<PaintedMirror>(mRenderer, texture);
     }
 
-    void RenderManager::doRender(MyGUI::IVertexBuffer* buffer, MyGUI::ITexture* texture, size_t count)
+    void RenderManager::doRender(MyGUI::IVertexBuffer* buffer, MyGUI::ITexture* texture, std::size_t count)
     {
         assert((texture == nullptr || dynamic_cast<SlotTexture*>(texture) != nullptr)
             && "a GUI texture this backend did not make");
@@ -212,9 +222,11 @@ namespace MyGUIRtx
         if (vertices.empty())
             return;
 
-        const std::uint32_t first = static_cast<std::uint32_t>(mVertices.size());
-        mVertices.resize(mVertices.size() + vertices.size());
-        std::memcpy(mVertices.data() + first, vertices.data(), vertices.size_bytes());
+        const auto first = static_cast<std::uint32_t>(mVertices.size());
+        // The same 24 bytes MyGUI writes, read as the renderer's own (`GuiVertex`): copied once, where a resize
+        // wrote every vertex as nought ahead of the copy.
+        for (const MyGUI::Vertex& vertex : vertices)
+            mVertices.push_back(std::bit_cast<Rtx::GuiVertex>(vertex));
 
         mBatches.push_back(Rtx::GuiBatch{
             .mTexture = texel->getSlot(),
@@ -245,21 +257,19 @@ namespace MyGUIRtx
         mRenderer.drawGui(mVertices, mBatches);
     }
 
-    void RenderManager::setViewSize(int width, int height)
+    void RenderManager::setViewSize(std::int32_t width, std::int32_t height)
     {
-        if (width < 1)
-            width = 1;
-        if (height < 1)
-            height = 1;
+        width = std::max(width, 1);
+        height = std::max(height, 1);
 
         mViewSize = scaledView(width, height);
 
         mInfo.maximumDepth = 1;
         mInfo.hOffset = 0;
         mInfo.vOffset = 0;
-        mInfo.aspectCoef = float(mViewSize.height) / float(mViewSize.width);
-        mInfo.pixScaleX = 1.0f / float(mViewSize.width);
-        mInfo.pixScaleY = 1.0f / float(mViewSize.height);
+        mInfo.aspectCoef = static_cast<float>(mViewSize.height) / static_cast<float>(mViewSize.width);
+        mInfo.pixScaleX = 1.0f / static_cast<float>(mViewSize.width);
+        mInfo.pixScaleY = 1.0f / static_cast<float>(mViewSize.height);
 
         onResizeView(mViewSize);
         mUpdate = true;

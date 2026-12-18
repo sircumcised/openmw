@@ -1,21 +1,11 @@
 #include "animblendrulesmanager.hpp"
 
-#include <array>
-
-#include <components/vfs/manager.hpp>
+#include <cstdint>
 
 #include <osg/Stats>
-#include <osgAnimation/Animation>
-#include <osgAnimation/BasicAnimationManager>
-#include <osgAnimation/Channel>
 
-#include <components/debug/debuglog.hpp>
-#include <components/misc/pathhelpers.hpp>
-
-#include <components/sceneutil/osgacontroller.hpp>
+#include <components/vfs/manager.hpp>
 #include <components/vfs/pathutil.hpp>
-
-#include <components/resource/scenemanager.hpp>
 
 #include "objectcache.hpp"
 #include "scenemanager.hpp"
@@ -69,7 +59,7 @@ namespace Resource
         return blendRules;
     }
 
-    void AnimBlendRulesManager::reportStats(unsigned int frameNumber, osg::Stats* stats) const
+    void AnimBlendRulesManager::reportStats(std::uint32_t frameNumber, osg::Stats* stats) const
     {
         Resource::reportStats("Blending Rules", frameNumber, mCache->getStats(), *stats);
     }

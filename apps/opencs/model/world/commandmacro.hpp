@@ -1,5 +1,4 @@
-#ifndef CSM_WOLRD_COMMANDMACRO_H
-#define CSM_WOLRD_COMMANDMACRO_H
+#pragma once
 
 class QUndoStack;
 class QUndoCommand;
@@ -15,19 +14,17 @@ namespace CSMWorld
         bool mStarted;
 
         /// not implemented
-        CommandMacro(const CommandMacro&);
 
         /// not implemented
-        CommandMacro& operator=(const CommandMacro&);
 
     public:
+        CommandMacro(const CommandMacro&) = delete;
+        CommandMacro& operator=(const CommandMacro&) = delete;
         /// If \a description is empty, the description of the first command is used.
-        CommandMacro(QUndoStack& undoStack, const QString& description = "");
+        explicit CommandMacro(QUndoStack& undoStack, QString description = "");
 
         ~CommandMacro();
 
         void push(QUndoCommand* command);
     };
 }
-
-#endif

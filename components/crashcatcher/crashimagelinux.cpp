@@ -5,6 +5,7 @@
 #include <charconv>
 #include <csignal>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <optional>
@@ -25,13 +26,12 @@
 
 #include "crashinstall.hpp"
 
-// **An AppImage's mount outlives every process the image starts.** The type2 runtime serves the
-// image from a FUSE daemon that unmounts once no process holds the read end of its keepalive pipe,
-// which reaches a process by inheritance alone; Crashpad starts a monitor with every descriptor but
-// its socket closed, in a session of its own, to outlive its client. A monitor whose client was the
-// last holder then paged its code in from a mount that was gone, and ended with SIGBUS. So the
-// process the runtime started stays, holding the pipe, as the subreaper every orphan of the image is
-// handed to, and ends once none of them runs a program from the image.
+// **An AppImage's mount outlives every process the image starts.** The type2 runtime serves the image from a FUSE
+// daemon that unmounts once no process holds the read end of its keepalive pipe, which reaches a process by
+// inheritance alone, and Crashpad starts a monitor with every descriptor but its socket closed, in a session of its
+// own. A monitor whose client was the last holder would page its code in from a gone mount and end with SIGBUS. So
+// the process the runtime started stays, holding the pipe, as the subreaper every orphan of the image is handed to,
+// and ends once none of them runs a program from the image.
 namespace Crash
 {
     namespace
@@ -42,21 +42,21 @@ namespace Crash
 
         /// **Ends the keeper by `signal`, and leaves no core**: the application wrote the one that
         /// counts, and a second core per crash is what the keeper exists to stop.
-        [[noreturn]] void endBy(int signal)
+        [[noreturn]] void endBy(std::int32_t signal)
         {
             prctl(PR_SET_DUMPABLE, 0);
-            std::signal(signal, SIG_DFL);
+            static_cast<void>(std::signal(signal, SIG_DFL));
             sigset_t raised;
             sigemptyset(&raised);
             sigaddset(&raised, signal);
-            sigprocmask(SIG_UNBLOCK, &raised, nullptr);
-            raise(signal);
+            static_cast<void>(pthread_sigmask(SIG_UNBLOCK, &raised, nullptr));
+            static_cast<void>(raise(signal));
             _exit(128 + signal);
         }
 
         /// The application's end as the keeper's own, so whoever started the image reads a crash as
         /// a crash. `_exit`, because the keeper's statics are the application's, copied by the fork.
-        [[noreturn]] void endAs(int status)
+        [[noreturn]] void endAs(std::int32_t status)
         {
             if (WIFEXITED(status))
                 _exit(WEXITSTATUS(status));
@@ -90,7 +90,8 @@ namespace Crash
                 if (std::from_chars(name.data(), name.data() + name.size(), id).ptr != name.data() + name.size())
                     continue;
 
-                const int descriptor = open((entry.path() / "stat").c_str(), O_RDONLY | O_CLOEXEC);
+                // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX's open
+                const std::int32_t descriptor = open((entry.path() / "stat").c_str(), O_RDONLY | O_CLOEXEC);
                 if (descriptor == -1)
                 {
                     if (errno == ENOENT || errno == ESRCH)
@@ -142,11 +143,11 @@ namespace Crash
             }
             const pid_t keeper = getpid();
             bool applicationEnded = false;
-            int applicationEnd = 0;
+            std::int32_t applicationEnd = 0;
             for (;;)
             {
                 siginfo_t info{};
-                const int signal = sigwaitinfo(&waited, &info);
+                const std::int32_t signal = sigwaitinfo(&waited, &info);
                 if (signal == -1)
                     continue;
 
@@ -163,7 +164,7 @@ namespace Crash
 
                 for (;;)
                 {
-                    int status = 0;
+                    std::int32_t status = 0;
                     const pid_t ended = waitpid(-1, &status, WNOHANG);
                     if (ended == application)
                     {
@@ -189,10 +190,10 @@ namespace Crash
         }
     }
 
-    ProcessStat readProcessStat(const int descriptor) noexcept
+    ProcessStat readProcessStat(const std::int32_t descriptor) noexcept
     {
         // The kernel writes a few hundred bytes, so a text that fills the buffer is not one it wrote.
-        std::array<char, 4096> buffer;
+        std::array<char, 4096> buffer{};
         const Platform::KernelFile::Read read = Platform::KernelFile::readOpened(descriptor, buffer);
         if (read.mError != 0)
             return ProcessStat{ .mOutcome
@@ -218,6 +219,7 @@ namespace Crash
 
         // An orphan goes to the nearest subreaper among its ancestors, and a monitor is one from its
         // start: the double fork that spawns it leaves it no parent.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): Linux's prctl
         if (prctl(PR_SET_CHILD_SUBREAPER, 1) != 0)
             return "the system refused a subreaper";
 
@@ -225,20 +227,16 @@ namespace Crash
         // held for it; the application takes its own mask back.
         sigset_t waited;
         sigemptyset(&waited);
-        for (const int signal : { SIGCHLD, SIGTERM, SIGINT, SIGHUP, SIGQUIT })
+        for (const std::int32_t signal : { SIGCHLD, SIGTERM, SIGINT, SIGHUP, SIGQUIT })
             sigaddset(&waited, signal);
         sigset_t previous;
-        sigprocmask(SIG_BLOCK, &waited, &previous);
+        static_cast<void>(pthread_sigmask(SIG_BLOCK, &waited, &previous));
 
         // **The keeper's own disposition of `SIGCHLD`**: one inherited as ignored has the kernel reap
         // every child itself and send no `SIGCHLD`, and the keeper, waiting for one, would outlive the
         // application and hold the mount. The application takes back what it inherited.
-        struct sigaction inherited
-        {
-        };
-        struct sigaction reaped
-        {
-        };
+        struct sigaction inherited{};
+        struct sigaction reaped{};
         reaped.sa_handler = SIG_DFL;
         sigemptyset(&reaped.sa_mask);
         sigaction(SIGCHLD, &reaped, &inherited);
@@ -248,7 +246,7 @@ namespace Crash
             keep(application, waited);
 
         sigaction(SIGCHLD, &inherited, nullptr);
-        sigprocmask(SIG_SETMASK, &previous, nullptr);
+        static_cast<void>(pthread_sigmask(SIG_SETMASK, &previous, nullptr));
         if (application == -1)
         {
             // Or the application would adopt its own monitor, and leave it a zombie.

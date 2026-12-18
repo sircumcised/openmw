@@ -1,9 +1,8 @@
-#ifndef CSV_WORLD_IDCOMPLETIONDELEGATE_HPP
-#define CSV_WORLD_IDCOMPLETIONDELEGATE_HPP
-
-#include "util.hpp"
+#pragma once
 
 #include <apps/opencs/model/world/columnbase.hpp>
+
+#include "util.hpp"
 
 class QModelIndex;
 class QObject;
@@ -42,5 +41,3 @@ namespace CSVWorld
         ///< The ownership of the returned CommandDelegate is transferred to the caller.
     };
 }
-
-#endif

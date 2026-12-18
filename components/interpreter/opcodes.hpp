@@ -1,5 +1,6 @@
-#ifndef INTERPRETER_OPCODES_H_INCLUDED
-#define INTERPRETER_OPCODES_H_INCLUDED
+#pragma once
+
+#include <cstdint>
 
 namespace Interpreter
 {
@@ -11,18 +12,16 @@ namespace Interpreter
     public:
         virtual void execute(Runtime& runtime) = 0;
 
-        virtual ~Opcode0() {}
+        virtual ~Opcode0() = default;
     };
 
     /// opcode for 1 argument
     class Opcode1
     {
     public:
-        virtual void execute(Runtime& runtime, unsigned int arg0) = 0;
+        virtual void execute(Runtime& runtime, std::uint32_t arg0) = 0;
 
-        virtual ~Opcode1() {}
+        virtual ~Opcode1() = default;
     };
 
 }
-
-#endif

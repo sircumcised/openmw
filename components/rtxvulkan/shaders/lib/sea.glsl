@@ -4,9 +4,9 @@
 // The sea's tiles and everything read out of them: the surface's normal, what a cone could not resolve of
 // its slope, and the caustics its curvature focuses.
 //
-// **One height field, differentiated twice.** The normal is its gradient and the caustics are its
-// curvature; the moment either sampled a field of its own the light would land where the surface is not.
-// `WavePass` transforms all three out of one spectrum for that reason, and this reads them.
+// **One height field, differentiated twice**: the normal is its gradient and the caustics its curvature, and
+// if either sampled a field of its own the light would land where the surface is not. `WavePass` transforms
+// all three out of one spectrum for that reason.
 
 #extension GL_EXT_control_flow_attributes : require
 
@@ -15,24 +15,31 @@
 #include "shared/ripple.h"
 #include "wave.h"
 #include "bindings.glsl"
-#include "footprint.glsl"
 #include "hash.glsl"
 #include "turns.glsl"
+
+/// How much of something `wavelength` long a sampler `footprint` wide can still tell apart, from none of it to
+/// all: a field finer than the sampler looking at it is not detail, it is noise dressed as detail.
+///
+/// **Only for a field with no mip chain to climb**, `rainSlope`'s rings: `waveLevel` and `fogFieldAt` make this
+/// argument in the sampler by picking the level whose texels are as wide as the cone (`coneAt`).
+float resolved(float wavelength, float footprint)
+{
+    return 1.0 - smoothstep(0.25 * wavelength, 0.75 * wavelength, footprint);
+}
 
 /// How far refraction deflects a ray, per unit of surface slope.
 const float WATER_REFRACTION_BEND = 1.0 - 1.0 / WATER_IOR;
 
 /// What the rain adds to the water it lands on, as a slope beside the wave field's.
 ///
-/// **Rings from a lattice of impacts, the same trick the drops themselves use.** Each cell of the water
-/// plane holds one impact at a hashed place, repeating on its own phase, and what it leaves is a ring
-/// expanding at `RAIN_RING_SPEED` and dying at `RAIN_RING_LIFE`. The slope points away from the impact,
-/// because that is what a ring is.
+/// **Rings from a lattice of impacts, the same trick the drops themselves use**: each cell of the water plane
+/// holds one impact at a hashed place on its own phase, leaving a ring expanding at `RAIN_RING_SPEED` and
+/// dying at `RAIN_RING_LIFE`; the slope points away from the impact.
 ///
-/// **Beside the spectrum and not in it.** The caustic differentiates the swell a second time, and a ring
-/// eleven centimetres across carries none of that. What the cone could not resolve of a ring is lost slope
-/// like any other, though, and joins `WaterSurface::mLostSlope`: rain on far water is a duller sheet, not a
-/// mirror.
+/// **Beside the spectrum and not in it**: the caustic differentiates the swell a second time and an
+/// eleven-centimetre ring carries none of that. What the cone could not resolve of a ring is lost slope like
+/// any other and joins `WaterSurface::mLostSlope`, so rain on far water is a duller sheet, not a mirror.
 ///
 /// @param lost receives the mean square slope the cone averaged away.
 vec2 rainSlope(vec2 at, float footprint, out float lost)
@@ -47,8 +54,12 @@ vec2 rainSlope(vec2 at, float footprint, out float lost)
     const float dropped = 1.0 - detail * detail;
     const float wavenumber = TAU / RAIN_RING_LENGTH;
 
+    // **In cells of the world's lattice**: `at` is in the scene's space, and the origin's part of a cell
+    // puts it on the lattice the cells are keyed by.
+    const vec2 inCells = at / RAIN_RING_CELL + frame.mRainRingPart;
+
     vec2 slope = vec2(0.0);
-    const ivec2 base = ivec2(floor(at / RAIN_RING_CELL));
+    const ivec2 base = ivec2(floor(inCells));
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x)
         {
@@ -56,18 +67,16 @@ vec2 rainSlope(vec2 at, float footprint, out float lost)
 
             // Keyed on the cell alone, so an impact stays where it fell from one frame to the next.
             // `randomSeed` mixes the frame in and is exactly what this must not use.
-            uint state = steppedKey(pixelKey(uvec2(cell)));
+            uint state = steppedKey(pixelKey(uvec2(cell) + frame.mRainRingCells));
 
             const vec2 jitter = vec2(randomNext(state), randomNext(state));
             const float offset = randomNext(state);
-
-            const vec2 fell = (vec2(cell) + jitter) * RAIN_RING_CELL;
 
             // Where this impact is in its own life, which each cell keeps its own phase of so the
             // whole surface does not ring at once.
             const float age = fract(turnsAt(1.0 / RAIN_RING_LIFE, frame.mWaterTime) + offset) * RAIN_RING_LIFE;
 
-            const vec2 away = at - fell;
+            const vec2 away = (inCells - (vec2(cell) + jitter)) * RAIN_RING_CELL;
             const float distance = length(away);
             const float front = RAIN_RING_SPEED * age;
             if (distance > front || !(front > 0.0))
@@ -120,23 +129,23 @@ vec3 seaWorldHessian(vec3 hessian)
         cs * (hessian.x - hessian.y) + (cc - ss) * hessian.z);
 }
 
-/// Where on a tile a world position falls. Wrapped by the sampler, because a tile repeats.
+/// Where on a tile a place falls, as the world lays the tiles. Wrapped by the sampler, because a tile repeats.
 vec2 waveCoordinate(uint cascade, vec2 at)
 {
-    return seaLocal(at) / frame.mWaveExtent[cascade];
+    return seaLocal(at) / frame.mWaveExtent[cascade] + frame.mWaveAnchor[cascade];
 }
 
 /// What share of the sea's whole curvature a tile still carries at this level of its chain.
 ///
-/// **Read from a table rather than differenced out of the chain.** The fold `causticGain` is a mean against
-/// has to be an ensemble quantity: a footprint's own mean square is largest exactly where the curvature
-/// under it is largest, so an estimate made that way is smallest on the pixels that need the largest
-/// divisor. `Rtx::waveCurvature` states it over the amplitudes instead.
+/// **Read from a table rather than differenced out of the chain**: the fold `causticGain` is a mean against
+/// must be an ensemble quantity, and a footprint's own mean square is largest where the curvature under it
+/// is, making that estimate smallest on the pixels that need the largest divisor. `Rtx::waveCurvature`
+/// states it over the amplitudes instead.
 ///
-/// **The two levels' shares are blended where the sampler blends their values.** That stands in for the
-/// variance of the blend, which is not the blend of the variances — but adjacent levels are two boxes a
-/// factor of two apart and their transfers stay strongly correlated, so the two agree to a few per cent at
-/// the worst blend and exactly at either end of it.
+/// **The two levels' shares are blended where the sampler blends their values**: a stand-in for the variance
+/// of the blend, which is not the blend of the variances, but adjacent levels are two boxes a factor of two
+/// apart with strongly correlated transfers, so the two agree to a few per cent at worst and exactly at
+/// either end.
 float resolvedShare(uint cascade, float level)
 {
     const float last = float(WAVE_LEVELS - 1u);
@@ -150,21 +159,20 @@ float resolvedShare(uint cascade, float level)
 
 /// Which level of a tile's chain a cone this wide can still tell apart.
 ///
-/// **A mip level is the logarithm of a footprint, and that is the whole of the cone's arithmetic.** A level
-/// of the chain is the mean of the four texels above it, so the level whose texels are as wide as the cone
-/// carries the mean of exactly what the cone covers. Never above the finest level: a cone narrower than a
-/// texel has nothing further to be shown.
+/// **A mip level is the logarithm of a footprint**: a level is the mean of the four texels above it, so the
+/// level whose texels are as wide as the cone carries the mean of what the cone covers. Never above the
+/// finest level: a cone narrower than a texel has nothing further to be shown.
 float waveLevel(uint cascade, float footprint)
 {
-    return max(log2(footprint / frame.mWaveTexel[cascade]) + frame.mLevelBias, 0.0);
+    return max(log2(footprint) - frame.mWaveTexelLevel[cascade] + frame.mLevelBias, 0.0);
 }
 
 /// Where `at` lands on the ripple field, in its texture's coordinates, or nothing where the field is nought
 /// wide: no sea stood one, or the picture is of a subject in no sea.
 ///
-/// **World-anchored where the wave tiles repeat.** A wake stays where it was stamped as the eye walks past
-/// it, so the field's origin moves by whole texels and the coordinate is taken from it. Past its edge the
-/// sampler would answer still water too; saying so here spares the fetch, which is most of the sea.
+/// **World-anchored where the wave tiles repeat**: a wake stays where it was stamped as the eye walks past,
+/// so the field's origin moves by whole texels. Past its edge the sampler would answer still water too;
+/// saying so here spares the fetch, which is most of the sea.
 bool rippleCoordinate(vec2 at, out vec2 uv)
 {
     if (!(frame.mRippleExtent > 0.0))
@@ -177,7 +185,7 @@ bool rippleCoordinate(vec2 at, out vec2 uv)
 /// Which level of the ripple field's chain a cone this wide can still tell apart.
 float rippleLevel(float footprint)
 {
-    return max(log2(footprint / RIPPLE_TEXEL) + frame.mLevelBias, 0.0);
+    return max(log2(footprint) - log2(RIPPLE_TEXEL) + frame.mLevelBias, 0.0);
 }
 
 /// What walked through the water: the ripple field's slope at `at`, and what the cone averaged
@@ -208,9 +216,8 @@ vec3 rippleHessian(vec2 at, float footprint)
 
 /// The water's surface where a ray met it: one read of each tile, and everything taken from it.
 ///
-/// **The normal and what the cone could not resolve of it, out of one fetch a tile.** They are a derivative
-/// and a moment of a single height field, and the moment the two are computed apart the light lands where
-/// the surface is not.
+/// **The normal and what the cone could not resolve of it, out of one fetch a tile**: a derivative and a
+/// moment of one height field, which must not be computed apart.
 struct WaterSurface
 {
     /// Unit, from the gradient of the height field.
@@ -277,19 +284,15 @@ WaterSurface waterSurfaceAt(vec2 at, float footprint)
 /// **Caustics are ray density**, and a change in density is the determinant of the Jacobian of the map from
 /// where light met the surface to where it landed.
 ///
-/// **One index of refraction and not three.** Water's runs 1.3326 to 1.3392 across the visible band by
-/// Cauchy's fit, so blue turns harder than red and a real caustic has coloured edges; the cost of drawing
-/// them would be three determinants over a Hessian that does not depend on the channel, for a handful of
-/// pixels in a hundred thousand that differ by more than one level. It is what would put prism edges on
-/// cusps if the surface ever got steep enough for the determinant to approach zero, and it goes in when it
-/// does.
+/// **One index of refraction and not three.** Water's runs 1.3326 to 1.3392 across the visible band (Cauchy),
+/// so a real caustic has coloured edges; drawing them costs three determinants for a handful of pixels in a
+/// hundred thousand that differ by more than one level. It would put prism edges on cusps if the surface got
+/// steep enough for the determinant to approach zero, and goes in then.
 ///
-/// @param at **where the light met the surface, and not where it landed.** The map above runs from
-///        one to the other, so the Jacobian belongs at `p` — and the caller has `p` for nothing,
-///        having already worked out the refracted path to charge it for absorption. Read at the
-///        landing point instead, the pattern cannot slide as the depth grows and the sun's own
-///        direction never enters it at all: a moon drew the sun's caustics, and a bed at two metres
-///        and one at thirty drew the same ones.
+/// @param at **where the light met the surface, and not where it landed.** The Jacobian belongs there, and
+///        the caller has it already from the refracted path it charged for absorption. Read at the landing
+///        point, the pattern cannot slide as the depth grows and the sun's direction never enters it: a
+///        moon drew the sun's caustics, and a bed at two metres and one at thirty drew the same ones.
 /// @param depth how far below the surface the light then travelled, in world units.
 float caustic(vec2 at, float depth, float footprint)
 {
@@ -298,11 +301,10 @@ float caustic(vec2 at, float depth, float footprint)
     vec3 hessian = vec3(0.0);
     float resolved = 0.0;
 
-    // **Three limits, and the largest of them wins.** The pixel's own cone; the blur two angles put on the
-    // pattern, which grows with the depth because both are angles; and the scale of the pattern itself,
-    // which grows as the *square root* of the depth once the map has folded — that is Snyder and Dera's
-    // other half, and it is a property of branching rather than of any blur. The root is what makes the
-    // change start in the shallows, where a linear term is still under one texel and shows nothing at all.
+    // **Three limits, and the largest wins.** The pixel's own cone; the blur two angles put on the pattern,
+    // which grows with the depth; and the scale of the pattern itself, which grows as the *square root* of the
+    // depth once the map has folded (Snyder and Dera's other half, a property of branching and not of blur),
+    // which starts the change in the shallows where a linear term is still under one texel.
     const float blurred = depth * (WATER_CAUSTIC_SPREAD + WATER_REFRACTION_BEND * frame.mWaveSlope);
     const float branched = WATER_CAUSTIC_GRAIN * sqrt(depth / WATER_CAUSTIC_FOCUS);
     const float widened = max(footprint, max(blurred, branched));
@@ -336,18 +338,26 @@ float caustic(vec2 at, float depth, float footprint)
     // alone that is a bed lit brighter than the water over it lets through.
     //
     // **How far the map has folded at the level this pixel reads, which is not `toward`.** `bend` is sized
-    // against the sea's whole curvature and the Hessian above is only what the cone could resolve, so the
-    // fold the estimator stands at is `toward` scaled by the share still resolved. It goes to nought as the
-    // cone reaches the coarse levels, which is where a surface averaged flat has no gain to remove.
+    // against the sea's whole curvature and the Hessian above is only what the cone resolved, so the fold is
+    // `toward` scaled by the share still resolved; it goes to nought as the cone reaches the coarse levels,
+    // where a surface averaged flat has no gain to remove.
     const float fold = toward * sqrt(resolved);
     const float gathered = 1.0 / (max(abs(determinant), 1.0 / WATER_CAUSTIC_MAX) * causticGain(fold));
 
-    // **Snyder and Dera's law, and the whole of why deep water has none of this.** Past the focus a point
-    // on the bed is reached by several patches of surface at once and this draws one of them, the rest
-    // averaging to the mean — so the pattern fades as a power of the depth, which the sea measures at a
-    // half and `WATER_CAUSTIC_FADE` sets to one, for the reason it gives, while `WATER_CAUSTIC_SPREAD`
-    // broadens it.
-    const float shown = WATER_CAUSTIC_STRENGTH * pow(max(depth / WATER_CAUSTIC_FOCUS, 1.0), -WATER_CAUSTIC_FADE);
+    // **Snyder and Dera's law, and the whole of why deep water has none of this.** Past the focus a point on
+    // the bed is reached by several patches of surface at once and this draws one, the rest averaging to the
+    // mean, so the pattern fades as a power of the depth.
+    //
+    // **By the depth itself, where the sea was measured at its root.** Snyder and Dera's law is that the
+    // amplitude of the fluctuation and its dominant frequency both fall as the inverse square root of the
+    // depth, and that is what a measurement of the ocean says. One is twice that exponent, so the pattern is
+    // gone by twenty metres where the water still has light in it — chosen for the look and not found in the
+    // sea. Measured at two, six and twenty metres: 0.213, 0.064 and 0.014 of contrast, where a half leaves the
+    // deep end four times bolder. **A quotient**, which a device rounds where it only bounds a `pow`.
+    //
+    // **Blending toward one rather than scaling is what keeps the light wherever the fade is set**, so the
+    // exponent is free to be turned and the mean does not follow it.
+    const float shown = WATER_CAUSTIC_STRENGTH / max(depth / WATER_CAUSTIC_FOCUS, 1.0);
 
     return 1.0 + (gathered - 1.0) * shown;
 }

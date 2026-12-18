@@ -1,5 +1,4 @@
-#ifndef OPENMW_COMPONENTS_ESM4_LOADGMST_H
-#define OPENMW_COMPONENTS_ESM4_LOADGMST_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -17,7 +16,7 @@ namespace ESM4
         using Data = std::variant<std::monostate, bool, float, std::int32_t, std::string, std::uint32_t>;
 
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
         std::string mEditorId;
         Data mData;
 
@@ -25,5 +24,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_GMST4;
     };
 }
-
-#endif // OPENMW_COMPONENTS_ESM4_LOADGMST_H

@@ -1,9 +1,10 @@
-#ifndef GAME_MWWORLD_ACTIONAPPLY_H
-#define GAME_MWWORLD_ACTIONAPPLY_H
+#pragma once
+
+#include <string>
+
+#include <components/esm/refid.hpp>
 
 #include "action.hpp"
-#include <components/esm/refid.hpp>
-#include <string>
 
 namespace MWWorld
 {
@@ -17,5 +18,3 @@ namespace MWWorld
         ActionApply(const Ptr& object, const ESM::RefId& id);
     };
 }
-
-#endif

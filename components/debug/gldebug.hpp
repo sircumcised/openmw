@@ -1,5 +1,7 @@
-#ifndef OPENMW_COMPONENTS_DEBUG_GLDEBUG_H
-#define OPENMW_COMPONENTS_DEBUG_GLDEBUG_H
+#pragma once
+
+#include <cstdint>
+#include <utility>
 
 #include <osgViewer/ViewerEventHandlers>
 
@@ -42,29 +44,30 @@ namespace Debug
         {
         }
 
-        DebugGroup(GLenum source, GLuint id, const std::string& message)
+        DebugGroup(GLenum source, GLuint id, std::string message)
             : mSource(source)
             , mId(id)
-            , mMessage(message)
+            , mMessage(std::move(message))
         {
         }
 
-        DebugGroup(const std::string& message, GLuint id = 0);
+        explicit DebugGroup(std::string message, GLuint id = 0);
 
         DebugGroup(const DebugGroup& debugGroup, const osg::CopyOp& copyop = osg::CopyOp::SHALLOW_COPY);
+        DebugGroup& operator=(const DebugGroup&) = delete;
 
         META_StateAttribute(Debug, DebugGroup, osg::StateAttribute::Type(101))
 
         void apply(osg::State& state) const override;
 
-        int compare(const StateAttribute& sa) const override;
+        std::int32_t compare(const StateAttribute& sa) const override;
 
         void releaseGLObjects(osg::State* state = nullptr) const override;
 
         virtual bool isValid() const;
 
     protected:
-        virtual ~DebugGroup() = default;
+        ~DebugGroup() override = default;
 
         virtual void push(osg::State& state) const;
 
@@ -74,9 +77,8 @@ namespace Debug
         GLuint mId;
         std::string mMessage;
 
-        static std::map<unsigned int, std::vector<const DebugGroup*>> sLastAppliedStack;
+        static std::map<std::uint32_t, std::vector<const DebugGroup*>> sLastAppliedStack;
 
         friend EnableGLDebugOperation;
     };
 }
-#endif

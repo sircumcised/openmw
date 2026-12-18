@@ -1,15 +1,19 @@
 #include "editor.hpp"
 
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <system_error>
+
 #include <QApplication>
 #include <QFileInfo>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMessageBox>
 #include <QRegularExpression>
-
-#include <boost/program_options.hpp>
-
-#include <exception>
+#include <boost/program_options/options_description.hpp>
+#include <boost/program_options/value_semantic.hpp>
+#include <osgUtil/RenderBin>
 
 #include <apps/opencs/model/doc/document.hpp>
 #include <apps/opencs/model/doc/documentmanager.hpp>
@@ -17,13 +21,9 @@
 #include <apps/opencs/view/doc/filedialog.hpp>
 #include <apps/opencs/view/doc/newgame.hpp>
 #include <apps/opencs/view/doc/startup.hpp>
+#include <apps/opencs/view/doc/viewmanager.hpp>
 #include <apps/opencs/view/prefs/dialogue.hpp>
 #include <apps/opencs/view/tools/merge.hpp>
-
-#ifdef _WIN32
-#include <components/misc/windows.hpp>
-#endif
-
 #include <components/debug/debugging.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/esmreader.hpp>
@@ -33,12 +33,20 @@
 #include <components/files/qtconversion.hpp>
 #include <components/misc/rng.hpp>
 #include <components/nifosg/nifloader.hpp>
+#include <components/platform/process.hpp>
 #include <components/settings/settings.hpp>
 #include <components/toutf8/toutf8.hpp>
 
-#include "view/doc/viewmanager.hpp"
+namespace
+{
+    class SkipDistortionCallback : public osgUtil::RenderBin::DrawCallback
+    {
+    public:
+        void drawImplementation(osgUtil::RenderBin*, osg::RenderInfo&, osgUtil::RenderLeaf*&) override {}
+    };
+}
 
-CS::Editor::Editor(int argc, char** argv)
+CS::Editor::Editor(std::int32_t argc, char** argv)
     : mConfigVariables(readConfiguration())
     , mSettingsState(mCfgMgr)
     , mDocumentManager(mCfgMgr)
@@ -57,6 +65,10 @@ CS::Editor::Editor(int argc, char** argv)
         mFileToLoad = argv[1];
         mDataDirs = config.first;
     }
+
+    osg::ref_ptr<osgUtil::RenderBin> distortionRenderBin = new osgUtil::RenderBin(osgUtil::RenderBin::TRAVERSAL_ORDER);
+    distortionRenderBin->setDrawCallback(new SkipDistortionCallback);
+    osgUtil::RenderBin::addRenderBinPrototype("Distortion", distortionRenderBin);
 
     NifOsg::Loader::setShowMarkers(true);
 
@@ -98,8 +110,13 @@ CS::Editor::~Editor()
     mLockFile.unlock();
     mPidFile.close();
 
-    if (mServer && std::filesystem::exists(mPid))
-        std::filesystem::remove(mPid);
+    // An error code and no exception, which would end the editor from a destructor: the next start overwrites a pid
+    // file left behind.
+    if (mServer)
+    {
+        std::error_code ignored;
+        std::filesystem::remove(mPid, ignored);
+    }
 }
 
 boost::program_options::variables_map CS::Editor::readConfiguration()
@@ -138,7 +155,7 @@ boost::program_options::variables_map CS::Editor::readConfiguration()
 
     mCfgMgr.readConfiguration(variables, desc, false);
     Settings::Manager::load(mCfgMgr, true);
-    Debug::setupLogging(mCfgMgr.getLogPath(), "OpenMW-CS");
+    Debug::setupLogging(mCfgMgr.getLogPath(), mCfgMgr.getUserDataPath(), "OpenMW-CS");
 
     return variables;
 }
@@ -154,9 +171,9 @@ std::pair<Files::PathContainer, std::vector<std::string>> CS::Editor::readConfig
     mFileDialog.setEncoding(QString::fromUtf8(mEncodingName.c_str()));
 
     mDocumentManager.setResourceDir(mResources = variables["resources"]
-                                                     .as<Files::MaybeQuotedPath>()
-                                                     .u8string()); // This call to u8string is redundant, but required
-                                                                   // to build on MSVC 14.26 due to implementation bugs.
+                                        .as<Files::MaybeQuotedPath>()
+                                        .u8string()); // This call to u8string is redundant, but required
+                                                      // to build on MSVC 14.26 due to implementation bugs.
 
     Files::PathContainer dataDirs, dataLocal;
     if (!variables["data"].empty())
@@ -165,9 +182,9 @@ std::pair<Files::PathContainer, std::vector<std::string>> CS::Editor::readConfig
     }
 
     Files::PathContainer::value_type local(variables["data-local"]
-                                               .as<Files::MaybeQuotedPathContainer::value_type>()
-                                               .u8string()); // This call to u8string is redundant, but required to
-                                                             // build on MSVC 14.26 due to implementation bugs.
+            .as<Files::MaybeQuotedPathContainer::value_type>()
+            .u8string()); // This call to u8string is redundant, but required to
+                          // build on MSVC 14.26 due to implementation bugs.
     if (!local.empty())
     {
         std::filesystem::create_directories(local);
@@ -351,11 +368,7 @@ bool CS::Editor::makeIPCServer()
             return false;
         }
 
-#ifdef _WIN32
-        mPidFile << GetCurrentProcessId() << std::endl;
-#else
-        mPidFile << getpid() << std::endl;
-#endif
+        mPidFile << Platform::Process::currentId() << std::endl;
 
         mServer = new QLocalServer(this);
 
@@ -403,7 +416,7 @@ void CS::Editor::connectToIPCServer()
     mClientSocket->close();
 }
 
-int CS::Editor::run()
+std::int32_t CS::Editor::run()
 {
     if (mLocal.empty())
         return 1;

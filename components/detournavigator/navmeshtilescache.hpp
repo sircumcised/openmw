@@ -1,67 +1,45 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_NAVMESHTILESCACHE_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_NAVMESHTILESCACHE_H
+#pragma once
 
-#include "agentbounds.hpp"
-#include "preparednavmeshdata.hpp"
-#include "recastmesh.hpp"
-#include "tileposition.hpp"
-
-#include <atomic>
-#include <cassert>
-#include <cstring>
+#include <cstddef>
+#include <cstdint>
 #include <list>
 #include <map>
+#include <memory>
 #include <mutex>
-#include <vector>
+#include <optional>
+
+#include <components/contentstore/key.hpp>
+#include <components/resource/cachebudget.hpp>
+
+#include "preparednavmeshdata.hpp"
 
 namespace DetourNavigator
 {
-    struct RecastMeshData
-    {
-        Mesh mMesh;
-        std::vector<CellWater> mWater;
-        std::vector<Heightfield> mHeightfields;
-        std::vector<FlatHeightfield> mFlatHeightfields;
-    };
-
-    inline bool operator<(const RecastMeshData& lhs, const RecastMeshData& rhs)
-    {
-        return std::tie(lhs.mMesh, lhs.mWater, lhs.mHeightfields, lhs.mFlatHeightfields)
-            < std::tie(rhs.mMesh, rhs.mWater, rhs.mHeightfields, rhs.mFlatHeightfields);
-    }
-
-    inline bool operator<(const RecastMeshData& lhs, const RecastMesh& rhs)
-    {
-        return std::tie(lhs.mMesh, lhs.mWater, lhs.mHeightfields, lhs.mFlatHeightfields)
-            < std::tie(rhs.getMesh(), rhs.getWater(), rhs.getHeightfields(), rhs.getFlatHeightfields());
-    }
-
-    inline bool operator<(const RecastMesh& lhs, const RecastMeshData& rhs)
-    {
-        return std::tie(lhs.getMesh(), lhs.getWater(), lhs.getHeightfields(), lhs.getFlatHeightfields())
-            < std::tie(rhs.mMesh, rhs.mWater, rhs.mHeightfields, rhs.mFlatHeightfields);
-    }
-
     struct NavMeshTilesCacheStats;
 
-    class NavMeshTilesCache
+    /// The navigation mesh tiles prepared for recast meshes, kept by the caches' byte budget
+    /// (`Resource::CacheBudget`): a tile anything uses stays, and one nothing uses stays until the caches pass their
+    /// budget, when the least recently used of the unused tiles goes before any other cache's entry
+    /// (`docs/architecture.md`, "The navigator's tiles stand under the one budget and yield first"). Each under the
+    /// key the tile store files it by (`NavMeshTileStore::keyOf`), with no copy of the recast mesh it was made from
+    /// (`docs/architecture.md`, "A kept tile is filed under the tile store's key").
+    class NavMeshTilesCache final : private Resource::BudgetedCache
     {
     public:
         struct Item
         {
-            std::atomic<std::int64_t> mUseCount;
-            AgentBounds mAgentBounds;
-            TilePosition mChangedTile;
-            RecastMeshData mRecastMeshData;
+            /// Under the cache's lock, as every count of it is.
+            std::int64_t mUseCount;
+            ContentStore::Key mKey;
             std::unique_ptr<PreparedNavMeshData> mPreparedNavMeshData;
             std::size_t mSize;
 
-            Item(const AgentBounds& agentBounds, const TilePosition& changedTile, RecastMeshData&& recastMeshData,
-                std::size_t size)
+            /// The budget's stamp of when it was last let go of, which orders the free items.
+            std::uint64_t mUsed = 0;
+
+            Item(const ContentStore::Key& key, std::size_t size)
                 : mUseCount(0)
-                , mAgentBounds(agentBounds)
-                , mChangedTile(changedTile)
-                , mRecastMeshData(std::move(recastMeshData))
+                , mKey(key)
                 , mSize(size)
             {
             }
@@ -86,7 +64,7 @@ namespace DetourNavigator
 
             Value(const Value& other) = delete;
 
-            Value(Value&& other)
+            Value(Value&& other) noexcept
                 : mOwner(other.mOwner)
                 , mIterator(other.mIterator)
             {
@@ -101,7 +79,7 @@ namespace DetourNavigator
 
             Value& operator=(const Value& other) = delete;
 
-            Value& operator=(Value&& other)
+            Value& operator=(Value&& other) noexcept
             {
                 if (mOwner)
                     mOwner->releaseItem(mIterator);
@@ -116,41 +94,50 @@ namespace DetourNavigator
 
             const PreparedNavMeshData& get() const { return *mIterator->mPreparedNavMeshData; }
 
-            operator bool() const { return mOwner; }
+            explicit operator bool() const { return mOwner; }
 
         private:
             NavMeshTilesCache* mOwner;
             ItemIterator mIterator;
         };
 
-        NavMeshTilesCache(const std::size_t maxNavMeshDataSize);
+        /// @param budget what the caches of the process may hold, which outlives this.
+        explicit NavMeshTilesCache(Resource::CacheBudget& budget);
+        ~NavMeshTilesCache();
 
-        Value get(const AgentBounds& agentBounds, const TilePosition& changedTile, const RecastMesh& recastMesh);
+        NavMeshTilesCache(const NavMeshTilesCache&) = delete;
+        NavMeshTilesCache& operator=(const NavMeshTilesCache&) = delete;
 
-        Value set(const AgentBounds& agentBounds, const TilePosition& changedTile, const RecastMesh& recastMesh,
-            std::unique_ptr<PreparedNavMeshData>&& value);
+        Value get(const ContentStore::Key& key);
+
+        Value set(const ContentStore::Key& key, std::unique_ptr<PreparedNavMeshData>&& value);
 
         NavMeshTilesCacheStats getStats() const;
 
     private:
+        Resource::CacheBudget& mBudget;
         mutable std::mutex mMutex;
-        std::size_t mMaxNavMeshDataSize;
-        std::size_t mUsedNavMeshDataSize;
-        std::size_t mFreeNavMeshDataSize;
-        std::size_t mHitCount;
-        std::size_t mGetCount;
+        std::size_t mUsedNavMeshDataSize = 0;
+        std::size_t mFreeNavMeshDataSize = 0;
+        std::size_t mHitCount = 0;
+        std::size_t mGetCount = 0;
         std::list<Item> mBusyItems;
-        std::list<Item> mFreeItems;
-        std::map<std::tuple<AgentBounds, TilePosition, std::reference_wrapper<const RecastMeshData>>, ItemIterator,
-            std::less<>>
-            mValues;
 
-        void removeLeastRecentlyUsed();
+        /// The items nothing uses, the most recently let go of first.
+        std::list<Item> mFreeItems;
+
+        /// What evictions took since the last `destroyEvicted`, which the budget's worker destroys.
+        std::list<Item> mEvictedItems;
+
+        /// A tree, since a table's rehash is taken under the lock a frame's look for room waits on.
+        std::map<ContentStore::Key, ItemIterator> mValues;
+
+        std::optional<std::uint64_t> oldestUnheld() final;
+        bool evictOldest(std::uint64_t used) final;
+        std::uint64_t destroyEvicted() final;
 
         void acquireItemUnsafe(ItemIterator iterator);
 
         void releaseItem(ItemIterator iterator);
     };
 }
-
-#endif

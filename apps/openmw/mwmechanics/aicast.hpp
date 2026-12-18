@@ -1,8 +1,8 @@
-#ifndef GAME_MWMECHANICS_AICAST_H
-#define GAME_MWMECHANICS_AICAST_H
+#pragma once
+
+#include <components/esm/refid.hpp>
 
 #include "typedaipackage.hpp"
-#include <components/esm/refid.hpp>
 
 namespace MWWorld
 {
@@ -41,5 +41,3 @@ namespace MWMechanics
         const float mDistance;
     };
 }
-
-#endif

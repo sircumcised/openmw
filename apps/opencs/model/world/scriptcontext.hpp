@@ -1,5 +1,4 @@
-#ifndef CSM_WORLD_SCRIPTCONTEXT_H
-#define CSM_WORLD_SCRIPTCONTEXT_H
+#pragma once
 
 #include <map>
 #include <string>
@@ -22,7 +21,7 @@ namespace CSMWorld
         mutable std::map<ESM::RefId, Compiler::Locals, std::less<>> mLocals;
 
     public:
-        ScriptContext(const Data& data);
+        explicit ScriptContext(const Data& data);
 
         bool canDeclareLocals() const override;
         ///< Is the compiler allowed to declare local variables?
@@ -48,5 +47,3 @@ namespace CSMWorld
         bool clearLocals(const std::string& script);
     };
 }
-
-#endif

@@ -1,10 +1,11 @@
 #include "compositemaprenderer.hpp"
 
+#include <algorithm>
+#include <cstddef>
+
 #include <osg/FrameBufferObject>
 #include <osg/RenderInfo>
 #include <osg/Texture2D>
-
-#include <algorithm>
 
 namespace Terrain
 {
@@ -30,7 +31,7 @@ namespace Terrain
         double conservativeTimeRatio(0.75);
         double availableTime = std::max((targetFrameTime - dt) * conservativeTimeRatio, mMinimumTimeAvailable);
 
-        std::lock_guard<std::mutex> lock(mMutex);
+        std::scoped_lock lock(mMutex);
 
         if (mImmediateCompileSet.empty() && mCompileSet.empty())
             return;
@@ -102,7 +103,7 @@ namespace Terrain
         // should OSG be doing this on its own?
         state.haveAppliedTextureAttribute(state.getActiveTextureUnit(), osg::StateAttribute::TEXTURE);
 
-        for (size_t i = compositeMap.mCompiled; i < compositeMap.mDrawables.size(); ++i)
+        for (std::size_t i = compositeMap.mCompiled; i < compositeMap.mDrawables.size(); ++i)
         {
             osg::Drawable* drw = compositeMap.mDrawables[i];
             osg::StateSet* stateset = drw->getStateSet();
@@ -143,7 +144,7 @@ namespace Terrain
 
     void CompositeMapRenderer::addCompositeMap(const std::shared_ptr<CompositeMap>& compositeMap, bool immediate)
     {
-        std::lock_guard<std::mutex> lock(mMutex);
+        std::scoped_lock lock(mMutex);
         if (immediate)
             mImmediateCompileSet.insert(compositeMap);
         else
@@ -152,8 +153,8 @@ namespace Terrain
 
     void CompositeMapRenderer::setImmediate(const std::shared_ptr<CompositeMap>& compositeMap)
     {
-        std::lock_guard<std::mutex> lock(mMutex);
-        CompileSet::iterator found = mCompileSet.find(compositeMap);
+        std::scoped_lock lock(mMutex);
+        auto found = mCompileSet.find(compositeMap);
         if (found == mCompileSet.end())
             return;
         else
@@ -163,9 +164,9 @@ namespace Terrain
         }
     }
 
-    size_t CompositeMapRenderer::getCompileSetSize() const
+    std::size_t CompositeMapRenderer::getCompileSetSize() const
     {
-        std::lock_guard<std::mutex> lock(mMutex);
+        std::scoped_lock lock(mMutex);
         return mCompileSet.size();
     }
 

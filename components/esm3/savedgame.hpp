@@ -1,11 +1,11 @@
-#ifndef OPENMW_ESM_SAVEDGAME_H
-#define OPENMW_ESM_SAVEDGAME_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
-#include "components/esm/defs.hpp"
-#include "components/esm/refid.hpp"
+#include <components/esm/defs.hpp>
+#include <components/esm/refid.hpp>
 
 namespace ESM
 {
@@ -20,7 +20,7 @@ namespace ESM
 
         std::vector<std::string> mContentFiles;
         std::string mPlayerName;
-        int32_t mPlayerLevel;
+        std::int32_t mPlayerLevel{};
 
         // ID of class
         ESM::RefId mPlayerClassId;
@@ -29,12 +29,12 @@ namespace ESM
         std::string mPlayerClassName;
         // Name of the cell. Note that this is not an ID.
         std::string mPlayerCellName;
-        EpochTimeStamp mInGameTime;
-        double mTimePlayed;
+        EpochTimeStamp mInGameTime{};
+        double mTimePlayed{};
         std::string mDescription;
         std::vector<char> mScreenshot; // raw jpg-encoded data
 
-        int32_t mCurrentDay = 0;
+        std::int32_t mCurrentDay = 0;
         float mCurrentHealth = 0;
         float mMaximumHealth = 0;
 
@@ -44,5 +44,3 @@ namespace ESM
         std::vector<std::string_view> getMissingContentFiles(const std::vector<std::string>& allContentFiles) const;
     };
 }
-
-#endif

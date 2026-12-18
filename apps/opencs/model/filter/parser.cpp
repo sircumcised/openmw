@@ -1,19 +1,20 @@
 #include "parser.hpp"
 
-#include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
+#include <apps/opencs/model/world/columns.hpp>
+#include <apps/opencs/model/world/data.hpp>
 #include <apps/opencs/model/world/idcollection.hpp>
 #include <apps/opencs/model/world/record.hpp>
-
 #include <components/esm3/filter.hpp>
 #include <components/misc/strings/lower.hpp>
-
-#include "../world/columns.hpp"
-#include "../world/data.hpp"
 
 #include "andnode.hpp"
 #include "booleannode.hpp"
@@ -26,12 +27,12 @@ namespace
 {
     bool isAlpha(char c)
     {
-        return std::isalpha(static_cast<unsigned char>(c));
+        return std::isalpha(static_cast<std::uint8_t>(c));
     }
 
     bool isDigit(char c)
     {
-        return std::isdigit(static_cast<unsigned char>(c));
+        return std::isdigit(static_cast<std::uint8_t>(c));
     }
 }
 
@@ -64,16 +65,20 @@ namespace CSMFilter
         std::string mString;
         double mNumber;
 
+        // A token converts from the type, the string or the number it reads as.
+        // NOLINTNEXTLINE(google-explicit-constructor)
         Token(Type type = Type_None);
 
-        Token(Type type, const std::string& string);
+        Token(Type type, std::string string);
         ///< Non-string type that can also be interpreted as a string.
 
-        Token(const std::string& string);
+        // NOLINTNEXTLINE(google-explicit-constructor)
+        Token(std::string string);
 
+        // NOLINTNEXTLINE(google-explicit-constructor)
         Token(double number);
 
-        operator bool() const;
+        explicit operator bool() const;
 
         bool isString() const;
     };
@@ -84,16 +89,16 @@ namespace CSMFilter
     {
     }
 
-    Token::Token(Type type, const std::string& string)
+    Token::Token(Type type, std::string string)
         : mType(type)
-        , mString(string)
+        , mString(std::move(string))
         , mNumber(0.0)
     {
     }
 
-    Token::Token(const std::string& string)
+    Token::Token(std::string string)
         : mType(Type_String)
-        , mString(string)
+        , mString(std::move(string))
         , mNumber(0.0)
     {
     }
@@ -114,7 +119,9 @@ namespace CSMFilter
         return mType != Type_None;
     }
 
-    bool operator==(const Token& left, const Token& right)
+    // Found by argument-dependent lookup, which an unnamed namespace would hide.
+    // NOLINTBEGIN(misc-use-anonymous-namespace)
+    static bool operator==(const Token& left, const Token& right)
     {
         if (left.mType != right.mType)
             return false;
@@ -130,17 +137,18 @@ namespace CSMFilter
                 return true;
         }
     }
+    // NOLINTEND(misc-use-anonymous-namespace)
 }
 
 CSMFilter::Token CSMFilter::Parser::getStringToken()
 {
     std::string string;
 
-    int size = static_cast<int>(mInput.size());
+    auto size = static_cast<std::int32_t>(mInput.size());
 
     for (; mIndex < size; ++mIndex)
     {
-        char c = mInput[mIndex];
+        char c = mInput[static_cast<std::size_t>(mIndex)];
 
         if (isAlpha(c) || c == ':' || c == '_' || (!string.empty() && isDigit(c)) || c == '"'
             || (!string.empty() && string[0] == '"'))
@@ -180,14 +188,14 @@ CSMFilter::Token CSMFilter::Parser::getNumberToken()
 {
     std::string string;
 
-    int size = static_cast<int>(mInput.size());
+    auto size = static_cast<std::int32_t>(mInput.size());
 
     bool hasDecimalPoint = false;
     bool hasDigit = false;
 
     for (; mIndex < size; ++mIndex)
     {
-        char c = mInput[mIndex];
+        char c = mInput[static_cast<std::size_t>(mIndex)];
 
         if (isDigit(c))
         {
@@ -211,7 +219,7 @@ CSMFilter::Token CSMFilter::Parser::getNumberToken()
         return Token(Token::Type_None);
     }
 
-    float value;
+    float value = NAN;
     std::istringstream stream(string.c_str());
     stream >> value;
 
@@ -233,7 +241,7 @@ CSMFilter::Token CSMFilter::Parser::checkKeywords(const Token& token)
 
     std::string string = Misc::StringUtils::lowerCase(token.mString);
 
-    for (int i = 0; sKeywords[i]; ++i)
+    for (std::int32_t i = 0; sKeywords[i]; ++i)
         if (sKeywords[i] == string || (string.size() == 1 && sKeywords[i][0] == string[0]))
             return Token(static_cast<Token::Type>(i + Token::Type_Keyword_True), token.mString);
 
@@ -242,13 +250,13 @@ CSMFilter::Token CSMFilter::Parser::checkKeywords(const Token& token)
 
 CSMFilter::Token CSMFilter::Parser::getNextToken()
 {
-    int size = static_cast<int>(mInput.size());
+    auto size = static_cast<std::int32_t>(mInput.size());
 
     char c = 0;
 
     for (; mIndex < size; ++mIndex)
     {
-        c = mInput[mIndex];
+        c = mInput[static_cast<std::size_t>(mIndex)];
 
         if (c != ' ')
             break;
@@ -277,6 +285,8 @@ CSMFilter::Token CSMFilter::Parser::getNextToken()
         case '!':
             ++mIndex;
             return Token(Token::Type_OneShot);
+        default:
+            break;
     }
 
     if (c == '"' || c == '_' || isAlpha(c) || c == ':')
@@ -407,12 +417,12 @@ std::shared_ptr<CSMFilter::Node> CSMFilter::Parser::parseText()
         return std::shared_ptr<Node>();
 
     // parse column ID
-    int columnId = -1;
+    std::int32_t columnId = -1;
 
     if (token.mType == Token::Type_Number)
     {
-        if (static_cast<int>(token.mNumber) == token.mNumber)
-            columnId = static_cast<int>(token.mNumber);
+        if (static_cast<std::int32_t>(token.mNumber) == token.mNumber)
+            columnId = static_cast<std::int32_t>(token.mNumber);
     }
     else if (token.isString())
     {
@@ -474,12 +484,12 @@ std::shared_ptr<CSMFilter::Node> CSMFilter::Parser::parseValue()
         return std::shared_ptr<Node>();
 
     // parse column ID
-    int columnId = -1;
+    std::int32_t columnId = -1;
 
     if (token.mType == Token::Type_Number)
     {
-        if (static_cast<int>(token.mNumber) == token.mNumber)
-            columnId = static_cast<int>(token.mNumber);
+        if (static_cast<std::int32_t>(token.mNumber) == token.mNumber)
+            columnId = static_cast<std::int32_t>(token.mNumber);
     }
     else if (token.isString())
     {
@@ -646,7 +656,7 @@ bool CSMFilter::Parser::parse(const std::string& filter, bool allowPredefined)
             return false;
         }
 
-        const int index = mData.getFilters().searchId(ESM::RefId::stringRefId(token.mString));
+        const std::int32_t index = mData.getFilters().searchId(ESM::RefId::stringRefId(token.mString));
 
         if (index == -1)
         {

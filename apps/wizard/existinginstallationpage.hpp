@@ -1,5 +1,6 @@
-#ifndef EXISTINGINSTALLATIONPAGE_HPP
-#define EXISTINGINSTALLATIONPAGE_HPP
+#pragma once
+
+#include <cstdint>
 
 #include "ui_existinginstallationpage.h"
 
@@ -11,9 +12,9 @@ namespace Wizard
     {
         Q_OBJECT
     public:
-        ExistingInstallationPage(QWidget* parent);
+        explicit ExistingInstallationPage(QWidget* parent);
 
-        int nextId() const override;
+        std::int32_t nextId() const override;
         bool isComplete() const override;
         bool validatePage() override;
 
@@ -29,5 +30,3 @@ namespace Wizard
     };
 
 }
-
-#endif // EXISTINGINSTALLATIONPAGE_HPP

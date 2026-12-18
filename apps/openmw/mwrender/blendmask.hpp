@@ -1,5 +1,4 @@
-#ifndef GAME_RENDER_BLENDMASK_H
-#define GAME_RENDER_BLENDMASK_H
+#pragma once
 
 #include <cstddef>
 
@@ -17,6 +16,5 @@ namespace MWRender
         BlendMask_All = BlendMask_LowerBody | BlendMask_UpperBody
     };
     /* This is the number of *discrete* blend masks. */
-    static constexpr size_t sNumBlendMasks = 4;
+    static constexpr std::size_t sNumBlendMasks = 4;
 }
-#endif

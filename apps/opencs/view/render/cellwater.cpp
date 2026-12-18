@@ -1,7 +1,9 @@
 #include "cellwater.hpp"
 
-#include <memory>
+#include <cmath>
+#include <cstdint>
 #include <string_view>
+#include <utility>
 
 #include <osg/Geometry>
 #include <osg/Group>
@@ -13,33 +15,30 @@
 #include <osg/Vec3d>
 #include <osg/Vec3f>
 
+#include <apps/opencs/model/world/cell.hpp>
+#include <apps/opencs/model/world/cellcoordinates.hpp>
 #include <apps/opencs/model/world/collection.hpp>
+#include <apps/opencs/model/world/data.hpp>
 #include <apps/opencs/model/world/idcollection.hpp>
 #include <apps/opencs/model/world/record.hpp>
 #include <apps/opencs/model/world/universalid.hpp>
-
 #include <components/esm3/loadland.hpp>
 #include <components/fallback/fallback.hpp>
-#include <components/misc/strings/lower.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/waterutil.hpp>
 
-#include "../../model/world/cell.hpp"
-#include "../../model/world/cellcoordinates.hpp"
-#include "../../model/world/data.hpp"
-
 #include "mask.hpp"
 
 namespace CSVRender
 {
-    const int CellWater::CellSize = ESM::Land::REAL_SIZE;
+    const std::int32_t CellWater::CellSize = ESM::Land::REAL_SIZE;
 
     CellWater::CellWater(
-        CSMWorld::Data& data, osg::Group* cellNode, const std::string& id, const CSMWorld::CellCoordinates& cellCoords)
+        CSMWorld::Data& data, osg::Group* cellNode, std::string id, const CSMWorld::CellCoordinates& cellCoords)
         : mData(data)
-        , mId(id)
+        , mId(std::move(id))
         , mParentNode(cellNode)
         , mWaterTransform(nullptr)
         , mWaterGroup(nullptr)
@@ -49,8 +48,8 @@ namespace CSVRender
         , mHasWater(false)
     {
         mWaterTransform = new osg::PositionAttitudeTransform();
-        mWaterTransform->setPosition(osg::Vec3f(
-            cellCoords.getX() * CellSize + CellSize / 2.f, cellCoords.getY() * CellSize + CellSize / 2.f, 0));
+        mWaterTransform->setPosition(osg::Vec3f(static_cast<float>(cellCoords.getX() * CellSize) + CellSize / 2.f,
+            static_cast<float>(cellCoords.getY() * CellSize) + CellSize / 2.f, 0));
 
         mWaterTransform->setNodeMask(Mask_Water);
         mParentNode->addChild(mWaterTransform);
@@ -58,7 +57,7 @@ namespace CSVRender
         mWaterGroup = new osg::Group();
         mWaterTransform->addChild(mWaterGroup);
 
-        const int cellIndex = mData.getCells().searchId(ESM::RefId::stringRefId(mId));
+        const std::int32_t cellIndex = mData.getCells().searchId(ESM::RefId::stringRefId(mId));
         if (cellIndex > -1)
         {
             updateCellData(mData.getCells().getRecord(cellIndex));
@@ -114,8 +113,8 @@ namespace CSVRender
     {
         const CSMWorld::Collection<CSMWorld::Cell>& cells = mData.getCells();
 
-        int rowStart = -1;
-        int rowEnd = -1;
+        std::int32_t rowStart = -1;
+        std::int32_t rowEnd = -1;
 
         if (topLeft.parent().isValid())
         {
@@ -128,7 +127,7 @@ namespace CSVRender
             rowEnd = bottomRight.row();
         }
 
-        for (int row = rowStart; row <= rowEnd; ++row)
+        for (std::int32_t row = rowStart; row <= rowEnd; ++row)
         {
             const CSMWorld::Record<CSMWorld::Cell>& cellRecord = cells.getRecord(row);
 
@@ -139,13 +138,13 @@ namespace CSVRender
 
     void CellWater::recreate()
     {
-        const int interiorScalar = 20;
-        const int segmentsPerCell = 1;
-        const int textureRepeatsPerCell = 6;
+        const std::int32_t interiorScalar = 20;
+        const std::int32_t segmentsPerCell = 1;
+        const std::int32_t textureRepeatsPerCell = 6;
 
         const float alpha = 0.5f;
 
-        const int renderBin = osg::StateSet::TRANSPARENT_BIN - 1;
+        const std::int32_t renderBin = osg::StateSet::TRANSPARENT_BIN - 1;
 
         if (mWaterGeometry)
         {
@@ -156,9 +155,9 @@ namespace CSVRender
         if (mDeleted || !mHasWater)
             return;
 
-        float size;
-        int segments;
-        float textureRepeats;
+        float size = NAN;
+        std::int32_t segments = 0;
+        float textureRepeats = NAN;
 
         if (mExterior)
         {

@@ -2,10 +2,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <span>
 
-#include <boost/unordered/unordered_flat_map.hpp>
 #include <osg/StateSet>
 #include <osg/ref_ptr>
 
@@ -55,15 +55,14 @@ namespace Rtx
 
     void ChainKeys::retire(Released& released)
     {
-        // Until nothing goes, because a pair that went let go of the key above it, which may then
-        // be held by this table alone. A chain is a handful of pairs deep.
+        // Until nothing goes, because a pair that went let go of the key above it, which may then be held by this table
+        // alone. A chain is a handful of pairs deep.
         //
-        // **What the sink holds of a key is no hold on it**: the sink is what the frame let go of,
-        // a material's key among it, waiting for its owner to hand it over. Each pass sorts only
-        // what the pairs that went before it put into the sink, a run of its own beside the runs
-        // before, and a key is counted in each: copied and sorted whole each pass, a crossing's
-        // sink of ten thousand was sorted three to five times. Runs and not a merge, which takes a
-        // buffer from the heap.
+        // **What the sink holds of a key is no hold on it**: the sink is what the frame let go of, waiting for its
+        // owner to hand it over. Each pass sorts only what the pairs that went before it put into the sink, a run of
+        // its own beside the runs before, and a key is counted in each: copied and sorted whole each pass, a crossing's
+        // sink of ten thousand was sorted three to five times. Runs and not a merge, which takes a buffer from the
+        // heap.
         mReleasedScratch.clear();
         mReleasedRuns.clear();
         for (std::size_t gone = 1; gone != 0;)
@@ -74,7 +73,7 @@ namespace Rtx
             std::sort(mReleasedScratch.begin() + static_cast<std::ptrdiff_t>(sorted), mReleasedScratch.end());
             mReleasedRuns.push_back(mReleasedScratch.size());
 
-            gone = boost::unordered::erase_if(mKeys, [&](const auto& entry) {
+            gone = mKeys.erase_if([&](const auto& entry) {
                 const Held& held = entry.second;
                 if (held.mMet == mPass.mEpoch)
                     return false;
@@ -87,7 +86,7 @@ namespace Rtx
                     inSink += std::ranges::equal_range(run, key).size();
                     from = to;
                 }
-                if (held.mKey->referenceCount() - static_cast<int>(inSink) != 1)
+                if (held.mKey->referenceCount() - static_cast<std::int32_t>(inSink) != 1)
                     return false;
 
                 released.keep(held.mAbove);

@@ -2,20 +2,18 @@
 
 #include <algorithm>
 #include <cassert>
-#include <cstdint>
 #include <utility>
 
-#include <components/rtx/shaders/skinning.h>
 #include <components/rtxvulkan/device/device.hpp>
 #include <components/rtxvulkan/device/graveyard.hpp>
 #include <components/rtxvulkan/device/physicaldevice.hpp>
 #include <components/rtxvulkan/device/result.hpp>
 #include <components/rtxvulkan/device/timeline.hpp>
-#include <components/rtxvulkan/shaders/shared/probe.h>
-#include <components/rtxvulkan/shaders/shared/tables.h>
 
 #include "barriers.hpp"
 #include "bufferusage.hpp"
+#include "memory.hpp"
+#include "referencealignment.hpp"
 
 namespace Rtx
 {
@@ -27,25 +25,20 @@ namespace Rtx
             switch (kind)
             {
                 case BufferKind::DeviceLocal:
-                    return VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
                 case BufferKind::HostWritten:
-                    return sHostWritten;
+                    return VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
                 case BufferKind::Staging:
                     return VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
                 case BufferKind::ReadBack:
                     return VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
                         | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+                case BufferKind::Markers:
+                    return VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+                        | VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD | VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD;
             }
 
             return 0;
         }
-
-        /// The most any shader's `buffer_reference_align` claims of where a buffer it reads by address
-        /// starts: every claim a shader makes names one of these.
-        constexpr VkDeviceSize sReferenceAlignment
-            = std::max({ Shaders::TABLE_ALIGN_ROWS, Shaders::TABLE_ALIGN_MATERIALS, Shaders::TABLE_ALIGN_BLOCKS,
-                Shaders::TABLE_ALIGN_LAYERS, Shaders::TABLE_ALIGN_INSTANCES, Shaders::BONE_ALIGN,
-                static_cast<std::uint32_t>(Shaders::PROBE_ROW_ALIGN) });
 
         /// The alignment a buffer's memory owes beyond what the driver asks for binding it: the
         /// rules Vulkan states at the use and not at the bind, which a driver's requirement need not
@@ -73,20 +66,26 @@ namespace Rtx
             return owed;
         }
 
-        /// A buffer of `size` bytes for `usage`, as one is made and as its memory is asked about.
-        VkBufferCreateInfo createInfoOf(const VkDeviceSize size, const VkBufferUsageFlags usage)
+        /// What a buffer of `kind` made for `usage` is made with: a host-written buffer is the
+        /// destination of the copies its writes are staged through.
+        VkBufferUsageFlags usageOf(const BufferKind kind, const VkBufferUsageFlags usage)
         {
-            return VkBufferCreateInfo{
-                .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .size = size,
-                .usage = usage,
-                .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-                .queueFamilyIndexCount = 0,
-                .pQueueFamilyIndices = nullptr,
-            };
+            return kind == BufferKind::HostWritten ? usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT : usage;
         }
+    }
+
+    VkBufferCreateInfo Buffer::createInfoOf(const VkDeviceSize size, const VkBufferUsageFlags usage)
+    {
+        return VkBufferCreateInfo{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .size = size,
+            .usage = usage,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+            .queueFamilyIndexCount = 0,
+            .pQueueFamilyIndices = nullptr,
+        };
     }
 
     Buffer::Buffer(const Device& device, const BufferKind kind, const VkDeviceSize size, const VkBufferUsageFlags usage,
@@ -96,7 +95,7 @@ namespace Rtx
         , mKind(kind)
         , mAddressable((usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0)
     {
-        const VkBufferCreateInfo create = createInfoOf(mSize, usage);
+        const VkBufferCreateInfo create = createInfoOf(mSize, usageOf(kind, usage));
         mHandle = Owned<VkBuffer, vkDestroyBuffer>::make(device, vkCreateBuffer, create, "vkCreateBuffer");
         device.setName(mHandle.get(), name);
     }
@@ -104,7 +103,8 @@ namespace Rtx
     void Buffer::bind(DeviceMemory&& memory)
     {
         mMemory = std::move(memory);
-        checkVk(vkBindBufferMemory(mDevice->getHandle(), mHandle.get(), mMemory.getHandle(), mMemory.getOffset()),
+        checkVk(*mDevice,
+            vkBindBufferMemory(mDevice->getHandle(), mHandle.get(), mMemory.getHandle(), mMemory.getOffset()),
             "vkBindBufferMemory");
 
         if (mAddressable)
@@ -118,36 +118,14 @@ namespace Rtx
         }
     }
 
-    Buffer::Buffer(Buffer&& other) noexcept
-        : mDevice(std::exchange(other.mDevice, nullptr))
-        , mMemory(std::move(other.mMemory))
-        , mHandle(std::move(other.mHandle))
-        , mSize(std::exchange(other.mSize, 0))
-        , mKind(std::exchange(other.mKind, BufferKind::DeviceLocal))
-        , mAddressable(std::exchange(other.mAddressable, false))
-        , mAddress(std::exchange(other.mAddress, 0))
-        , mRead(std::exchange(other.mRead, ReadStamp{}))
+    VkDeviceSize Buffer::bytesFor(
+        const Device& device, const BufferKind kind, const VkDeviceSize size, const VkBufferUsageFlags usage)
     {
+        return requirementsFor(device, size, usageOf(kind, usage)).size;
     }
 
-    Buffer& Buffer::operator=(Buffer&& other) noexcept
-    {
-        if (this != &other)
-        {
-            mDevice = std::exchange(other.mDevice, nullptr);
-            mHandle = std::move(other.mHandle);
-            mMemory = std::move(other.mMemory);
-            mSize = std::exchange(other.mSize, 0);
-            mKind = std::exchange(other.mKind, BufferKind::DeviceLocal);
-            mAddressable = std::exchange(other.mAddressable, false);
-            mAddress = std::exchange(other.mAddress, 0);
-            mRead = std::exchange(other.mRead, ReadStamp{});
-        }
-
-        return *this;
-    }
-
-    VkDeviceSize Buffer::bytesFor(const Device& device, const VkDeviceSize size, const VkBufferUsageFlags usage)
+    VkMemoryRequirements Buffer::requirementsFor(
+        const Device& device, const VkDeviceSize size, const VkBufferUsageFlags usage)
     {
         const VkBufferCreateInfo create = createInfoOf(std::max(size, VkDeviceSize{ 1 }), usage);
         const VkDeviceBufferMemoryRequirements asked{
@@ -159,27 +137,15 @@ namespace Rtx
             .sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, .pNext = nullptr, .memoryRequirements = {}
         };
         vkGetDeviceBufferMemoryRequirements(device.getHandle(), &asked, &requirements);
-        return requirements.memoryRequirements.size;
+        return requirements.memoryRequirements;
     }
 
     Buffer Buffer::make(const MemoryUse use, const Device& device, const BufferKind kind, const VkDeviceSize size,
         const VkBufferUsageFlags usage, const std::string_view name)
     {
         Buffer made(device, kind, size, usage, name);
-        made.bind(device.getMemory().take(made.mHandle.get(), propertiesOf(kind), alignmentOwedBy(device, usage), use));
-        return made;
-    }
-
-    Misc::Result<Buffer, std::string_view> Buffer::tryMake(const MemoryUse use, const Device& device,
-        const BufferKind kind, const VkDeviceSize size, const VkBufferUsageFlags usage, const std::string_view name)
-    {
-        Buffer made(device, kind, size, usage, name);
-        Misc::Result<DeviceMemory, std::string_view> memory
-            = device.getMemory().tryTake(made.mHandle.get(), propertiesOf(kind), alignmentOwedBy(device, usage), use);
-        if (!memory.isOk())
-            return Misc::Err{ memory.error() };
-
-        made.bind(std::move(memory.value()));
+        made.bind(
+            device.getMemory().take(made.mHandle.get(), propertiesOf(kind), alignmentOwedBy(device, usage), use, name));
         return made;
     }
 
@@ -209,13 +175,13 @@ namespace Rtx
 
     bool Buffer::isIdle() const
     {
-        return mDevice == nullptr || mRead.isIdle(*mDevice);
+        return mDevice == nullptr || mRead->isIdle(*mDevice);
     }
 
     void Buffer::waitIdle(const char* const what) const
     {
         if (mDevice != nullptr)
-            mRead.waitIdle(*mDevice, what);
+            mRead->waitIdle(*mDevice, what);
     }
 
     VkDeviceAddress Buffer::addressFor() const
@@ -282,7 +248,8 @@ namespace Rtx
     {
         assert(!isEmpty() && "a copy out of a buffer nobody made");
 
-        assert(bytes <= mSize && bytes <= into.mSize && "a copy of more than either buffer holds");
+        assert(bytes <= mSize && "a copy of more than either buffer holds");
+        assert(bytes <= into.mSize && "a copy of more than either buffer holds");
 
         // Both ends, because a copy takes handles and an address names nothing: a host write over
         // either end while the copy is on the queue is the hazard `isIdle` is asked about.
@@ -315,6 +282,9 @@ namespace Rtx
         assert(!isEmpty() && "a write into a buffer nobody made");
 
         assert(bytes.size() <= mSize);
+        // `vkCmdUpdateBuffer`'s own limits (VUID-vkCmdUpdateBuffer-dataSize-00033 and -00037).
+        assert(bytes.size() % 4 == 0 && "an inline write of a part of a word");
+        assert(bytes.size() <= 65536 && "an inline write past what one command carries");
 
         // Both directions, because one buffer serves every frame: the write has to wait for the
         // last pass that read it and for the last write, and the next pass for the write.

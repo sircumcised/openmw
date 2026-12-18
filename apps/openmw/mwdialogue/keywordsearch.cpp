@@ -1,6 +1,7 @@
 #include "keywordsearch.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <stdexcept>
 
 #include <components/misc/strings/algorithm.hpp>
@@ -57,9 +58,11 @@ namespace MWDialogue
                 if (!current->mKeyword.empty())
                 {
                     std::string_view remainingText(it + 1, end);
-                    std::string_view remainingKeyword = std::string_view(current->mKeyword).substr(it + 1 - i);
+                    std::string_view remainingKeyword
+                        = std::string_view(current->mKeyword).substr(static_cast<std::size_t>(it + 1 - i));
                     if (Misc::StringUtils::ciStartsWith(remainingText, remainingKeyword))
-                        matches.emplace_back(i, i + current->mKeyword.size(), current->mTopicId);
+                        matches.emplace_back(
+                            i, i + static_cast<std::ptrdiff_t>(current->mKeyword.size()), current->mTopicId);
                 }
             }
         }
@@ -70,7 +73,7 @@ namespace MWDialogue
             auto longestKeyword = matches.begin();
             for (auto it = matches.begin(); it != matches.end(); ++it)
             {
-                std::size_t size = it->mEnd - it->mBeg;
+                auto size = static_cast<std::size_t>(it->mEnd - it->mBeg);
                 if (size > longestKeywordSize)
                 {
                     longestKeywordSize = size;
@@ -99,7 +102,7 @@ namespace MWDialogue
         std::sort(out.begin(), out.end(), [](const Match& left, const Match& right) { return left.mBeg < right.mBeg; });
     }
 
-    void KeywordSearch::buildTrie(std::string_view keyword, std::string_view topicId, size_t depth, Entry& entry)
+    void KeywordSearch::buildTrie(std::string_view keyword, std::string_view topicId, std::size_t depth, Entry& entry)
     {
         const char ch = Misc::StringUtils::toLower(keyword[depth]);
         const auto found = entry.mChildren.find(ch);
@@ -141,26 +144,27 @@ namespace MWDialogue
         const std::string& text, const Translation::Storage& storage) const
     {
         std::vector<Match> matches;
-        size_t posEnd = std::string::npos;
-        size_t iterationPos = 0;
+        std::size_t posEnd = std::string::npos;
+        std::size_t iterationPos = 0;
 
         for (;;)
         {
-            const size_t posBegin = text.find('@', iterationPos);
+            const std::size_t posBegin = text.find('@', iterationPos);
             if (posBegin != std::string::npos)
                 posEnd = text.find('#', posBegin);
 
             if (posBegin != std::string::npos && posEnd != std::string::npos)
             {
                 if (posBegin != iterationPos)
-                    highlightKeywords(text.begin() + iterationPos, text.begin() + posBegin, matches);
+                    highlightKeywords(text.begin() + static_cast<std::ptrdiff_t>(iterationPos),
+                        text.begin() + static_cast<std::ptrdiff_t>(posBegin), matches);
 
                 Match token;
                 token.mExplicit = true;
 
                 // This covers the entire link including the tags
-                token.mBeg = text.begin() + posBegin;
-                token.mEnd = text.begin() + posEnd + 1;
+                token.mBeg = text.begin() + static_cast<std::ptrdiff_t>(posBegin);
+                token.mEnd = text.begin() + static_cast<std::ptrdiff_t>(posEnd) + 1;
 
                 const std::string_view id(token.mBeg + 1, token.mEnd - 1);
                 token.mTopicId = removePseudoAsterisks(id);
@@ -174,7 +178,7 @@ namespace MWDialogue
             else
             {
                 if (iterationPos < text.size())
-                    highlightKeywords(text.begin() + iterationPos, text.end(), matches);
+                    highlightKeywords(text.begin() + static_cast<std::ptrdiff_t>(iterationPos), text.end(), matches);
                 break;
             }
         }

@@ -1,8 +1,9 @@
-#ifndef GAME_SOUND_WATERSOUNDUPDATER_H
-#define GAME_SOUND_WATERSOUNDUPDATER_H
+#pragma once
 
-#include "components/esm/refid.hpp"
+#include <cstdint>
 #include <string>
+
+#include <components/esm/refid.hpp>
 
 namespace MWBase
 {
@@ -18,10 +19,10 @@ namespace MWSound
 {
     struct WaterSoundUpdaterSettings
     {
-        int mNearWaterRadius;
-        int mNearWaterPoints;
-        float mNearWaterIndoorTolerance;
-        float mNearWaterOutdoorTolerance;
+        std::int32_t mNearWaterRadius{};
+        std::int32_t mNearWaterPoints{};
+        float mNearWaterIndoorTolerance{};
+        float mNearWaterOutdoorTolerance{};
         ESM::RefId mNearWaterIndoorID;
         ESM::RefId mNearWaterOutdoorID;
     };
@@ -29,7 +30,7 @@ namespace MWSound
     struct WaterSoundUpdate
     {
         ESM::RefId mId;
-        float mVolume;
+        float mVolume{};
     };
 
     class WaterSoundUpdater
@@ -48,5 +49,3 @@ namespace MWSound
         float getVolume(const MWWorld::ConstPtr& player, const MWBase::World& world) const;
     };
 }
-
-#endif

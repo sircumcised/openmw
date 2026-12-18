@@ -1,6 +1,6 @@
-#ifndef OPENMW_COMPONENTS_FONTLOADER_H
-#define OPENMW_COMPONENTS_FONTLOADER_H
+#pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include <MyGUI_Types.h>
@@ -33,7 +33,7 @@ namespace Gui
 
         /// In points, which a unit of the interface is: the height a line of its text takes,
         /// `[GUI] font size`. Stated by every fit, so none is made at a size its maker did not name.
-        int mFontSize;
+        std::int32_t mFontSize;
 
         bool operator==(const FontFit& other) const = default;
     };
@@ -51,11 +51,12 @@ namespace Gui
 
         FontLoader(const FontLoader&) = delete;
         FontLoader& operator=(const FontLoader&) = delete;
+        ~FontLoader() = default;
 
         /// Rasterizes each TrueType font whose size or resolution `fit` changes again, in place: its
         /// `IFont*` stays and its texture is replaced, so every text drawn with it has to take the
         /// font's texture again before the next frame draws
-        /// (`docs/rtx/research/2026-10-31-mygui-font-lifetimes.md`). Reads nothing from the VFS.
+        /// (`docs/research/2026-10-31-mygui-font-lifetimes.md`). Reads nothing from the VFS.
         /// Answers whether a font was rasterized.
         bool fit(const FontFit& fit);
 
@@ -73,7 +74,7 @@ namespace Gui
         struct TrueTypeFace
         {
             MyGUI::ResourceTrueTypeFont* mFont = nullptr;
-            int mResolution = 0;
+            std::int32_t mResolution = 0;
 
             bool mBook = false;
 
@@ -82,11 +83,11 @@ namespace Gui
             bool mTabWidthStated = false;
         };
 
-        unsigned int resolutionOf(const TrueTypeFace& face, const FontFit& fit) const;
+        std::uint32_t resolutionOf(const TrueTypeFace& face, const FontFit& fit) const;
 
         /// Rasterizes `face` at `size` and `resolution` the one way every rasterization goes, the
         /// load's included.
-        static void rasterize(const TrueTypeFace& face, int size, unsigned int resolution);
+        static void rasterize(const TrueTypeFace& face, std::int32_t size, std::uint32_t resolution);
 
         ToUTF8::FromType mEncoding;
         const VFS::Manager* mVFS;
@@ -100,12 +101,10 @@ namespace Gui
         std::vector<TrueTypeFace> mFaces;
 
         void loadFonts();
-        void loadFont(FontId fontId, std::string_view fontName);
+        void loadFont(FontId fontId, std::string_view fileName);
 
         void loadBitmapFont(FontId fontId, const VFS::Path::Normalized& path, std::istream& stream);
         void loadTrueTypeFont(FontId fontId, const VFS::Path::Normalized& path, std::istream& stream);
     };
 
 }
-
-#endif

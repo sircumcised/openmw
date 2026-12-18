@@ -1,70 +1,63 @@
-﻿#include "npc.hpp"
+#include "npc.hpp"
 
-#include <MyGUI_TextIterator.h>
-#include <MyGUI_UString.h>
-
+#include <cmath>
+#include <cstdint>
 #include <format>
 #include <memory>
 #include <stdexcept>
 
-#include <components/misc/constants.hpp>
-#include <components/misc/resourcehelpers.hpp>
-#include <components/misc/rng.hpp>
+#include <MyGUI_TextIterator.h>
+#include <MyGUI_UString.h>
 
-#include <components/debug/debuglog.hpp>
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/soundmanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwgui/tooltips.hpp>
+#include <apps/openmw/mwlua/localscripts.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwmechanics/aisetting.hpp>
+#include <apps/openmw/mwmechanics/autocalcspell.hpp>
+#include <apps/openmw/mwmechanics/combat.hpp>
+#include <apps/openmw/mwmechanics/creaturecustomdataresetter.hpp>
+#include <apps/openmw/mwmechanics/creaturestats.hpp>
+#include <apps/openmw/mwmechanics/difficultyscaling.hpp>
+#include <apps/openmw/mwmechanics/disease.hpp>
+#include <apps/openmw/mwmechanics/inventory.hpp>
+#include <apps/openmw/mwmechanics/movement.hpp>
+#include <apps/openmw/mwmechanics/npcstats.hpp>
+#include <apps/openmw/mwmechanics/setbaseaisetting.hpp>
+#include <apps/openmw/mwmechanics/spellcasting.hpp>
+#include <apps/openmw/mwmechanics/weapontype.hpp>
+#include <apps/openmw/mwrender/npcanimation.hpp>
+#include <apps/openmw/mwrender/objects.hpp>
+#include <apps/openmw/mwrender/renderinginterface.hpp>
+#include <apps/openmw/mwworld/actionopen.hpp>
+#include <apps/openmw/mwworld/actiontalk.hpp>
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/customdata.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/failedaction.hpp>
+#include <apps/openmw/mwworld/inventorystore.hpp>
+#include <apps/openmw/mwworld/localscripts.hpp>
+#include <apps/openmw/mwworld/ptr.hpp>
+#include <apps/openmw/mwworld/worldmodel.hpp>
 #include <components/esm3/loadbody.hpp>
 #include <components/esm3/loadclas.hpp>
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadrace.hpp>
-#include <components/esm3/loadsoun.hpp>
 #include <components/esm3/npcstate.hpp>
+#include <components/misc/constants.hpp>
+#include <components/misc/resourcehelpers.hpp>
+#include <components/misc/rng.hpp>
 #include <components/settings/values.hpp>
 #include <components/vfs/pathutil.hpp>
 
-#include "../mwbase/dialoguemanager.hpp"
-#include "../mwbase/environment.hpp"
-#include "../mwbase/luamanager.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/soundmanager.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwlua/localscripts.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/aisetting.hpp"
-#include "../mwmechanics/autocalcspell.hpp"
-#include "../mwmechanics/combat.hpp"
-#include "../mwmechanics/creaturecustomdataresetter.hpp"
-#include "../mwmechanics/creaturestats.hpp"
-#include "../mwmechanics/difficultyscaling.hpp"
-#include "../mwmechanics/disease.hpp"
-#include "../mwmechanics/inventory.hpp"
-#include "../mwmechanics/movement.hpp"
-#include "../mwmechanics/npcstats.hpp"
-#include "../mwmechanics/setbaseaisetting.hpp"
-#include "../mwmechanics/spellcasting.hpp"
-#include "../mwmechanics/weapontype.hpp"
-
-#include "../mwworld/actionopen.hpp"
-#include "../mwworld/actiontalk.hpp"
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/customdata.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/failedaction.hpp"
-#include "../mwworld/inventorystore.hpp"
-#include "../mwworld/localscripts.hpp"
-#include "../mwworld/ptr.hpp"
-#include "../mwworld/worldmodel.hpp"
-
-#include "../mwrender/npcanimation.hpp"
-#include "../mwrender/objects.hpp"
-#include "../mwrender/renderinginterface.hpp"
-
-#include "../mwgui/tooltips.hpp"
-
 #include "nameorid.hpp"
+#include "preloadmodels.hpp"
 
 namespace
 {
@@ -88,7 +81,7 @@ namespace
 
     bool isEven(double d)
     {
-        double intPart;
+        double intPart = NAN;
         std::modf(d / 2.0, &intPart);
         return 2.0 * intPart == d;
     }
@@ -117,7 +110,7 @@ namespace
         bool male = (npc->mFlags & ESM::NPC::Female) == 0;
 
         const auto& attributes = MWBase::Environment::get().getESMStore()->get<ESM::Attribute>();
-        int level = creatureStats.getLevel();
+        std::int32_t level = creatureStats.getLevel();
         for (const ESM::Attribute& attribute : attributes)
             creatureStats.setAttribute(
                 attribute.mId, static_cast<float>(race->mData.getAttribute(attribute.mId, male)));
@@ -150,8 +143,8 @@ namespace
                 modifierSum += add;
             }
             creatureStats.setAttribute(attribute.mId,
-                std::min(
-                    round_ieee_754(creatureStats.getAttribute(attribute.mId).getBase() + (level - 1) * modifierSum),
+                std::min(round_ieee_754(creatureStats.getAttribute(attribute.mId).getBase()
+                             + static_cast<float>((level - 1)) * modifierSum),
                     100.f));
         }
 
@@ -159,7 +152,7 @@ namespace
         float strength = creatureStats.getAttribute(ESM::Attribute::Strength).getBase();
         float endurance = creatureStats.getAttribute(ESM::Attribute::Endurance).getBase();
 
-        int multiplier = 3;
+        std::int32_t multiplier = 3;
 
         if (npcClass->mData.mSpecialization == ESM::Class::Combat)
             multiplier += 2;
@@ -170,7 +163,8 @@ namespace
             != npcClass->mData.mAttribute.end())
             multiplier += 1;
 
-        creatureStats.setHealth(floor(0.5f * (strength + endurance)) + multiplier * (creatureStats.getLevel() - 1));
+        creatureStats.setHealth(std::floor(0.5f * (strength + endurance))
+            + static_cast<float>(multiplier * (creatureStats.getLevel() - 1)));
     }
 
     /**
@@ -192,7 +186,7 @@ namespace
     {
         const ESM::Class* npcClass = MWBase::Environment::get().getESMStore()->get<ESM::Class>().find(npc->mClass);
 
-        unsigned int level = npcStats.getLevel();
+        auto level = static_cast<std::uint32_t>(npcStats.getLevel());
 
         for (const auto& id : npcClass->mData.mMinorSkills)
         {
@@ -210,8 +204,8 @@ namespace
             float majorMultiplier = 0.1f;
             float specMultiplier = 0.0f;
 
-            int raceBonus = 0;
-            int specBonus = 0;
+            std::int32_t raceBonus = 0;
+            std::int32_t specBonus = 0;
 
             auto bonusIt = std::find_if(race->mData.mBonus.begin(), race->mData.mBonus.end(),
                 [&](const auto& bonus) { return bonus.mSkill == skill.mId; });
@@ -229,10 +223,11 @@ namespace
                 specBonus = 5;
             }
 
-            npcStats.getSkill(skill.mId).setBase(
-                std::min(round_ieee_754(npcStats.getSkill(skill.mId).getBase() + 5 + raceBonus + specBonus
-                             + (int(level) - 1) * (majorMultiplier + specMultiplier)),
-                    100.f)); // Must gracefully handle level 0
+            npcStats.getSkill(skill.mId).setBase(std::min(
+                round_ieee_754(npcStats.getSkill(skill.mId).getBase() + 5 + static_cast<float>(raceBonus)
+                    + static_cast<float>(specBonus)
+                    + static_cast<float>((static_cast<std::int32_t>(level) - 1)) * (majorMultiplier + specMultiplier)),
+                100.f)); // Must gracefully handle level 0
         }
 
         if (!spellsInitialised)
@@ -265,7 +260,7 @@ namespace MWClass
     const Npc::GMST& Npc::getGmst()
     {
         static const GMST staticGmst = [] {
-            GMST gmst;
+            GMST gmst{};
 
             const MWWorld::Store<ESM::GameSetting>& store
                 = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>();
@@ -330,7 +325,7 @@ namespace MWClass
             }
             else
             {
-                for (int i = 0; i < 3; ++i)
+                for (std::int32_t i = 0; i < 3; ++i)
                     data->mNpcStats.setDynamic(i, 10);
 
                 autoCalculateAttributes(ref->mBase, race, data->mNpcStats);
@@ -346,17 +341,17 @@ namespace MWClass
 
             if (!ref->mBase->mFaction.empty())
             {
-                static const int iAutoRepFacMod = MWBase::Environment::get()
-                                                      .getESMStore()
-                                                      ->get<ESM::GameSetting>()
-                                                      .find("iAutoRepFacMod")
-                                                      ->mValue.getInteger();
-                static const int iAutoRepLevMod = MWBase::Environment::get()
-                                                      .getESMStore()
-                                                      ->get<ESM::GameSetting>()
-                                                      .find("iAutoRepLevMod")
-                                                      ->mValue.getInteger();
-                int rank = ref->mBase->getFactionRank();
+                static const std::int32_t iAutoRepFacMod = MWBase::Environment::get()
+                                                               .getESMStore()
+                                                               ->get<ESM::GameSetting>()
+                                                               .find("iAutoRepFacMod")
+                                                               ->mValue.getInteger();
+                static const std::int32_t iAutoRepLevMod = MWBase::Environment::get()
+                                                               .getESMStore()
+                                                               ->get<ESM::GameSetting>()
+                                                               .find("iAutoRepLevMod")
+                                                               ->mValue.getInteger();
+                std::int32_t rank = ref->mBase->getFactionRank();
 
                 data->mNpcStats.setReputation(
                     iAutoRepFacMod * (rank + 1) + iAutoRepLevMod * (data->mNpcStats.getLevel() - 1));
@@ -416,6 +411,8 @@ namespace MWClass
         if (!model.value().starts_with(prefix.value()))
             throw std::runtime_error(std::format("NPC {} model path does not start with \"{}\": {}",
                 ref->mRef.getRefId().toDebugString(), prefix.value(), model.value()));
+        // A suffix of a path held whole in a string, terminated where the string is.
+        // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
         return VFS::Path::NormalizedView(model.value().substr(prefix.value().size()).data());
     }
 
@@ -458,33 +455,20 @@ namespace MWClass
         if (customData)
         {
             const MWWorld::InventoryStore& invStore = customData->asNpcCustomData().mInventoryStore;
-            for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+            for (std::int32_t slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
             {
                 MWWorld::ConstContainerStoreIterator equipped = invStore.getSlot(slot);
                 if (equipped != invStore.end())
                 {
-                    const auto addParts = [&](const std::vector<ESM::PartReference>& parts) {
-                        for (const ESM::PartReference& partRef : parts)
-                        {
-                            const ESM::RefId& partname
-                                = (female && !partRef.mFemale.empty()) || (!female && partRef.mMale.empty())
-                                ? partRef.mFemale
-                                : partRef.mMale;
-
-                            const ESM::BodyPart* part = esmStore->get<ESM::BodyPart>().search(partname);
-                            if (part && !part->mModel.empty())
-                                models.push_back(part->mModel.getNormalized());
-                        }
-                    };
                     if (equipped->getType() == ESM::Clothing::sRecordId)
                     {
                         const ESM::Clothing* clothes = equipped->get<ESM::Clothing>()->mBase;
-                        addParts(clothes->mParts.mParts);
+                        appendPartModels(*esmStore, clothes->mParts.mParts, female, models);
                     }
                     else if (equipped->getType() == ESM::Armor::sRecordId)
                     {
                         const ESM::Armor* armor = equipped->get<ESM::Armor>()->mBase;
-                        addParts(armor->mParts.mParts);
+                        appendPartModels(*esmStore, armor->mParts.mParts, female, models);
                     }
                     else
                     {
@@ -495,6 +479,8 @@ namespace MWClass
                 }
             }
         }
+        else
+            appendRecordWornParts(*esmStore, *npc->mBase, models);
 
         // preload body parts
         if (const ESM::Race* race = esmStore->get<ESM::Race>().search(npc->mBase->mRace))
@@ -565,12 +551,12 @@ namespace MWClass
         if (!weapon.isEmpty())
             weapskill = weapon.getClass().getEquipmentSkill(weapon);
 
-        float hitchance = MWMechanics::getHitChance(ptr, victim, static_cast<int>(getSkill(ptr, weapskill)));
+        float hitchance = MWMechanics::getHitChance(ptr, victim, static_cast<std::int32_t>(getSkill(ptr, weapskill)));
 
-        return Misc::Rng::roll0to99(world->getPrng()) < hitchance;
+        return static_cast<float>(Misc::Rng::roll0to99(world->getPrng())) < hitchance;
     }
 
-    void Npc::hit(const MWWorld::Ptr& ptr, float attackStrength, float attackWindUp, int type,
+    void Npc::hit(const MWWorld::Ptr& ptr, float attackStrength, float attackWindUp, std::int32_t type,
         const MWWorld::Ptr& victim, const osg::Vec3f& hitPosition, bool success) const
     {
         MWWorld::InventoryStore& inv = getInventoryStore(ptr);
@@ -605,10 +591,10 @@ namespace MWClass
             return;
         }
 
-        bool healthdmg;
+        bool healthdmg = false;
         if (!weapon.isEmpty())
         {
-            const unsigned char* attack = nullptr;
+            const std::uint8_t* attack = nullptr;
             if (type == ESM::Weapon::AT_Chop)
                 attack = weapon.get<ESM::Weapon>()->mBase->mData.mChop.data();
             else if (type == ESM::Weapon::AT_Slash)
@@ -617,7 +603,7 @@ namespace MWClass
                 attack = weapon.get<ESM::Weapon>()->mBase->mData.mThrust.data();
             if (attack)
             {
-                damage = attack[0] + ((attack[1] - attack[0]) * attackStrength);
+                damage = static_cast<float>(attack[0]) + (static_cast<float>((attack[1] - attack[0])) * attackStrength);
             }
             MWMechanics::adjustWeaponDamage(damage, weapon, ptr);
             MWMechanics::reduceWeaponCondition(damage, true, weapon, ptr);
@@ -685,49 +671,55 @@ namespace MWClass
         MWMechanics::CreatureStats& stats = getCreatureStats(ptr);
         bool wasDead = stats.isDead();
 
-        bool setOnPcHitMe = true;
-
         // NOTE: 'object' and/or 'attacker' may be empty.
-        if (!attacker.isEmpty() && attacker.getClass().isActor() && !stats.getAiSequence().isInCombat(attacker))
-        {
-            stats.setAttacked(true);
-            bool complain = sourceType == MWMechanics::DamageSourceType::Melee;
-            bool supportFriendlyFire = sourceType != MWMechanics::DamageSourceType::Ranged;
-            if (supportFriendlyFire && MWMechanics::friendlyHit(attacker, ptr, complain))
-                setOnPcHitMe = false;
-            else
-                setOnPcHitMe = MWBase::Environment::get().getMechanicsManager()->actorAttacked(ptr, attacker);
-        }
+        const bool reacts
+            = !attacker.isEmpty() && attacker.getClass().isActor() && !stats.getAiSequence().isInCombat(attacker);
+        // **The victim reacts to a blow once it has taken it**, and a missed one at once: a blow that kills leaves no
+        // victim to report an assault, which Morrowind.exe charges none for (upstream #8818).
+        const auto react = [&] {
+            bool setOnPcHitMe = true;
+            if (reacts)
+            {
+                stats.setAttacked(true);
+                bool complain = sourceType == MWMechanics::DamageSourceType::Melee;
+                bool supportFriendlyFire = sourceType != MWMechanics::DamageSourceType::Ranged;
+                if (supportFriendlyFire && MWMechanics::friendlyHit(attacker, ptr, complain))
+                    setOnPcHitMe = false;
+                else
+                    setOnPcHitMe = MWBase::Environment::get().getMechanicsManager()->actorAttacked(ptr, attacker);
+            }
 
-        // Attacker and target store each other as hitattemptactor if they have no one stored yet
-        if (!attacker.isEmpty() && attacker.getClass().isActor())
-        {
-            MWMechanics::CreatureStats& statsAttacker = attacker.getClass().getCreatureStats(attacker);
-            // First handle the attacked actor
-            if (!stats.getHitAttemptActor().isSet()
-                && (statsAttacker.getAiSequence().isInCombat(ptr) || attacker == MWMechanics::getPlayer()))
-                stats.setHitAttemptActor(attacker.getCellRef().getRefNum());
+            // Attacker and target store each other as hitattemptactor if they have no one stored yet
+            if (!attacker.isEmpty() && attacker.getClass().isActor())
+            {
+                MWMechanics::CreatureStats& statsAttacker = attacker.getClass().getCreatureStats(attacker);
+                // First handle the attacked actor
+                if (!stats.getHitAttemptActor().isSet()
+                    && (statsAttacker.getAiSequence().isInCombat(ptr) || attacker == MWMechanics::getPlayer()))
+                    stats.setHitAttemptActor(attacker.getCellRef().getRefNum());
 
-            // Next handle the attacking actor
-            if (!statsAttacker.getHitAttemptActor().isSet()
-                && (statsAttacker.getAiSequence().isInCombat(ptr) || attacker == MWMechanics::getPlayer()))
-                statsAttacker.setHitAttemptActor(ptr.getCellRef().getRefNum());
-        }
+                // Next handle the attacking actor
+                if (!statsAttacker.getHitAttemptActor().isSet()
+                    && (statsAttacker.getAiSequence().isInCombat(ptr) || attacker == MWMechanics::getPlayer()))
+                    statsAttacker.setHitAttemptActor(ptr.getCellRef().getRefNum());
+            }
 
-        if (!object.empty())
-            stats.setLastHitAttemptObject(object);
+            if (!object.empty())
+                stats.setLastHitAttemptObject(object);
 
-        if (setOnPcHitMe && !attacker.isEmpty() && attacker == MWMechanics::getPlayer())
-        {
-            const ESM::RefId& script = getScript(ptr);
-            /* Set the OnPCHitMe script variable. The script is responsible for clearing it. */
-            if (!script.empty())
-                ptr.getRefData().getLocals().setVarByInt(script, "onpchitme", 1);
-        }
+            if (setOnPcHitMe && !attacker.isEmpty() && attacker == MWMechanics::getPlayer())
+            {
+                const ESM::RefId& script = getScript(ptr);
+                /* Set the OnPCHitMe script variable. The script is responsible for clearing it. */
+                if (!script.empty())
+                    ptr.getRefData().getLocals().setVarByInt(script, "onpchitme", 1);
+            }
+        };
 
         if (!successful)
         {
             // Missed
+            react();
             return;
         }
 
@@ -735,16 +727,17 @@ namespace MWClass
             stats.setLastHitObject(object);
 
         if (ptr == MWMechanics::getPlayer() && MWBase::Environment::get().getWorld()->getGodModeState())
+        {
+            react();
             return;
+        }
 
-        bool hasDamage = false;
         bool hasHealthDamage = false;
         float healthDamage = 0.f;
         for (auto& [stat, damage] : damages)
         {
             if (damage < 0.001f)
                 continue;
-            hasDamage = true;
 
             if (stat == "health")
             {
@@ -768,16 +761,7 @@ namespace MWClass
             }
         }
 
-        if (hasDamage && !attacker.isEmpty())
-        {
-            // 'ptr' is losing health. Play a 'hit' voiced dialog entry if not already saying
-            // something, alert the character controller, scripts, etc.
-            const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
-            int chance = store.get<ESM::GameSetting>().find("iVoiceHitOdds")->mValue.getInteger();
-            auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-            if (Misc::Rng::roll0to99(prng) < chance)
-                MWBase::Environment::get().getDialogueManager()->say(ptr, ESM::RefId::stringRefId("hit"));
-        }
+        react();
 
         if (hasHealthDamage && healthDamage > 0.0f)
         {
@@ -880,7 +864,7 @@ namespace MWClass
         const float normalizedEncumbrance = getNormalizedEncumbrance(ptr);
         const bool running = MWBase::Environment::get().getMechanicsManager()->isRunning(ptr);
 
-        float moveSpeed;
+        float moveSpeed = NAN;
         if (normalizedEncumbrance > 1.0f)
             moveSpeed = 0.0f;
         else if (mageffects.getOrDefault(ESM::MagicEffect::Levitate).getMagnitude() > 0 && world->isLevitationEnabled())
@@ -979,7 +963,7 @@ namespace MWClass
         return false;
     }
 
-    MWGui::ToolTipInfo Npc::getToolTipInfo(const MWWorld::ConstPtr& ptr, int count) const
+    MWGui::ToolTipInfo Npc::getToolTipInfo(const MWWorld::ConstPtr& ptr, std::int32_t count) const
     {
         const MWWorld::LiveCellRef<ESM::NPC>* ref = ptr.get<ESM::NPC>();
 
@@ -993,7 +977,7 @@ namespace MWClass
         {
             info.caption += " (";
             info.caption += MyGUI::TextIterator::toTagsString(ref->mBase->mName);
-            info.caption += ")";
+            info.caption += ')';
         }
 
         if (fullHelp)
@@ -1020,7 +1004,8 @@ namespace MWClass
         return getNpcStats(ptr).isWerewolf() ? 0.0f : Actor::getEncumbrance(ptr);
     }
 
-    void Npc::skillUsageSucceeded(const MWWorld::Ptr& ptr, ESM::RefId skill, int usageType, float extraFactor) const
+    void Npc::skillUsageSucceeded(
+        const MWWorld::Ptr& ptr, ESM::RefId skill, std::int32_t usageType, float extraFactor) const
     {
         MWBase::Environment::get().getLuaManager()->skillUse(ptr, skill, usageType, extraFactor);
     }
@@ -1047,7 +1032,7 @@ namespace MWClass
         float unarmoredSkill = getSkill(ptr, ESM::Skill::Unarmored);
 
         float ratings[MWWorld::InventoryStore::Slots];
-        for (int i = 0; i < MWWorld::InventoryStore::Slots; i++)
+        for (std::int32_t i = 0; i < MWWorld::InventoryStore::Slots; i++)
         {
             MWWorld::ConstContainerStoreIterator it = invStore.getSlot(i);
             if (it == invStore.end() || it->getType() != ESM::Armor::sRecordId)
@@ -1118,7 +1103,7 @@ namespace MWClass
         }
     }
 
-    int Npc::getServices(const MWWorld::ConstPtr& actor) const
+    std::int32_t Npc::getServices(const MWWorld::ConstPtr& actor) const
     {
         const ESM::NPC* npc = actor.get<ESM::NPC>()->mBase;
         if (npc->mFlags & ESM::NPC::Autocalc)
@@ -1260,7 +1245,7 @@ namespace MWClass
         customData.mNpcStats.writeState(npcState.mCreatureStats);
     }
 
-    int Npc::getBaseGold(const MWWorld::ConstPtr& ptr) const
+    std::int32_t Npc::getBaseGold(const MWWorld::ConstPtr& ptr) const
     {
         const MWWorld::LiveCellRef<ESM::NPC>* ref = ptr.get<ESM::NPC>();
         return ref->mBase->mNpdt.mGold;
@@ -1316,15 +1301,15 @@ namespace MWClass
                 ptr.getRefData().setCustomData(nullptr);
 
                 // Reset to original position
-                MWBase::Environment::get().getWorld()->moveObject(
-                    ptr, ptr.getCell()->getOriginCell(ptr), ptr.getCellRef().getPosition().asVec3());
+                MWBase::Environment::get().getWorld()->moveObject(ptr, ptr.getCell()->getOriginCell(ptr),
+                    Misc::WorldPosition(ptr.getCellRef().getPosition().asVec3()));
                 MWBase::Environment::get().getWorld()->rotateObject(
                     ptr, ptr.getCellRef().getPosition().asRotationVec3(), MWBase::RotationFlag_none);
             }
         }
     }
 
-    int Npc::getBaseFightRating(const MWWorld::ConstPtr& ptr) const
+    std::int32_t Npc::getBaseFightRating(const MWWorld::ConstPtr& ptr) const
     {
         const MWWorld::LiveCellRef<ESM::NPC>* ref = ptr.get<ESM::NPC>();
         return ref->mBase->mAiData.mFight;
@@ -1341,7 +1326,7 @@ namespace MWClass
         return ref->mBase->mFaction;
     }
 
-    int Npc::getPrimaryFactionRank(const MWWorld::ConstPtr& ptr) const
+    std::int32_t Npc::getPrimaryFactionRank(const MWWorld::ConstPtr& ptr) const
     {
         const ESM::RefId& factionID = ptr.getClass().getPrimaryFaction(ptr);
         if (factionID.empty())
@@ -1350,7 +1335,7 @@ namespace MWClass
         // Search in the NPC data first
         if (const MWWorld::CustomData* data = ptr.getRefData().getCustomData())
         {
-            int rank = data->asNpcCustomData().mNpcStats.getFactionRank(factionID);
+            std::int32_t rank = data->asNpcCustomData().mNpcStats.getFactionRank(factionID);
             if (rank >= 0)
                 return rank;
         }
@@ -1360,12 +1345,12 @@ namespace MWClass
         return ref->mBase->getFactionRank();
     }
 
-    void Npc::setBaseAISetting(const ESM::RefId& id, MWMechanics::AiSetting setting, int value) const
+    void Npc::setBaseAISetting(const ESM::RefId& id, MWMechanics::AiSetting setting, std::int32_t value) const
     {
-        MWMechanics::setBaseAISetting<ESM::NPC>(id, setting, static_cast<unsigned char>(value));
+        MWMechanics::setBaseAISetting<ESM::NPC>(id, setting, static_cast<std::uint8_t>(value));
     }
 
-    void Npc::modifyBaseInventory(const ESM::RefId& actorId, const ESM::RefId& itemId, int amount) const
+    void Npc::modifyBaseInventory(const ESM::RefId& actorId, const ESM::RefId& itemId, std::int32_t amount) const
     {
         MWMechanics::modifyBaseInventory<ESM::NPC>(actorId, itemId, amount);
     }

@@ -1,12 +1,13 @@
-#ifndef OPENMW_COMPONENTS_ESMLOADER_ESMDATA_H
-#define OPENMW_COMPONENTS_ESMLOADER_ESMDATA_H
-
-#include <components/esm/defs.hpp>
-#include <components/esm/refid.hpp>
-#include <components/vfs/pathutil.hpp>
+#pragma once
 
 #include <string_view>
 #include <vector>
+
+#include <components/esm/defs.hpp>
+#include <components/esm/refid.hpp>
+#include <components/esm3/loadcell.hpp>
+#include <components/esm3/loadland.hpp>
+#include <components/vfs/pathutil.hpp>
 
 namespace ESM
 {
@@ -26,7 +27,7 @@ namespace EsmLoader
     struct RefIdWithType
     {
         ESM::RefId mId;
-        ESM::RecNameInts mType;
+        ESM::RecNameInts mType{};
     };
 
     struct EsmData
@@ -45,11 +46,11 @@ namespace EsmLoader
         EsmData(EsmData&&) = default;
 
         ~EsmData();
+        EsmData& operator=(const EsmData&) = delete;
+        EsmData& operator=(EsmData&&) = default;
     };
 
     VFS::Path::NormalizedView getModel(const EsmData& content, const ESM::RefId& refId, ESM::RecNameInts type);
 
     ESM::Variant getGameSetting(const std::vector<ESM::GameSetting>& records, std::string_view id);
 }
-
-#endif

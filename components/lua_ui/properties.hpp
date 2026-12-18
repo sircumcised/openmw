@@ -1,12 +1,13 @@
-#ifndef OPENMW_LUAUI_PROPERTIES
-#define OPENMW_LUAUI_PROPERTIES
+#pragma once
+
+#include <cstdint>
 
 #include <MyGUI_Colour.h>
 #include <MyGUI_Types.h>
-#include <osg/Vec2>
 #include <sol/sol.hpp>
 
 #include <components/lua/luastate.hpp>
+#include <components/lua/utilpackage.hpp>
 #include <components/misc/color.hpp>
 
 namespace LuaUi
@@ -40,7 +41,7 @@ namespace LuaUi
             error += field;
             error += "\" has an invalid value \"";
             error += LuaUtil::toString(opt);
-            error += "\"";
+            error += '\"';
             throw std::logic_error(error);
         }
         if (!opt.is<LuaT>())
@@ -48,9 +49,9 @@ namespace LuaUi
 
         LuaT luaT = opt.as<LuaT>();
         if constexpr (isMyGuiIntVector<T>())
-            return T(static_cast<int>(luaT.x()), static_cast<int>(luaT.y()));
+            return T(static_cast<std::int32_t>(luaT.x), static_cast<std::int32_t>(luaT.y));
         else if constexpr (isMyGuiVector<T>())
-            return T(luaT.x(), luaT.y());
+            return T(luaT.x, luaT.y);
         else if constexpr (isMyGuiColor<T>())
             return T(luaT.r(), luaT.g(), luaT.b(), luaT.a());
         else
@@ -61,7 +62,7 @@ namespace LuaUi
     sol::optional<T> parseValue(const sol::object& table, std::string_view field, std::string_view errorPrefix)
     {
         if constexpr (isMyGuiVector<T>())
-            return parseValue<T, osg::Vec2f>(table, field, errorPrefix);
+            return parseValue<T, LuaUtil::Vec2>(table, field, errorPrefix);
         else if constexpr (isMyGuiColor<T>())
             return parseValue<T, Misc::Color>(table, field, errorPrefix);
         else
@@ -69,7 +70,8 @@ namespace LuaUi
     }
 
     template <typename T>
-    T parseProperty(sol::object props, sol::object templateProps, std::string_view field, const T& defaultValue)
+    T parseProperty(
+        const sol::object& props, const sol::object& templateProps, std::string_view field, const T& defaultValue)
     {
         auto propOptional = parseValue<T>(props, field, "Property");
         auto templateOptional = parseValue<T>(templateProps, field, "Template property");
@@ -83,12 +85,10 @@ namespace LuaUi
     }
 
     template <typename T>
-    T parseExternal(sol::object external, std::string_view field, const T& defaultValue)
+    T parseExternal(const sol::object& external, std::string_view field, const T& defaultValue)
     {
         auto optional = parseValue<T>(external, field, "External value");
 
         return optional.value_or(defaultValue);
     }
 }
-
-#endif // !OPENMW_LUAUI_PROPERTIES

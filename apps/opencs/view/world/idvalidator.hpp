@@ -1,6 +1,6 @@
-#ifndef CSV_WORLD_IDVALIDATOR_H
-#define CSV_WORLD_IDVALIDATOR_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 
 #include <QValidator>
@@ -14,10 +14,10 @@ namespace CSVWorld
         mutable std::string mError;
 
     public:
-        IdValidator(bool relaxed = false, QObject* parent = nullptr);
+        explicit IdValidator(bool relaxed = false, QObject* parent = nullptr);
         ///< \param relaxed Relaxed rules for IDs that also functino as user visible text
 
-        State validate(QString& input, int& pos) const override;
+        State validate(QString& input, std::int32_t& pos) const override;
 
         void setNamespace(const std::string& value);
 
@@ -28,5 +28,3 @@ namespace CSVWorld
         std::string getError() const;
     };
 }
-
-#endif

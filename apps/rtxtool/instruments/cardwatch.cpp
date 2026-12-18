@@ -7,17 +7,12 @@
 #include <optional>
 #include <utility>
 
+#include <components/platform/gpu.hpp>
 #include <components/platform/process.hpp>
+#include <components/platform/thread.hpp>
 
 namespace RtxTool
 {
-    namespace
-    {
-        /// The PCI vendors whose cards a reader reads.
-        constexpr std::uint32_t sNvidia = 0x10de;
-        constexpr std::uint32_t sAmd = 0x1002;
-    }
-
     void CardTally::take(const std::uint32_t pid, const std::string_view name)
     {
         ++mSamples;
@@ -82,18 +77,21 @@ namespace RtxTool
 
     void CardWatch::watch(const Rtx::CardAddress& card)
     {
-        if (mWorker.isRunning())
+        if (mWorker.joinable())
             return;
 
         open(card);
         mMonitor.under([&] { close(); });
-        mWorker.repeat("card watch", mPeriod, [this] {
-            mMonitor.under([this] {
-                if (mStartAsked.load(std::memory_order_acquire))
-                    beginAsked();
-                else
-                    read();
-            });
+        // At once and every period after it, until stopped: a stop ends the period's wait at once.
+        mWorker = Platform::startThread("card watch", [this](const std::stop_token& stop) {
+            do
+                mMonitor.under([this] {
+                    if (mStartAsked.load(std::memory_order_acquire))
+                        beginAsked();
+                    else
+                        read();
+                });
+            while (Platform::sleepUnlessStopped(stop, mPeriod));
         });
     }
 
@@ -101,23 +99,23 @@ namespace RtxTool
     {
         if (!card.mPci.has_value())
         {
-            mReader = std::string_view("the renderer's device names no PCI address");
+            mReader = UnreadCard{ "the renderer's device names no PCI address" };
             return;
         }
 
-        switch (card.mVendor)
+        switch (Platform::Gpu::vendorOf(card.mVendor))
         {
-            case sNvidia:
+            case Platform::Gpu::Vendor::Nvidia:
                 mReader.emplace<Nvml>(*card.mPci);
                 return;
-            case sAmd:
+            case Platform::Gpu::Vendor::Amd:
                 if (std::optional<AmdGpu> amd = AmdGpu::at(std::filesystem::path(AmdGpu::sDevices), *card.mPci))
                     mReader.emplace<AmdGpu>(std::move(*amd));
                 else
-                    mReader = std::string_view("amdgpu lists no card at the renderer's address");
+                    mReader = UnreadCard{ "amdgpu lists no card at the renderer's address" };
                 return;
             default:
-                mReader = std::string_view("no instrument reads this vendor's cards");
+                mReader = UnreadCard{ "no instrument reads this vendor's cards" };
                 return;
         }
     }
@@ -149,23 +147,24 @@ namespace RtxTool
 
     void CardWatch::read()
     {
-        if (const AmdGpu* const amd = std::get_if<AmdGpu>(&mReader))
-            mClock.add(amd->readClock());
-        Nvml* const nvml = std::get_if<Nvml>(&mReader);
-        if (nvml == nullptr)
-            return;
+        std::visit(
+            [this](auto& reader) {
+                mClock.add(reader.readClock());
+                if (!reader.hasSamples())
+                    return;
 
-        mClock.add(nvml->readClock());
-        nvml->readSamples(mSamples);
-        for (const CardSample& sample : mSamples)
-        {
-            if (!sample.mHeld)
-                continue;
+                reader.readSamples(mSamples);
+                for (const CardSample& sample : mSamples)
+                {
+                    if (!sample.mHeld)
+                        continue;
 
-            if (mTally.needsName(sample.mPid))
-                nvml->nameProcess(sample.mPid, mName);
-            mTally.take(sample.mPid, mName);
-        }
+                    if (mTally.needsName(sample.mPid))
+                        reader.nameProcess(sample.mPid, mName);
+                    mTally.take(sample.mPid, mName);
+                }
+            },
+            mReader);
     }
 
     CardReading CardWatch::close()
@@ -177,16 +176,14 @@ namespace RtxTool
             .mClock = mClock,
             .mShare = mTally.summarise(std::chrono::duration<double>(now - mBegan).count()),
         };
-        if (const Nvml* const nvml = std::get_if<Nvml>(&mReader); nvml == nullptr || !nvml->hasSamples())
-        {
-            reading.mShare.mViewed = false;
-            if (nvml != nullptr)
-                reading.mShare.mWhyNot = nvml->describeUnsampled();
-            else if (const std::string_view* const unread = std::get_if<std::string_view>(&mReader))
-                reading.mShare.mWhyNot = *unread;
-            else
-                reading.mShare.mWhyNot = AmdGpu::describeUnsampled();
-        }
+        std::visit(
+            [&reading](const auto& reader) {
+                if (reader.hasSamples())
+                    return;
+                reading.mShare.mViewed = false;
+                reading.mShare.mWhyNot = reader.describeUnsampled();
+            },
+            mReader);
 
         mClock = GpuClock{};
         mTally.clear();

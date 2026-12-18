@@ -1,15 +1,14 @@
-#ifndef MWINPUT_MWMOUSEMANAGER_H
-#define MWINPUT_MWMOUSEMANAGER_H
+#pragma once
 
+#include <cstdint>
 #include <optional>
 
 #include <MyGUI_Types.h>
 #include <osg/Vec2f>
 
+#include <apps/openmw/mwbase/inputmanager.hpp>
 #include <components/sdlutil/events.hpp>
 #include <components/settings/settings.hpp>
-
-#include "../mwbase/inputmanager.hpp"
 
 namespace SDLUtil
 {
@@ -32,9 +31,14 @@ namespace MWInput
         MouseManager(
             BindingsManager* bindingsManager, SDLUtil::InputWrapper* inputWrapper, const MWRender::Renderer& renderer);
 
-        virtual ~MouseManager() = default;
+        ~MouseManager() override = default;
 
         void updateCursorMode();
+        /// **Takes the mouse's motion since the last input update as this frame's**, `getMouseMoveX` and
+        /// `getMouseMoveY`, on every update: SDL sums every motion until it is read, and one read only while controls
+        /// were on gave the motion over a loading screen, a movie or a blocking message box as one frame's at their
+        /// end.
+        void takeFrameMotion();
         void update(float dt);
 
         void setCursorMode(MWBase::CursorMode mode) { mCursorMode = mode; }
@@ -78,7 +82,7 @@ namespace MWInput
         /// would point at another widget after the interface is laid out at another scale, until
         /// the mouse moved.
         osg::Vec2f mGuiCursor;
-        int mMouseWheel;
+        std::int32_t mMouseWheel;
         bool mMouseLookEnabled;
         bool mGuiCursorEnabled;
         MWBase::CursorMode mCursorMode;
@@ -90,4 +94,3 @@ namespace MWInput
         float mMouseMoveY;
     };
 }
-#endif

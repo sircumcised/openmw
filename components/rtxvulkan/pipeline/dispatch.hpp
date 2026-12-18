@@ -59,9 +59,8 @@ namespace Rtx
 
         /// `groups` in rows of at most `mostAcross`, the device's `maxComputeWorkGroupCount[0]`, which
         /// a shader reads back as one index (`linearWorkGroup` in `lib/blocklevel.glsl`) and stops
-        /// the groups past the count of. **For a count that grows with content**: Vulkan guarantees
-        /// 65535 groups an axis, and a texture of 8192 on a side with no levels needs 87381 groups of
-        /// 64 blocks to encode.
+        /// the groups past the count of. For a count that grows with content: Vulkan guarantees
+        /// 65535 groups an axis, and an 8192-sided texture needs 87381 groups of 64 blocks to encode.
         static constexpr Groups linear(std::uint32_t groups, std::uint32_t mostAcross)
         {
             return Groups{ .mX = std::min(groups, mostAcross), .mY = groupsFor(groups, mostAcross) };
@@ -87,24 +86,27 @@ namespace Rtx
     }
 
     /// The writes one push or one set update is made of, and the infos they point at, in one
-    /// object: a write names its info by address, so the two live together and neither moves —
-    /// which is why this is neither copied nor moved, and why it is a local of the pass that
-    /// fills it.
+    /// object: a write names its info by address, so neither moves, which is why this is neither
+    /// copied nor moved, and is a local of the pass that fills it.
     ///
-    /// **Made against the table of the set it writes**, which is the one statement of each
-    /// binding's type and count: a write names a binding and hands a descriptor, and the type is
-    /// the table's. Appended in binding order, every binding of the table once, which a debug
-    /// build asserts — so a binding a shader grew and a pass did not write, and two writes the pass
-    /// swapped, are failures and not a dispatch reading whatever the slot held.
+    /// Made against the table of the set it writes, the one statement of each binding's type and
+    /// count. Appended in binding order, every binding once, which a debug build asserts, so a
+    /// binding a pass did not write or two it swapped fail instead of reading whatever the slot held.
     class DescriptorWrites
     {
     public:
         /// The most image infos one push or update carries: the fog volume's twenty images.
         static constexpr std::size_t sMostImages = BindingTable::sMost;
 
+        /// For a push of `layout`'s own set.
+        explicit DescriptorWrites(const PipelineLayout& layout)
+            : mTable(layout.getBindings())
+        {
+        }
+
         /// For a push against `pipeline`'s own set.
         explicit DescriptorWrites(const Pipeline& pipeline)
-            : mTable(pipeline.getBindings())
+            : DescriptorWrites(pipeline.getPipelineLayout())
         {
         }
 
@@ -117,6 +119,7 @@ namespace Rtx
 
         DescriptorWrites(const DescriptorWrites&) = delete;
         DescriptorWrites& operator=(const DescriptorWrites&) = delete;
+        ~DescriptorWrites() = default;
 
         void image(std::uint32_t binding, const VkDescriptorImageInfo& info)
         {
@@ -169,8 +172,7 @@ namespace Rtx
             return std::span<const VkWriteDescriptorSet>(mWrites.data(), mCount);
         }
 
-        /// Whether these were made against `table`: a push is only defined against the layout in
-        /// force, however alike two layouts are.
+        /// Whether these were made against `table`, the table of the layout a push is stated against.
         bool against(const BindingTable& table) const { return &mTable == &table; }
 
     private:
@@ -212,10 +214,15 @@ namespace Rtx
         std::size_t mCount = 0;
     };
 
-    /// Pushes `SET_PASS`, which every pipeline here declares as a push descriptor set, from writes
-    /// made against that pipeline's own table, and the census after them where the device counts
-    /// (`PipelineLayout`).
-    void pushDescriptors(VkCommandBuffer commands, const Pipeline& pipeline, const DescriptorWrites& writes);
+    /// Pushes `SET_PASS`, which every layout here declares as a push descriptor set, from writes made against
+    /// that layout's own table, and the census after them where the device counts (`PipelineLayout`).
+    void pushDescriptors(VkCommandBuffer commands, const BindTarget& target, const DescriptorWrites& writes);
+
+    /// The same where `pipeline` reads its set.
+    inline void pushDescriptors(VkCommandBuffer commands, const Pipeline& pipeline, const DescriptorWrites& writes)
+    {
+        pushDescriptors(commands, BindTarget::of(pipeline), writes);
+    }
 
     /// Pushes the census alone, for a pipeline that binds nothing of its own; nothing where the
     /// device does not count, because a push of nought writes is not a push Vulkan takes.

@@ -1,37 +1,45 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <span>
 
 #include <gtest/gtest.h>
 
+#include <osg/Matrixf>
+#include <osg/Vec2d>
+#include <osg/Vec3f>
 #include <volk.h>
 
-#include <osg/Matrixf>
-#include <osg/Vec2f>
-#include <osg/Vec3f>
-
 #include <apps/components_tests/rtx/support/death.hpp>
-#include <apps/components_tests/rtx/support/device/harness.hpp>
-#include <apps/components_tests/rtx/support/device/rendererprobe.hpp>
 #include <apps/components_tests/rtx/support/geometry.hpp>
 #include <apps/components_tests/rtx/support/testcamera.hpp>
+#include <apps/components_tests/rtx/support/testtexture.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/harness.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/rendererprobe.hpp>
+#include <apps/components_tests/rtxvulkan/support/device/scenestander.hpp>
+#include <components/rtx/common/asserts.hpp>
 #include <components/rtx/common/clock.hpp>
 #include <components/rtx/frame/frameoptions.hpp>
 #include <components/rtx/frame/reconstruction.hpp>
+#include <components/rtx/image/textureencoding.hpp>
+#include <components/rtx/renderer/framereport.hpp>
 #include <components/rtx/renderer/framezone.hpp>
-#include <components/rtx/renderer/renderer.hpp>
 #include <components/rtx/renderer/slot.hpp>
 #include <components/rtx/scene/material.hpp>
 #include <components/rtx/scene/scenedesc.hpp>
+#include <components/rtx/scene/sceneidentities.hpp>
+#include <components/rtx/shaders/gbuffer.h>
 #include <components/rtx/shaders/visibility.h>
 #include <components/rtx/world/frameworld.hpp>
 #include <components/rtxvulkan/device/commands.hpp>
 #include <components/rtxvulkan/device/device.hpp>
 #include <components/rtxvulkan/device/gputimer.hpp>
 #include <components/rtxvulkan/vulkanrenderer.hpp>
+#include <components/vfs/pathutil.hpp>
 
 namespace Rtx
 {
@@ -48,9 +56,9 @@ namespace Rtx
         };
 
         /// That wall, on its own, as a scene.
-        SceneDesc wall()
+        SceneDesc wall(SceneIdentities& identities)
         {
-            SceneDesc scene;
+            SceneDesc scene(identities);
             Testing::addQuad(scene, sWallCorners);
 
             return scene;
@@ -58,9 +66,9 @@ namespace Rtx
 
         /// The wall over a sheet of water, which is what makes a scene one the ripple field is
         /// stood for: the field is read where a ray meets water, so a scene with none stands none.
-        SceneDesc wallOverWater()
+        SceneDesc wallOverWater(SceneIdentities& identities)
         {
-            SceneDesc scene = wall();
+            SceneDesc scene = wall(identities);
             Material water;
             water.mKind = MaterialKind::Water;
             Testing::addQuad(scene, Testing::sheetAt(1000.0f, -100.0f), scene.addMaterial(water));
@@ -112,26 +120,29 @@ namespace Rtx
 
         /// A frame accounts for its own device time, pass by pass.
         ///
-        /// **The thing a wall clock around the submit cannot do.** One `renderFrame` is a trace, a
-        /// wavelet, a composite and two tone passes, and the CPU sees one number for all of them.
-        /// What is asserted is that each is measured separately, that each is a real duration, and
-        /// that together they fit inside the submit that contained them — which is the cross-check
-        /// that says these are the device's clock and not something invented.
+        /// **The thing a wall clock around the submit cannot do.** One `renderFrame` is a trace, a wavelet,
+        /// a composite and two tone passes, and the CPU sees one number. Asserted: each is measured
+        /// separately, each is a real duration, and together they fit inside the submit that contained
+        /// them, which says these are the device's clock and not something invented.
         struct RtxGpuTimerTest : Testing::RendererTest
         {
         };
 
         TEST_F(RtxGpuTimerTest, aFrameAccountsForItsOwnDeviceTimePassByPass)
         {
+            SceneIdentities identities;
             mRenderer.resize(sSize, sSize);
 
-            SceneDesc scene;
-            const Index wallPlaced = Testing::addQuad(scene, sWallCorners);
-            mRenderer.setScene(Rtx::SceneSlot::world(), scene, {});
+            SceneDesc scene(identities);
+            const PlacementIndex wallPlaced = Testing::addQuad(scene, sWallCorners);
+            Testing::standerOf(mRenderer).setScene(mRenderer, Rtx::SceneSlot::world(), scene, {});
 
             const Shaders::VisibilityConstants camera
                 = Testing::makeCamera(osg::Vec3f(), osg::Vec3f(0.0f, 100.0f, 0.0f), 60.0f, sSize, sSize, 10000.0f);
 
+            // The hand-over that stood the wall's structure is the first frame's, which builds it and places the
+            // world; the frame after it places nothing.
+            std::ignore = draw(mRenderer, camera);
             const Drawn drawn = draw(mRenderer, camera);
             if (drawn.mGpu.spans().empty())
                 GTEST_SKIP() << "this device cannot write timestamps";
@@ -161,12 +172,25 @@ namespace Rtx
             EXPECT_FALSE(reports(draw(mRenderer, flooded, moment).mGpu.spans(), FrameZone::Waves))
                 << "a second frame at the same moment synthesised the same sea again";
 
+            // Each zone a duration, and a real one where it works every pixel: a stage dispatched over a list nothing
+            // stands in is two timestamps with no work between them, as the layers' and the landing's are in a scene
+            // of one wall under an open sky.
+            std::array<double, sFrameZoneCount> spent{};
             for (const GpuSpan& span : drawn.mGpu.spans())
             {
-                EXPECT_GT(span.mMs, 0.0) << sFrameZoneNames.name(span.mZone) << " took no time at all";
+                EXPECT_GE(span.mMs, 0.0) << sFrameZoneNames.name(span.mZone) << " ended before it began";
                 EXPECT_LT(span.mMs, 1000.0)
                     << sFrameZoneNames.name(span.mZone) << " took a second, which is a clock read wrong";
+                spent[static_cast<std::size_t>(span.mZone)] += span.mMs;
             }
+            for (const FrameZone pass : { FrameZone::Trace, FrameZone::Direct, FrameZone::Exposure, FrameZone::Tone })
+                EXPECT_GT(spent[static_cast<std::size_t>(pass)], 0.0)
+                    << sFrameZoneNames.name(pass) << " took no time at all";
+
+            // **The three stages timed as the direct light are one zone and not three**: the paint, the light and
+            // the lamp lists, whose counters a zone a stage reported as the middle one's, the lamp lists'.
+            EXPECT_EQ(std::ranges::count(drawn.mGpu.spans(), FrameZone::Direct, &GpuSpan::mZone), 1)
+                << "the direct light's stages opened its zone once each";
 
             // **The containment check, which is what makes these numbers rather than noise.** Every
             // zone was recorded inside the submit `draw` waited out, and the zones do not overlap —
@@ -185,8 +209,9 @@ namespace Rtx
             // Moved, because a placement builds the top level only over rows that changed, and a
             // compaction changes them only on a driver whose tight copy is smaller: RADV's copy of
             // this wall is the 448 bytes it was built in.
-            ASSERT_TRUE(scene.placements().move(wallPlaced, osg::Matrixf::translate(0.0f, 50.0f, 0.0f)));
-            mRenderer.placeScene(Rtx::SceneSlot::world(), scene);
+            ASSERT_TRUE(scene.placements().move(
+                wallPlaced, WorldTransform(osg::Matrixf::translate(0.0f, 50.0f, 0.0f)), Stander::Walk));
+            Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), scene);
             const Drawn placed = draw(mRenderer, camera);
 
             EXPECT_TRUE(reports(placed.mGpu.spans(), FrameZone::Tlas))
@@ -208,21 +233,25 @@ namespace Rtx
             // unchanged into the other frame's copy, which owes the rows the top level was built
             // over the frame before, so there is nothing to build.
             scene.placements().advance();
-            mRenderer.placeScene(Rtx::SceneSlot::world(), scene);
+            Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), scene);
             const Drawn after = draw(mRenderer, camera);
             EXPECT_EQ(after.mGpu.spans().size(), drawn.mGpu.spans().size())
                 << "last frame's zones were carried into this one";
             EXPECT_FALSE(reports(after.mGpu.spans(), FrameZone::Tlas))
                 << "the top level was built again over the rows it was built over the frame before";
 
-            // **A cell arriving says so too, and that is the frame worth having a figure for.** The
-            // structures its meshes bring are recorded ahead of the placement and ride its submit,
-            // so without a bracket of their own they are device time the frame's fence carries and
-            // no zone accounts for — which is exactly the frame a player feels.
-            Testing::addQuad(scene, sWallCorners, std::nullopt, osg::Matrixf::translate(0.0f, -50.0f, 0.0f));
+            // **A cell arriving says so too, and that is the frame worth having a figure for.** Its
+            // meshes' structures are recorded ahead of the placement and ride its submit, so without a
+            // bracket of their own they are device time the frame's fence carries and no zone accounts
+            // for.
+            // A wall nearer than the first, a mesh of its own: one geometry is one mesh (`SceneDesc::addMesh`).
+            const std::array<osg::Vec3f, 4> nearer{ osg::Vec3f(-500.0f, 150.0f, -500.0f),
+                osg::Vec3f(500.0f, 150.0f, -500.0f), osg::Vec3f(500.0f, 150.0f, 500.0f),
+                osg::Vec3f(-500.0f, 150.0f, 500.0f) };
+            Testing::addQuad(scene, nearer);
 
-            mRenderer.extendScene(Rtx::SceneSlot::world(), scene, {});
-            mRenderer.placeScene(Rtx::SceneSlot::world(), scene);
+            Testing::standerOf(mRenderer).extendScene(Rtx::SceneSlot::world(), scene, {});
+            Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), scene);
             const Drawn arrived = draw(mRenderer, camera);
 
             EXPECT_TRUE(reports(arrived.mGpu.spans(), FrameZone::Blas))
@@ -237,14 +266,33 @@ namespace Rtx
             const Drawn settled = draw(mRenderer, camera);
             EXPECT_FALSE(reports(settled.mGpu.spans(), FrameZone::Blas)) << "nothing arrived, so nothing was built";
 
+            // **And what a texture that arrives is made with**: a normal map's spread, in a zone of its
+            // own on the frame it arrives in, and no bake, which no sprite asked for. A colour is made
+            // with nothing on the device.
+            Testing::TestTexture colour;
+            Testing::paintLevels(colour, 16, 16, 5, "colour");
+            colour.mData.mSlot = scene.textures().add(VFS::Path::NormalizedView("textures/colour.dds"));
+            Testing::TestTexture normals;
+            Testing::paintLevels(normals, 16, 16, 5, "normals");
+            normals.mData.mEncoding = TextureEncoding::Normal;
+            normals.mData.mSlot = scene.textures().add(VFS::Path::NormalizedView("textures/normals_n.dds"));
+            const std::array textures{ colour.mData, normals.mData };
+            Testing::standerOf(mRenderer).extendScene(Rtx::SceneSlot::world(), scene, textures);
+            Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), scene);
+            const Drawn textured = draw(mRenderer, camera);
+            EXPECT_TRUE(reports(textured.mGpu.spans(), FrameZone::Spread)) << "a normal map's spread unmeasured";
+            EXPECT_FALSE(reports(textured.mGpu.spans(), FrameZone::Bake)) << "a bake no sprite asked for";
+            EXPECT_FALSE(reports(draw(mRenderer, camera).mGpu.spans(), FrameZone::Spread))
+                << "nothing arrived, so nothing was made";
+
             // **A structure that arrives builds the top level though no row moved**: a slot handed
             // out again can land its new structure at an address a buried one gave back, under rows
             // the same to the byte. A mesh nothing places is that arrival with no row at all.
             scene.placements().advance();
             scene.clearArrivals();
             Testing::addQuadMesh(scene);
-            mRenderer.extendScene(Rtx::SceneSlot::world(), scene, {});
-            mRenderer.placeScene(Rtx::SceneSlot::world(), scene);
+            Testing::standerOf(mRenderer).extendScene(Rtx::SceneSlot::world(), scene, {});
+            Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), scene);
             const Drawn unplaced = draw(mRenderer, camera);
             EXPECT_TRUE(reports(unplaced.mGpu.spans(), FrameZone::Blas));
             EXPECT_TRUE(reports(unplaced.mGpu.spans(), FrameZone::Tlas))
@@ -275,9 +323,9 @@ namespace Rtx
             // sky's clock has moved and something presses it**, before the sea reads it. The frame
             // the field is stood on steps nothing and reports no zone; a sixtieth on, the footfall
             // the scene holds is pressed and the step comes first of all, ahead of the sea.
-            SceneDesc flooding = wallOverWater();
-            flooding.addRipple(RippleImpulse{ .mAt = osg::Vec2f(0.0f, 0.0f), .mSize = 12.0f });
-            mRenderer.setScene(Rtx::SceneSlot::world(), flooding, {});
+            SceneDesc flooding = wallOverWater(identities);
+            flooding.addRipple(RippleImpulse{ .mAt = osg::Vec2d(), .mSize = 12.0f });
+            Testing::standerOf(mRenderer).setScene(mRenderer, Rtx::SceneSlot::world(), flooding, {});
 
             Shaders::VisibilityConstants standing = flooded;
             standing.mWaterLevel = -100.0f;
@@ -287,14 +335,15 @@ namespace Rtx
 
             // Placed again, as the game places every frame: the stood frame spent what the setting
             // kept, on a clock that had not moved.
-            mRenderer.placeScene(Rtx::SceneSlot::world(), flooding);
+            Testing::standerOf(mRenderer).placeScene(mRenderer, Rtx::SceneSlot::world(), flooding);
             const Drawn stepped = draw(mRenderer, standing, 1.0 / 60.0);
             EXPECT_TRUE(reports(stepped.mGpu.spans(), FrameZone::Ripples))
                 << "a sixtieth on, the field was not stepped";
             // First of the frame's own work: the placement's structures go ahead of it, and
-            // placing the scene again compacts what setting it built.
-            constexpr std::array sPlacement{ FrameZone::Blas, FrameZone::Compact, FrameZone::Refit, FrameZone::Tlas,
-                FrameZone::Skin, FrameZone::Ground };
+            // placing the scene again compacts what setting it built. `static`, as MSVC made each naming of a
+            // local `constexpr` array inside the lambda a copy of its own, so `find` never met `end`.
+            static constexpr std::array sPlacement{ FrameZone::Blas, FrameZone::Compact, FrameZone::Refit,
+                FrameZone::Tlas, FrameZone::Skin, FrameZone::Spread, FrameZone::Bake, FrameZone::Ground };
             const auto placement
                 = [&](const GpuSpan& span) { return std::ranges::find(sPlacement, span.mZone) != sPlacement.end(); };
             const auto first = std::ranges::find_if_not(stepped.mGpu.spans(), placement);
@@ -344,7 +393,7 @@ namespace Rtx
         }
 
         /// **A timer made not to time writes no timestamp and reports no zone**, for a session
-        /// nobody reads a report of (`RendererOptions::mTiming`): no query pool, and a zone recorded
+        /// nobody reads a report of (`RendererOptions::mReporting`): no query pool, and a zone recorded
         /// and submitted resolves to nothing. The same zone through a timer that times is one span.
         TEST_F(RtxGpuTimerReadTest, aTimerMadeNotToTimeReportsNoZone)
         {
@@ -368,22 +417,75 @@ namespace Rtx
             }
         }
 
-        /// **A frame that opens more zones than `sMaxGpuZones` counts ends the process**, where the
-        /// zones past the pool were left out of its report without a word.
-        TEST_F(RtxGpuTimerReadTest, aFrameThatOpensMoreZonesThanCountedDies)
+        /// **A frame opens every zone as often as it states, and one opening more of any ends the process**
+        /// (`frameOpensMax`): the frame's bound is their sum, so the fullest frame fills the pool and the next
+        /// frame fills it again, and a zone opened once more is other work filed under its name, whose counters
+        /// a report read as the zone's.
+        TEST_F(RtxGpuTimerReadTest, aZoneOpenedMoreOftenThanItStatesDies)
         {
             const Device& device = *mHarness.mDevice;
-            Testing::expectAssertDies(
-                [&] {
-                    GpuTimer timer(device, false);
-                    timer.beginFrame();
-                    const LentCommands lent = device.getPool().lend(1);
-                    Recording recording = device.getPool().begin(lent[0]);
-                    for (std::uint32_t zone = 0; zone <= sMaxGpuZones; ++zone)
-                        const GpuZone timed(&timer, recording.get(), FrameZone::Trace);
-                    std::move(recording).end();
-                },
-                "a frame opened more zones than `sMaxGpuZones` counts");
+
+            EXPECT_EQ(frameOpensMax(FrameZone::Direct), 1u);
+            EXPECT_EQ(frameOpensMax(FrameZone::Tone), 2u) << "a summed run's second store";
+            EXPECT_EQ(frameOpensMax(FrameZone::Tlas), 2u) << "a second placement";
+            EXPECT_EQ(frameOpensMax(FrameZone::Landing), Shaders::MAX_BOUNCE_RAYS);
+            EXPECT_EQ(
+                sMaxGpuZones, static_cast<std::uint32_t>(sFrameZoneCount) + 8 + 1 + 2 * (Shaders::MAX_BOUNCE_RAYS - 1))
+                << "every zone once, a placement's eight and the curve again, a ray's two a ray past the first";
+
+            const auto openAll = [&](GpuTimer& timer, const VkCommandBuffer commands, const FrameZone again) {
+                timer.beginFrame();
+                for (std::size_t zone = 0; zone < sFrameZoneCount; ++zone)
+                    for (std::uint32_t open = 0; open < frameOpensMax(static_cast<FrameZone>(zone)); ++open)
+                        const GpuZone timed(&timer, commands, static_cast<FrameZone>(zone));
+                if (again != FrameZone::Count)
+                    const GpuZone timed(&timer, commands, again);
+            };
+
+            {
+                GpuTimer timer(device, false);
+                const LentCommands lent = device.getPool().lend(1);
+                Recording recording = device.getPool().begin(lent[0]);
+                openAll(timer, recording.get(), FrameZone::Count);
+                openAll(timer, recording.get(), FrameZone::Count);
+                std::move(recording).end();
+            }
+
+            for (const FrameZone again : { FrameZone::Direct, FrameZone::Tone, FrameZone::Landing })
+                Testing::expectAssertDies(
+                    [&] {
+                        GpuTimer timer(device, false);
+                        const LentCommands lent = device.getPool().lend(1);
+                        Recording recording = device.getPool().begin(lent[0]);
+                        openAll(timer, recording.get(), again);
+                        std::move(recording).end();
+                    },
+                    std::format("the GPU timer's {} zone was opened more often in a frame than the zone states",
+                        sFrameZoneNames.name(again)));
+        }
+
+        /// **Where asserts are off, the opening past a zone's count is left out of the report**, and the zones
+        /// after it are filed as they come: `trace` twice and `direct` once resolve to `trace` and `direct`.
+        TEST_F(RtxGpuTimerReadTest, anOpeningPastAZonesCountIsLeftOutWhereAssertsAreOff)
+        {
+            if constexpr (sAssertsOn)
+                GTEST_SKIP() << "asserts are on, so the opening dies (`aZoneOpenedMoreOftenThanItStatesDies`)";
+
+            const Device& device = *mHarness.mDevice;
+            if (device.getPhysicalDevice().getTimestampBits() == 0)
+                GTEST_SKIP() << "this device cannot write timestamps";
+
+            GpuTimer timer(device, true);
+            timer.beginFrame();
+            device.getPool().submitAndWait([&](VkCommandBuffer commands) {
+                for (const FrameZone zone : { FrameZone::Trace, FrameZone::Trace, FrameZone::Direct })
+                    const GpuZone timed(&timer, commands, zone);
+            });
+            GpuZones zones;
+            timer.resolve(zones);
+            ASSERT_EQ(zones.spans().size(), 2u);
+            EXPECT_EQ(zones.spans()[0].mZone, FrameZone::Trace);
+            EXPECT_EQ(zones.spans()[1].mZone, FrameZone::Direct);
         }
     }
 }

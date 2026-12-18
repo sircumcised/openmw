@@ -1,20 +1,19 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_RECASTTEMPALLOCATOR_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_RECASTTEMPALLOCATOR_H
-
-#include "recastallocutils.hpp"
-
-#include <RecastAlloc.h>
+#pragma once
 
 #include <cassert>
 #include <memory>
 #include <vector>
+
+#include <RecastAlloc.h>
+
+#include "recastallocutils.hpp"
 
 namespace DetourNavigator
 {
     class RecastTempAllocator
     {
     public:
-        RecastTempAllocator(std::size_t capacity)
+        explicit RecastTempAllocator(std::size_t capacity)
             : mStack(capacity)
             , mTop(mStack.data())
             , mPrev(nullptr)
@@ -62,5 +61,3 @@ namespace DetourNavigator
         std::size_t getUsedSize() const { return static_cast<std::size_t>(static_cast<char*>(mTop) - mStack.data()); }
     };
 }
-
-#endif

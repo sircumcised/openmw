@@ -1,10 +1,9 @@
-#ifndef OPENMW_ESSIMPORT_IMPORTSCRI_H
-#define OPENMW_ESSIMPORT_IMPORTSCRI_H
-
-#include <components/esm3/variant.hpp>
+#pragma once
 
 #include <cstdint>
 #include <vector>
+
+#include <components/esm3/variant.hpp>
 
 namespace ESM
 {
@@ -19,13 +18,11 @@ namespace ESSImport
     {
         std::string mScript;
 
-        std::vector<short> mShorts;
-        std::vector<int> mLongs;
+        std::vector<std::int16_t> mShorts;
+        std::vector<std::int32_t> mLongs;
         std::vector<float> mFloats;
 
         void load(ESM::ESMReader& esm);
     };
 
 }
-
-#endif

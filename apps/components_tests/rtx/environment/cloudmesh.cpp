@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -20,6 +21,7 @@
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/niffilemanager.hpp>
 #include <components/resource/scenemanager.hpp>
+#include <components/resource/sptfilemanager.hpp>
 #include <components/rtx/environment/cloudmesh.hpp>
 #include <components/rtx/shaders/look.h>
 #include <components/rtx/world/cloudshell.hpp>
@@ -38,26 +40,20 @@ namespace Rtx
         constexpr float sCurvature = 0.0002f;
         constexpr float sTile = 400.0f;
 
-        /// Morrowind's own cap, in Morrowind's own vertex order: four rings of sixteen out to `r = 800`,
-        /// with the apex second.
+        /// Morrowind's own cap, in its vertex order: four rings of sixteen out to `r = 800`, apex second.
         ///
-        /// **The order is the test.** `ModVertexAlphaVisitor::Clouds` paints by index — 49 to 64 at
-        /// nothing and 33 to 48 at a quarter — so a mesh laid out any other way is a mesh the engine
-        /// fades somewhere else, and a reader that copies the rule has to be fed the layout the rule was
-        /// written for. `sky_clouds_01.nif` puts one ring vertex at index 0, the apex at 1, and the rest
-        /// of that ring from 2.
-        ///
-        /// **The sheet is laid the way Morrowind lays its own**: `u` running with the world's `x` and
-        /// `v` against its `y`, which is the mirror that decides whether a deck drifts with its storm or
-        /// into it.
+        /// **The order is the test.** `ModVertexAlphaVisitor::Clouds` paints by index (49 to 64 at nothing, 33 to 48
+        /// at a quarter), so a reader that copies the rule has to be fed the layout it was written for. The sheet
+        /// runs `u` with the world's `x` and `v` against its `y`, which decides whether a deck drifts with its storm
+        /// or into it.
         osg::ref_ptr<osg::Geometry> makeLayer(float height = sHeight, float curvature = sCurvature, float tile = sTile,
-            float handedness = -1.0f, const osg::Vec2f& origin = osg::Vec2f(), int perRing = 16)
+            float handedness = -1.0f, const osg::Vec2f& origin = osg::Vec2f(), std::int32_t perRing = 16)
         {
             osg::ref_ptr<osg::Vec3Array> vertices = new osg::Vec3Array;
             osg::ref_ptr<osg::Vec2Array> coords = new osg::Vec2Array;
 
-            const auto put = [&](float radius, int step) {
-                const float turn = 2.0f * osg::PIf * float(step) / float(perRing);
+            const auto put = [&](float radius, std::int32_t step) {
+                const float turn = 2.0f * osg::PIf * static_cast<float>(step) / static_cast<float>(perRing);
                 const osg::Vec2f at(radius * std::cos(turn), radius * std::sin(turn));
 
                 vertices->push_back(osg::Vec3f(at.x(), at.y(), height - curvature * radius * radius));
@@ -66,12 +62,12 @@ namespace Rtx
 
             put(200.0f, 0);
             put(0.0f, 0);
-            for (int step = 1; step < perRing; ++step)
+            for (std::int32_t step = 1; step < perRing; ++step)
                 put(200.0f, step);
 
-            for (int ring = 2; ring <= 4; ++ring)
-                for (int step = 0; step < perRing; ++step)
-                    put(200.0f * float(ring), step);
+            for (std::int32_t ring = 2; ring <= 4; ++ring)
+                for (std::int32_t step = 0; step < perRing; ++step)
+                    put(200.0f * static_cast<float>(ring), step);
 
             osg::ref_ptr<osg::Geometry> geometry = new osg::Geometry;
             geometry->setVertexArray(vertices);
@@ -194,10 +190,10 @@ namespace Rtx
             // **And the fade only ever falls**, which is what a mesh the rule makes nonsense of has to
             // come out as rather than a deck that thickens toward the horizon.
             float above = 1.0f;
-            for (int step = 0; step <= 64; ++step)
+            for (std::int32_t step = 0; step <= 64; ++step)
             {
-                const float here = fadesTo(shell, 2.5f * float(step) / 64.0f);
-                EXPECT_LE(here, above + 1.0e-6f) << "at " << 2.5f * float(step) / 64.0f;
+                const float here = fadesTo(shell, 2.5f * static_cast<float>(step) / 64.0f);
+                EXPECT_LE(here, above + 1.0e-6f) << "at " << 2.5f * static_cast<float>(step) / 64.0f;
                 above = here;
             }
         }
@@ -279,9 +275,9 @@ namespace Rtx
             // read and the fit would divide by their agreement.
             osg::ref_ptr<osg::Vec3Array> ring = new osg::Vec3Array;
             osg::ref_ptr<osg::Vec2Array> coords = new osg::Vec2Array;
-            for (int step = 0; step < 8; ++step)
+            for (std::int32_t step = 0; step < 8; ++step)
             {
-                const float turn = 0.25f * osg::PIf * float(step);
+                const float turn = 0.25f * osg::PIf * static_cast<float>(step);
                 ring->push_back(osg::Vec3f(500.0f * std::cos(turn), 500.0f * std::sin(turn), 100.0f));
                 coords->push_back(osg::Vec2f(ring->back().x() / sTile, -ring->back().y() / sTile));
             }
@@ -298,12 +294,14 @@ namespace Rtx
         TEST(RtxCloudShellTest, aCloudMeshTheArchivesDoNotHoldIsRefused)
         {
             VFS::Manager vfs;
-            Resource::ImageManager images(&vfs, 0);
-            Resource::NifFileManager nifs(&vfs, nullptr);
+            Resource::CacheBudget budget(Resource::CacheBudget::sUnbounded);
+            Resource::ImageManager images(&vfs, budget);
+            Resource::NifFileManager nifs(&vfs, budget, nullptr);
             Resource::BgsmFileManager materials(&vfs, 0);
-            Resource::SceneManager scenes(&vfs, &images, &nifs, &materials, 0);
+            Resource::SptFileManager trees(&vfs, 0);
+            Resource::SceneManager scenes(&vfs, &images, &nifs, &materials, &trees, budget);
 
-            const Misc::Result<CloudShell, std::string> shell
+            const Result<CloudShell, std::string> shell
                 = readCloudShell(scenes, VFS::Path::NormalizedView("meshes/sky_clouds_01.nif"));
             ASSERT_FALSE(shell.isOk()) << "a missing cloud mesh was read as no deck";
             EXPECT_EQ(shell.error(), "the archives hold no such file");

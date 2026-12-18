@@ -1,11 +1,10 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_RECASTMESHPROVIDER_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_RECASTMESHPROVIDER_H
+#pragma once
 
-#include "tileposition.hpp"
+#include <memory>
 
 #include <components/esm/refid.hpp>
 
-#include <memory>
+#include "tileposition.hpp"
 
 namespace DetourNavigator
 {
@@ -18,5 +17,3 @@ namespace DetourNavigator
         virtual std::shared_ptr<RecastMesh> getMesh(ESM::RefId worldspace, const TilePosition& tilePosition) const = 0;
     };
 }
-
-#endif

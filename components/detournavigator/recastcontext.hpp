@@ -1,14 +1,14 @@
-#ifndef OPENMW_COMPONENTS_DETOURNAVIGATOR_RECASTCONTEXT_H
-#define OPENMW_COMPONENTS_DETOURNAVIGATOR_RECASTCONTEXT_H
+#pragma once
 
-#include "tileposition.hpp"
+#include <cstdint>
+#include <string>
+
+#include <Recast.h>
 
 #include <components/debug/debuglog.hpp>
 #include <components/esm/refid.hpp>
 
-#include <string>
-
-#include <Recast.h>
+#include "tileposition.hpp"
 
 namespace DetourNavigator
 {
@@ -27,8 +27,6 @@ namespace DetourNavigator
         Debug::Level mMaxLogLevel;
         std::string mPrefix;
 
-        void doLog(rcLogCategory category, const char* msg, int len) override;
+        void doLog(rcLogCategory category, const char* msg, std::int32_t len) override;
     };
 }
-
-#endif

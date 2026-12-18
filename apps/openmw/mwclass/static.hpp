@@ -1,10 +1,9 @@
-#ifndef GAME_MWCLASS_STATIC_H
-#define GAME_MWCLASS_STATIC_H
-
-#include "../mwworld/cellstore.hpp"
-#include "../mwworld/registeredclass.hpp"
+#pragma once
 
 #include <MyGUI_TextIterator.h>
+
+#include <apps/openmw/mwworld/cellstore.hpp>
+#include <apps/openmw/mwworld/registeredclass.hpp>
 
 namespace MWClass
 {
@@ -35,5 +34,3 @@ namespace MWClass
         VFS::Path::NormalizedView getModel(const MWWorld::ConstPtr& ptr) const override;
     };
 }
-
-#endif

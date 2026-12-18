@@ -1,10 +1,11 @@
-#ifndef GAME_SOUND_SOUNDDECODER_H
-#define GAME_SOUND_SOUNDDECODER_H
+#pragma once
 
-#include <components/vfs/pathutil.hpp>
-
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
+
+#include <components/vfs/pathutil.hpp>
 
 namespace VFS
 {
@@ -31,33 +32,32 @@ namespace MWSound
     };
     const char* getChannelConfigName(ChannelConfig config);
 
-    size_t framesToBytes(size_t frames, ChannelConfig config, SampleType type);
-    size_t bytesToFrames(size_t bytes, ChannelConfig config, SampleType type);
+    std::size_t framesToBytes(std::size_t frames, ChannelConfig config, SampleType type);
+    std::size_t bytesToFrames(std::size_t bytes, ChannelConfig config, SampleType type);
 
     struct SoundDecoder
     {
+    public:
+        SoundDecoder(const SoundDecoder& rhs) = delete;
+        SoundDecoder& operator=(const SoundDecoder& rhs) = delete;
         const VFS::Manager* mResourceMgr;
 
         virtual void open(VFS::Path::NormalizedView fname) = 0;
         virtual void close() = 0;
 
         virtual std::string getName() = 0;
-        virtual void getInfo(int* samplerate, ChannelConfig* chans, SampleType* type) = 0;
+        virtual void getInfo(std::int32_t* samplerate, ChannelConfig* chans, SampleType* type) = 0;
 
-        virtual size_t read(char* buffer, size_t bytes) = 0;
+        virtual std::size_t read(char* buffer, std::size_t bytes) = 0;
         virtual void readAll(std::vector<char>& output);
-        virtual size_t getSampleOffset() = 0;
+        virtual std::size_t getSampleOffset() = 0;
 
-        SoundDecoder(const VFS::Manager* resourceMgr)
+        explicit SoundDecoder(const VFS::Manager* resourceMgr)
             : mResourceMgr(resourceMgr)
         {
         }
         virtual ~SoundDecoder() {}
 
     private:
-        SoundDecoder(const SoundDecoder& rhs);
-        SoundDecoder& operator=(const SoundDecoder& rhs);
     };
 }
-
-#endif

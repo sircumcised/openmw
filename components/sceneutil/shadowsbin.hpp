@@ -1,9 +1,9 @@
-#ifndef OPENMW_COMPONENTS_SCENEUTIL_SHADOWBIN_H
-#define OPENMW_COMPONENTS_SCENEUTIL_SHADOWBIN_H
+#pragma once
 
 #include <array>
-#include <osgUtil/RenderBin>
 #include <unordered_set>
+
+#include <osgUtil/RenderBin>
 
 namespace osg
 {
@@ -24,7 +24,7 @@ namespace SceneUtil
         using CastingPrograms = Array<osg::ref_ptr<osg::Program>>;
 
         META_Object(SceneUtil, ShadowsBin)
-        ShadowsBin(const CastingPrograms& castingPrograms);
+        explicit ShadowsBin(const CastingPrograms& castingPrograms);
         ShadowsBin(const ShadowsBin& rhs, const osg::CopyOp& copyop)
             : osgUtil::RenderBin(rhs, copyop)
             , mNoTestStateSet(rhs.mNoTestStateSet)
@@ -77,5 +77,3 @@ namespace SceneUtil
         Array<osg::ref_ptr<osg::StateSet>> mAlphaFuncShaders;
     };
 }
-
-#endif

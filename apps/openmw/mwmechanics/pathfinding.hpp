@@ -1,7 +1,8 @@
-#ifndef GAME_MWMECHANICS_PATHFINDING_H
-#define GAME_MWMECHANICS_PATHFINDING_H
+#pragma once
 
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <iterator>
 #include <span>
@@ -83,7 +84,7 @@ namespace MWMechanics
     class PathFinder
     {
     public:
-        using UpdateFlags = unsigned;
+        using UpdateFlags = std::uint32_t;
 
         enum UpdateFlag : UpdateFlags
         {
@@ -158,5 +159,3 @@ namespace MWMechanics
             std::back_insert_iterator<std::deque<osg::Vec3f>> out);
     };
 }
-
-#endif

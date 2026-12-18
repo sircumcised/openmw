@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_WEAP_H
-#define ESM4_WEAP_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -59,7 +58,7 @@ namespace ESM4
             std::uint32_t health;
             float weight;
             std::uint16_t damage;
-            std::uint8_t clipSize; // FO3/FONV only
+            std::uint8_t clipSize; // FO3/FNV only
 
             Data()
                 : type(0)
@@ -76,7 +75,7 @@ namespace ESM4
         };
 
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
         ESM::GameFormat mGameFormat = ESM::GameFormat::Unknown; // assumed per-file from context clues
 
         std::string mEditorId;
@@ -89,10 +88,10 @@ namespace ESM4
         ESM::FormId mPickUpSound;
         ESM::FormId mDropSound;
 
-        float mBoundRadius;
+        float mBoundRadius{};
 
         ESM::FormId mScriptId;
-        std::uint16_t mEnchantmentPoints;
+        std::uint16_t mEnchantmentPoints{};
         ESM::FormId mEnchantment;
 
         Data mData;
@@ -104,5 +103,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::RecNameInts::REC_WEAP4;
     };
 }
-
-#endif // ESM4_WEAP_H

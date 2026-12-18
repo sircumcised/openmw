@@ -5,10 +5,8 @@
 
 // Every image of the frame into the words of its digest, in one dispatch — `digest.h` says what the words
 // are and why a sum and an exclusive-or, which is what lets a thousand workgroups land in any order.
-//
-// **Each texel's bits, and never its value.** `floatBitsToUint` of what the load converted, so a half and a
-// normalised byte reach the digest as the float the shaders read them as: exact, and the same on every run,
-// because the conversion is the format's and not the frame's.
+// Each texel's bits, never its value: `floatBitsToUint` of what the load converted, so every format reaches
+// the digest as the float the shaders read, exact and the same on every run.
 
 #include "digest.h"
 #include "shared/channeldigest.h"
@@ -49,11 +47,6 @@ void fold(uint slot, uvec4 bits, uvec2 pixel)
     atomicXor(folded[first + 1u], sum);
     atomicAdd(folded[first + 2u], xor);
     atomicXor(folded[first + 3u], xor);
-}
-
-bool bound(uint slots, uint slot)
-{
-    return (slots & (1u << slot)) != 0u;
 }
 
 void main()

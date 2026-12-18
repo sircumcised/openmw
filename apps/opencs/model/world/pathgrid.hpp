@@ -1,5 +1,4 @@
-#ifndef CSM_WOLRD_PATHGRID_H
-#define CSM_WOLRD_PATHGRID_H
+#pragma once
 
 #include <string>
 
@@ -26,8 +25,8 @@ namespace CSMWorld
         ESM::RefId mId;
 
         void load(ESM::ESMReader& esm, bool& isDeleted, const IdCollection<Cell>& cells);
+        // Hides the base's member on purpose: it is called through the derived type.
+        // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
         void load(ESM::ESMReader& esm, bool& isDeleted);
     };
 }
-
-#endif

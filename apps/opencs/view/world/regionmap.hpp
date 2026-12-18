@@ -1,12 +1,11 @@
-#ifndef CSV_WORLD_REGIONMAP_H
-#define CSV_WORLD_REGIONMAP_H
-
-#include <QModelIndexList>
+#pragma once
 
 #include <string>
 #include <vector>
 
-#include "./dragrecordtable.hpp"
+#include <QModelIndexList>
+
+#include "dragrecordtable.hpp"
 
 class QAction;
 class QContextMenuEvent;
@@ -91,5 +90,3 @@ namespace CSVWorld
         void viewInTable();
     };
 }
-
-#endif

@@ -6,19 +6,21 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <fstream>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
 
 #include <components/crashcatcher/crash.hpp>
 #include <components/files/conversion.hpp>
+#include <components/misc/hashstate.hpp>
+#include <components/platform/wholefile.hpp>
 #include <components/rtx/common/error.hpp>
-#include <components/rtx/common/hashstate.hpp>
-#include <components/rtx/renderer/renderer.hpp>
+#include <components/rtx/renderer/framereport.hpp>
 
 #include "digest.hpp"
+#include "reportfile.hpp"
 #include "wholenumber.hpp"
 
 namespace RtxTool
@@ -49,7 +51,7 @@ namespace RtxTool
             // The format's own number first, stepped where the columns keep their names and a
             // value changes its meaning — a digest hashed another way — so a file an older build
             // wrote is refused rather than compared.
-            std::string header = "hashes 7: view,frame,upscale,denoise,picture";
+            std::string header = "hashes 8: view,frame,upscale,denoise,picture";
             for (std::size_t column = 0; column < sTracedColumns; ++column)
                 header += ',' + std::string(tracedName(column));
             for (const auto& [image, name] : Rtx::sDenoiserImageNames.mNames)
@@ -106,6 +108,11 @@ namespace RtxTool
             return report;
         }
 
+        std::string_view partName(const std::size_t part)
+        {
+            return nameOf(static_cast<ScenePart>(part));
+        }
+
         /// What differed and is not a verdict, a clause each.
         void describeUnjudged(const FrameHashes::ViewDifference& difference, std::vector<std::string>& clauses)
         {
@@ -132,18 +139,20 @@ namespace RtxTool
                 clauses.push_back(std::format(
                     "the denoiser's images differ, in the order the frame writes them — {}, which is not a verdict",
                     denoiser));
-        }
 
-        std::string_view partName(const std::size_t part)
-        {
-            return nameOf(static_cast<ScenePart>(part));
+            // Where the scene differs too, its clause names the parts.
+            if (!difference.mLayoutDiffering.empty() && difference.mSceneDiffering.empty())
+                clauses.push_back(std::format(
+                    "the scene is the same and stands in other slots on {} frames, as its "
+                    "content arrived in another order, which is not a verdict{}",
+                    difference.mLayoutDiffering.size(), nameColumnsDiffering(difference.mPartsDiffering, partName)));
         }
 
         /// The numbers the frame handed the reconstruction, as one column: what a wrong sign on
         /// the jitter or a reset that never clears would move, and nothing in an image would.
-        Rtx::DigestWords digestHanded(const Rtx::FrameDigest& digest)
+        Misc::DigestWords digestHanded(const Rtx::FrameDigest& digest)
         {
-            Rtx::HashState words;
+            Misc::HashState words;
             words.add(digest.mJitterX);
             words.add(digest.mJitterY);
             words.add(digest.mFrameDeltaMs);
@@ -169,7 +178,7 @@ namespace RtxTool
 
         assert(finished.mDigest.has_value() && "a frame read back without the digest the same option asks for");
 
-        Rtx::HashState digest;
+        Misc::HashState digest;
         digest.add(finished.mPixels);
         row->mHash = digest.getWords();
 
@@ -183,7 +192,7 @@ namespace RtxTool
                 : std::nullopt;
 
         row->mUpscale = finished.mReconstruction.mUpscale;
-        row->mDenoised = finished.mReconstruction.mDenoised;
+        row->mDenoised = finished.mReconstruction.mFilter == Rtx::LightFilter::Renderer;
         row->mPictured = true;
 
         return Pictured{ .mView = row->mView, .mFrame = row->mFrame };
@@ -200,7 +209,7 @@ namespace RtxTool
             std::count_if(mFrames.begin(), mFrames.end(), [](const Frame& held) { return !held.mPictured; }));
     }
 
-    Misc::Result<void, std::string> FrameHashes::write(const std::filesystem::path& file) const
+    Result<void, std::string> FrameHashes::write(const std::filesystem::path& file) const
     {
         Crash::contract(countUnpictured() == 0, "frames were noted and never pictured; the ring was not drained");
 
@@ -208,20 +217,20 @@ namespace RtxTool
         // back: refused here, where the run still fails, and not at the next run's `--against`.
         for (const Frame& held : mFrames)
             if (held.mView.find(',') != std::string::npos)
-                return Misc::Err{ "the view \"" + held.mView + "\" holds a comma, which a hash row cannot" };
+                return Err{ "the view \"" + held.mView + "\" holds a comma, which a hash row cannot" };
 
-        std::ofstream out(file);
+        std::ostringstream out;
         out << headerLine() << '\n';
 
         for (const Frame& held : mFrames)
         {
             out << held.mView << ',' << held.mFrame << ',' << Rtx::sUpscaleNames.name(held.mUpscale) << ','
                 << spellDenoised(held.mDenoised) << ',' << spellHash(held.mHash);
-            for (const Rtx::DigestWords& column : held.mTraced)
+            for (const Misc::DigestWords& column : held.mTraced)
                 out << ',' << spellHash(column);
-            for (const std::optional<Rtx::DigestWords>& image : held.mDenoiser)
+            for (const std::optional<Misc::DigestWords>& image : held.mDenoiser)
                 out << ',' << (image.has_value() ? spellHash(*image) : std::string(sNotWritten));
-            for (const Rtx::DigestWords& part : held.mParts)
+            for (const Misc::DigestWords& part : held.mParts)
                 out << ',' << spellHash(part);
 
             out << '\n';
@@ -230,21 +239,25 @@ namespace RtxTool
         // **Answered, so the run fails and not only says so**: a reference that did not get
         // written and a command that still succeeded is the next run comparing against whatever
         // was at that path before.
-        // Closed and then asked, because a write the system reports late reports it at the close.
-        out.close();
-        if (!out)
-            return Misc::Err{ "could not write " + Files::pathToUnicodeString(file) };
-        return {};
+        return writeReport(file, out.view());
     }
 
     FrameHashes FrameHashes::read(const std::filesystem::path& file)
     {
-        std::ifstream in(file);
-        if (!in)
-            throw Rtx::InputError("could not read " + Files::pathToUnicodeString(file));
+        std::string text;
+        if (const Result<void, Platform::IoError> read = Platform::readWhole(file, text, Platform::sUnbounded);
+            !read.isOk())
+            throw Rtx::InputError(
+                "could not read " + Files::pathToUnicodeString(file) + ": " + read.error().mCode.message());
+        return parse(std::move(text), Files::pathToUnicodeString(file));
+    }
+
+    FrameHashes FrameHashes::parse(std::string text, const std::string_view source)
+    {
+        std::istringstream in(std::move(text));
 
         const auto fail = [&](const std::string& line) {
-            return Rtx::InputError("cannot read " + Files::pathToUnicodeString(file) + ": " + line);
+            return Rtx::InputError("cannot read " + std::string(source) + ": " + line);
         };
 
         std::string line;
@@ -255,16 +268,17 @@ namespace RtxTool
         if (!std::getline(in, line) || line != headerLine())
             throw fail(line);
 
-        const auto readHash = [](const std::string_view field, Rtx::DigestWords& into) {
+        const auto readHash = [](const std::string_view field, Misc::DigestWords& into) {
             if (field.size() != 32)
                 return false;
 
-            for (int half = 0; half < 2; ++half)
+            for (std::int32_t half = 0; half < 2; ++half)
             {
-                const std::optional<std::uint64_t> word = wholeNumber<std::uint64_t>(field.substr(half * 16, 16), 16);
+                const std::optional<std::uint64_t> word
+                    = wholeNumber<std::uint64_t>(field.substr(static_cast<std::size_t>(half) * 16, 16), 16);
                 if (!word.has_value())
                     return false;
-                into[half] = *word;
+                into[static_cast<std::size_t>(half)] = *word;
             }
 
             return true;
@@ -344,12 +358,12 @@ namespace RtxTool
         return held;
     }
 
-    bool FrameHashes::probeMoved(const std::string_view view, const Rtx::FrameDigest& probe) const
+    std::optional<bool> FrameHashes::probeMoved(const std::string_view view, const Rtx::FrameDigest& probe) const
     {
         const auto first = std::find_if(
             mFrames.begin(), mFrames.end(), [&](const Frame& frame) { return frame.mView == view && frame.mPictured; });
         if (first == mFrames.end())
-            return false;
+            return std::nullopt;
 
         return std::ranges::any_of(std::array{ Rtx::Channel::Surface, Rtx::Channel::Motion }, [&](Rtx::Channel still) {
             return probe.mImages[Rtx::indexOf(still)] != first->mTraced[Rtx::indexOf(still)];
@@ -358,11 +372,10 @@ namespace RtxTool
 
     std::vector<FrameHashes::ViewDifference> FrameHashes::against(const FrameHashes& reference) const
     {
-        // **Each view of the reference as the stretch of rows it drew**, in frame order: `note`
-        // writes a stop's rows as it draws them and `read` refuses a file laid out otherwise, so a
-        // frame is found by its view's stretches and a search inside each, and not by a walk over
-        // every row of the reference for every row of the run. A view drawn twice has two, and
-        // the first that holds the frame's number answers.
+        // Each view of the reference as the stretch of rows it drew, in frame order (`note` writes a stop's
+        // rows as it draws them and `read` refuses a file laid out otherwise), so a frame is found by its
+        // view's stretches and not by a walk over every row. A view drawn twice has two, and the first that
+        // holds the frame's number answers.
         struct Stretch
         {
             std::string_view mView;
@@ -434,7 +447,7 @@ namespace RtxTool
                 ++difference.mConfigurationDiffering;
 
             // **The composed frame of two denoised runs is the wavelet's, and the card's arithmetic
-            // under it is not to the bit** (`docs/rtx/architecture.md`). A difference there where
+            // under it is not to the bit** (`docs/architecture.md`). A difference there where
             // every other column agrees is that arithmetic; where another column moved too, the
             // composed frame is only following it and is named with the trace.
             const bool denoised = found->mDenoised && held.mDenoised;
@@ -477,6 +490,9 @@ namespace RtxTool
                     if (found->mDenoiser[image] != held.mDenoiser[image])
                         ++difference.mDenoiserDiffering[image];
 
+            // **The content and the frame are the verdict, the layout says where**: which slot a mesh or a texture
+            // stands in follows the order the preparing threads finished in, which two runs of one build do not
+            // share.
             bool anyPart = false;
             for (std::size_t part = 0; part < held.mParts.size(); ++part)
             {
@@ -487,8 +503,13 @@ namespace RtxTool
                 anyPart = true;
             }
 
-            if (anyPart)
+            const auto differs = [&](const ScenePart part) {
+                return found->mParts[static_cast<std::size_t>(part)] != held.mParts[static_cast<std::size_t>(part)];
+            };
+            if (differs(ScenePart::Content) || differs(ScenePart::Frame))
                 difference.mSceneDiffering.push_back(held.mFrame);
+            else if (anyPart)
+                difference.mLayoutDiffering.push_back(held.mFrame);
         }
 
         // **What the reference drew and this run did not**, which is a schedule that changed rather

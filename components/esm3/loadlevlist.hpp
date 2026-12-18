@@ -1,12 +1,12 @@
-#ifndef OPENMW_ESM_LEVLISTS_H
-#define OPENMW_ESM_LEVLISTS_H
+#pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
-#include "components/esm/refid.hpp"
 #include <components/esm/defs.hpp>
 #include <components/esm/esmcommon.hpp>
+#include <components/esm/refid.hpp>
 
 namespace ESM
 {
@@ -24,15 +24,15 @@ namespace ESM
 
     struct LevelledListBase
     {
-        int32_t mFlags;
-        unsigned char mChanceNone; // Chance that none are selected (0-100)
-        uint32_t mRecordFlags;
+        std::int32_t mFlags{};
+        std::uint8_t mChanceNone{}; // Chance that none are selected (0-100)
+        std::uint32_t mRecordFlags{};
         RefId mId;
 
         struct LevelItem
         {
             RefId mId;
-            uint16_t mLevel;
+            std::uint16_t mLevel{};
         };
 
         std::vector<LevelItem> mList;
@@ -44,7 +44,9 @@ namespace ESM
         ///< Set record to default state (does not touch the ID).
     };
 
+    // Records are brace-initialized aggregates, whose construction must reach this base's.
     template <class Base>
+    // NOLINTNEXTLINE(bugprone-crtp-constructor-accessibility)
     struct CustomLevelledListBase : LevelledListBase
     {
         void load(ESMReader& esm, bool& isDeleted) { LevelledListBase::load(esm, Base::sRecName, isDeleted); }
@@ -95,4 +97,3 @@ namespace ESM
     };
 
 }
-#endif

@@ -1,6 +1,6 @@
-#ifndef CSV_DOC_OPERATIONS_H
-#define CSV_DOC_OPERATIONS_H
+#pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include <QDockWidget>
@@ -18,23 +18,20 @@ namespace CSVDoc
         QVBoxLayout* mLayout;
         std::vector<Operation*> mOperations;
 
-        // not implemented
-        Operations(const Operations&);
-        Operations& operator=(const Operations&);
-
     public:
         Operations();
+        ~Operations() override = default;
+        Operations(const Operations&) = delete;
+        Operations& operator=(const Operations&) = delete;
 
-        void setProgress(int current, int max, int type, int threads);
+        void setProgress(std::int32_t current, std::int32_t max, std::int32_t type, std::int32_t threads);
         ///< Implicitly starts the operation, if it is not running already.
 
-        void quitOperation(int type);
+        void quitOperation(std::int32_t type);
         ///< Calling this function for an operation that is not running is a no-op.
 
     signals:
 
-        void abortOperation(int type);
+        void abortOperation(std::int32_t type);
     };
 }
-
-#endif

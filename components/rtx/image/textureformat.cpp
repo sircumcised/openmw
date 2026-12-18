@@ -5,7 +5,7 @@
 
 #include <osg/GL>
 #include <osg/Image>
-#include <osg/Texture> // The S3TC and RGTC formats, which Windows's and Apple's gl.h lack.
+#include <osg/Texture> // IWYU pragma: keep: the S3TC, RGTC and BPTC formats, which Windows's gl.h lacks
 
 #include <components/sceneutil/util.hpp>
 
@@ -13,12 +13,11 @@ namespace Rtx
 {
     namespace
     {
-        /// A pixel format and a data type a loaded image names, and the format each encoding reads
-        /// it as. **A loose format is the two together**: the pixel format says which channels and
-        /// the data type how many bits they take, so `GL_BGRA` is four bytes a texel under
-        /// `GL_UNSIGNED_BYTE` and two under `GL_UNSIGNED_SHORT_1_5_5_5_REV`, and naming both BGRA8
-        /// created every A1R5G5B5 file at twice its size. A block states its own size, and its data
-        /// type means nothing (`sAnyType`). A pair not listed is `Unnamed`.
+        /// A pixel format and a data type a loaded image names, and the format each encoding reads it as. **A loose
+        /// format is the two together**: the pixel format says which channels and the data type how many bits they
+        /// take, so `GL_BGRA` is four bytes a texel under `GL_UNSIGNED_BYTE` and two under
+        /// `GL_UNSIGNED_SHORT_1_5_5_5_REV`. A block states its own size, and its data type means nothing (`sAnyType`).
+        /// A pair not listed is `Unnamed`.
         struct GlFormat
         {
             GLenum mPixelFormat;
@@ -45,6 +44,10 @@ namespace Rtx
                 GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, sAnyType, TextureFormat::Bc1RgbaSrgb, TextureFormat::Bc1RgbaUnorm },
             GlFormat{ GL_COMPRESSED_RGBA_S3TC_DXT3_EXT, sAnyType, TextureFormat::Bc2Srgb, TextureFormat::Bc2Unorm },
             GlFormat{ GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, sAnyType, TextureFormat::Bc3Srgb, TextureFormat::Bc3Unorm },
+            // BC7 as OpenSceneGraph names a DX10 file of `DXGI_FORMAT_BC7_UNORM` and of its `_SRGB` twin, one format
+            // for both spellings again (`docs/architecture.md`, "A BC7 file is read as it is").
+            GlFormat{ GL_COMPRESSED_RGBA_BPTC_UNORM, sAnyType, TextureFormat::Bc7Srgb, TextureFormat::Bc7Unorm },
+            GlFormat{ GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM, sAnyType, TextureFormat::Bc7Srgb, TextureFormat::Bc7Unorm },
             // One and two channels are no colour: MVR PBR ships three neck diffuse maps as BC5, with
             // their blue gone, and a colour slot refuses them by name rather than drawing them yellow.
             GlFormat{ GL_COMPRESSED_RED_GREEN_RGTC2_EXT, sAnyType, TextureFormat::Unnamed, TextureFormat::Bc5Unorm },
@@ -101,7 +104,7 @@ namespace Rtx
 
         for (const GlFormat& row : sGlFormats)
             if (row.mPixelFormat == pixelFormat && (row.mType == sAnyType || row.mType == type))
-                return encoding == TextureEncoding::Colour ? row.mColour : row.mData;
+                return isColour(encoding) ? row.mColour : row.mData;
 
         return TextureFormat::Unnamed;
     }

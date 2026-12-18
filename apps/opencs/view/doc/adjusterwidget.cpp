@@ -1,12 +1,11 @@
 #include "adjusterwidget.hpp"
 
+#include <filesystem>
+#include <stdexcept>
+
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QStyle>
-
-#include <filesystem>
-#include <stdexcept>
-#include <string>
 
 #include <components/files/qtconversion.hpp>
 #include <components/misc/strings/lower.hpp>
@@ -16,7 +15,7 @@ CSVDoc::AdjusterWidget::AdjusterWidget(QWidget* parent)
     , mValid(false)
     , mAction(ContentAction_Undefined)
 {
-    QHBoxLayout* layout = new QHBoxLayout(this);
+    auto* layout = new QHBoxLayout(this);
 
     mIcon = new QLabel(this);
 
@@ -114,8 +113,7 @@ void CSVDoc::AdjusterWidget::setName(const QString& name, bool addon)
     }
 
     mMessage->setText(message);
-    mIcon->setPixmap(
-        style()
+    mIcon->setPixmap(style()
             ->standardIcon(mValid ? (warning ? QStyle::SP_MessageBoxWarning : QStyle::SP_MessageBoxInformation)
                                   : QStyle::SP_MessageBoxCritical)
             .pixmap(QSize(16, 16)));

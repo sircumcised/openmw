@@ -1,5 +1,7 @@
-#ifndef MWGUI_WINDOW_BASE_H
-#define MWGUI_WINDOW_BASE_H
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
 
 #include <SDL3/SDL_events.h>
 
@@ -14,8 +16,8 @@ namespace MWGui
 {
     class DragAndDrop;
 
-    size_t wrap(size_t index, size_t max, int delta);
-    void setControllerFocus(const std::vector<MyGUI::Button*>& buttons, size_t index, bool selected);
+    std::size_t wrap(std::size_t index, std::size_t max, std::int32_t delta);
+    void setControllerFocus(const std::vector<MyGUI::Button*>& buttons, std::size_t index, bool focused);
 
     struct ControllerButtons
     {
@@ -39,7 +41,7 @@ namespace MWGui
     class WindowBase : public Layout
     {
     public:
-        WindowBase(std::string_view parLayout);
+        explicit WindowBase(std::string_view parLayout);
 
         virtual MyGUI::Widget* getDefaultKeyFocus() { return nullptr; }
 
@@ -69,7 +71,7 @@ namespace MWGui
         virtual void clear() {}
 
         /// Called when GUI viewport changes size
-        virtual void onResChange(int width, int height) {}
+        virtual void onResChange(std::int32_t width, std::int32_t height) {}
 
         /// Lays out again what it sized by the interface's font size and keeps
         /// (`MWBase::WindowManager::getFontSize`): after a fit to another size, before the next frame
@@ -113,7 +115,7 @@ namespace MWGui
     class WindowModal : public WindowBase
     {
     public:
-        WindowModal(const std::string& parLayout);
+        explicit WindowModal(const std::string& parLayout);
         void onOpen() override;
         void onClose() override;
         bool exit() override { return true; }
@@ -139,11 +141,9 @@ namespace MWGui
     class BookWindowBase : public WindowBase
     {
     public:
-        BookWindowBase(std::string_view parLayout);
+        explicit BookWindowBase(std::string_view parLayout);
 
     protected:
         float adjustButton(std::string_view name);
     };
 }
-
-#endif

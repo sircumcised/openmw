@@ -1,20 +1,21 @@
-#ifndef CSV_DOC_VIEW_H
-#define CSV_DOC_VIEW_H
+#pragma once
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include <QList>
 #include <QMainWindow>
+#include <QPointer>
 
 #include <apps/opencs/model/world/universalid.hpp>
 
 #include "subviewfactory.hpp"
 
-Q_MOC_INCLUDE("apps/opencs/model/doc/document.hpp")
-
 class QAction;
 class QCloseEvent;
+class QEvent;
 class QMenu;
 class QObject;
 class QScrollArea;
@@ -36,32 +37,48 @@ namespace CSVDoc
     class Operations;
     class GlobalDebugProfileMenu;
 
+    struct SeparatorResize
+    {
+        QPointer<SubView> mResizeLeft;
+        QPointer<SubView> mResizeRight;
+        std::int32_t mResizeOrigin = 0;
+        std::int32_t mResizeLeftWidth = 0;
+        std::int32_t mResizeRightWidth = 0;
+        std::int32_t mResizeWindowWidth = 0;
+        std::int32_t mResizeStartExtraWidth = 0;
+    };
+
     class View : public QMainWindow
     {
         Q_OBJECT
 
         ViewManager& mViewManager;
         CSMDoc::Document* mDocument;
-        int mViewIndex;
-        int mViewTotal;
+        std::int32_t mViewIndex;
+        std::int32_t mViewTotal;
         QList<SubView*> mSubViews;
-        QAction* mUndo;
-        QAction* mRedo;
-        QAction* mSave;
-        QAction* mVerify;
-        QAction* mShowStatusBar;
-        QAction* mStopDebug;
-        QAction* mMerge;
+        QAction* mUndo{};
+        QAction* mRedo{};
+        QAction* mSave{};
+        QAction* mVerify{};
+        QAction* mShowStatusBar{};
+        QAction* mStopDebug{};
+        QAction* mMerge{};
         std::vector<QAction*> mEditingActions;
         Operations* mOperations;
         SubViewFactoryManager mSubViewFactory;
         QMainWindow mSubViewWindow;
-        GlobalDebugProfileMenu* mGlobalDebugProfileMenu;
+        GlobalDebugProfileMenu* mGlobalDebugProfileMenu{};
         QScrollArea* mScroll;
-        bool mScrollbarOnly;
+        std::optional<SeparatorResize> mSeparatorResize;
+        std::int32_t mManualMinimumWidth = 0;
+        std::int32_t mManualExtraWidth = 0;
 
     private:
         void closeEvent(QCloseEvent* event) override;
+        bool eventFilter(QObject* watched, QEvent* event) override;
+        bool initSeparatorResize(const QPoint& mousePosition);
+        void updateSeparatorResize(std::int32_t position);
 
         QAction* createMenuEntry(CSMWorld::UniversalId::Type type, QMenu* menu, const char* shortcutName);
         QAction* createMenuEntry(
@@ -91,20 +108,19 @@ namespace CSVDoc
 
         void updateActions();
 
-        void exitApplication();
+        /// User preference function
+        void resizeViewWidth(std::int32_t width);
 
         /// User preference function
-        void resizeViewWidth(int width);
+        void resizeViewHeight(std::int32_t height);
 
-        /// User preference function
-        void resizeViewHeight(int height);
-
-        void updateScrollbar();
-        void updateWidth(bool isGrowLimit, int minSubViewWidth);
+        void scheduleWidthUpdate(bool grow, SubView* scrollTo = nullptr);
+        void scheduleScrollbarUpdate(SubView* scrollTo);
+        void updateWidth(bool grow);
         void createScrollArea();
 
     public:
-        View(ViewManager& viewManager, CSMDoc::Document* document, int totalViews);
+        View(ViewManager& viewManager, CSMDoc::Document* document, std::int32_t totalViews);
         ///< The ownership of \a document is not transferred to *this.
         View(const View&) = delete;
         View& operator=(const View&) = delete;
@@ -116,11 +132,11 @@ namespace CSVDoc
 
         CSMDoc::Document* getDocument();
 
-        void setIndex(int viewIndex, int totalViews);
+        void setIndex(std::int32_t viewIndex, std::int32_t totalViews);
 
         void updateDocumentState();
 
-        void updateProgress(int current, int max, int type, int threads);
+        void updateProgress(std::int32_t current, std::int32_t max, std::int32_t type, std::int32_t threads);
 
         void toggleStatusBar(bool checked);
 
@@ -148,7 +164,7 @@ namespace CSVDoc
         ///< \param hint Suggested view point (e.g. coordinates in a 3D scene or a line number
         /// in a script).
 
-        void abortOperation(int type);
+        void abortOperation(std::int32_t type);
 
         void updateTitle();
 
@@ -265,12 +281,8 @@ namespace CSVDoc
 
         void closeRequest(SubView* subView);
 
-        void moveScrollBarToEnd(int min, int max);
-
         void merge();
 
         void onRequestFocus(const std::string& id);
     };
 }
-
-#endif

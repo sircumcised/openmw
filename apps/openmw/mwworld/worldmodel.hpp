@@ -1,6 +1,7 @@
-#ifndef GAME_MWWORLD_WORLDMODEL_H
-#define GAME_MWWORLD_WORLDMODEL_H
+#pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <list>
 #include <map>
 #include <string>
@@ -44,6 +45,7 @@ namespace MWWorld
 
         WorldModel(const WorldModel&) = delete;
         WorldModel& operator=(const WorldModel&) = delete;
+        ~WorldModel() = default;
 
         void clear();
 
@@ -97,11 +99,11 @@ namespace MWWorld
 
         std::vector<MWWorld::Ptr> getAll(ESM::RefId id, ESM::RefId worldSpace = {}, bool searchUnloaded = false);
 
-        size_t countSavedGameRecords() const;
+        std::size_t countSavedGameRecords() const;
 
         void write(ESM::ESMWriter& writer, Loading::Listener& progress) const;
 
-        bool readRecord(ESM::ESMReader& reader, uint32_t type);
+        bool readRecord(ESM::ESMReader& reader, std::uint32_t type);
 
     private:
         struct GetCellStoreCallback;
@@ -127,5 +129,3 @@ namespace MWWorld
         void writeCell(ESM::ESMWriter& writer, CellStore& cell) const;
     };
 }
-
-#endif

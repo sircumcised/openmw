@@ -1,9 +1,8 @@
-#ifndef GAME_BASE_ENVIRONMENT_H
-#define GAME_BASE_ENVIRONMENT_H
-
-#include <components/misc/notnullptr.hpp>
+#pragma once
 
 #include <memory>
+
+#include <components/misc/notnullptr.hpp>
 
 namespace Resource
 {
@@ -140,5 +139,3 @@ namespace MWBase
         }
     };
 }
-
-#endif

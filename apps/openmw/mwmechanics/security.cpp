@@ -1,14 +1,17 @@
 #include "security.hpp"
 
+#include <cstdint>
+#include <string_view>
+
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/containerstore.hpp> // IWYU pragma: keep: the store whole, which a Ptr hands out
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <components/esm3/loadlock.hpp>
+#include <components/esm3/loadprob.hpp>
 #include <components/misc/rng.hpp>
-
-#include "../mwworld/class.hpp"
-#include "../mwworld/containerstore.hpp"
-#include "../mwworld/esmstore.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/world.hpp"
 
 #include "creaturestats.hpp"
 #include "spellutil.hpp"
@@ -22,7 +25,7 @@ namespace MWMechanics
         CreatureStats& creatureStats = actor.getClass().getCreatureStats(actor);
         mAgility = creatureStats.getAttribute(ESM::Attribute::Agility).getModified();
         mLuck = creatureStats.getAttribute(ESM::Attribute::Luck).getModified();
-        mSecuritySkill = static_cast<float>(actor.getClass().getSkill(actor, ESM::Skill::Security));
+        mSecuritySkill = actor.getClass().getSkill(actor, ESM::Skill::Security);
         mFatigueTerm = creatureStats.getFatigueTerm();
     }
 
@@ -34,11 +37,11 @@ namespace MWMechanics
         if (lock.getCellRef().getLockLevel() <= 0 || !lock.getClass().hasToolTip(lock))
             return;
 
-        int uses = lockpick.getClass().getItemHealth(lockpick);
+        std::int32_t uses = lockpick.getClass().getItemHealth(lockpick);
         if (uses == 0)
             return;
 
-        int lockStrength = lock.getCellRef().getLockLevel();
+        std::int32_t lockStrength = lock.getCellRef().getLockLevel();
 
         float pickQuality = lockpick.get<ESM::Lockpick>()->mBase->mData.mQuality;
 
@@ -50,7 +53,7 @@ namespace MWMechanics
 
         float x = 0.2f * mAgility + 0.1f * mLuck + mSecuritySkill;
         x *= pickQuality * mFatigueTerm;
-        x += fPickLockMult * lockStrength;
+        x += fPickLockMult * static_cast<float>(lockStrength);
 
         MWBase::Environment::get().getMechanicsManager()->unlockAttempted(mActor, lock);
 
@@ -60,7 +63,7 @@ namespace MWMechanics
         else
         {
             auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-            if (Misc::Rng::roll0to99(prng) <= x)
+            if (static_cast<float>(Misc::Rng::roll0to99(prng)) <= x)
             {
                 lock.getCellRef().unlock();
                 resultMessage = "#{sLockSuccess}";
@@ -82,7 +85,7 @@ namespace MWMechanics
         if (trap.getCellRef().getTrap().empty())
             return;
 
-        int uses = probe.getClass().getItemHealth(probe);
+        std::int32_t uses = probe.getClass().getItemHealth(probe);
         if (uses == 0)
             return;
 
@@ -90,7 +93,7 @@ namespace MWMechanics
 
         const ESM::Spell* trapSpell
             = MWBase::Environment::get().getESMStore()->get<ESM::Spell>().find(trap.getCellRef().getTrap());
-        int trapSpellPoints = MWMechanics::calcSpellCost(*trapSpell);
+        std::int32_t trapSpellPoints = MWMechanics::calcSpellCost(*trapSpell);
 
         float fTrapCostMult = MWBase::Environment::get()
                                   .getESMStore()
@@ -99,7 +102,7 @@ namespace MWMechanics
                                   ->mValue.getFloat();
 
         float x = 0.2f * mAgility + 0.1f * mLuck + mSecuritySkill;
-        x += fTrapCostMult * trapSpellPoints;
+        x += fTrapCostMult * static_cast<float>(trapSpellPoints);
         x *= probeQuality * mFatigueTerm;
 
         MWBase::Environment::get().getMechanicsManager()->unlockAttempted(mActor, trap);
@@ -110,7 +113,7 @@ namespace MWMechanics
         else
         {
             auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-            if (Misc::Rng::roll0to99(prng) <= x)
+            if (static_cast<float>(Misc::Rng::roll0to99(prng)) <= x)
             {
                 trap.getCellRef().setTrap(ESM::RefId());
 

@@ -1,45 +1,49 @@
-#include "types.hpp"
+#include <cstddef>
+#include <cstdint>
 
-#include <components/crashcatcher/crash.hpp>
+#include <apps/openmw/mwbase/dialoguemanager.hpp>
+#include <apps/openmw/mwbase/inputmanager.hpp>
+#include <apps/openmw/mwbase/journal.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwlua/birthsignbindings.hpp>
+#include <apps/openmw/mwlua/luamanagerimp.hpp>
+#include <apps/openmw/mwmechanics/npcstats.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/globals.hpp>
+#include <apps/openmw/mwworld/player.hpp>
 #include <components/esm3/loadbsgn.hpp>
 #include <components/esm3/loadfact.hpp>
 #include <components/lua/util.hpp>
 
-#include "../birthsignbindings.hpp"
-#include "../luamanagerimp.hpp"
-
-#include "apps/openmw/mwbase/dialoguemanager.hpp"
-#include "apps/openmw/mwbase/inputmanager.hpp"
-#include "apps/openmw/mwbase/journal.hpp"
-#include "apps/openmw/mwbase/mechanicsmanager.hpp"
-#include "apps/openmw/mwbase/world.hpp"
-#include "apps/openmw/mwmechanics/npcstats.hpp"
-#include "apps/openmw/mwworld/class.hpp"
-#include "apps/openmw/mwworld/esmstore.hpp"
-#include "apps/openmw/mwworld/globals.hpp"
-#include "apps/openmw/mwworld/player.hpp"
+#include "types.hpp"
 
 namespace MWLua
 {
-    struct Quests
+    namespace
     {
-        bool mMutable = false;
-    };
-    struct Quest
-    {
-        ESM::RefId mQuestId;
-        bool mMutable = false;
-    };
-    struct Topics
-    {
-    };
-    struct JournalEntries
-    {
-    };
-    struct TopicEntries
-    {
-        ESM::RefId mTopicId;
-    };
+        struct Quests
+        {
+            bool mMutable = false;
+        };
+        struct Quest
+        {
+            ESM::RefId mQuestId;
+            bool mMutable = false;
+        };
+        struct Topics
+        {
+        };
+        struct JournalEntries
+        {
+        };
+        struct TopicEntries
+        {
+            ESM::RefId mTopicId;
+        };
+    }
+
 }
 
 namespace sol
@@ -87,7 +91,7 @@ namespace
     ESM::RefId toBirthSignId(const sol::object& recordOrId)
     {
         if (recordOrId.is<ESM::BirthSign>())
-            return Crash::notNull(recordOrId.as<const ESM::BirthSign*>(), "a record Lua holds as nil")->mId;
+            return recordOrId.as<const ESM::BirthSign*>()->mId;
         std::string_view textId = LuaUtil::cast<std::string_view>(recordOrId);
         ESM::RefId id = ESM::RefId::deserializeText(textId);
         if (!MWBase::Environment::get().getESMStore()->get<ESM::BirthSign>().search(id))
@@ -114,173 +118,187 @@ namespace
 
 namespace MWLua
 {
-    static void verifyPlayer(const Object& player)
+    namespace
     {
-        if (player.ptr() != MWBase::Environment::get().getWorld()->getPlayerPtr())
-            throw std::runtime_error("The argument must be a player!");
-    }
+        void verifyPlayer(const Object& player)
+        {
+            if (player.ptr() != MWBase::Environment::get().getWorld()->getPlayerPtr())
+                throw std::runtime_error("The argument must be a player!");
+        }
 
-    static void verifyNpc(const MWWorld::Class& cls)
-    {
-        if (!cls.isNpc())
-            throw std::runtime_error("The argument must be a NPC!");
-    }
+        void verifyNpc(const MWWorld::Class& cls)
+        {
+            if (!cls.isNpc())
+                throw std::runtime_error("The argument must be a NPC!");
+        }
 
-    void addJournalClassBindings(sol::state_view& lua, const MWBase::Journal* journal)
-    {
-        auto journalBindingsClass = lua.new_usertype<MWBase::Journal>("MWDialogue_Journal");
-        journalBindingsClass[sol::meta_function::to_string] = [](const MWBase::Journal& store) {
-            const size_t numberOfTopics = store.getTopics().size();
-            const size_t numberOfJournalEntries = store.getEntries().size();
-            return "{MWDialogue_Journal: " + std::to_string(numberOfTopics) + " topic entries, "
-                + std::to_string(numberOfJournalEntries) + " journal entries}";
-        };
-        journalBindingsClass["topics"]
-            = sol::readonly_property([](const MWBase::Journal& store) { return MWLua::Topics{}; });
-        journalBindingsClass["journalTextEntries"]
-            = sol::readonly_property([](const MWBase::Journal& store) { return MWLua::JournalEntries{}; });
-    }
+        void addJournalClassBindings(sol::state_view& lua, const MWBase::Journal* journal)
+        {
+            auto journalBindingsClass = lua.new_usertype<MWBase::Journal>("MWDialogue_Journal");
+            journalBindingsClass[sol::meta_function::to_string] = [](const MWBase::Journal& store) {
+                const std::size_t numberOfTopics = store.getTopics().size();
+                const std::size_t numberOfJournalEntries = store.getEntries().size();
+                return "{MWDialogue_Journal: " + std::to_string(numberOfTopics) + " topic entries, "
+                    + std::to_string(numberOfJournalEntries) + " journal entries}";
+            };
+            journalBindingsClass["topics"]
+                = sol::readonly_property([](const MWBase::Journal& store) { return MWLua::Topics{}; });
+            journalBindingsClass["journalTextEntries"]
+                = sol::readonly_property([](const MWBase::Journal& store) { return MWLua::JournalEntries{}; });
+        }
 
-    void addJournalClassTopicsListBindings(sol::state_view& lua, const MWBase::Journal* journal)
-    {
-        auto topicsBindingsClass = lua.new_usertype<MWLua::Topics>("MWDialogue_Journal_Topics");
-        topicsBindingsClass[sol::meta_function::to_string] = [journal](const MWLua::Topics& topicEntriesStore) {
-            const size_t numberOfTopics = journal->getTopics().size();
-            return "{MWDialogue_Journal_Topics: " + std::to_string(numberOfTopics) + " topics}";
-        };
-        topicsBindingsClass[sol::meta_function::index]
-            = [journal](
-                  const MWLua::Topics& topicEntriesStore, std::string_view givenTopicId) -> const MWDialogue::Topic* {
-            const auto it = journal->getTopics().find(ESM::RefId::deserializeText(givenTopicId));
-            if (it == journal->getTopics().end())
-                return nullptr;
-            return &it->second;
-        };
-        topicsBindingsClass[sol::meta_function::length]
-            = [journal](const MWLua::Topics&) -> size_t { return journal->getTopics().size(); };
-        topicsBindingsClass[sol::meta_function::pairs] = [journal](const MWLua::Topics&) {
-            auto iterator = journal->getTopics().begin();
-            return sol::as_function(
-                [iterator, journal]() mutable -> std::pair<sol::optional<std::string>, const MWDialogue::Topic*> {
-                    if (iterator != journal->getTopics().end())
-                    {
-                        return { iterator->first.serializeText(), &((iterator++)->second) };
-                    }
-                    return { sol::nullopt, nullptr };
-                });
-        };
-    }
+        void addJournalClassTopicsListBindings(sol::state_view& lua, const MWBase::Journal* journal)
+        {
+            auto topicsBindingsClass = lua.new_usertype<MWLua::Topics>("MWDialogue_Journal_Topics");
+            topicsBindingsClass[sol::meta_function::to_string] = [journal](const MWLua::Topics& topicEntriesStore) {
+                const std::size_t numberOfTopics = journal->getTopics().size();
+                return "{MWDialogue_Journal_Topics: " + std::to_string(numberOfTopics) + " topics}";
+            };
+            topicsBindingsClass[sol::meta_function::index]
+                = [journal](const MWLua::Topics& topicEntriesStore,
+                      std::string_view givenTopicId) -> const MWDialogue::Topic* {
+                const auto it = journal->getTopics().find(ESM::RefId::deserializeText(givenTopicId));
+                if (it == journal->getTopics().end())
+                    return nullptr;
+                return &it->second;
+            };
+            topicsBindingsClass[sol::meta_function::length]
+                = [journal](const MWLua::Topics&) -> std::size_t { return journal->getTopics().size(); };
+            topicsBindingsClass[sol::meta_function::pairs] = [journal](const MWLua::Topics&) {
+                auto iterator = journal->getTopics().begin();
+                return sol::as_function(
+                    [iterator, journal]() mutable -> std::pair<sol::optional<std::string>, const MWDialogue::Topic*> {
+                        if (iterator != journal->getTopics().end())
+                        {
+                            return { iterator->first.serializeText(), &((iterator++)->second) };
+                        }
+                        return { sol::nullopt, nullptr };
+                    });
+            };
+        }
 
-    void addJournalClassTopicBindings(sol::state_view& lua, const MWBase::Journal* journal)
-    {
-        auto topicBindingsClass = lua.new_usertype<MWDialogue::Topic>("MWDialogue_Journal_Topic");
-        topicBindingsClass[sol::meta_function::to_string] = [](const MWDialogue::Topic& topic) {
-            return "MWDialogue_Journal_Topic: \"" + std::string{ topic.getName() } + "\"";
-        };
-        topicBindingsClass["id"]
-            = sol::readonly_property([](const MWDialogue::Topic& topic) { return topic.getTopic().serializeText(); });
-        topicBindingsClass["name"]
-            = sol::readonly_property([](const MWDialogue::Topic& topic) { return topic.getName(); });
-        topicBindingsClass["entries"] = sol::readonly_property(
-            [](const MWDialogue::Topic& topic) { return MWLua::TopicEntries{ topic.getTopic() }; });
-    }
+        void addJournalClassTopicBindings(sol::state_view& lua, const MWBase::Journal* journal)
+        {
+            auto topicBindingsClass = lua.new_usertype<MWDialogue::Topic>("MWDialogue_Journal_Topic");
+            topicBindingsClass[sol::meta_function::to_string] = [](const MWDialogue::Topic& topic) {
+                return "MWDialogue_Journal_Topic: \"" + std::string{ topic.getName() } + "\"";
+            };
+            topicBindingsClass["id"] = sol::readonly_property(
+                [](const MWDialogue::Topic& topic) { return topic.getTopic().serializeText(); });
+            topicBindingsClass["name"]
+                = sol::readonly_property([](const MWDialogue::Topic& topic) { return topic.getName(); });
+            topicBindingsClass["entries"] = sol::readonly_property(
+                [](const MWDialogue::Topic& topic) { return MWLua::TopicEntries{ topic.getTopic() }; });
+        }
 
-    void addJournalClassTopicEntriesListBindings(sol::state_view& lua, const MWBase::Journal* journal)
-    {
-        auto topicEntriesBindingsClass
-            = lua.new_usertype<MWLua::TopicEntries>("MWDialogue_Journal_Topic_WrittenEntries");
-        topicEntriesBindingsClass[sol::meta_function::to_string] = [journal](const MWLua::TopicEntries& topicEntries) {
-            const MWDialogue::Topic& topic = getTopicDataOrThrow(topicEntries.mTopicId, journal);
-            return "MWDialogue_Journal_Topic_WrittenEntries for \"" + std::string{ topic.getName() }
-            + "\": " + std::to_string(topic.size()) + " elements";
-        };
-        topicEntriesBindingsClass[sol::meta_function::length] = [journal](const MWLua::TopicEntries& topicEntries) {
-            const MWDialogue::Topic& topic = getTopicDataOrThrow(topicEntries.mTopicId, journal);
-            return topic.size();
-        };
-        topicEntriesBindingsClass[sol::meta_function::index]
-            = [journal](const MWLua::TopicEntries& topicEntries, size_t index) -> const MWDialogue::Entry* {
-            const MWDialogue::Topic& topic = getTopicDataOrThrow(topicEntries.mTopicId, journal);
+        void addJournalClassTopicEntriesListBindings(sol::state_view& lua, const MWBase::Journal* journal)
+        {
+            auto topicEntriesBindingsClass
+                = lua.new_usertype<MWLua::TopicEntries>("MWDialogue_Journal_Topic_WrittenEntries");
+            topicEntriesBindingsClass[sol::meta_function::to_string]
+                = [journal](const MWLua::TopicEntries& topicEntries) {
+                      const MWDialogue::Topic& topic = getTopicDataOrThrow(topicEntries.mTopicId, journal);
+                      return "MWDialogue_Journal_Topic_WrittenEntries for \"" + std::string{ topic.getName() }
+                      + "\": " + std::to_string(topic.size()) + " elements";
+                  };
+            topicEntriesBindingsClass[sol::meta_function::length] = [journal](const MWLua::TopicEntries& topicEntries) {
+                const MWDialogue::Topic& topic = getTopicDataOrThrow(topicEntries.mTopicId, journal);
+                return topic.size();
+            };
+            topicEntriesBindingsClass[sol::meta_function::index]
+                = [journal](const MWLua::TopicEntries& topicEntries, std::size_t index) -> const MWDialogue::Entry* {
+                const MWDialogue::Topic& topic = getTopicDataOrThrow(topicEntries.mTopicId, journal);
 
-            if (index == 0 || index > topic.size())
-                return nullptr;
-            index = LuaUtil::fromLuaIndex(index);
-            return &topic[index];
-        };
-        topicEntriesBindingsClass[sol::meta_function::ipairs] = lua["ipairsForArray"].template get<sol::function>();
-        topicEntriesBindingsClass[sol::meta_function::pairs] = lua["ipairsForArray"].template get<sol::function>();
-    }
+                if (index == 0 || index > topic.size())
+                    return nullptr;
+                index = static_cast<std::size_t>(LuaUtil::fromLuaIndex(static_cast<std::int64_t>(index)));
+                return &topic[index];
+            };
+            topicEntriesBindingsClass[sol::meta_function::ipairs] = lua["ipairsForArray"].template get<sol::function>();
+            topicEntriesBindingsClass[sol::meta_function::pairs] = lua["ipairsForArray"].template get<sol::function>();
+        }
 
-    void addJournalClassTopicEntryBindings(sol::state_view& lua, const MWBase::Journal* journal)
-    {
-        auto topicEntryBindingsClass = lua.new_usertype<MWDialogue::Entry>("MWDialogue_Journal_Topic_WrittenEntry");
-        topicEntryBindingsClass[sol::meta_function::to_string] = [](const MWDialogue::Entry& topicEntry) {
-            return "MWDialogue_Journal_Topic_WrittenEntry: " + topicEntry.mInfoId.toDebugString();
-        };
-        topicEntryBindingsClass["id"] = sol::readonly_property(
-            [](const MWDialogue::Entry& topicEntry) { return topicEntry.mInfoId.serializeText(); });
-        topicEntryBindingsClass["text"] = sol::readonly_property(
-            [](const MWDialogue::Entry& topicEntry) -> std::string_view { return topicEntry.mText; });
-        topicEntryBindingsClass["actor"] = sol::readonly_property(
-            [](const MWDialogue::Entry& topicEntry) -> std::string_view { return topicEntry.mActorName; });
-    }
+        void addJournalClassTopicEntryBindings(sol::state_view& lua, const MWBase::Journal* journal)
+        {
+            auto topicEntryBindingsClass = lua.new_usertype<MWDialogue::Entry>("MWDialogue_Journal_Topic_WrittenEntry");
+            topicEntryBindingsClass[sol::meta_function::to_string] = [](const MWDialogue::Entry& topicEntry) {
+                return "MWDialogue_Journal_Topic_WrittenEntry: " + topicEntry.mInfoId.toDebugString();
+            };
+            topicEntryBindingsClass["id"] = sol::readonly_property(
+                [](const MWDialogue::Entry& topicEntry) { return topicEntry.mInfoId.serializeText(); });
+            topicEntryBindingsClass["text"] = sol::readonly_property(
+                [](const MWDialogue::Entry& topicEntry) -> std::string_view { return topicEntry.mText; });
+            topicEntryBindingsClass["actor"] = sol::readonly_property(
+                [](const MWDialogue::Entry& topicEntry) -> std::string_view { return topicEntry.mActorName; });
+        }
 
-    void addJournalClassJournalEntriesListBindings(sol::state_view& lua, const MWBase::Journal* journal)
-    {
-        auto journalEntriesBindingsClass = lua.new_usertype<MWLua::JournalEntries>("MWDialogue_Journal_WrittenEntries");
-        journalEntriesBindingsClass[sol::meta_function::to_string] = [journal](const MWLua::JournalEntries&) {
-            const size_t numberOfEntries = journal->getEntries().size();
-            return "{MWDialogue_Journal_WrittenEntries: " + std::to_string(numberOfEntries) + " journal text entries}";
-        };
-        journalEntriesBindingsClass[sol::meta_function::length]
-            = [journal](const MWLua::JournalEntries&) { return journal->getEntries().size(); };
-        journalEntriesBindingsClass[sol::meta_function::index]
-            = [journal](const MWLua::JournalEntries&, size_t index) -> const MWDialogue::StampedJournalEntry* {
-            if (index == 0 || index > journal->getEntries().size())
-                return nullptr;
-            index = LuaUtil::fromLuaIndex(index);
-            return &journal->getEntries()[index];
-        };
-        journalEntriesBindingsClass[sol::meta_function::ipairs] = lua["ipairsForArray"].template get<sol::function>();
-        journalEntriesBindingsClass[sol::meta_function::pairs] = lua["ipairsForArray"].template get<sol::function>();
-    }
+        void addJournalClassJournalEntriesListBindings(sol::state_view& lua, const MWBase::Journal* journal)
+        {
+            auto journalEntriesBindingsClass
+                = lua.new_usertype<MWLua::JournalEntries>("MWDialogue_Journal_WrittenEntries");
+            journalEntriesBindingsClass[sol::meta_function::to_string] = [journal](const MWLua::JournalEntries&) {
+                const std::size_t numberOfEntries = journal->getEntries().size();
+                return "{MWDialogue_Journal_WrittenEntries: " + std::to_string(numberOfEntries)
+                    + " journal text entries}";
+            };
+            journalEntriesBindingsClass[sol::meta_function::length]
+                = [journal](const MWLua::JournalEntries&) { return journal->getEntries().size(); };
+            journalEntriesBindingsClass[sol::meta_function::index]
+                = [journal](const MWLua::JournalEntries&, std::size_t index) -> const MWDialogue::StampedJournalEntry* {
+                if (index == 0 || index > journal->getEntries().size())
+                    return nullptr;
+                index = static_cast<std::size_t>(LuaUtil::fromLuaIndex(static_cast<std::int64_t>(index)));
+                return &journal->getEntries()[index];
+            };
+            journalEntriesBindingsClass[sol::meta_function::ipairs]
+                = lua["ipairsForArray"].template get<sol::function>();
+            journalEntriesBindingsClass[sol::meta_function::pairs]
+                = lua["ipairsForArray"].template get<sol::function>();
+        }
 
-    void addJournalClassJournalEntryBindings(sol::state_view& lua, const MWBase::Journal* journal)
-    {
-        auto journalEntryBindingsClass
-            = lua.new_usertype<MWDialogue::StampedJournalEntry>("MWDialogue_Journal_WrittenEntry");
-        journalEntryBindingsClass[sol::meta_function::to_string]
-            = [](const MWDialogue::StampedJournalEntry& journalEntry) {
-                  return "MWDialogue_Journal_WrittenEntry: " + journalEntry.mTopic.toDebugString();
-              };
-        journalEntryBindingsClass["id"] = sol::readonly_property(
-            [](const MWDialogue::StampedJournalEntry& journalEntry) { return journalEntry.mInfoId.serializeText(); });
-        journalEntryBindingsClass["text"] = sol::readonly_property(
-            [](const MWDialogue::StampedJournalEntry& journalEntry) -> std::string_view { return journalEntry.mText; });
-        journalEntryBindingsClass["questId"] = sol::readonly_property(
-            [](const MWDialogue::StampedJournalEntry& journalEntry) { return journalEntry.mTopic.serializeText(); });
-        journalEntryBindingsClass["day"] = sol::readonly_property(
-            [](const MWDialogue::StampedJournalEntry& journalEntry) { return journalEntry.mDay; });
-        journalEntryBindingsClass["month"] = sol::readonly_property(
-            [](const MWDialogue::StampedJournalEntry& journalEntry) { return journalEntry.mMonth + 1; });
-        journalEntryBindingsClass["dayOfMonth"] = sol::readonly_property(
-            [](const MWDialogue::StampedJournalEntry& journalEntry) { return journalEntry.mDayOfMonth; });
-    }
+        void addJournalClassJournalEntryBindings(sol::state_view& lua, const MWBase::Journal* journal)
+        {
+            auto journalEntryBindingsClass
+                = lua.new_usertype<MWDialogue::StampedJournalEntry>("MWDialogue_Journal_WrittenEntry");
+            journalEntryBindingsClass[sol::meta_function::to_string]
+                = [](const MWDialogue::StampedJournalEntry& journalEntry) {
+                      return "MWDialogue_Journal_WrittenEntry: " + journalEntry.mTopic.toDebugString();
+                  };
+            journalEntryBindingsClass["id"]
+                = sol::readonly_property([](const MWDialogue::StampedJournalEntry& journalEntry) {
+                      return journalEntry.mInfoId.serializeText();
+                  });
+            journalEntryBindingsClass["text"]
+                = sol::readonly_property([](const MWDialogue::StampedJournalEntry& journalEntry) -> std::string_view {
+                      return journalEntry.mText;
+                  });
+            journalEntryBindingsClass["questId"]
+                = sol::readonly_property([](const MWDialogue::StampedJournalEntry& journalEntry) {
+                      return journalEntry.mTopic.serializeText();
+                  });
+            journalEntryBindingsClass["day"] = sol::readonly_property(
+                [](const MWDialogue::StampedJournalEntry& journalEntry) { return journalEntry.mDay; });
+            journalEntryBindingsClass["month"] = sol::readonly_property(
+                [](const MWDialogue::StampedJournalEntry& journalEntry) { return journalEntry.mMonth + 1; });
+            journalEntryBindingsClass["dayOfMonth"] = sol::readonly_property(
+                [](const MWDialogue::StampedJournalEntry& journalEntry) { return journalEntry.mDayOfMonth; });
+        }
 
-    void addJournalEntryBindings(sol::table& playerBindings, sol::state_view lua, const MWBase::Journal* journal)
-    {
-        playerBindings["journal"] = [journal](const Object& player) -> const MWBase::Journal* {
-            verifyPlayer(player);
-            return journal;
-        };
+        void addJournalEntryBindings(sol::table& playerBindings, sol::state_view lua, const MWBase::Journal* journal)
+        {
+            playerBindings["journal"] = [journal](const Object& player) -> const MWBase::Journal* {
+                verifyPlayer(player);
+                return journal;
+            };
 
-        addJournalClassBindings(lua, journal);
-        addJournalClassTopicsListBindings(lua, journal);
-        addJournalClassTopicBindings(lua, journal);
-        addJournalClassTopicEntriesListBindings(lua, journal);
-        addJournalClassTopicEntryBindings(lua, journal);
-        addJournalClassJournalEntriesListBindings(lua, journal);
-        addJournalClassJournalEntryBindings(lua, journal);
+            addJournalClassBindings(lua, journal);
+            addJournalClassTopicsListBindings(lua, journal);
+            addJournalClassTopicBindings(lua, journal);
+            addJournalClassTopicEntriesListBindings(lua, journal);
+            addJournalClassTopicEntryBindings(lua, journal);
+            addJournalClassJournalEntriesListBindings(lua, journal);
+            addJournalClassJournalEntryBindings(lua, journal);
+        }
     }
 
     void addPlayerBindings(sol::table player, const Context& context)
@@ -308,7 +326,7 @@ namespace MWLua
             std::vector<ESM::RefId> ids;
             for (const auto& [id, _] : journal->getQuests())
                 ids.push_back(id);
-            size_t i = 0;
+            std::size_t i = 0;
             return [ids = std::move(ids), i,
                        allowChanges = self.mMutable]() mutable -> sol::optional<std::tuple<std::string, Quest>> {
                 if (i >= ids.size())
@@ -322,13 +340,13 @@ namespace MWLua
         quest[sol::meta_function::to_string]
             = [](const Quest& self) { return "Quest[" + self.mQuestId.serializeText() + "]"; };
 
-        auto getQuestStage = [journal](const Quest& self) -> int {
+        auto getQuestStage = [journal](const Quest& self) -> std::int32_t {
             const MWDialogue::Quest* questPtr = journal->getQuestOrNull(self.mQuestId);
             if (questPtr == nullptr)
                 return 0;
             return journal->getJournalIndex(self.mQuestId);
         };
-        auto setQuestStage = [context](const Quest& self, int stage) {
+        auto setQuestStage = [context](const Quest& self, std::int32_t stage) {
             if (!self.mMutable)
                 throw std::runtime_error("Value can only be changed in global or player scripts!");
             context.mLuaManager->addAction(
@@ -354,7 +372,7 @@ namespace MWLua
                     [q, finished, journal] { journal->getOrStartQuest(q.mQuestId).setFinished(finished); },
                     "setQuestFinishedAction");
             });
-        quest["addJournalEntry"] = [context](const Quest& q, int stage, sol::optional<GObject> actor) {
+        quest["addJournalEntry"] = [context](const Quest& q, std::int32_t stage, sol::optional<GObject> actor) {
             if (!q.mMutable)
                 throw std::runtime_error("Can only be used in global or player scripts!");
             // The journal mwscript function has a try function here, we will make the lua function throw an
@@ -423,11 +441,11 @@ namespace MWLua
             context.mLuaEvents->addMenuEvent({ std::move(eventName), LuaUtil::serialize(eventData) });
         };
 
-        player["getCrimeLevel"] = [](const Object& o) -> int {
+        player["getCrimeLevel"] = [](const Object& o) -> std::int32_t {
             const MWWorld::Class& cls = o.ptr().getClass();
             return cls.getNpcStats(o.ptr()).getBounty();
         };
-        player["setCrimeLevel"] = [](const Object& o, int amount) {
+        player["setCrimeLevel"] = [](const Object& o, std::int32_t amount) {
             verifyPlayer(o);
             if (!o.isGObject())
                 throw std::runtime_error("Only global scripts can change crime level");
@@ -441,34 +459,35 @@ namespace MWLua
         };
 
         player["OFFENSE_TYPE"]
-            = LuaUtil::makeStrictReadOnly(LuaUtil::tableFromPairs<std::string_view, int>(context.sol(),
+            = LuaUtil::makeStrictReadOnly(LuaUtil::tableFromPairs<std::string_view, std::int32_t>(context.sol(),
                 { { "Theft", MWBase::MechanicsManager::OffenseType::OT_Theft },
                     { "Assault", MWBase::MechanicsManager::OffenseType::OT_Assault },
                     { "Murder", MWBase::MechanicsManager::OffenseType::OT_Murder },
                     { "Trespassing", MWBase::MechanicsManager::OffenseType::OT_Trespassing },
                     { "SleepingInOwnedBed", MWBase::MechanicsManager::OffenseType::OT_SleepingInOwnedBed },
                     { "Pickpocket", MWBase::MechanicsManager::OffenseType::OT_Pickpocket } }));
-        player["_runStandardCommitCrime"] = [](const Object& o, const sol::optional<Object> victim, int type,
-                                                std::string_view faction, int arg = 0, bool victimAware = false) {
-            verifyPlayer(o);
-            if (victim.has_value() && !victim->ptrOrEmpty().isEmpty())
-                verifyNpc(victim->ptrOrEmpty().getClass());
-            if (!o.isGObject())
-                throw std::runtime_error("Only global scripts can commit crime");
-            if (type < 0 || type > MWBase::MechanicsManager::OffenseType::OT_Pickpocket)
-                throw std::runtime_error("Invalid offense type");
+        player["_runStandardCommitCrime"]
+            = [](const Object& o, const sol::optional<Object>& victim, std::int32_t type, std::string_view faction,
+                  std::int32_t arg = 0, bool victimAware = false) {
+                  verifyPlayer(o);
+                  if (victim.has_value() && !victim->ptrOrEmpty().isEmpty())
+                      verifyNpc(victim->ptrOrEmpty().getClass());
+                  if (!o.isGObject())
+                      throw std::runtime_error("Only global scripts can commit crime");
+                  if (type < 0 || type > MWBase::MechanicsManager::OffenseType::OT_Pickpocket)
+                      throw std::runtime_error("Invalid offense type");
 
-            ESM::RefId factionId = parseFactionId(faction);
-            // If the faction is provided but not found, error out
-            if (faction != "" && factionId == ESM::RefId())
-                throw std::runtime_error("Faction does not exist");
+                  ESM::RefId factionId = parseFactionId(faction);
+                  // If the faction is provided but not found, error out
+                  if (!faction.empty() && factionId == ESM::RefId())
+                      throw std::runtime_error("Faction does not exist");
 
-            MWWorld::Ptr victimObj = nullptr;
-            if (victim.has_value())
-                victimObj = victim->ptrOrEmpty();
-            return MWBase::Environment::get().getMechanicsManager()->commitCrime(o.ptr(), victimObj,
-                static_cast<MWBase::MechanicsManager::OffenseType>(type), factionId, arg, victimAware);
-        };
+                  MWWorld::Ptr victimObj = nullptr;
+                  if (victim.has_value())
+                      victimObj = victim->ptrOrEmpty();
+                  return MWBase::Environment::get().getMechanicsManager()->commitCrime(o.ptr(), victimObj,
+                      static_cast<MWBase::MechanicsManager::OffenseType>(type), factionId, arg, victimAware);
+              };
 
         player["birthSigns"] = initBirthSignRecordBindings(context);
         player["getBirthSign"] = [](const Object& object) -> std::string {

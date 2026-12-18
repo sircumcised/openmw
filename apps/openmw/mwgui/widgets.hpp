@@ -1,12 +1,12 @@
-#ifndef MWGUI_WIDGETS_H
-#define MWGUI_WIDGETS_H
+#pragma once
 
-#include "../mwmechanics/stat.hpp"
+#include <cstdint>
 
 #include <MyGUI_Delegate.h>
 #include <MyGUI_TextBox.h>
 #include <MyGUI_Widget.h>
 
+#include <apps/openmw/mwmechanics/stat.hpp>
 #include <components/esm/attr.hpp>
 #include <components/esm/refid.hpp>
 #include <components/esm3/effectlist.hpp>
@@ -59,10 +59,10 @@ namespace MWGui
             ESM::RefId mEffectID, mSkill, mAttribute;
 
             // value of -1 here means the value is unavailable
-            int mMagnMin, mMagnMax, mRange, mDuration;
+            std::int32_t mMagnMin, mMagnMax, mRange, mDuration;
 
             // value of 0 -> no area effect
-            int mArea;
+            std::int32_t mArea;
         };
 
         typedef std::vector<SpellEffectParams> SpellEffectList;
@@ -92,7 +92,7 @@ namespace MWGui
             void setStateSelected(bool selected);
 
         protected:
-            virtual ~MWSkill();
+            ~MWSkill() override;
 
             void initialiseOverride() override;
 
@@ -169,15 +169,15 @@ namespace MWGui
              * duration
              * @param various flags, see MWEffectList::EffectFlags
              */
-            void createEffectWidgets(
-                std::vector<MyGUI::Widget*>& effects, MyGUI::Widget* creator, MyGUI::IntCoord& coord, int flags);
+            void createEffectWidgets(std::vector<MyGUI::Widget*>& effects, MyGUI::Widget* creator,
+                MyGUI::IntCoord& coord, std::int32_t flags);
 
             const ESM::RefId& getSpellId() const { return mId; }
 
             void setStateSelected(bool selected);
 
         protected:
-            virtual ~MWSpell();
+            ~MWSpell() override;
 
             void initialiseOverride() override;
 
@@ -200,7 +200,6 @@ namespace MWGui
                 EF_NoTarget = 0x01, // potions have no target (target is always the player)
                 EF_Constant = 0x02, // constant effect means that duration will not be displayed
                 EF_NoMagnitude = 0x04 // ingredients have no magnitude
-
             };
 
             void setEffectList(const SpellEffectList& list);
@@ -215,10 +214,10 @@ namespace MWGui
              * @param various flags, see MWEffectList::EffectFlags
              */
             void createEffectWidgets(std::vector<MyGUI::Widget*>& effects, MyGUI::Widget* creator,
-                MyGUI::IntCoord& coord, bool center, int flags);
+                MyGUI::IntCoord& coord, bool center, std::int32_t flags);
 
         protected:
-            virtual ~MWEffectList();
+            ~MWEffectList() override;
 
             void initialiseOverride() override;
 
@@ -239,24 +238,24 @@ namespace MWGui
 
             void setSpellEffect(const SpellEffectParams& params);
 
-            int getRequestedWidth() const { return mRequestedWidth; }
+            std::int32_t getRequestedWidth() const { return mRequestedWidth; }
 
             void setStateSelected(bool selected);
 
         protected:
-            virtual ~MWSpellEffect();
+            ~MWSpellEffect() override;
 
             void initialiseOverride() override;
 
         private:
-            static constexpr int sIconOffset = 24;
+            static constexpr std::int32_t sIconOffset = 24;
 
             void updateWidgets();
 
             SpellEffectParams mEffectParams;
             MyGUI::ImageBox* mImageWidget;
             MyGUI::TextBox* mTextWidget;
-            int mRequestedWidth;
+            std::int32_t mRequestedWidth;
         };
         typedef MWSpellEffect* MWSpellEffectPtr;
 
@@ -266,19 +265,19 @@ namespace MWGui
         public:
             MWDynamicStat();
 
-            void setValue(int value, int max);
+            void setValue(std::int32_t cur, std::int32_t max);
             void setTitle(std::string_view text);
 
-            int getValue() const { return mValue; }
-            int getMax() const { return mMax; }
+            std::int32_t getValue() const { return mValue; }
+            std::int32_t getMax() const { return mMax; }
 
         protected:
-            virtual ~MWDynamicStat();
+            ~MWDynamicStat() override;
 
             void initialiseOverride() override;
 
         private:
-            int mValue, mMax;
+            std::int32_t mValue, mMax;
             MyGUI::TextBox* mTextWidget;
             MyGUI::ProgressBar* mBarWidget;
             MyGUI::TextBox* mBarTextWidget;
@@ -286,5 +285,3 @@ namespace MWGui
         typedef MWDynamicStat* MWDynamicStatPtr;
     }
 }
-
-#endif

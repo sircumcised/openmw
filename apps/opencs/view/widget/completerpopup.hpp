@@ -1,5 +1,6 @@
-#ifndef CSV_WIDGET_COMPLETERPOPUP_HPP
-#define CSV_WIDGET_COMPLETERPOPUP_HPP
+#pragma once
+
+#include <cstdint>
 
 #include <QListView>
 
@@ -8,10 +9,8 @@ namespace CSVWidget
     class CompleterPopup : public QListView
     {
     public:
-        CompleterPopup(QWidget* parent = nullptr);
+        explicit CompleterPopup(QWidget* parent = nullptr);
 
-        int sizeHintForRow(int row) const override;
+        std::int32_t sizeHintForRow(std::int32_t row) const override;
     };
 }
-
-#endif

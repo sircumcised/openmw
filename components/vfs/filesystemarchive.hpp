@@ -1,11 +1,16 @@
-#ifndef OPENMW_COMPONENTS_RESOURCE_FILESYSTEMARCHIVE_H
-#define OPENMW_COMPONENTS_RESOURCE_FILESYSTEMARCHIVE_H
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <vector>
 
 #include "archive.hpp"
 #include "file.hpp"
 
-#include <filesystem>
-#include <string>
+namespace Loading
+{
+    class Listener;
+}
 
 namespace VFS
 {
@@ -13,11 +18,13 @@ namespace VFS
     class FileSystemArchiveFile : public File
     {
     public:
-        FileSystemArchiveFile(const std::filesystem::path& path);
+        explicit FileSystemArchiveFile(std::filesystem::path path);
 
         Files::IStreamPtr open() override;
 
         std::filesystem::file_time_type getLastModified() const override;
+
+        Result<FileStat, std::error_code> getStat() const override;
 
         std::string getStem() const override;
 
@@ -28,7 +35,11 @@ namespace VFS
     class FileSystemArchive : public Archive
     {
     public:
-        FileSystemArchive(const std::filesystem::path& path);
+        /// @param listener Gets the progress for every file found.
+        /// @param ignoredNames File names skipped while indexing, compared case-insensitively; a name ending in '/'
+        /// names a directory, which is skipped with everything under it.
+        FileSystemArchive(std::filesystem::path path, const std::vector<std::string>& ignoredNames,
+            Loading::Listener* listener = nullptr);
 
         void listResources(FileMap& out) override;
 
@@ -42,5 +53,3 @@ namespace VFS
     };
 
 }
-
-#endif

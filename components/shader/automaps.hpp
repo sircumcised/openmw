@@ -1,10 +1,12 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <osg/Node>
 #include <osg/NodeVisitor>
@@ -32,7 +34,7 @@ namespace Shader
     /// The name a shader reads the texture at `unit` by: its `SceneUtil::TextureType`, or
     /// `diffuseMap` at unit nought where that is neither in `sDefaultTextures` nor
     /// `normalHeightMap`. Good for as long as the state set is.
-    std::string_view textureNameAt(const osg::StateSet& stateSet, const osg::Texture& texture, unsigned int unit);
+    std::string_view textureNameAt(const osg::StateSet& stateSet, const osg::Texture& texture, std::uint32_t unit);
 
     /// `node`'s state set to change: the node's own where it has none yet, and a shallow copy set on
     /// the node where it has one, because that one may be shared or already drawn.
@@ -51,16 +53,20 @@ namespace Shader
         std::string mSpecularMapPattern;
     };
 
+    /// Appends to `into` every file `rules` may lead `diffuse`, a diffuse map's file name, to, whether
+    /// or not one stands there: the files the maps `attachAutoMaps` adds beside it depend on.
+    void appendCompanionPaths(const AutoMapRules& rules, std::string_view diffuse, std::vector<std::string>& into);
+
     /// What `attachAutoMaps` added, with the unit of each map, or -1 where it added none.
     struct AttachedMaps
     {
         const osg::Texture* mNormalMap = nullptr;
-        int mNormalUnit = -1;
+        std::int32_t mNormalUnit = -1;
 
         /// Whether the normal map is the `_nh` file, which carries height in its alpha.
         bool mNormalHeight = false;
 
-        int mSpecularUnit = -1;
+        std::int32_t mSpecularUnit = -1;
     };
 
     /// Adds the maps `diffuseMap`'s file name leads to under `rules`, where the state set has none of
@@ -85,24 +91,21 @@ namespace Shader
 
     /// The texture unit whose coordinate array holds a geometry's tangents, which is where
     /// `ShaderVisitor` puts them and where `SceneUtil::RigGeometry` poses them from.
-    inline constexpr unsigned int sTangentUnit = 7;
+    inline constexpr std::uint32_t sTangentUnit = 7;
 
-    /// The unit whose coordinates `geometry`'s unit `unit` is read through: its own, or unit
-    /// nought's where it has none, or, where unit nought has none either, the first unit that has
-    /// some other than `sTangentUnit`, whose array holds tangents once they are built. Nothing
-    /// where the geometry has no coordinates. The one rule for both renderers:
-    /// `ShaderVisitor::adjustGeometry` binds unit nought's by it, and `MapVisitor` reads a normal
-    /// map's tangents through it.
-    std::optional<unsigned int> coordinatesFor(const osg::Geometry& geometry, unsigned int unit);
+    /// The unit whose coordinates `geometry`'s unit `unit` is read through: its own, or unit nought's,
+    /// or the first other than `sTangentUnit` (whose array holds tangents once built). Nothing where the
+    /// geometry has no coordinates. The one rule for both renderers (`ShaderVisitor::adjustGeometry` and
+    /// `MapVisitor`).
+    std::optional<std::uint32_t> coordinatesFor(const osg::Geometry& geometry, std::uint32_t unit);
 
     /// Builds `geometry`'s tangents at `sTangentUnit` with `osgUtil::TangentSpaceGenerator`, from
     /// the coordinates at `unit`, which the caller found it has.
-    void generateTangents(osg::Geometry& geometry, unsigned int unit);
+    void generateTangents(osg::Geometry& geometry, std::uint32_t unit);
 
-    /// What a renderer that runs no `ShaderVisitor` still needs of it, and nothing else: the
-    /// companion maps, and the tangents a normal map is read through. It visits the state sets the
-    /// shader visitor visits and applies the same rules, so both renderers find the same maps and
-    /// read them through the same tangents.
+    /// What a renderer that runs no `ShaderVisitor` still needs of it: the companion maps and the
+    /// tangents a normal map is read through, by the same rules over the same state sets, so both
+    /// renderers find the same maps.
     class MapVisitor : public osg::NodeVisitor
     {
     public:
@@ -128,6 +131,6 @@ namespace Shader
         /// The unit of the normal map in force at the node being visited, or -1 where there is
         /// none: set by the nearest state set that binds one and carried down to what it shades, as
         /// the shader visitor carries its requirements.
-        int mNormalUnit = -1;
+        std::int32_t mNormalUnit = -1;
     };
 }

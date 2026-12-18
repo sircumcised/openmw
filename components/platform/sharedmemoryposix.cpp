@@ -2,11 +2,13 @@
 
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <fcntl.h>
-#include <sys/mman.h>
+#include <sys/mman.h> // IWYU pragma: keep: shm_open and mmap, which the check maps to no header
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -14,7 +16,7 @@ namespace Platform
 {
     namespace
     {
-        /// A POSIX name begins with a slash. Keep names short: macOS takes 31 characters of one.
+        /// A POSIX name begins with a slash.
         std::string systemName(std::string_view name)
         {
             return "/" + std::string(name);
@@ -29,7 +31,7 @@ namespace Platform
         // **Made afresh and never opened as it stood**: a name an earlier process of this user
         // left is given up and made again, and one another user holds cannot be given up — the
         // directory is sticky — so the second make fails as the first did.
-        int descriptor = shm_open(made.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
+        std::int32_t descriptor = shm_open(made.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
         if (descriptor < 0 && errno == EEXIST && shm_unlink(made.c_str()) == 0)
             descriptor = shm_open(made.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
         if (descriptor < 0)
@@ -55,7 +57,7 @@ namespace Platform
     {
         SharedMemory memory;
         const std::string opened = systemName(name);
-        const int descriptor = shm_open(opened.c_str(), O_RDWR, 0600);
+        const std::int32_t descriptor = shm_open(opened.c_str(), O_RDWR, 0600);
         if (descriptor < 0)
             return memory;
 

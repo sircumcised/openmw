@@ -3,13 +3,13 @@
 #include <cstdint>
 #include <optional>
 
-#include <osg/Vec3f>
 #include <vulkan/vulkan_core.h>
 
 #include <components/rtx/frame/debuglines.hpp>
+#include <components/rtx/frame/exposurerule.hpp>
 #include <components/rtx/frame/reconstruction.hpp>
-#include <components/rtx/frame/sunglare.hpp>
 #include <components/rtx/shaders/visibility.h>
+#include <components/rtx/world/sunglare.hpp>
 #include <components/rtxvulkan/device/memory/growablebuffer.hpp>
 #include <components/rtxvulkan/device/memory/imageuse.hpp>
 
@@ -27,7 +27,9 @@ namespace Rtx
     class GBuffer;
     class GpuTimer;
     class Image;
-    class VisibilityPass;
+    class Uploads;
+    class TraceInputs;
+    class TraceKernels;
     struct TraceResult;
 
     /// What a frame asks of the display chain beyond what a picture inside the interface does:
@@ -35,16 +37,16 @@ namespace Rtx
     /// timer, and cannot be handed any of them. Nothing here is held.
     struct FrameLook
     {
-        /// How the eye scales the frame: adapted off the shown frame at its own rate — from where
-        /// `MeasuredExposure::mStart` says after `loseEye` — or fixed at a scale, or held at the one
-        /// the frame before ended on. A picture is measured off nothing, which
-        /// `ExposurePass::getPictureExposure` says is a buffer of its own.
+        /// How the eye scales the frame: adapted off the shown frame at its own rate, and taken outright from
+        /// the frame after `loseEye`, or fixed at a scale, or held at the one the frame before ended on. A picture is
+        /// measured off nothing, which `ExposurePass::getPictureExposure` says is a buffer of its own.
         ExposureRule mExposure;
 
         /// What a measured eye's scale is offset by, `WorldOptions::mExposureBias`.
         float mExposureBias;
 
-        /// How long since the frame before, which the eye and the glare both ease over.
+        /// How far the world's clock moved since the frame before, which the eye and the glare both ease
+        /// over (`FrameOptions::mWorldSinceLast`).
         float mSeconds;
 
         /// The sun glare fader, laid over the sun's share, which eases at the query's own rate.
@@ -52,9 +54,6 @@ namespace Rtx
 
         /// One over the player's gamma, `ToneConstants::mInverseGamma`.
         float mInverseGamma;
-
-        /// What Night-Eye adds to the ambient, `ToneConstants::mNightEye`.
-        osg::Vec3f mNightEye;
 
         /// Whether the curve dithers its store, `RenderProfile::mDither`.
         bool mDither;
@@ -69,6 +68,10 @@ namespace Rtx
         /// a submit.
         DebugLines mDebug;
         GrowableBuffer& mDebugVertices;
+
+        /// What writes `mDebugVertices`, ordered and deferred ahead of the frame's submit by the
+        /// caller.
+        Uploads& mUploads;
 
         GpuTimer& mTimer;
 
@@ -88,14 +91,10 @@ namespace Rtx
         /// picture's own colour inside the interface.
         HandedImage mShown;
 
-        /// Whether `mShown` is the upscaler's, reconstructed at the pixels' centres, and not the
-        /// trace's own samples: `ToneConstants::mLiftOffset`.
-        bool mUpscaled;
-
         /// How much of the shown frame the picture is, from its corner: the whole of a frame's,
         /// and a picture's own size inside an image that may be larger. The curve encodes as much
         /// of `mTarget` from its corner.
-        VkExtent2D mExtent;
+        VkExtent2D mExtent{};
 
         /// The camera the trace sampled, which the curve and the lines are told.
         const Shaders::VisibilityConstants& mSampled;
@@ -123,7 +122,8 @@ namespace Rtx
         /// @param puffs the trace's own pass, which composites the sprites over what was traced.
         /// @param textureLayout the scene's bindless textures, which the curve samples the star
         ///        sheet out of.
-        DisplayChain(const Device& device, const VisibilityPass& puffs, const SetLayout& textureLayout);
+        DisplayChain(const Device& device, const TraceKernels& kernels, const TraceInputs& inputs,
+            const SetLayout& textureLayout);
 
         /// The lens over `width` by `height`, which is what the frame is by the time the curve
         /// maps it: the upscaler's output where one runs and the trace's own extent where none
@@ -149,10 +149,24 @@ namespace Rtx
         /// The two counts the eye's launch adds to, `SunGlarePass::getCounts`.
         const Buffer& getGlareCounts() const { return mSunGlare.getCounts(); }
 
+        /// What the frame is shown at, ahead of the trace, where `exposure` fixes it (`ExposurePass::recordFixed`): the
+        /// trace shows its glows at the exposure the frame is shown at (`shownWhiteAt`), and a measured or held one is
+        /// the frame before's already.
+        void recordFixedExposure(VkCommandBuffer commands, const ExposureRule& exposure, GpuTimer* timer) const;
+
+        /// What the frame before was shown at (`ExposurePass::getExposure`), which this frame's curve
+        /// writes over after the trace where it measures: what the denoiser holds a firefly's sample against,
+        /// and what the trace shows its glows at. A picture's, one, for a picture inside the interface.
+        const Buffer& getFrameExposure() const { return mExposure.getExposure(); }
+        const Buffer& getPictureExposure() const { return mExposure.getPictureExposure(); }
+
         /// Says the measured exposure and the glare's eased share are worthless, each until the next
         /// frame that eases it: the share eases on every frame, and the exposure only on a frame
         /// that measures. `FramePast::mEyeLost`, and the one route by which the eye hears it.
         void loseEye() { mExposureStale = mGlareStale = true; }
+
+        /// Says the measured exposure alone is worthless, the glare's share kept: `FramePast::mExposureLost`.
+        void loseExposure() { mExposureStale = true; }
 
         /// Records everything from the puffs to the target, and leaves `what.mTarget` as
         /// `what.mLeftAs`. Hands back what the curve mapped: the shown frame with the puffs over it,
@@ -165,7 +179,8 @@ namespace Rtx
         /// which is nearly every frame.
         void recordDebugLines(VkCommandBuffer commands, const Display& what, const FrameLook& look);
 
-        const VisibilityPass& mPuffs;
+        const TraceKernels& mKernels;
+        const TraceInputs& mInputs;
 
         BloomPass mBloom;
         ExposurePass mExposure;

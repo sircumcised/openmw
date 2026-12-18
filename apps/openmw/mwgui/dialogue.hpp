@@ -1,17 +1,18 @@
-#ifndef MWGUI_DIALOGE_H
-#define MWGUI_DIALOGE_H
+#pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
-
-#include "referenceinterface.hpp"
-#include "windowbase.hpp"
-
-#include "bookpage.hpp"
-
-#include "../mwbase/dialoguemanager.hpp"
-#include "../mwdialogue/keywordsearch.hpp"
+#include <utility>
 
 #include <MyGUI_Delegate.h>
+
+#include <apps/openmw/mwbase/dialoguemanager.hpp>
+#include <apps/openmw/mwdialogue/keywordsearch.hpp>
+
+#include "bookpage.hpp"
+#include "referenceinterface.hpp"
+#include "windowbase.hpp"
 
 namespace Gui
 {
@@ -29,7 +30,7 @@ namespace MWGui
         bool mNeedMargin;
 
     public:
-        ResponseCallback(DialogueWindow* win, bool needMargin = true)
+        explicit ResponseCallback(DialogueWindow* win, bool needMargin = true)
             : mWindow(win)
             , mNeedMargin(needMargin)
         {
@@ -43,7 +44,7 @@ namespace MWGui
     class PersuasionDialog : public WindowModal
     {
     public:
-        PersuasionDialog(std::unique_ptr<ResponseCallback> callback);
+        explicit PersuasionDialog(std::unique_ptr<ResponseCallback> callback);
 
         void onOpen() override;
 
@@ -55,23 +56,23 @@ namespace MWGui
     private:
         std::unique_ptr<ResponseCallback> mCallback;
 
-        int mInitialGoldLabelWidth;
-        int mInitialMainWidgetWidth;
+        std::int32_t mInitialGoldLabelWidth;
+        std::int32_t mInitialMainWidgetWidth;
 
-        MyGUI::Button* mCancelButton;
-        MyGUI::Button* mAdmireButton;
-        MyGUI::Button* mIntimidateButton;
-        MyGUI::Button* mTauntButton;
-        MyGUI::Button* mBribe10Button;
-        MyGUI::Button* mBribe100Button;
-        MyGUI::Button* mBribe1000Button;
-        MyGUI::Widget* mActionsBox;
-        Gui::AutoSizedTextBox* mGoldLabel;
+        MyGUI::Button* mCancelButton{};
+        MyGUI::Button* mAdmireButton{};
+        MyGUI::Button* mIntimidateButton{};
+        MyGUI::Button* mTauntButton{};
+        MyGUI::Button* mBribe10Button{};
+        MyGUI::Button* mBribe100Button{};
+        MyGUI::Button* mBribe1000Button{};
+        MyGUI::Widget* mActionsBox{};
+        Gui::AutoSizedTextBox* mGoldLabel{};
 
         std::vector<MyGUI::Button*> mButtons;
-        size_t mControllerFocus = 0;
+        std::size_t mControllerFocus = 0;
 
-        void adjustAction(MyGUI::Widget* action, int& totalHeight);
+        void adjustAction(MyGUI::Widget* action, std::int32_t& totalHeight);
 
         void onCancel(MyGUI::Widget* sender);
         void onPersuade(MyGUI::Widget* sender);
@@ -86,8 +87,8 @@ namespace MWGui
     struct Topic : Link
     {
         MyGUI::delegates::MultiDelegate<const std::string&> eventTopicActivated;
-        Topic(const std::string& id)
-            : mTopicId(id)
+        explicit Topic(std::string id)
+            : mTopicId(std::move(id))
         {
         }
         std::string mTopicId;
@@ -96,12 +97,12 @@ namespace MWGui
 
     struct Choice : Link
     {
-        MyGUI::delegates::MultiDelegate<int> eventChoiceActivated;
-        Choice(int id)
+        MyGUI::delegates::MultiDelegate<std::int32_t> eventChoiceActivated;
+        explicit Choice(std::int32_t id)
             : mChoiceId(id)
         {
         }
-        int mChoiceId;
+        std::int32_t mChoiceId;
         void activated() override;
     };
 
@@ -121,7 +122,7 @@ namespace MWGui
 
     struct Response : DialogueText
     {
-        Response(std::string_view text, std::string_view title = {}, bool needMargin = true);
+        explicit Response(std::string_view text, std::string_view title = {}, bool needMargin = true);
         void write(std::shared_ptr<BookTypesetter> typesetter, const MWDialogue::KeywordSearch& keywordSearch,
             std::unordered_map<std::string, std::unique_ptr<Link>>& topicLinks) const override;
         std::string mTitle;
@@ -130,7 +131,7 @@ namespace MWGui
 
     struct Message : DialogueText
     {
-        Message(std::string_view text);
+        explicit Message(std::string_view text);
         void write(std::shared_ptr<BookTypesetter> typesetter, const MWDialogue::KeywordSearch& keywordSearch,
             std::unordered_map<std::string, std::unique_ptr<Link>>& topicLinks) const override;
     };
@@ -169,15 +170,15 @@ namespace MWGui
         bool isCompanion(const MWWorld::Ptr& actor);
         bool isCompanion();
 
-        void onSelectListItem(const std::string& topic, int id);
+        void onSelectListItem(const std::string& topic);
         void onByeClicked(MyGUI::Widget* sender);
-        void onMouseWheel(MyGUI::Widget* sender, int rel);
+        void onMouseWheel(MyGUI::Widget* sender, std::int32_t rel);
         void onWindowResize(MyGUI::Window* sender);
         void onTopicActivated(const std::string& topicId);
-        void onChoiceActivated(int id);
+        void onChoiceActivated(std::int32_t id);
         void onGoodbyeActivated();
 
-        void onScrollbarMoved(MyGUI::ScrollBar* sender, size_t pos);
+        void onScrollbarMoved(MyGUI::ScrollBar* sender, std::size_t pos);
 
         void updateHistory(bool scrollbar = false);
 
@@ -195,7 +196,7 @@ namespace MWGui
         std::list<std::string> mKeywords;
 
         std::vector<std::unique_ptr<DialogueText>> mHistoryContents;
-        std::vector<std::pair<std::string, int>> mChoices;
+        std::vector<std::pair<std::string, std::int32_t>> mChoices;
         std::vector<BookTypesetter::Style*> mChoiceStyles;
         bool mGoodbye;
 
@@ -206,12 +207,12 @@ namespace MWGui
 
         MWDialogue::KeywordSearch mKeywordSearch;
 
-        BookPage* mHistory;
-        Gui::MWList* mTopicsList;
-        MyGUI::ScrollBar* mScrollBar;
-        MyGUI::ProgressBar* mDispositionBar;
-        MyGUI::TextBox* mDispositionText;
-        MyGUI::Button* mGoodbyeButton;
+        BookPage* mHistory{};
+        Gui::MWList* mTopicsList{};
+        MyGUI::ScrollBar* mScrollBar{};
+        MyGUI::ProgressBar* mDispositionBar{};
+        MyGUI::TextBox* mDispositionText{};
+        MyGUI::Button* mGoodbyeButton{};
 
         PersuasionDialog mPersuasionDialog;
 
@@ -220,11 +221,10 @@ namespace MWGui
         std::unique_ptr<ResponseCallback> mCallback;
         std::unique_ptr<ResponseCallback> mGreetingCallback;
 
-        void setControllerFocus(size_t index, bool focused);
-        size_t mControllerFocus = 0;
-        int mControllerChoice = -1;
+        void setControllerFocus(std::size_t index, bool focused);
+        std::size_t mControllerFocus = 0;
+        std::int32_t mControllerChoice = -1;
 
         void updateTopicFormat();
     };
 }
-#endif

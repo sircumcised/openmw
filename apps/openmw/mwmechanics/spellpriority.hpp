@@ -1,5 +1,6 @@
-#ifndef OPENMW_SPELL_PRIORITY_H
-#define OPENMW_SPELL_PRIORITY_H
+#pragma once
+
+#include <cstdint>
 
 namespace ESM
 {
@@ -23,7 +24,7 @@ namespace MWMechanics
         Target = 0x100
     };
 
-    int getRangeTypes(const ESM::EffectList& effects);
+    std::int32_t getRangeTypes(const ESM::EffectList& effects);
 
     float rateSpell(
         const ESM::Spell* spell, const MWWorld::Ptr& actor, const MWWorld::Ptr& enemy, bool checkMagicka = true);
@@ -38,5 +39,3 @@ namespace MWMechanics
 
     float vanillaRateSpell(const ESM::Spell* spell, const MWWorld::Ptr& actor, const MWWorld::Ptr& enemy);
 }
-
-#endif

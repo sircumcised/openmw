@@ -1,18 +1,21 @@
 #include "maindialog.hpp"
 
+#include <cstdint>
+
 #include <QCloseEvent>
 #include <QDir>
+#include <QIcon>
 #include <QMessageBox>
 #include <QStringList>
 #include <QTime>
 
-#include <components/debug/debugging.hpp>
 #include <components/debug/debuglog.hpp>
+#include <components/dlss/dlss.hpp>
 #include <components/files/configurationmanager.hpp>
-#include <components/files/conversion.hpp>
 #include <components/files/qtconfigpath.hpp>
 #include <components/files/qtconversion.hpp>
 #include <components/misc/helpviewer.hpp>
+#include <components/misc/scalableicon.hpp>
 #include <components/misc/utf8qtextstream.hpp>
 #include <components/settings/settings.hpp>
 #include <components/version/version.hpp>
@@ -29,14 +32,17 @@ namespace
 
 using namespace Process;
 
-void cfgError(const QString& title, const QString& msg)
+namespace
 {
-    QMessageBox msgBox;
-    msgBox.setWindowTitle(title);
-    msgBox.setIcon(QMessageBox::Critical);
-    msgBox.setStandardButtons(QMessageBox::Ok);
-    msgBox.setText(msg);
-    msgBox.exec();
+    void cfgError(const QString& title, const QString& msg)
+    {
+        QMessageBox msgBox;
+        msgBox.setWindowTitle(title);
+        msgBox.setIcon(QMessageBox::Critical);
+        msgBox.setStandardButtons(QMessageBox::Ok);
+        msgBox.setText(msg);
+        msgBox.exec();
+    }
 }
 
 Launcher::MainDialog::MainDialog(const Files::ConfigurationManager& configurationManager, QWidget* parent)
@@ -51,7 +57,7 @@ Launcher::MainDialog::MainDialog(const Files::ConfigurationManager& configuratio
 
     connect(mWizardInvoker->getProcess(), &QProcess::started, this, &MainDialog::wizardStarted);
 
-    connect(mWizardInvoker->getProcess(), qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+    connect(mWizardInvoker->getProcess(), qOverload<std::int32_t, QProcess::ExitStatus>(&QProcess::finished), this,
         &MainDialog::wizardFinished);
 
     buttonBox->button(QDialogButtonBox::Close)->setText(tr("Close"));
@@ -73,11 +79,11 @@ Launcher::MainDialog::MainDialog(const Files::ConfigurationManager& configuratio
 
     createIcons();
 
-    QWidget* spacer = new QWidget();
+    auto* spacer = new QWidget();
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     toolBar->addWidget(spacer);
 
-    QLabel* logo = new QLabel(this);
+    auto* logo = new QLabel(this);
     logo->setPixmap(QIcon(":/images/openmw-header.png").pixmap(QSize(294, 64)));
     toolBar->addWidget(logo);
     toolBar->setStyleSheet(toolBarStyle);
@@ -103,8 +109,13 @@ bool Launcher::MainDialog::event(QEvent* event)
 
 void Launcher::MainDialog::createIcons()
 {
-    if (!QIcon::hasThemeIcon("document-new"))
-        QIcon::setThemeName("fallback");
+    // The launcher's own glyphs on every system, in the look's ink: a system's theme draws its icons for
+    // its own scheme, which is not the look's.
+    QIcon::setThemeName("fallback");
+    dataAction->setIcon(Misc::ScalableIcon::load(":/icons/pages/data.svg"));
+    graphicsAction->setIcon(Misc::ScalableIcon::load(":/icons/pages/display.svg"));
+    settingsAction->setIcon(Misc::ScalableIcon::load(":/icons/pages/settings.svg"));
+    importAction->setIcon(Misc::ScalableIcon::load(":/icons/pages/import.svg"));
 
     connect(dataAction, &QAction::triggered, this, &MainDialog::enableDataPage);
     connect(graphicsAction, &QAction::triggered, this, &MainDialog::enableGraphicsPage);
@@ -119,7 +130,8 @@ void Launcher::MainDialog::createPages()
         return;
 
     mDataFilesPage = new DataFilesPage(mCfgMgr, mGameSettings, mLauncherSettings, this);
-    mGraphicsPage = new GraphicsPage(this);
+    mGraphicsPage
+        = new GraphicsPage(DlssLibrary::foldersIn(mCfgMgr.getUserLocalDataPath(), mCfgMgr.getLocalPath()), this);
     mImportPage = new ImportPage(mCfgMgr, mGameSettings, mLauncherSettings, this);
     mSettingsPage = new SettingsPage(mCfgMgr, mGameSettings, this);
 
@@ -200,22 +212,15 @@ Launcher::FirstRunDialogResult Launcher::MainDialog::showFirstRunDialog()
 void Launcher::MainDialog::setVersionLabel()
 {
     // Add version information to bottom of the window
-    QString revision(QString::fromUtf8(Version::getCommitHash().data(), Version::getCommitHash().size()));
-    QString tag(QString::fromUtf8(Version::getTagHash().data(), Version::getTagHash().size()));
-
     versionLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    if (!Version::getVersion().empty() && (revision.isEmpty() || revision == tag))
-        versionLabel->setText(
-            tr("OpenMW %1 release").arg(QString::fromUtf8(Version::getVersion().data(), Version::getVersion().size())));
-    else
-        versionLabel->setText(tr("OpenMW development (%1)").arg(revision.left(10)));
+    versionLabel->setText(QString::fromStdString(Version::getOpenmwVersionDescription()));
 
     // Add the compile date and time
     auto compileDate = QLocale(QLocale::C).toDate(QString(__DATE__).simplified(), QLatin1String("MMM d yyyy"));
     auto compileTime = QLocale(QLocale::C).toTime(QString(__TIME__).simplified(), QLatin1String("hh:mm:ss"));
     versionLabel->setToolTip(tr("Compiled on %1 %2")
-                                 .arg(QLocale::system().toString(compileDate, QLocale::LongFormat),
-                                     QLocale::system().toString(compileTime, QLocale::ShortFormat)));
+            .arg(QLocale::system().toString(compileDate, QLocale::LongFormat),
+                QLocale::system().toString(compileTime, QLocale::ShortFormat)));
 }
 
 bool Launcher::MainDialog::setup()
@@ -615,7 +620,7 @@ void Launcher::MainDialog::wizardStarted()
     hide();
 }
 
-void Launcher::MainDialog::wizardFinished(int exitCode, QProcess::ExitStatus exitStatus)
+void Launcher::MainDialog::wizardFinished(std::int32_t exitCode, QProcess::ExitStatus exitStatus)
 {
     if (exitCode != 0 || exitStatus == QProcess::CrashExit)
         return qApp->quit();

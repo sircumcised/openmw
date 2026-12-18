@@ -24,8 +24,7 @@
   trial & error.  See http://en.uesp.net/wiki for details.
 
 */
-#ifndef ESM4_WRLD_H
-#define ESM4_WRLD_H
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -68,20 +67,6 @@ namespace ESM4
             // cc9cii: 0x80 == needs water adjustment? Set for WastelandNV
         };
 
-        struct REFRcoord
-        {
-            ESM::FormId formId;
-            std::int16_t unknown1;
-            std::int16_t unknown2;
-        };
-
-        struct RNAMstruct
-        {
-            std::int16_t unknown1;
-            std::int16_t unknown2;
-            std::vector<REFRcoord> refrs;
-        };
-
         // Map size struct, either 16 (old format) or 28 (new format) byte structure
         struct Map
         {
@@ -97,34 +82,34 @@ namespace ESM4
         };
 
         ESM::FormId mId; // from the header
-        std::uint32_t mFlags; // from the header, see enum type RecordFlag for details
+        std::uint32_t mFlags{}; // from the header, see enum type RecordFlag for details
         ESM::GameFormat mGameFormat = ESM::GameFormat::Unknown; // assumed per-file from context clues
 
         std::string mEditorId;
         std::string mFullName;
         ESM::FormId mParent; // parent worldspace formid
-        std::uint8_t mWorldFlags;
+        std::uint8_t mWorldFlags{};
         ESM::FormId mClimate;
         ESM::FormId mWater;
-        float mLandLevel;
-        float mWaterLevel;
+        float mLandLevel{};
+        float mWaterLevel{};
 
-        Map mMap;
+        Map mMap{};
 
-        std::int32_t mMinX;
-        std::int32_t mMinY;
-        std::int32_t mMaxX;
-        std::int32_t mMaxY;
+        std::int32_t mMinX{};
+        std::int32_t mMinY{};
+        std::int32_t mMaxX{};
+        std::int32_t mMaxY{};
 
         // ------ TES4 only -----
 
-        std::int32_t mSound; // 0 = no record, 1 = Public, 2 = Dungeon
+        std::int32_t mSound{}; // 0 = no record, 1 = Public, 2 = Dungeon
         std::string mMapFile;
 
         // ------ TES5 only -----
 
-        Grid mCenterCell;
-        RNAMstruct mData;
+        Grid mCenterCell{};
+        std::vector<ESM::FormId> mLargeReferences; // refs kept at full LOD for a longer distance
 
         // ----------------------
         ESM::FormId mMusic;
@@ -140,5 +125,3 @@ namespace ESM4
         static constexpr ESM::RecNameInts sRecordId = ESM::REC_WRLD4;
     };
 }
-
-#endif // ESM4_WRLD_H

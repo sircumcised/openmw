@@ -1,18 +1,18 @@
 #include "globalscripts.hpp"
 
+#include <cstddef>
+#include <cstdint>
+
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/scriptmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/worldmodel.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/esmwriter.hpp>
 #include <components/esm3/globalscript.hpp>
 #include <components/esm3/loadscpt.hpp>
 #include <components/esm3/loadsscr.hpp>
-#include <components/misc/strings/lower.hpp>
-
-#include "../mwworld/esmstore.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/scriptmanager.hpp"
-#include "../mwbase/world.hpp"
-#include "../mwworld/worldmodel.hpp"
 
 #include "interpretercontext.hpp"
 
@@ -73,7 +73,7 @@ namespace
         const MWWorld::Ptr& mPtr;
 
     public:
-        MatchPtrVisitor(const MWWorld::Ptr& ptr)
+        explicit MatchPtrVisitor(const MWWorld::Ptr& ptr)
             : mPtr(ptr)
         {
         }
@@ -196,28 +196,27 @@ namespace MWScript
 
         scripts.emplace_back(ESM::RefId::stringRefId("main"));
 
-        for (MWWorld::Store<ESM::StartScript>::iterator iter = mStore.get<ESM::StartScript>().begin();
-             iter != mStore.get<ESM::StartScript>().end(); ++iter)
+        for (const auto& entry : mStore.get<ESM::StartScript>())
         {
-            scripts.push_back(iter->mId);
+            scripts.push_back(entry.mId);
         }
 
         // add scripts
-        for (auto iter(scripts.begin()); iter != scripts.end(); ++iter)
+        for (auto& script : scripts)
         {
             try
             {
-                addScript(*iter);
+                addScript(script);
             }
             catch (const std::exception& exception)
             {
-                Log(Debug::Error) << "Failed to add start script " << *iter << " because an exception has "
+                Log(Debug::Error) << "Failed to add start script " << script << " because an exception has "
                                   << "been thrown: " << exception.what();
             }
         }
     }
 
-    size_t GlobalScripts::countSavedGameRecords() const
+    std::size_t GlobalScripts::countSavedGameRecords() const
     {
         return mScripts.size();
     }
@@ -240,7 +239,7 @@ namespace MWScript
         }
     }
 
-    bool GlobalScripts::readRecord(ESM::ESMReader& reader, uint32_t type)
+    bool GlobalScripts::readRecord(ESM::ESMReader& reader, std::uint32_t type)
     {
         if (type == ESM::REC_GSCR)
         {

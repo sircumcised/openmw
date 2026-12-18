@@ -26,8 +26,11 @@
 */
 #include "loadrefr.hpp"
 
+#include <cmath>
+#include <cstdint>
 #include <stdexcept>
 
+#include "common.hpp"
 #include "reader.hpp"
 // #include "writer.hpp"
 
@@ -36,6 +39,7 @@ void ESM4::Reference::load(ESM4::Reader& reader)
     mId = reader.hdr().record.getFormId();
     reader.adjustFormId(mId);
     mFlags = reader.hdr().record.flags;
+    mGameFormat = reader.gameFormat();
     mParent = reader.currCell();
 
     ESM::FormId mid;
@@ -65,6 +69,13 @@ void ESM4::Reference::load(ESM4::Reader& reader)
             case ESM::fourCC("XSCL"):
                 reader.get(mScale);
                 break;
+            case ESM::fourCC("XSRF"): // FNV special rendering flags
+            {
+                std::uint32_t flags = 0;
+                reader.get(flags);
+                mIsImposter = (flags & 0x2) != 0; // others unknown
+                break;
+            }
             case ESM::fourCC("XOWN"):
             {
                 switch (subHdr.dataSize)
@@ -75,7 +86,7 @@ void ESM4::Reference::load(ESM4::Reader& reader)
                     case 12:
                     {
                         reader.getFormId(mOwner);
-                        std::uint32_t dummy;
+                        std::uint32_t dummy = 0;
                         reader.get(dummy); // Unknown
                         reader.get(dummy); // No crime flag, FO4
                         break;
@@ -130,14 +141,14 @@ void ESM4::Reference::load(ESM4::Reader& reader)
                 // 1 or 4 bytes
                 if (subHdr.dataSize == 1)
                 {
-                    uint8_t data;
+                    std::uint8_t data = 0;
                     reader.get(data);
                     // std::cout << "REFR XSED " << std::hex << (int)data << std::endl;
                     break;
                 }
                 else if (subHdr.dataSize == 4)
                 {
-                    uint32_t data;
+                    std::uint32_t data = 0;
                     reader.get(data);
                     // std::cout << "REFR XSED " << std::hex << (int)data << std::endl;
                     break;
@@ -147,21 +158,16 @@ void ESM4::Reference::load(ESM4::Reader& reader)
                 reader.skipSubRecordData();
                 break;
             }
-            case ESM::fourCC("XLOD"):
+            case ESM::fourCC("XLOD"): // only TES4 and FO3
             {
-                // 12 bytes
+                // Seems to be terrain normals. xEdit calls them "Distant LOD DATA" with unknown fields.
+                // Not used in xLODGen, and changes don't produce any observable difference in-game.
                 if (subHdr.dataSize == 12)
                 {
-                    float data, data2, data3;
+                    float data = NAN, data2 = NAN, data3 = NAN;
                     reader.get(data);
                     reader.get(data2);
                     reader.get(data3);
-                    // bool hasVisibleWhenDistantFlag = (mFlags & 0x00008000) != 0; // currently unused
-                    //  some are trees, e.g. 000E03B6, mBaseObj 00022F32, persistent, visible when distant
-                    //  some are doors, e.g. 000270F7, mBaseObj 000CD338, persistent, initially disabled
-                    //  (this particular one is an Oblivion Gate)
-                    // std::cout << "REFR XLOD " << std::hex << (int)data << " " << (int)data2 << " " << (int)data3 <<
-                    // std::endl;
                     break;
                 }
                 // std::cout << "REFR XLOD dataSize: " << subHdr.dataSize << std::endl;// FIXME
@@ -172,7 +178,7 @@ void ESM4::Reference::load(ESM4::Reader& reader)
             {
                 if (subHdr.dataSize == 4)
                 {
-                    uint32_t data;
+                    std::uint32_t data = 0;
                     reader.get(data);
                     // std::cout << "REFR XACT " << std::hex << (int)data << std::endl;
                     break;
@@ -227,7 +233,7 @@ void ESM4::Reference::load(ESM4::Reader& reader)
             }
             case ESM::fourCC("CNAM"):
                 reader.getFormId(mAudioLocation);
-                break; // FONV
+                break; // FNV
             case ESM::fourCC("XRDO"): // FO3
             {
                 // FIXME: completely different meaning in FO4
@@ -247,25 +253,35 @@ void ESM4::Reference::load(ESM4::Reader& reader)
             }
             case ESM::fourCC("XLOC"):
             {
+                if (subHdr.dataSize != 12 && subHdr.dataSize < 16)
+                {
+                    reader.skipSubRecordData();
+                    break;
+                }
                 mIsLocked = true;
-                std::int8_t dummy; // FIXME: very poor code
-
                 reader.get(mLockLevel);
-                reader.get(dummy);
-                reader.get(dummy);
-                reader.get(dummy);
-                ESM::FormId keyForm;
-                reader.getFormId(keyForm);
-                mKey = keyForm;
-                reader.get(dummy); // flag?
-                reader.get(dummy);
-                reader.get(dummy);
-                reader.get(dummy);
-                if (subHdr.dataSize == 16)
-                    reader.skipSubRecordData(4); // Oblivion (sometimes), flag?
-                else if (subHdr.dataSize == 20) // Skyrim, FO3
-                    reader.skipSubRecordData(8); // flag?
+                reader.skipSubRecordData(3); // unused
+                reader.getFormId(mKey);
 
+                std::uint8_t flags = 0;
+                if (mGameFormat == ESM::GameFormat::TES4)
+                {
+                    if (subHdr.dataSize >= 16)
+                        reader.skipSubRecordData(4);
+                    reader.get(flags);
+                    reader.skipSubRecordData(3); // unused
+                }
+                else
+                {
+                    reader.get(flags);
+                    reader.skipSubRecordData(3); // unused
+                    if (subHdr.dataSize >= 16)
+                        reader.skipSubRecordData(4);
+                }
+                mIsLeveledLock = (flags & 0x04) != 0; // other values unknown
+
+                if (subHdr.dataSize > 16)
+                    reader.skipSubRecordData(subHdr.dataSize - 16u); // unknown
                 break;
             }
             case ESM::fourCC("XCNT"):
@@ -334,17 +350,16 @@ void ESM4::Reference::load(ESM4::Reader& reader)
             case ESM::fourCC("XCLP"): // FO3
             case ESM::fourCC("SCDA"): // FO3
             case ESM::fourCC("RCLR"): // FO3
-            case ESM::fourCC("BNAM"): // FONV
-            case ESM::fourCC("MMRK"): // FONV
-            case ESM::fourCC("MNAM"): // FONV
-            case ESM::fourCC("NNAM"): // FONV
-            case ESM::fourCC("XATO"): // FONV
-            case ESM::fourCC("SCRV"): // FONV
-            case ESM::fourCC("SCVR"): // FONV
-            case ESM::fourCC("SLSD"): // FONV
-            case ESM::fourCC("XSRF"): // FONV
-            case ESM::fourCC("XSRD"): // FONV
-            case ESM::fourCC("WMI1"): // FONV
+            case ESM::fourCC("BNAM"): // FNV
+            case ESM::fourCC("MMRK"): // FNV
+            case ESM::fourCC("MNAM"): // FNV
+            case ESM::fourCC("NNAM"): // FNV
+            case ESM::fourCC("XATO"): // FNV
+            case ESM::fourCC("SCRV"): // FNV
+            case ESM::fourCC("SCVR"): // FNV
+            case ESM::fourCC("SLSD"): // FNV
+            case ESM::fourCC("XSRD"): // FNV
+            case ESM::fourCC("WMI1"): // FNV
             case ESM::fourCC("XLRL"): // Unofficial Skyrim Patch
             case ESM::fourCC("XASP"): // FO4
             case ESM::fourCC("XATP"): // FO4
@@ -369,6 +384,12 @@ void ESM4::Reference::load(ESM4::Reader& reader)
     }
     // if (mFormId == 0x0016B74B) // base is TACT vCasinoUltraLuxeRadio in cell ULCasino
     // std::cout << "REFR SCRO " << formIdToString(sid) << std::endl;
+}
+
+bool ESM4::Reference::isFlaggedHasFullLOD() const
+{
+    return (mGameFormat == ESM::GameFormat::TES5 || mGameFormat == ESM::GameFormat::FO4)
+        && (mFlags & ESM4::Rec_HasFullLOD) != 0;
 }
 
 // void ESM4::Reference::save(ESM4::Writer& writer) const

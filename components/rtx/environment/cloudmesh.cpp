@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -134,13 +135,13 @@ namespace Rtx
             double middleV = 0.0;
             for (std::size_t i = 0; i < placed.size(); ++i)
             {
-                middleX += double(placed[i].x());
-                middleY += double(placed[i].y());
-                middleU += double(coords[i].x());
-                middleV += double(coords[i].y());
+                middleX += static_cast<double>(placed[i].x());
+                middleY += static_cast<double>(placed[i].y());
+                middleU += static_cast<double>(coords[i].x());
+                middleV += static_cast<double>(coords[i].y());
             }
 
-            const double taken = double(placed.size());
+            const auto taken = static_cast<double>(placed.size());
             middleX /= taken;
             middleY /= taken;
             middleU /= taken;
@@ -156,10 +157,10 @@ namespace Rtx
 
             for (std::size_t i = 0; i < placed.size(); ++i)
             {
-                const double x = double(placed[i].x()) - middleX;
-                const double y = double(placed[i].y()) - middleY;
-                const double u = double(coords[i].x()) - middleU;
-                const double v = double(coords[i].y()) - middleV;
+                const double x = static_cast<double>(placed[i].x()) - middleX;
+                const double y = static_cast<double>(placed[i].y()) - middleY;
+                const double u = static_cast<double>(coords[i].x()) - middleU;
+                const double v = static_cast<double>(coords[i].y()) - middleV;
 
                 xx += x * x;
                 xy += x * y;
@@ -200,7 +201,7 @@ namespace Rtx
                 const float radius = std::hypot(placed[i].x(), placed[i].y());
                 const std::size_t band = alphas[i] >= 1.0f ? 0u : alphas[i] > 0.0f ? 1u : 2u;
 
-                reach[band] = std::max(reach[band], radius);
+                reach[static_cast<std::int32_t>(band)] = std::max(reach[static_cast<std::int32_t>(band)], radius);
             }
 
             // A band nobody painted reaches no further than the one inside it, which collapses its
@@ -232,18 +233,19 @@ namespace Rtx
             return CloudShell{};
 
         return CloudShell{
-            .mTiles = osg::Vec2f(float(surface->mHeight * std::abs(*rate)), float(surface->mHeight * *rate)),
-            .mCurvature = float(surface->mCurvature * surface->mHeight),
-            .mRings = fadeRadii(read.mPlaced, read.mAlphas) * float(std::abs(*rate)),
+            .mTiles = osg::Vec2f(
+                static_cast<float>(surface->mHeight * std::abs(*rate)), static_cast<float>(surface->mHeight * *rate)),
+            .mCurvature = static_cast<float>(surface->mCurvature * surface->mHeight),
+            .mRings = fadeRadii(read.mPlaced, read.mAlphas) * static_cast<float>(std::abs(*rate)),
         };
     }
 
-    Misc::Result<CloudShell, std::string> readCloudShell(Resource::SceneManager& scenes, VFS::Path::NormalizedView mesh)
+    Result<CloudShell, std::string> readCloudShell(Resource::SceneManager& scenes, VFS::Path::NormalizedView mesh)
     {
         // A gap in the content is refused rather than read as a mesh that hangs no layer, as
         // `readNightSky` refuses its.
         if (!scenes.getVFS()->exists(mesh))
-            return Misc::Err{ "the archives hold no such file" };
+            return Err{ "the archives hold no such file" };
 
         return readCloudShell(*scenes.getTemplate(mesh, false));
     }

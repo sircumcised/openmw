@@ -1,9 +1,8 @@
-#ifndef OPENMW_COMPONENTS_LUA_LUASTATEPTR_H
-#define OPENMW_COMPONENTS_LUA_LUASTATEPTR_H
-
-#include <sol/state.hpp>
+#pragma once
 
 #include <memory>
+
+#include <sol/state.hpp>
 
 namespace LuaUtil
 {
@@ -14,5 +13,3 @@ namespace LuaUtil
 
     using LuaStatePtr = std::unique_ptr<lua_State, CloseLuaState>;
 }
-
-#endif

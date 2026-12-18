@@ -1,22 +1,15 @@
 #include "scenewidget.hpp"
 
-#include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <exception>
-#include <thread>
+#include <limits>
 
 #include <QLayout>
 #include <QMouseEvent>
 #include <QSurfaceFormat>
-
-#include <apps/opencs/model/prefs/category.hpp>
-#include <apps/opencs/model/prefs/setting.hpp>
-
-#include <osgQt/CompositeOsgRenderer.hpp>
-#include <osgQt/osgQOpenGLWidget.hpp>
-
 #include <osg/Array>
 #include <osg/Camera>
-#include <osg/DisplaySettings>
 #include <osg/GL>
 #include <osg/Geometry>
 #include <osg/GraphicsContext>
@@ -29,17 +22,21 @@
 #include <osg/Vec3>
 #include <osg/Vec4>
 #include <osg/Vec4ub>
-#include <osg/View>
 #include <osg/Viewport>
-
 #include <osgGA/EventQueue>
 #include <osgGA/GUIEventAdapter>
-
+#include <osgQt/CompositeOsgRenderer.hpp>
+#include <osgQt/osgQOpenGLWidget.hpp>
 #include <osgViewer/GraphicsWindow>
 #include <osgViewer/View>
 #include <osgViewer/ViewerBase>
 #include <osgViewer/ViewerEventHandlers>
 
+#include <apps/opencs/model/prefs/category.hpp>
+#include <apps/opencs/model/prefs/setting.hpp>
+#include <apps/opencs/model/prefs/shortcut.hpp>
+#include <apps/opencs/model/prefs/state.hpp>
+#include <apps/opencs/view/widget/scenetoolmode.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/misc/constants.hpp>
 #include <components/resource/resourcesystem.hpp>
@@ -47,15 +44,9 @@
 #include <components/sceneutil/glextensions.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/material.hpp>
-#include <components/sceneutil/serialize.hpp>
 #include <components/sceneutil/stateupdater.hpp>
 #include <components/sceneutil/texmat.hpp>
 #include <components/shader/removedalphafunc.hpp>
-
-#include "../widget/scenetoolmode.hpp"
-
-#include "../../model/prefs/shortcut.hpp"
-#include "../../model/prefs/state.hpp"
 
 #include "cameracontroller.hpp"
 #include "mask.hpp"
@@ -65,7 +56,7 @@ namespace
     class DayNightSwitchVisitor : public osg::NodeVisitor
     {
     public:
-        DayNightSwitchVisitor(int index)
+        explicit DayNightSwitchVisitor(std::int32_t index)
             : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
             , mIndex(index)
         {
@@ -73,16 +64,16 @@ namespace
 
         void apply(osg::Switch& switchNode) override
         {
-            constexpr unsigned noIndex = static_cast<unsigned>(-1);
+            constexpr auto noIndex = static_cast<std::uint32_t>(-1);
 
-            unsigned initialIndex = noIndex;
+            std::uint32_t initialIndex = noIndex;
             if (!switchNode.getUserValue("initialIndex", initialIndex))
             {
-                for (size_t i = 0; i < switchNode.getValueList().size(); ++i)
+                for (std::size_t i = 0; i < switchNode.getValueList().size(); ++i)
                 {
                     if (switchNode.getValueList()[i])
                     {
-                        initialIndex = static_cast<unsigned>(i);
+                        initialIndex = static_cast<std::uint32_t>(i);
                         break;
                     }
                 }
@@ -94,7 +85,7 @@ namespace
             if (CSMPrefs::get()["Rendering"]["scene-day-night-switch-nodes"].isTrue())
             {
                 if (switchNode.getName() == Constants::NightDayLabel)
-                    switchNode.setSingleChildOn(mIndex);
+                    switchNode.setSingleChildOn(static_cast<std::uint32_t>(mIndex));
             }
             else if (initialIndex != noIndex)
             {
@@ -105,7 +96,7 @@ namespace
         }
 
     private:
-        int mIndex;
+        std::int32_t mIndex;
     };
 }
 
@@ -113,12 +104,10 @@ namespace CSVRender
 {
 
     RenderWidget::RenderWidget(
-        std::shared_ptr<Resource::ResourceSystem> resourceSystem, QWidget* parent, Qt::WindowFlags f)
+        const std::shared_ptr<Resource::ResourceSystem>& resourceSystem, QWidget* parent, Qt::WindowFlags f)
         : QWidget(parent, f)
         , mRootNode(nullptr)
     {
-        SceneUtil::registerSerializers(false);
-
         mView = new osgViewer::View;
 
         mWidget = new osgQOpenGLWidget(this);
@@ -137,7 +126,7 @@ namespace CSVRender
 
         mRenderer->setRealizeOperation(new SceneUtil::GetGLExtensionsOperation());
 
-        int frameRateLimit = CSMPrefs::get()["Rendering"]["framerate-limit"].toInt();
+        std::int32_t frameRateLimit = CSMPrefs::get()["Rendering"]["framerate-limit"].toInt();
         mRenderer->setRunMaxFrameRate(frameRateLimit);
         mRenderer->setUseConfigureAffinity(false);
 
@@ -219,7 +208,7 @@ namespace CSVRender
         mView->requestRedraw();
     }
 
-    void RenderWidget::setVisibilityMask(unsigned int mask)
+    void RenderWidget::setVisibilityMask(std::uint32_t mask)
     {
         mView->getCamera()->setCullMask(mask | Mask_ParticleSystem | Mask_Lighting);
     }
@@ -231,8 +220,7 @@ namespace CSVRender
 
     void RenderWidget::toggleRenderStats()
     {
-        osgViewer::GraphicsWindow* window
-            = static_cast<osgViewer::GraphicsWindow*>(mView->getCamera()->getGraphicsContext());
+        auto* window = static_cast<osgViewer::GraphicsWindow*>(mView->getCamera()->getGraphicsContext());
 
         window->getEventQueue()->keyPress(osgGA::GUIEventAdapter::KEY_S);
         window->getEventQueue()->keyRelease(osgGA::GUIEventAdapter::KEY_S);
@@ -295,11 +283,11 @@ namespace CSVRender
         connect(mRenderer, &CompositeOsgRenderer::simulationUpdated, this, &SceneWidget::update);
 
         // Shortcuts
-        CSMPrefs::Shortcut* focusToolbarShortcut = new CSMPrefs::Shortcut("scene-focus-toolbar", this);
+        auto* focusToolbarShortcut = new CSMPrefs::Shortcut("scene-focus-toolbar", this);
         connect(
             focusToolbarShortcut, qOverload<>(&CSMPrefs::Shortcut::activated), this, &SceneWidget::focusToolbarRequest);
 
-        CSMPrefs::Shortcut* renderStatsShortcut = new CSMPrefs::Shortcut("scene-render-stats", this);
+        auto* renderStatsShortcut = new CSMPrefs::Shortcut("scene-render-stats", this);
         connect(
             renderStatsShortcut, qOverload<>(&CSMPrefs::Shortcut::activated), this, &SceneWidget::toggleRenderStats);
     }
@@ -338,11 +326,16 @@ namespace CSVRender
 
         geometry->addPrimitiveSet(primitives);
 
+        // Opaque, as the 1.0f the colours were written with before they became bytes meant, and not 1 of 255.
+        const auto opaqueBytes = [](const QColor& colour) {
+            return osg::Vec4ub(static_cast<std::uint8_t>(colour.red()), static_cast<std::uint8_t>(colour.green()),
+                static_cast<std::uint8_t>(colour.blue()), std::numeric_limits<std::uint8_t>::max());
+        };
         osg::ref_ptr<osg::Vec4ubArray> colours = new osg::Vec4ubArray;
-        colours->push_back(osg::Vec4ub(gradientColour.red(), gradientColour.green(), gradientColour.blue(), 1.0f));
-        colours->push_back(osg::Vec4ub(gradientColour.red(), gradientColour.green(), gradientColour.blue(), 1.0f));
-        colours->push_back(osg::Vec4ub(bgColour.red(), bgColour.green(), bgColour.blue(), 1.0f));
-        colours->push_back(osg::Vec4ub(bgColour.red(), bgColour.green(), bgColour.blue(), 1.0f));
+        colours->push_back(opaqueBytes(gradientColour));
+        colours->push_back(opaqueBytes(gradientColour));
+        colours->push_back(opaqueBytes(bgColour));
+        colours->push_back(opaqueBytes(bgColour));
 
         geometry->setColorArray(colours, osg::Array::BIND_PER_VERTEX);
 
@@ -369,7 +362,7 @@ namespace CSVRender
 
         osg::ref_ptr<osg::Geometry> gradientQuad = createGradientRectangle(bgColour, gradientColour);
 
-        camera->addChild(std::move(gradientQuad));
+        camera->addChild(gradientQuad);
         return camera;
     }
 
@@ -382,7 +375,7 @@ namespace CSVRender
 
     void SceneWidget::setLighting(LightingMode mode)
     {
-        int index = 0;
+        std::int32_t index = 0;
         osg::Vec4f ambient(mDefaultAmbient);
         osg::Vec4f diffuse(1.f, 1.f, 1.f, 1.f);
 
@@ -479,7 +472,7 @@ namespace CSVRender
 
     CSVWidget::SceneToolMode* SceneWidget::makeLightingSelector(CSVWidget::SceneToolbar* parent)
     {
-        CSVWidget::SceneToolMode* tool = new CSVWidget::SceneToolMode(parent, "Lighting Mode");
+        auto* tool = new CSVWidget::SceneToolMode(parent, "Lighting Mode");
 
         /// \todo replace icons
         tool->addButton(":scenetoolbar/day", "day",
@@ -518,7 +511,8 @@ namespace CSVRender
     void SceneWidget::mouseMoveEvent(QMouseEvent* event)
     {
         QPointF pos = event->position();
-        mCurrentCamControl->handleMouseMoveEvent(pos.x() - mPrevMouse.x(), pos.y() - mPrevMouse.y());
+        mCurrentCamControl->handleMouseMoveEvent(
+            static_cast<std::int32_t>(pos.x() - mPrevMouse.x()), static_cast<std::int32_t>(pos.y() - mPrevMouse.y()));
 
         mPrevMouse = pos;
     }
@@ -555,7 +549,7 @@ namespace CSVRender
             osg::MatrixList worldMats = mSelectionMarkerNode->getWorldMatrices();
             if (!worldMats.empty())
             {
-                osg::Matrixd markerWorldMat = worldMats[0];
+                const osg::Matrixd& markerWorldMat = worldMats[0];
 
                 osg::Vec3f eye, _;
                 mView->getCamera()->getViewMatrix().getLookAt(eye, _, _);
@@ -570,7 +564,7 @@ namespace CSVRender
                     mSelectionMarkerNode->setAttitude(current * osg::Quat(osg::PI, osg::Vec3f(0, 0, 1)));
                 }
 
-                float distance = (markerWorldMat.getTrans() - eye).length();
+                float distance = static_cast<float>((markerWorldMat.getTrans() - eye).length());
                 float scale = std::max(distance / 75.0f, 1.0f);
                 mSelectionMarkerNode->setScale(osg::Vec3(scale, scale, scale));
             }
@@ -651,8 +645,9 @@ namespace CSVRender
 
         if (CSMPrefs::get()["Rendering"]["camera-ortho"].isTrue())
         {
-            const float size = CSMPrefs::get()["Rendering"]["camera-ortho-size"].toInt();
-            const float aspect = overrideAspect >= 0.0 ? overrideAspect : (width() / static_cast<double>(height()));
+            const float size = static_cast<float>(CSMPrefs::get()["Rendering"]["camera-ortho-size"].toInt());
+            const auto aspect = static_cast<float>(
+                overrideAspect >= 0.0 ? overrideAspect : (width() / static_cast<double>(height())));
             const float halfH = size * 10.0f;
             const float halfW = halfH * aspect;
 
@@ -664,7 +659,7 @@ namespace CSVRender
                 static_cast<double>(width()) / static_cast<double>(height()), nearDist, farDist);
         }
 
-        mSharedUniformStateUpdater->setScreenRes(width(), height());
+        mSharedUniformStateUpdater->setScreenRes(static_cast<float>(width()), static_cast<float>(height()));
         mSharedUniformStateUpdater->setNear(nearDist);
         mSharedUniformStateUpdater->setFar(farDist);
         mPerViewUniformStateUpdater->setProjectionMatrix(mView->getCamera()->getProjectionMatrix());

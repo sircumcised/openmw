@@ -1,9 +1,8 @@
-#ifndef OPENMW_MWRENDER_UTIL_H
-#define OPENMW_MWRENDER_UTIL_H
-
-#include <components/vfs/pathutil.hpp>
+#pragma once
 
 #include <osg/NodeCallback>
+
+#include <components/vfs/pathutil.hpp>
 
 namespace osg
 {
@@ -37,5 +36,3 @@ namespace MWRender
 
     bool shouldAddMSAAIntermediateTarget();
 }
-
-#endif

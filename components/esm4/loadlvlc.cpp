@@ -29,7 +29,7 @@
 #include <stdexcept>
 
 #include "reader.hpp"
-//#include "writer.hpp"
+// #include "writer.hpp"
 
 void ESM4::LevelledCreature::load(ESM4::Reader& reader)
 {
@@ -58,7 +58,7 @@ void ESM4::LevelledCreature::load(ESM4::Reader& reader)
                 break;
             case ESM::fourCC("LVLO"):
             {
-                LVLO lvlo;
+                LVLO lvlo{};
                 if (subHdr.dataSize != 12)
                 {
                     if (subHdr.dataSize == 8)
@@ -113,7 +113,7 @@ std::int8_t ESM4::LevelledCreature::chanceNone() const
     if (mHasLvlCreaFlags)
         return mChanceNone;
     else
-        return (mChanceNone & 0x7f); // FIXME: 0x80 is just a guess
+        return static_cast<std::int8_t>((mChanceNone & 0x7f)); // FIXME: 0x80 is just a guess
 }
 
 // void ESM4::LevelledCreature::save(ESM4::Writer& writer) const

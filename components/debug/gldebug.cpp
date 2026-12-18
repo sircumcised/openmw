@@ -32,10 +32,13 @@ either expressed or implied, of the FreeBSD Project.
 
 #include "gldebug.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <utility>
 
-#include <components/debug/debuglog.hpp>
+#include "debuglog.hpp"
 
 // OpenGL constants not provided by OSG:
 #include <SDL3/SDL_opengl_glext.h>
@@ -43,85 +46,86 @@ either expressed or implied, of the FreeBSD Project.
 namespace Debug
 {
 
-    void GL_APIENTRY debugCallback(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length,
-        const GLchar* message, const void* userParam)
+    namespace
     {
-#ifdef GL_DEBUG_OUTPUT
-        std::string srcStr;
-        switch (source)
+        void GL_APIENTRY debugCallback(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length,
+            const GLchar* message, const void* userParam)
         {
-            case GL_DEBUG_SOURCE_API:
-                srcStr = "API";
-                break;
-            case GL_DEBUG_SOURCE_WINDOW_SYSTEM:
-                srcStr = "WINDOW_SYSTEM";
-                break;
-            case GL_DEBUG_SOURCE_SHADER_COMPILER:
-                srcStr = "SHADER_COMPILER";
-                break;
-            case GL_DEBUG_SOURCE_THIRD_PARTY:
-                srcStr = "THIRD_PARTY";
-                break;
-            case GL_DEBUG_SOURCE_APPLICATION:
-                srcStr = "APPLICATION";
-                break;
-            case GL_DEBUG_SOURCE_OTHER:
-                srcStr = "OTHER";
-                break;
-            default:
-                srcStr = "UNDEFINED";
-                break;
+            std::string srcStr;
+            switch (source)
+            {
+                case GL_DEBUG_SOURCE_API:
+                    srcStr = "API";
+                    break;
+                case GL_DEBUG_SOURCE_WINDOW_SYSTEM:
+                    srcStr = "WINDOW_SYSTEM";
+                    break;
+                case GL_DEBUG_SOURCE_SHADER_COMPILER:
+                    srcStr = "SHADER_COMPILER";
+                    break;
+                case GL_DEBUG_SOURCE_THIRD_PARTY:
+                    srcStr = "THIRD_PARTY";
+                    break;
+                case GL_DEBUG_SOURCE_APPLICATION:
+                    srcStr = "APPLICATION";
+                    break;
+                case GL_DEBUG_SOURCE_OTHER:
+                    srcStr = "OTHER";
+                    break;
+                default:
+                    srcStr = "UNDEFINED";
+                    break;
+            }
+
+            std::string typeStr;
+
+            Level logSeverity = Warning;
+            switch (type)
+            {
+                case GL_DEBUG_TYPE_ERROR:
+                    typeStr = "ERROR";
+                    logSeverity = Error;
+                    break;
+                case GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR:
+                    typeStr = "DEPRECATED_BEHAVIOR";
+                    logSeverity = Warning;
+                    break;
+                case GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR:
+                    typeStr = "UNDEFINED_BEHAVIOR";
+                    logSeverity = Warning;
+                    break;
+                case GL_DEBUG_TYPE_PORTABILITY:
+                    typeStr = "PORTABILITY";
+                    logSeverity = Debug;
+                    break;
+                case GL_DEBUG_TYPE_PERFORMANCE:
+                    typeStr = "PERFORMANCE";
+                    logSeverity = Debug;
+                    break;
+                case GL_DEBUG_TYPE_OTHER:
+                    typeStr = "OTHER";
+                    logSeverity = Debug;
+                    break;
+                default:
+                    typeStr = "UNDEFINED";
+                    break;
+            }
+
+            Log(logSeverity) << "OpenGL " << typeStr << " [" << srcStr << "]: " << message;
         }
 
-        std::string typeStr;
-
-        Level logSeverity = Warning;
-        switch (type)
+        class PushDebugGroup
         {
-            case GL_DEBUG_TYPE_ERROR:
-                typeStr = "ERROR";
-                logSeverity = Error;
-                break;
-            case GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR:
-                typeStr = "DEPRECATED_BEHAVIOR";
-                logSeverity = Warning;
-                break;
-            case GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR:
-                typeStr = "UNDEFINED_BEHAVIOR";
-                logSeverity = Warning;
-                break;
-            case GL_DEBUG_TYPE_PORTABILITY:
-                typeStr = "PORTABILITY";
-                logSeverity = Debug;
-                break;
-            case GL_DEBUG_TYPE_PERFORMANCE:
-                typeStr = "PERFORMANCE";
-                logSeverity = Debug;
-                break;
-            case GL_DEBUG_TYPE_OTHER:
-                typeStr = "OTHER";
-                logSeverity = Debug;
-                break;
-            default:
-                typeStr = "UNDEFINED";
-                break;
-        }
+        public:
+            static std::unique_ptr<PushDebugGroup> sInstance;
 
-        Log(logSeverity) << "OpenGL " << typeStr << " [" << srcStr << "]: " << message;
-#endif
+            void(GL_APIENTRY* glPushDebugGroup)(GLenum source, GLuint id, GLsizei length, const GLchar* message);
+
+            void(GL_APIENTRY* glPopDebugGroup)(void);
+
+            bool valid() { return glPushDebugGroup && glPopDebugGroup; }
+        };
     }
-
-    class PushDebugGroup
-    {
-    public:
-        static std::unique_ptr<PushDebugGroup> sInstance;
-
-        void(GL_APIENTRY* glPushDebugGroup)(GLenum source, GLuint id, GLsizei length, const GLchar* message);
-
-        void(GL_APIENTRY* glPopDebugGroup)(void);
-
-        bool valid() { return glPushDebugGroup && glPopDebugGroup; }
-    };
 
     std::unique_ptr<PushDebugGroup> PushDebugGroup::sInstance{ std::make_unique<PushDebugGroup>() };
 
@@ -132,10 +136,9 @@ namespace Debug
 
     void EnableGLDebugOperation::operator()(osg::GraphicsContext* graphicsContext)
     {
-#ifdef GL_DEBUG_OUTPUT
         OpenThreads::ScopedLock<OpenThreads::Mutex> lock(mMutex);
 
-        unsigned int contextID = graphicsContext->getState()->getContextID();
+        std::uint32_t contextID = graphicsContext->getState()->getContextID();
 
         typedef void(GL_APIENTRY * DEBUGPROC)(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length,
             const GLchar* message, const void* userParam);
@@ -173,7 +176,6 @@ namespace Debug
             Log(Info) << "OpenGL debug callback attached.";
         }
         else
-#endif
             Log(Error) << "Unable to attach OpenGL debug callback.";
     }
 
@@ -183,21 +185,17 @@ namespace Debug
         if (!env)
             return false;
         std::string str(env);
-        if (str.length() == 0)
+        if (str.empty())
             return true;
 
         return str.find("OFF") == std::string::npos && str.find('0') == std::string::npos
             && str.find("NO") == std::string::npos;
     }
 
-    DebugGroup::DebugGroup(const std::string& message, GLuint id)
-#ifdef GL_DEBUG_OUTPUT
+    DebugGroup::DebugGroup(std::string message, GLuint id)
         : mSource(GL_DEBUG_SOURCE_APPLICATION)
-#else
-        : mSource(0x824A)
-#endif
         , mId(id)
-        , mMessage(message)
+        , mMessage(std::move(message))
     {
     }
 
@@ -221,21 +219,21 @@ namespace Debug
         auto& attributeVec = state.getAttributeVec(this);
         auto& lastAppliedStack = sLastAppliedStack[state.getContextID()];
 
-        size_t firstNonMatch = 0;
+        std::size_t firstNonMatch = 0;
         while (firstNonMatch < lastAppliedStack.size()
             && ((firstNonMatch < attributeVec.size()
                     && lastAppliedStack[firstNonMatch] == attributeVec[firstNonMatch].first)
                 || lastAppliedStack[firstNonMatch] == this))
             firstNonMatch++;
 
-        for (size_t i = lastAppliedStack.size(); i > firstNonMatch; --i)
+        for (std::size_t i = lastAppliedStack.size(); i > firstNonMatch; --i)
             lastAppliedStack[i - 1]->pop(state);
         lastAppliedStack.resize(firstNonMatch);
 
         lastAppliedStack.reserve(attributeVec.size());
-        for (size_t i = firstNonMatch; i < attributeVec.size(); ++i)
+        for (std::size_t i = firstNonMatch; i < attributeVec.size(); ++i)
         {
-            const DebugGroup* group = static_cast<const DebugGroup*>(attributeVec[i].first);
+            const auto* group = static_cast<const DebugGroup*>(attributeVec[i].first);
             group->push(state);
             lastAppliedStack.push_back(group);
         }
@@ -246,8 +244,9 @@ namespace Debug
         }
     }
 
-    int DebugGroup::compare(const StateAttribute& sa) const
+    std::int32_t DebugGroup::compare(const StateAttribute& sa) const
     {
+        // NOLINTNEXTLINE(modernize-use-auto): OSG's macro declares the type it is handed, which `auto` cannot be.
         COMPARE_StateAttribute_Types(DebugGroup, sa);
 
         COMPARE_StateAttribute_Parameter(mSource);
@@ -267,7 +266,7 @@ namespace Debug
 
     bool DebugGroup::isValid() const
     {
-        return mSource || mId || mMessage.length();
+        return mSource || mId || !mMessage.empty();
     }
 
     void DebugGroup::push(osg::State& state) const
@@ -283,6 +282,6 @@ namespace Debug
             PushDebugGroup::sInstance->glPopDebugGroup();
     }
 
-    std::map<unsigned int, std::vector<const DebugGroup*>> DebugGroup::sLastAppliedStack{};
+    std::map<std::uint32_t, std::vector<const DebugGroup*>> DebugGroup::sLastAppliedStack{};
 
 }

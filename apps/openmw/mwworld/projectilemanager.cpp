@@ -1,5 +1,7 @@
 #include "projectilemanager.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <iomanip>
 #include <memory>
 #include <optional>
@@ -8,8 +10,25 @@
 #include <osg/PositionAttitudeTransform>
 #include <osg/Vec2f>
 
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/luamanager.hpp>
+#include <apps/openmw/mwbase/soundmanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwmechanics/combat.hpp>
+#include <apps/openmw/mwmechanics/creaturestats.hpp>
+#include <apps/openmw/mwmechanics/spellcasting.hpp>
+#include <apps/openmw/mwphysics/physicssystem.hpp>
+#include <apps/openmw/mwphysics/projectile.hpp>
+#include <apps/openmw/mwrender/animation.hpp>
+#include <apps/openmw/mwrender/renderingmanager.hpp>
+#include <apps/openmw/mwrender/util.hpp>
+#include <apps/openmw/mwrender/vismask.hpp>
+#include <apps/openmw/mwsound/sound.hpp>
 #include <components/debug/debuglog.hpp>
-
+#include <components/esm/quaternion.hpp>
+#include <components/esm/vector3.hpp>
 #include <components/esm3/actoridconverter.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
@@ -17,50 +36,22 @@
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadrace.hpp>
 #include <components/esm3/projectilestate.hpp>
-
-#include <components/esm/quaternion.hpp>
-#include <components/esm/vector3.hpp>
-
 #include <components/misc/constants.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/resourcehelpers.hpp>
-
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
-
 #include <components/sceneutil/controller.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/nodecallback.hpp>
 #include <components/sceneutil/visitor.hpp>
-
 #include <components/settings/values.hpp>
 
-#include "../mwworld/class.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/inventorystore.hpp"
-#include "../mwworld/manualref.hpp"
-#include "../mwworld/worldmodel.hpp"
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/luamanager.hpp"
-#include "../mwbase/soundmanager.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-
-#include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/combat.hpp"
-#include "../mwmechanics/creaturestats.hpp"
-#include "../mwmechanics/spellcasting.hpp"
-
-#include "../mwrender/animation.hpp"
-#include "../mwrender/renderingmanager.hpp"
-#include "../mwrender/util.hpp"
-#include "../mwrender/vismask.hpp"
-
-#include "../mwsound/sound.hpp"
-
-#include "../mwphysics/physicssystem.hpp"
-#include "../mwphysics/projectile.hpp"
+#include "class.hpp"
+#include "esmstore.hpp"
+#include "inventorystore.hpp"
+#include "manualref.hpp"
+#include "worldmodel.hpp"
 
 namespace
 {
@@ -106,7 +97,7 @@ namespace
 
         // Estimate the flight time to the current position, then refine it once using the predicted position
         osg::Vec3f predicted = target.mPosition;
-        for (int i = 0; i < 2; ++i)
+        for (std::int32_t i = 0; i < 2; ++i)
         {
             const osg::Vec2f offset(predicted.x() - launchPos.x(), predicted.y() - launchPos.y());
             const float flightTime = offset.length() / projectileSpeed;
@@ -119,7 +110,7 @@ namespace
         VFS::Path::NormalizedView& texture, std::string& sourceName, const ESM::RefId& id)
     {
         const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
-        const ESM::EffectList* effects;
+        const ESM::EffectList* effects = nullptr;
         if (const ESM::Spell* spell = esmStore.get<ESM::Spell>().search(id)) // check if it's a spell
         {
             sourceName = spell->mName;
@@ -134,7 +125,7 @@ namespace
             effects = &ench->mEffects;
         }
 
-        int count = 0;
+        std::int32_t count = 0;
         speed = 0.0f;
         ESM::EffectList projectileEffects;
         for (const ESM::IndexedENAMstruct& effect : effects->mList)
@@ -159,15 +150,15 @@ namespace
                 sounds.emplace(magicEffect->mBoltSound);
             else
                 sounds.emplace(MWBase::Environment::get()
-                                   .getESMStore()
-                                   ->get<ESM::Skill>()
-                                   .find(magicEffect->mData.mSchool)
-                                   ->mSchool->mBoltSound);
+                        .getESMStore()
+                        ->get<ESM::Skill>()
+                        .find(magicEffect->mData.mSchool)
+                        ->mSchool->mBoltSound);
             projectileEffects.mList.push_back(effect);
         }
 
         if (count != 0)
-            speed /= count;
+            speed /= static_cast<float>(count);
 
         // the particle texture is only used if there is only one projectile
         if (projectileEffects.mList.size() == 1)
@@ -199,7 +190,7 @@ namespace
                 = MWBase::Environment::get().getESMStore()->get<ESM::MagicEffect>().find(enam.mData.mEffectID);
             lightDiffuseColor += magicEffect->getColor();
         }
-        size_t numberOfEffects = effects.mList.size();
+        std::size_t numberOfEffects = effects.mList.size();
         lightDiffuseColor /= static_cast<float>(numberOfEffects);
 
         return lightDiffuseColor;
@@ -242,30 +233,34 @@ namespace MWWorld
     {
     }
 
-    /// Rotates an osg::PositionAttitudeTransform over time.
-    class RotateCallback : public SceneUtil::NodeCallback<RotateCallback, osg::PositionAttitudeTransform*>
+    namespace
     {
-    public:
-        RotateCallback(const osg::Vec3f& axis = osg::Vec3f(0, -1, 0), float rotateSpeed = osg::PI * 2)
-            : mAxis(axis)
-            , mRotateSpeed(rotateSpeed)
+        /// Rotates an osg::PositionAttitudeTransform over time.
+        class RotateCallback : public SceneUtil::NodeCallback<RotateCallback, osg::PositionAttitudeTransform*>
         {
-        }
+        public:
+            explicit RotateCallback(
+                const osg::Vec3f& axis = osg::Vec3f(0, -1, 0), float rotateSpeed = static_cast<float>(osg::PI * 2))
+                : mAxis(axis)
+                , mRotateSpeed(rotateSpeed)
+            {
+            }
 
-        void operator()(osg::PositionAttitudeTransform* node, osg::NodeVisitor* nv)
-        {
-            double time = nv->getFrameStamp()->getSimulationTime();
+            void operator()(osg::PositionAttitudeTransform* node, osg::NodeVisitor* nv)
+            {
+                double time = nv->getFrameStamp()->getSimulationTime();
 
-            osg::Quat orient = osg::Quat(time * static_cast<double>(mRotateSpeed), mAxis);
-            node->setAttitude(orient);
+                osg::Quat orient = osg::Quat(time * mRotateSpeed, mAxis);
+                node->setAttitude(orient);
 
-            traverse(node, nv);
-        }
+                traverse(node, nv);
+            }
 
-    private:
-        osg::Vec3f mAxis;
-        float mRotateSpeed;
-    };
+        private:
+            osg::Vec3f mAxis;
+            float mRotateSpeed;
+        };
+    }
 
     void ProjectileManager::createModel(State& state, VFS::Path::NormalizedView model, const osg::Vec3f& pos,
         const osg::Quat& orient, bool rotate, bool createLight, osg::Vec4 lightDiffuseColor,
@@ -290,7 +285,7 @@ namespace MWWorld
 
         if (state.mIdMagic.size() > 1)
         {
-            for (size_t iter = 1; iter != state.mIdMagic.size(); ++iter)
+            for (std::size_t iter = 1; iter != state.mIdMagic.size(); ++iter)
             {
                 std::ostringstream nodeName;
                 nodeName << "Dummy" << std::setw(2) << std::setfill('0') << iter;
@@ -316,7 +311,7 @@ namespace MWWorld
             projectileLight.setQuadraticAttenuation(0.f);
             projectileLight.setPosition(osg::Vec4(pos, 1.0));
 
-            SceneUtil::LightSource* projectileLightSource = new SceneUtil::LightSource;
+            auto* projectileLightSource = new SceneUtil::LightSource;
             projectileLightSource->setNodeMask(MWRender::Mask_Lighting);
             projectileLightSource->setRadius(66.f);
 
@@ -412,8 +407,8 @@ namespace MWWorld
         MWBase::SoundManager* sndMgr = MWBase::Environment::get().getSoundManager();
         for (const auto& soundid : state.mSoundIds)
         {
-            MWBase::Sound* sound
-                = sndMgr->playSound3D(pos, soundid, 1.0f, 1.0f, MWSound::Type::Sfx, MWSound::PlayMode::Loop);
+            MWBase::Sound* sound = sndMgr->playSound3D(
+                Misc::Convert::toGlm(pos), soundid, 1.0f, 1.0f, MWSound::Type::Sfx, MWSound::PlayMode::Loop);
             if (sound)
                 state.mSounds.push_back(sound);
         }
@@ -496,8 +491,7 @@ namespace MWWorld
             auto isCleanable = [](const ProjectileManager::State& state) -> bool {
                 const float farawayThreshold = 72000.0f;
                 osg::Vec3 playerPos = MWMechanics::getPlayer().getRefData().getPosition().asVec3();
-                return (state.mNode->getPosition() - playerPos).length2()
-                    >= static_cast<double>(farawayThreshold * farawayThreshold);
+                return (state.mNode->getPosition() - playerPos).length2() >= farawayThreshold * farawayThreshold;
             };
 
             for (auto& projectileState : mProjectiles)
@@ -546,7 +540,7 @@ namespace MWWorld
 
             for (const auto& sound : magicBoltState.mSounds)
             {
-                sound->setVelocity(direction * speed);
+                sound->setVelocity(Misc::Convert::toGlm(direction * speed));
             }
 
             // For AI actors, get combat targets to use in the ray cast. Only those targets will return a positive hit
@@ -599,7 +593,7 @@ namespace MWWorld
             auto* projectile = mPhysics->getProjectile(projectileState.mProjectileId);
 
             const auto pos = projectile->getSimulationPosition();
-            projectileState.mNode->setPosition(pos);
+            projectileState.mNode->setPosition(pos.fromOrigin());
 
             if (projectile->isActive())
                 continue;
@@ -625,7 +619,7 @@ namespace MWWorld
             const auto hitPosition = Misc::Convert::toOsg(projectile->getHitPosition());
 
             if (projectile->getHitWater())
-                mRendering->emitWaterRipple(hitPosition);
+                mRendering->emitWaterRipple(Misc::WorldPosition(hitPosition));
 
             MWMechanics::projectileHit(caster, target, bow, projectileRef.getPtr(), hitPosition,
                 projectileState.mAttackStrength, projectileState.mAttackWindUp);
@@ -640,26 +634,28 @@ namespace MWWorld
             auto* projectile = mPhysics->getProjectile(magicBoltState.mProjectileId);
 
             const auto pos = projectile->getSimulationPosition();
-            magicBoltState.mNode->setPosition(pos);
+            magicBoltState.mNode->setPosition(pos.fromOrigin());
             for (const auto& sound : magicBoltState.mSounds)
-                sound->setPosition(pos);
+                sound->setPosition(Misc::Convert::toGlm(pos.narrowed()));
 
             const Ptr caster = magicBoltState.getCaster();
 
             const MWBase::World& world = *MWBase::Environment::get().getWorld();
             const bool active = projectile->isActive();
-            if (active && !world.isUnderwater(caster.getCell(), pos))
+            if (active && !world.isUnderwater(caster.getCell(), pos.narrowed()))
                 continue;
 
             const Ptr target = !active ? projectile->getTarget() : Ptr();
 
             assert(target != caster);
 
-            auto hitPos = !active ? Misc::Convert::makeOsgVec3f(projectile->getHitPosition()) : pos;
+            const Misc::WorldPosition hitAt
+                = !active ? Misc::WorldPosition(Misc::Convert::toOsg(projectile->getHitPosition())) : pos;
+            auto hitPos = hitAt.narrowed();
             auto hitNormal = Misc::Convert::makeOsgVec3f(projectile->getHitNormal());
 
             if (projectile->getHitWater())
-                mRendering->emitWaterRipple(hitPos);
+                mRendering->emitWaterRipple(hitAt);
 
             if (active)
             {
@@ -703,9 +699,9 @@ namespace MWWorld
         mParent->removeChild(state.mNode);
         mPhysics->removeProjectile(state.mProjectileId);
         state.mToDelete = true;
-        for (size_t soundIter = 0; soundIter != state.mSounds.size(); soundIter++)
+        for (auto& sound : state.mSounds)
         {
-            MWBase::Environment::get().getSoundManager()->stopSound(state.mSounds.at(soundIter));
+            MWBase::Environment::get().getSoundManager()->stopSound(sound);
         }
     }
 
@@ -761,7 +757,7 @@ namespace MWWorld
         }
     }
 
-    bool ProjectileManager::readRecord(ESM::ESMReader& reader, uint32_t type)
+    bool ProjectileManager::readRecord(ESM::ESMReader& reader, std::uint32_t type)
     {
         if (type == ESM::REC_PROJ)
         {
@@ -852,8 +848,8 @@ namespace MWWorld
             MWBase::SoundManager* sndMgr = MWBase::Environment::get().getSoundManager();
             for (const auto& soundid : state.mSoundIds)
             {
-                MWBase::Sound* sound = sndMgr->playSound3D(
-                    esm.mPosition, soundid, 1.0f, 1.0f, MWSound::Type::Sfx, MWSound::PlayMode::Loop);
+                MWBase::Sound* sound = sndMgr->playSound3D(Misc::Convert::toGlm(osg::Vec3f(esm.mPosition)), soundid,
+                    1.0f, 1.0f, MWSound::Type::Sfx, MWSound::PlayMode::Loop);
                 if (sound)
                     state.mSounds.push_back(sound);
             }
@@ -865,7 +861,7 @@ namespace MWWorld
         return false;
     }
 
-    size_t ProjectileManager::countSavedGameRecords() const
+    std::size_t ProjectileManager::countSavedGameRecords() const
     {
         return mMagicBolts.size() + mProjectiles.size();
     }
@@ -876,9 +872,10 @@ namespace MWWorld
         if (reader.mActorIdConverter)
         {
             for (ProjectileState& projectile : mProjectiles)
-                reader.mActorIdConverter->convert(projectile.mCaster, projectile.mCaster.mIndex);
+                reader.mActorIdConverter->convert(
+                    projectile.mCaster, static_cast<std::int32_t>(projectile.mCaster.mIndex));
             for (MagicBoltState& bolt : mMagicBolts)
-                reader.mActorIdConverter->convert(bolt.mCaster, bolt.mCaster.mIndex);
+                reader.mActorIdConverter->convert(bolt.mCaster, static_cast<std::int32_t>(bolt.mCaster.mIndex));
         }
     }
 

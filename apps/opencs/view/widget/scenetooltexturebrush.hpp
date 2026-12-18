@@ -1,24 +1,19 @@
-#ifndef CSV_WIDGET_SCENETOOLTEXTUREBRUSH_H
-#define CSV_WIDGET_SCENETOOLTEXTUREBRUSH_H
+#pragma once
+
+#include <cstdint>
 
 #include <QFrame>
 #include <QGroupBox>
 
-#ifndef Q_MOC_RUN
-#include "brushshapes.hpp"
-#include "scenetool.hpp"
-#endif
-
 #include <components/esm/refid.hpp>
 
-Q_MOC_INCLUDE("apps/opencs/model/doc/document.hpp")
+#include "brushshapes.hpp"
+#include "scenetool.hpp"
 
-class QTableWidget;
 class QDragEnterEvent;
 class QDropEvent;
 class QHBoxLayout;
 class QLabel;
-class QModelIndex;
 class QObject;
 class QPoint;
 class QPushButton;
@@ -39,6 +34,7 @@ namespace CSMDoc
 namespace CSVWidget
 {
     class SceneToolbar;
+    class SceneToolListPanel;
 
     /// \brief Layout-box for some brush button settings
     class BrushSizeControls : public QGroupBox
@@ -63,7 +59,7 @@ namespace CSVWidget
         Q_OBJECT
 
     public:
-        TextureBrushWindow(CSMDoc::Document& document, QWidget* parent = nullptr);
+        explicit TextureBrushWindow(CSMDoc::Document& document, QWidget* parent = nullptr);
         void configureButtonInitialSettings(QPushButton* button);
 
         const QString toolTipPoint = "Paint single point";
@@ -73,7 +69,7 @@ namespace CSVWidget
 
     private:
         CSVWidget::BrushShape mBrushShape = CSVWidget::BrushShape_Point;
-        int mBrushSize = 1;
+        std::int32_t mBrushSize = 1;
         ESM::RefId mBrushTexture;
         CSMDoc::Document& mDocument;
         QLabel* mSelectedBrush;
@@ -91,10 +87,10 @@ namespace CSVWidget
     public slots:
         void setBrushTexture(ESM::RefId brushTexture);
         void setBrushShape();
-        void setBrushSize(int brushSize);
+        void setBrushSize(std::int32_t brushSize);
 
     signals:
-        void passBrushSize(int brushSize);
+        void passBrushSize(std::int32_t brushSize);
         void passBrushShape(CSVWidget::BrushShape brushShape);
         void passTextureId(ESM::RefId brushTexture);
     };
@@ -105,8 +101,7 @@ namespace CSVWidget
 
         QString mToolTip;
         CSMDoc::Document& mDocument;
-        QFrame* mPanel;
-        QTableWidget* mTable;
+        SceneToolListPanel* mPanel;
         std::vector<ESM::RefId> mBrushHistory;
         TextureBrushWindow* mTextureBrushWindow;
 
@@ -114,7 +109,7 @@ namespace CSVWidget
         void adjustToolTips();
 
     public:
-        SceneToolTextureBrush(SceneToolbar* parent, const QString& toolTip, CSMDoc::Document& document);
+        SceneToolTextureBrush(SceneToolbar* parent, QString toolTip, CSMDoc::Document& document);
 
         void showPanel(const QPoint& position) override;
         void updatePanel();
@@ -127,8 +122,11 @@ namespace CSVWidget
     public slots:
         void setButtonIcon(CSVWidget::BrushShape brushShape);
         void updateBrushHistory(ESM::RefId mBrushTexture);
-        void clicked(const QModelIndex& index);
         void activate() override;
+
+    private slots:
+        void selectRow(std::int32_t row);
+        void removeRow(std::int32_t row);
 
     signals:
         void passEvent(QDropEvent* event);
@@ -136,5 +134,3 @@ namespace CSVWidget
         void passTextureId(ESM::RefId brushTexture);
     };
 }
-
-#endif

@@ -1,17 +1,17 @@
 #include "columnimp.hpp"
 
-#include <apps/opencs/model/world/columnbase.hpp>
-#include <apps/opencs/model/world/columns.hpp>
-#include <apps/opencs/model/world/disabletag.hpp>
-#include <apps/opencs/model/world/land.hpp>
-#include <apps/opencs/model/world/record.hpp>
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
 
 #include <components/esm3/loadland.hpp>
 #include <components/esm3/loadltex.hpp>
-#include <components/esm3/loadmgef.hpp>
 
-#include <algorithm>
-#include <stdexcept>
+#include "columnbase.hpp"
+#include "columns.hpp"
+#include "disabletag.hpp"
+#include "land.hpp"
+#include "record.hpp"
 
 namespace CSMWorld
 {
@@ -75,15 +75,15 @@ namespace CSMWorld
 
     QVariant LandNormalsColumn::get(const Record<Land>& record) const
     {
-        const int size = Land::LAND_NUM_VERTS * 3;
+        const std::int32_t size = Land::LAND_NUM_VERTS * 3;
         const Land& land = record.get();
 
         DataType values(size, 0);
 
         if (land.isDataLoaded(Land::DATA_VNML))
         {
-            for (int i = 0; i < size; ++i)
-                values[i] = land.getLandData()->mNormals[i];
+            for (std::int32_t i = 0; i < size; ++i)
+                values[i] = land.getLandData()->mNormals[static_cast<std::size_t>(i)];
         }
 
         QVariant variant;
@@ -93,7 +93,7 @@ namespace CSMWorld
 
     void LandNormalsColumn::set(Record<Land>& record, const QVariant& data)
     {
-        DataType values = data.value<DataType>();
+        auto values = data.value<DataType>();
 
         if (values.size() != Land::LAND_NUM_VERTS * 3)
             throw std::runtime_error("invalid land normals data");
@@ -101,9 +101,9 @@ namespace CSMWorld
         Land copy = record.get();
         copy.add(Land::DATA_VNML);
 
-        for (int i = 0; i < values.size(); ++i)
+        for (std::int32_t i = 0; i < values.size(); ++i)
         {
-            copy.getLandData()->mNormals[i] = values[i];
+            copy.getLandData()->mNormals[static_cast<std::size_t>(i)] = values[i];
         }
 
         record.setModified(copy);
@@ -122,15 +122,15 @@ namespace CSMWorld
 
     QVariant LandHeightsColumn::get(const Record<Land>& record) const
     {
-        const int size = Land::LAND_NUM_VERTS;
+        const std::int32_t size = Land::LAND_NUM_VERTS;
         const Land& land = record.get();
 
         DataType values(size, 0);
 
         if (land.isDataLoaded(Land::DATA_VHGT))
         {
-            for (int i = 0; i < size; ++i)
-                values[i] = land.getLandData()->mHeights[i];
+            for (std::int32_t i = 0; i < size; ++i)
+                values[i] = land.getLandData()->mHeights[static_cast<std::size_t>(i)];
         }
 
         QVariant variant;
@@ -140,7 +140,7 @@ namespace CSMWorld
 
     void LandHeightsColumn::set(Record<Land>& record, const QVariant& data)
     {
-        DataType values = data.value<DataType>();
+        auto values = data.value<DataType>();
 
         if (values.size() != Land::LAND_NUM_VERTS)
             throw std::runtime_error("invalid land heights data");
@@ -148,9 +148,9 @@ namespace CSMWorld
         Land copy = record.get();
         copy.add(Land::DATA_VHGT);
 
-        for (int i = 0; i < values.size(); ++i)
+        for (std::int32_t i = 0; i < values.size(); ++i)
         {
-            copy.getLandData()->mHeights[i] = values[i];
+            copy.getLandData()->mHeights[static_cast<std::size_t>(i)] = values[i];
         }
 
         copy.mFlags |= Land::Flag_HeightsNormals;
@@ -171,7 +171,7 @@ namespace CSMWorld
 
     QVariant LandColoursColumn::get(const Record<Land>& record) const
     {
-        const int size = Land::LAND_NUM_VERTS * 3;
+        const std::int32_t size = Land::LAND_NUM_VERTS * 3;
         const Land& land = record.get();
 
         // Missing VCLR should behave like default vertex colour (white),
@@ -181,8 +181,8 @@ namespace CSMWorld
 
         if (land.isDataLoaded(Land::DATA_VCLR))
         {
-            for (int i = 0; i < size; ++i)
-                values[i] = land.getLandData()->mColours[i];
+            for (std::int32_t i = 0; i < size; ++i)
+                values[i] = land.getLandData()->mColours[static_cast<std::size_t>(i)];
         }
 
         QVariant variant;
@@ -192,7 +192,7 @@ namespace CSMWorld
 
     void LandColoursColumn::set(Record<Land>& record, const QVariant& data)
     {
-        DataType values = data.value<DataType>();
+        auto values = data.value<DataType>();
 
         if (values.size() != Land::LAND_NUM_VERTS * 3)
             throw std::runtime_error("invalid land colours data");
@@ -200,9 +200,9 @@ namespace CSMWorld
         Land copy = record.get();
         copy.add(Land::DATA_VCLR);
 
-        for (int i = 0; i < values.size(); ++i)
+        for (std::int32_t i = 0; i < values.size(); ++i)
         {
-            copy.getLandData()->mColours[i] = values[i];
+            copy.getLandData()->mColours[static_cast<std::size_t>(i)] = values[i];
         }
 
         copy.mFlags |= Land::Flag_Colors;
@@ -223,15 +223,15 @@ namespace CSMWorld
 
     QVariant LandTexturesColumn::get(const Record<Land>& record) const
     {
-        const int size = Land::LAND_NUM_TEXTURES;
+        const std::int32_t size = Land::LAND_NUM_TEXTURES;
         const Land& land = record.get();
 
         DataType values(size, 0);
 
         if (land.isDataLoaded(Land::DATA_VTEX))
         {
-            for (int i = 0; i < size; ++i)
-                values[i] = land.getLandData()->mTextures[i];
+            for (std::int32_t i = 0; i < size; ++i)
+                values[i] = land.getLandData()->mTextures[static_cast<std::size_t>(i)];
         }
 
         QVariant variant;
@@ -241,7 +241,7 @@ namespace CSMWorld
 
     void LandTexturesColumn::set(Record<Land>& record, const QVariant& data)
     {
-        DataType values = data.value<DataType>();
+        auto values = data.value<DataType>();
 
         if (values.size() != Land::LAND_NUM_TEXTURES)
             throw std::runtime_error("invalid land textures data");
@@ -249,9 +249,9 @@ namespace CSMWorld
         Land copy = record.get();
         copy.add(Land::DATA_VTEX);
 
-        for (int i = 0; i < values.size(); ++i)
+        for (std::int32_t i = 0; i < values.size(); ++i)
         {
-            copy.getLandData()->mTextures[i] = values[i];
+            copy.getLandData()->mTextures[static_cast<std::size_t>(i)] = values[i];
         }
 
         copy.mFlags |= Land::Flag_Textures;
@@ -284,7 +284,7 @@ namespace CSMWorld
     {
         ESM::BodyPart record2 = record.get();
 
-        record2.mRace = ESM::RefId::stringRefId(data.toString().toUtf8().constData());
+        record2.mRace = getRefId(data);
 
         record.setModified(record2);
     }
@@ -327,7 +327,7 @@ namespace CSMWorld
 
     std::optional<std::uint32_t> getSkillIndex(std::string_view value)
     {
-        int index = ESM::Skill::refIdToIndex(ESM::RefId::stringRefId(value));
+        std::int32_t index = ESM::Skill::refIdToIndex(ESM::RefId::stringRefId(value));
         if (index < 0)
             return std::nullopt;
         return static_cast<std::uint32_t>(index);

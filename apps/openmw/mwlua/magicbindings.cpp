@@ -1,8 +1,23 @@
 #include "magicbindings.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <format>
 
-#include <components/crashcatcher/crash.hpp>
+#include <apps/openmw/mwbase/environment.hpp>
+#include <apps/openmw/mwbase/mechanicsmanager.hpp>
+#include <apps/openmw/mwbase/windowmanager.hpp>
+#include <apps/openmw/mwbase/world.hpp>
+#include <apps/openmw/mwmechanics/activespells.hpp>
+#include <apps/openmw/mwmechanics/actorutil.hpp>
+#include <apps/openmw/mwmechanics/creaturestats.hpp>
+#include <apps/openmw/mwmechanics/magiceffects.hpp>
+#include <apps/openmw/mwmechanics/spellutil.hpp>
+#include <apps/openmw/mwworld/class.hpp>
+#include <apps/openmw/mwworld/datetimemanager.hpp>
+#include <apps/openmw/mwworld/esmstore.hpp>
+#include <apps/openmw/mwworld/inventorystore.hpp>
+#include <apps/openmw/mwworld/worldmodel.hpp>
 #include <components/esm3/activespells.hpp>
 #include <components/esm3/loadalch.hpp>
 #include <components/esm3/loadarmo.hpp>
@@ -15,24 +30,7 @@
 #include <components/esm3/loadweap.hpp>
 #include <components/lua/luastate.hpp>
 #include <components/lua/util.hpp>
-#include <components/misc/color.hpp>
 #include <components/misc/resourcehelpers.hpp>
-#include <components/resource/resourcesystem.hpp>
-
-#include "../mwbase/environment.hpp"
-#include "../mwbase/mechanicsmanager.hpp"
-#include "../mwbase/windowmanager.hpp"
-#include "../mwbase/world.hpp"
-#include "../mwmechanics/activespells.hpp"
-#include "../mwmechanics/actorutil.hpp"
-#include "../mwmechanics/creaturestats.hpp"
-#include "../mwmechanics/magiceffects.hpp"
-#include "../mwmechanics/spellutil.hpp"
-#include "../mwworld/class.hpp"
-#include "../mwworld/datetimemanager.hpp"
-#include "../mwworld/esmstore.hpp"
-#include "../mwworld/inventorystore.hpp"
-#include "../mwworld/worldmodel.hpp"
 
 #include "localscripts.hpp"
 #include "luamanagerimp.hpp"
@@ -43,58 +41,61 @@
 
 namespace MWLua
 {
-    template <typename Store>
-    struct ActorStore
+    namespace
     {
-        using Collection = typename Store::Collection;
-        using Iterator = typename Collection::const_iterator;
-
-        ActorStore(const sol::object& actor)
-            : mActor(actor)
-            , mIterator()
-            , mIndex(0)
+        template <typename Store>
+        struct ActorStore
         {
-            if (!isActor())
-                throw std::runtime_error("Actor expected");
-            reset();
-        }
+            using Collection = typename Store::Collection;
+            using Iterator = typename Collection::const_iterator;
 
-        bool isActor() const { return !mActor.ptr().isEmpty() && mActor.ptr().getClass().isActor(); }
-
-        bool isLObject() const { return mActor.isLObject(); }
-
-        void reset()
-        {
-            mIndex = 0;
-            auto* store = getStore();
-            if (store)
-                mIterator = store->begin();
-        }
-
-        bool isEnd() const
-        {
-            auto* store = getStore();
-            if (store)
-                return mIterator == store->end();
-            return true;
-        }
-
-        void advance()
-        {
-            auto* store = getStore();
-            if (store)
+            explicit ActorStore(const sol::object& actor)
+                : mActor(actor)
+                , mIterator()
+                , mIndex(0)
             {
-                mIterator++;
-                mIndex++;
+                if (!isActor())
+                    throw std::runtime_error("Actor expected");
+                reset();
             }
-        }
 
-        Store* getStore() const;
+            bool isActor() const { return !mActor.ptr().isEmpty() && mActor.ptr().getClass().isActor(); }
 
-        ObjectVariant mActor;
-        Iterator mIterator;
-        int mIndex;
-    };
+            bool isLObject() const { return mActor.isLObject(); }
+
+            void reset()
+            {
+                mIndex = 0;
+                auto* store = getStore();
+                if (store)
+                    mIterator = store->begin();
+            }
+
+            bool isEnd() const
+            {
+                auto* store = getStore();
+                if (store)
+                    return mIterator == store->end();
+                return true;
+            }
+
+            void advance()
+            {
+                auto* store = getStore();
+                if (store)
+                {
+                    mIterator++;
+                    mIndex++;
+                }
+            }
+
+            Store* getStore() const;
+
+            ObjectVariant mActor;
+            Iterator mIterator;
+            std::int32_t mIndex;
+        };
+    }
 
     template <>
     MWMechanics::Spells* ActorStore<MWMechanics::Spells>::getStore() const
@@ -123,16 +124,19 @@ namespace MWLua
         return &ptr.getClass().getCreatureStats(ptr).getActiveSpells();
     }
 
-    struct ActiveEffect
+    namespace
     {
-        MWMechanics::EffectKey key;
-        MWMechanics::EffectParam param;
-    };
-    struct ActiveSpell
-    {
-        ObjectVariant mActor;
-        MWMechanics::ActiveSpells::ActiveSpellParams mParams;
-    };
+        struct ActiveEffect
+        {
+            MWMechanics::EffectKey key;
+            MWMechanics::EffectParam param;
+        };
+        struct ActiveSpell
+        {
+            ObjectVariant mActor;
+            MWMechanics::ActiveSpells::ActiveSpellParams mParams;
+        };
+    }
 
     // class returned via 'types.Actor.spells(obj)' in Lua
     using ActorSpells = ActorStore<MWMechanics::Spells>;
@@ -157,51 +161,54 @@ namespace sol
 namespace MWLua
 {
 
-    /// The id of the record `object` holds, which `is` has said it does: sol answers null only for nil.
-    template <class Record>
-    static const ESM::RefId& idOf(const sol::object& object)
+    namespace
     {
-        return Crash::notNull(object.as<const Record*>(), "a record Lua holds as nil")->mId;
-    }
-
-    static ESM::RefId toSpellId(const sol::object& spellOrId)
-    {
-        if (spellOrId.is<ESM::Spell>())
-            return idOf<ESM::Spell>(spellOrId);
-        else
-            return ESM::RefId::deserializeText(LuaUtil::cast<std::string_view>(spellOrId));
-    }
-    static ESM::RefId toRecordId(const sol::object& recordOrId)
-    {
-        if (recordOrId.is<ESM::Spell>())
-            return idOf<ESM::Spell>(recordOrId);
-        else if (recordOrId.is<ESM::Potion>())
-            return idOf<ESM::Potion>(recordOrId);
-        else if (recordOrId.is<ESM::Ingredient>())
-            return idOf<ESM::Ingredient>(recordOrId);
-        else if (recordOrId.is<ESM::Enchantment>())
-            return idOf<ESM::Enchantment>(recordOrId);
-        else if (recordOrId.is<ESM::Armor>())
-            return idOf<ESM::Armor>(recordOrId);
-        else if (recordOrId.is<ESM::Book>())
-            return idOf<ESM::Book>(recordOrId);
-        else if (recordOrId.is<ESM::Clothing>())
-            return idOf<ESM::Clothing>(recordOrId);
-        else if (recordOrId.is<ESM::Weapon>())
-            return idOf<ESM::Weapon>(recordOrId);
-        else
-            return ESM::RefId::deserializeText(LuaUtil::cast<std::string_view>(recordOrId));
-    }
-
-    static const ESM::Spell* toSpell(const sol::object& spellOrId)
-    {
-        if (spellOrId.is<ESM::Spell>())
-            return spellOrId.as<const ESM::Spell*>();
-        else
+        /// The id of the record `object` holds, which `is` has said it does: sol answers null only for nil.
+        template <class Record>
+        const ESM::RefId& idOf(const sol::object& object)
         {
-            auto& store = MWBase::Environment::get().getWorld()->getStore();
-            auto refId = ESM::RefId::deserializeText(LuaUtil::cast<std::string_view>(spellOrId));
-            return store.get<ESM::Spell>().find(refId);
+            return object.as<const Record*>()->mId;
+        }
+
+        ESM::RefId toSpellId(const sol::object& spellOrId)
+        {
+            if (spellOrId.is<ESM::Spell>())
+                return idOf<ESM::Spell>(spellOrId);
+            else
+                return ESM::RefId::deserializeText(LuaUtil::cast<std::string_view>(spellOrId));
+        }
+        ESM::RefId toRecordId(const sol::object& recordOrId)
+        {
+            if (recordOrId.is<ESM::Spell>())
+                return idOf<ESM::Spell>(recordOrId);
+            else if (recordOrId.is<ESM::Potion>())
+                return idOf<ESM::Potion>(recordOrId);
+            else if (recordOrId.is<ESM::Ingredient>())
+                return idOf<ESM::Ingredient>(recordOrId);
+            else if (recordOrId.is<ESM::Enchantment>())
+                return idOf<ESM::Enchantment>(recordOrId);
+            else if (recordOrId.is<ESM::Armor>())
+                return idOf<ESM::Armor>(recordOrId);
+            else if (recordOrId.is<ESM::Book>())
+                return idOf<ESM::Book>(recordOrId);
+            else if (recordOrId.is<ESM::Clothing>())
+                return idOf<ESM::Clothing>(recordOrId);
+            else if (recordOrId.is<ESM::Weapon>())
+                return idOf<ESM::Weapon>(recordOrId);
+            else
+                return ESM::RefId::deserializeText(LuaUtil::cast<std::string_view>(recordOrId));
+        }
+
+        const ESM::Spell* toSpell(const sol::object& spellOrId)
+        {
+            if (spellOrId.is<ESM::Spell>())
+                return spellOrId.as<const ESM::Spell*>();
+            else
+            {
+                auto& store = MWBase::Environment::get().getWorld()->getStore();
+                auto refId = ESM::RefId::deserializeText(LuaUtil::cast<std::string_view>(spellOrId));
+                return store.get<ESM::Spell>().find(refId);
+            }
         }
     }
 
@@ -238,7 +245,7 @@ namespace MWLua
 
         sol::table effect(state, sol::create);
         magicApi["EFFECT_TYPE"] = LuaUtil::makeStrictReadOnly(effect);
-        for (int i = 0; i < ESM::MagicEffect::Length; ++i)
+        for (std::int32_t i = 0; i < ESM::MagicEffect::Length; ++i)
         {
             std::string_view name = ESM::MagicEffect::indexToName(i);
             effect[name] = ESM::MagicEffect::indexToRefId(i).serializeText();
@@ -281,7 +288,7 @@ namespace MWLua
         activeSpellEffectT["id"]
             = sol::readonly_property([](const ESM::ActiveEffect& self) -> ESM::RefId { return self.mEffectId; });
         activeSpellEffectT["index"]
-            = sol::readonly_property([](const ESM::ActiveEffect& self) -> int { return self.mEffectIndex; });
+            = sol::readonly_property([](const ESM::ActiveEffect& self) -> std::int32_t { return self.mEffectIndex; });
         activeSpellEffectT["name"] = sol::readonly_property([](const ESM::ActiveEffect& self) -> std::string {
             return MWMechanics::EffectKey(self.mEffectId, self.getSkillOrAttribute()).toString();
         });
@@ -381,7 +388,7 @@ namespace MWLua
         activeSpellT["effects"]
             = sol::readonly_property([lua = state.lua_state()](const ActiveSpell& activeSpell) -> sol::table {
                   sol::table res(lua, sol::create);
-                  size_t tableIndex = 0;
+                  std::size_t tableIndex = 0;
                   for (const ESM::ActiveEffect& e : activeSpell.mParams.getEffects())
                   {
                       if (!(e.mFlags & ESM::ActiveEffect::Flag_Applied))
@@ -440,80 +447,84 @@ namespace MWLua
         return LuaUtil::makeReadOnly(magicApi);
     }
 
-    // Override the effect's magnitude range and duration, keeping unspecified values.
-    static void applyEffectParams(ESM::ENAMstruct& effect, const sol::table& params)
+    namespace
     {
-        effect.mMagnMin = params.get_or<int32_t>("magnitudeMin", effect.mMagnMin);
-        effect.mMagnMax = params.get_or<int32_t>("magnitudeMax", effect.mMagnMax);
-        effect.mDuration = std::max(params.get_or<int32_t>("duration", effect.mDuration), 0);
-    }
-
-    static std::pair<std::string_view, std::vector<ESM::IndexedENAMstruct>> getNameAndMagicEffects(
-        ESM::RefId id, const sol::table& effects)
-    {
-        const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
-
-        auto getEffects = [&](const ESM::EffectList& effectList) {
-            std::vector<ESM::IndexedENAMstruct> enams;
-            for (const auto& [_, entry] : effects)
-            {
-                if (!entry.is<sol::table>())
-                {
-                    enams.push_back(effectList.mList.at(LuaUtil::cast<int32_t>(entry)));
-                    continue;
-                }
-                sol::table params = entry.as<sol::table>();
-                ESM::IndexedENAMstruct& enam
-                    = enams.emplace_back(effectList.mList.at(LuaUtil::cast<int32_t>(params["index"])));
-                applyEffectParams(enam.mData, params);
-            }
-            return enams;
-        };
-
-        auto getNameAndEffects = [&](auto* record) {
-            return std::pair<std::string_view, std::vector<ESM::IndexedENAMstruct>>(
-                record->mName, getEffects(record->mEffects));
-        };
-        auto getNameAndEffectsEnch = [&](auto* record) {
-            auto* enchantment = esmStore.get<ESM::Enchantment>().find(record->mEnchant);
-            return std::pair<std::string_view, std::vector<ESM::IndexedENAMstruct>>(
-                record->mName, getEffects(enchantment->mEffects));
-        };
-        switch (esmStore.find(id))
+        // Override the effect's magnitude range and duration, keeping unspecified values.
+        void applyEffectParams(ESM::ENAMstruct& effect, const sol::table& params)
         {
-            case ESM::REC_ALCH:
-                return getNameAndEffects(esmStore.get<ESM::Potion>().find(id));
-            case ESM::REC_INGR:
-            {
-                // Ingredient records do not specify magnitudes or durations.
-                const ESM::Ingredient* ingredient = esmStore.get<ESM::Ingredient>().find(id);
+            effect.mMagnMin = params.get_or<std::int32_t>("magnitudeMin", effect.mMagnMin);
+            effect.mMagnMax = params.get_or<std::int32_t>("magnitudeMax", effect.mMagnMax);
+            effect.mDuration = std::max(params.get_or<std::int32_t>("duration", effect.mDuration), 0);
+        }
+
+        std::pair<std::string_view, std::vector<ESM::IndexedENAMstruct>> getNameAndMagicEffects(
+            ESM::RefId id, const sol::table& effects)
+        {
+            const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
+
+            auto getEffects = [&](const ESM::EffectList& effectList) {
                 std::vector<ESM::IndexedENAMstruct> enams;
                 for (const auto& [_, entry] : effects)
                 {
                     if (!entry.is<sol::table>())
-                        throw std::runtime_error("Ingredient effects must be specified as tables");
+                    {
+                        enams.push_back(
+                            effectList.mList.at(static_cast<std::size_t>(LuaUtil::cast<std::int32_t>(entry))));
+                        continue;
+                    }
                     sol::table params = entry.as<sol::table>();
-                    int32_t index = LuaUtil::cast<int32_t>(params["index"]);
-                    auto effect = MWMechanics::getIngredientEffect(ingredient, index);
-                    if (!effect)
-                        throw std::runtime_error("Ingredient has no effect at index " + std::to_string(index));
-                    applyEffectParams(effect->mData, params);
-                    enams.push_back(*effect);
+                    ESM::IndexedENAMstruct& enam = enams.emplace_back(
+                        effectList.mList.at(static_cast<std::size_t>(LuaUtil::cast<std::int32_t>(params["index"]))));
+                    applyEffectParams(enam.mData, params);
                 }
-                return { ingredient->mName, std::move(enams) };
+                return enams;
+            };
+
+            auto getNameAndEffects = [&](auto* record) {
+                return std::pair<std::string_view, std::vector<ESM::IndexedENAMstruct>>(
+                    record->mName, getEffects(record->mEffects));
+            };
+            auto getNameAndEffectsEnch = [&](auto* record) {
+                auto* enchantment = esmStore.get<ESM::Enchantment>().find(record->mEnchant);
+                return std::pair<std::string_view, std::vector<ESM::IndexedENAMstruct>>(
+                    record->mName, getEffects(enchantment->mEffects));
+            };
+            switch (esmStore.find(id))
+            {
+                case ESM::REC_ALCH:
+                    return getNameAndEffects(esmStore.get<ESM::Potion>().find(id));
+                case ESM::REC_INGR:
+                {
+                    // Ingredient records do not specify magnitudes or durations.
+                    const ESM::Ingredient* ingredient = esmStore.get<ESM::Ingredient>().find(id);
+                    std::vector<ESM::IndexedENAMstruct> enams;
+                    for (const auto& [_, entry] : effects)
+                    {
+                        if (!entry.is<sol::table>())
+                            throw std::runtime_error("Ingredient effects must be specified as tables");
+                        sol::table params = entry.as<sol::table>();
+                        std::int32_t index = LuaUtil::cast<std::int32_t>(params["index"]);
+                        auto effect = MWMechanics::getIngredientEffect(ingredient, static_cast<std::uint32_t>(index));
+                        if (!effect)
+                            throw std::runtime_error("Ingredient has no effect at index " + std::to_string(index));
+                        applyEffectParams(effect->mData, params);
+                        enams.push_back(*effect);
+                    }
+                    return { ingredient->mName, std::move(enams) };
+                }
+                case ESM::REC_ARMO:
+                    return getNameAndEffectsEnch(esmStore.get<ESM::Armor>().find(id));
+                case ESM::REC_BOOK:
+                    return getNameAndEffectsEnch(esmStore.get<ESM::Book>().find(id));
+                case ESM::REC_CLOT:
+                    return getNameAndEffectsEnch(esmStore.get<ESM::Clothing>().find(id));
+                case ESM::REC_WEAP:
+                    return getNameAndEffectsEnch(esmStore.get<ESM::Weapon>().find(id));
+                default:
+                    // esmStore.find doesn't find REC_SPELs
+                case ESM::REC_SPEL:
+                    return getNameAndEffects(esmStore.get<ESM::Spell>().find(id));
             }
-            case ESM::REC_ARMO:
-                return getNameAndEffectsEnch(esmStore.get<ESM::Armor>().find(id));
-            case ESM::REC_BOOK:
-                return getNameAndEffectsEnch(esmStore.get<ESM::Book>().find(id));
-            case ESM::REC_CLOT:
-                return getNameAndEffectsEnch(esmStore.get<ESM::Clothing>().find(id));
-            case ESM::REC_WEAP:
-                return getNameAndEffectsEnch(esmStore.get<ESM::Weapon>().find(id));
-            default:
-                // esmStore.find doesn't find REC_SPELs
-            case ESM::REC_SPEL:
-                return getNameAndEffects(esmStore.get<ESM::Spell>().find(id));
         }
     }
 
@@ -595,7 +606,7 @@ namespace MWLua
                 resetEnchantItem();
                 if (objPtr == MWBase::Environment::get().getWorld()->getPlayerPtr())
                 {
-                    int chance = static_cast<int>(MWMechanics::getSpellSuccessChance(spellId, objPtr));
+                    auto chance = static_cast<std::int32_t>(MWMechanics::getSpellSuccessChance(spellId, objPtr));
                     MWBase::Environment::get().getWindowManager()->setSelectedSpell(spellId, chance);
                 }
                 else
@@ -619,7 +630,7 @@ namespace MWLua
         };
 
         // #(types.Actor.spells(o))
-        spellsT[sol::meta_function::length] = [](const ActorSpells& spells) -> size_t {
+        spellsT[sol::meta_function::length] = [](const ActorSpells& spells) -> std::size_t {
             if (auto* store = spells.getStore())
                 return store->count();
             return 0;
@@ -627,10 +638,11 @@ namespace MWLua
 
         // types.Actor.spells(o)[i]
         spellsT[sol::meta_function::index] = sol::overload(
-            [](const ActorSpells& spells, size_t index) -> const ESM::Spell* {
+            [](const ActorSpells& spells, std::size_t index) -> const ESM::Spell* {
                 if (auto* store = spells.getStore())
                     if (index <= store->count() && index > 0)
-                        return store->at(LuaUtil::fromLuaIndex(index));
+                        return store->at(
+                            static_cast<std::size_t>(LuaUtil::fromLuaIndex(static_cast<std::int64_t>(index))));
                 return nullptr;
             },
             [spellStore](const ActorSpells& spells, std::string_view spellId) -> const ESM::Spell* {
@@ -800,7 +812,7 @@ namespace MWLua
                     effect.mMagnitude = 0.f;
                     effect.mMinMagnitude = static_cast<float>(enam.mData.mMagnMin);
                     effect.mMaxMagnitude = static_cast<float>(enam.mData.mMagnMax);
-                    effect.mEffectIndex = static_cast<int32_t>(enam.mIndex);
+                    effect.mEffectIndex = static_cast<std::int32_t>(enam.mIndex);
                     effect.mFlags = ESM::ActiveEffect::Flag_None;
                     if (ignoreReflect)
                         effect.mFlags |= ESM::ActiveEffect::Flag_Ignore_Reflect;
@@ -856,7 +868,7 @@ namespace MWLua
                         self.advance();
                         continue;
                     }
-                    ActiveEffect effect = ActiveEffect{ self.mIterator->first, self.mIterator->second };
+                    auto effect = ActiveEffect{ self.mIterator->first, self.mIterator->second };
                     auto result = sol::make_object(lua, effect);
 
                     auto key = sol::make_object(lua, self.mIterator->first.toString());
@@ -872,7 +884,7 @@ namespace MWLua
             auto id = ESM::RefId::deserializeText(idStr);
             auto* rec = MWBase::Environment::get().getWorld()->getStore().get<ESM::MagicEffect>().find(id);
 
-            MWMechanics::EffectKey key = MWMechanics::EffectKey(id);
+            auto key = MWMechanics::EffectKey(id);
 
             if (argStr.has_value()
                 && (rec->mData.mFlags & (ESM::MagicEffect::TargetAttribute | ESM::MagicEffect::TargetSkill)))
@@ -930,8 +942,8 @@ namespace MWLua
         };
 
         // types.Actor.activeEffects(o):set(value, id, ?arg)
-        activeEffectsT["set"] = [getEffectKey](const ActorActiveEffects& effects, int value, std::string_view idStr,
-                                    sol::optional<std::string_view> argStr) {
+        activeEffectsT["set"] = [getEffectKey](const ActorActiveEffects& effects, std::int32_t value,
+                                    std::string_view idStr, sol::optional<std::string_view> argStr) {
             if (!effects.isActor())
                 return;
 
@@ -939,13 +951,13 @@ namespace MWLua
                 throw std::runtime_error("Local scripts can modify effect only on the actor they are attached to.");
 
             MWMechanics::EffectKey key = getEffectKey(idStr, argStr);
-            int currentValue = static_cast<int>(effects.getStore()->getOrDefault(key).getMagnitude());
+            std::int32_t currentValue = static_cast<std::int32_t>(effects.getStore()->getOrDefault(key).getMagnitude());
             effects.getStore()->modifyBase(key, value - currentValue);
         };
 
         // types.Actor.activeEffects(o):modify(value, id, ?arg)
-        activeEffectsT["modify"] = [getEffectKey](const ActorActiveEffects& effects, int value, std::string_view idStr,
-                                       sol::optional<std::string_view> argStr) {
+        activeEffectsT["modify"] = [getEffectKey](const ActorActiveEffects& effects, std::int32_t value,
+                                       std::string_view idStr, sol::optional<std::string_view> argStr) {
             if (!effects.isActor())
                 return;
 
