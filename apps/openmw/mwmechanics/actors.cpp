@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <set>
 
 #include <apps/openmw/mwbase/dialoguemanager.hpp>
 #include <apps/openmw/mwbase/environment.hpp>
@@ -298,6 +299,10 @@ namespace MWMechanics
             const float sqrDist = (actor1Pos - actor2Pos).length2();
 
             if (sqrDist > std::min(maxDistance * maxDistance, sqrHeadTrackDistance) && !inCombatOrPursue)
+                return;
+
+            // NerevarMoon: no scene node (see Actors::update), no head tracking
+            if (actorRefData.getBaseNode() == nullptr)
                 return;
 
             // stop tracking when target is behind the actor
@@ -1718,6 +1723,23 @@ namespace MWMechanics
             {
                 if (actor.isInvalid())
                     continue;
+                // NerevarMoon: an actor whose scene node was removed while it stayed on this list
+                // (crash of 20/12/2026 at the setNodeMask below) is skipped, and named once in the log
+                if (actor.getPtr().getRefData().getBaseNode() == nullptr)
+                {
+                    static std::set<const void*> reported;
+                    const MWWorld::Ptr& lost = actor.getPtr();
+                    if (reported.insert(lost.mRef).second)
+                    {
+                        const std::string_view cell
+                            = lost.isInCell() ? lost.getCell()->getCell()->getDescription() : std::string_view("none");
+                        Log(Debug::Error) << "[actors] " << lost.getCellRef().getRefId()
+                                          << " has no scene node but is still updated; cell " << cell << ", enabled "
+                                          << lost.getRefData().isEnabled() << ", dead "
+                                          << lost.getClass().getCreatureStats(lost).isDead();
+                    }
+                    continue;
+                }
                 const float dist = (playerPos - actor.getPtr().getRefData().getPosition().asVec3()).length();
                 const bool isPlayer = actor.getPtr() == player;
                 CreatureStats& stats = actor.getPtr().getClass().getCreatureStats(actor.getPtr());
