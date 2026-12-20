@@ -584,6 +584,14 @@ namespace MWPhysics
         {
             if (auto found = mImpl->mDynamics.find(old.mRef); found != mImpl->mDynamics.end())
                 found->second.mPtr = updated;
+            // A cell change keeps the reference and changes the cell: the ragdoll and its waiting poses must follow,
+            // or World::moveObject gets the old cell again and leaves the actor listed in two cells (crash of
+            // 20/12/2026 in Actors::update: scene node reset by the unload of a cell the actor had left)
+            if (auto found = mImpl->mRagdolls.find(old.mRef); found != mImpl->mRagdolls.end())
+                found->second.mPtr = updated;
+            for (RagdollPose& pose : mImpl->mPoses)
+                if (pose.mPtr.mRef == old.mRef)
+                    pose.mPtr = updated;
             return;
         }
         if (auto found = mImpl->mStatics.find(old.mRef); found != mImpl->mStatics.end())
