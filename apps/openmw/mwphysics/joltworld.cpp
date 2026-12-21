@@ -48,6 +48,9 @@ namespace MWPhysics
         constexpr float sRollTime = 0.9f; // seconds
         constexpr float sRollDone = 0.8f; // chest facing z where the body lies on its back
         constexpr float sRollSpeed = 10.f; // rad/s about the pelvis-head axis
+        // Seconds the joint motors take to go limp: the body keeps the pose of the blow, then gives way
+        constexpr float sMuscleTimeDeath = 0.5f;
+        constexpr float sMuscleTimeKnockdown = 0.9f;
 
         void trace(const char* format, ...)
         {
@@ -123,7 +126,17 @@ namespace MWPhysics
             std::uint64_t mOrder = 0;
             JoltWorld::RagdollMode mMode = JoltWorld::RagdollMode::Death;
             float mRollLeft = 0.f; // seconds of roll left, 0 when not rolling
+            std::vector<float> mMuscleTorque; // per constraint, see RagdollBuild
+            float mMuscleAge = 0.f; // seconds of muscle tone spent; impulses do not restart it
+            bool mMuscleOn = true;
         };
+
+        // Tone left after `age` seconds: 1 at the blow, 0 from the mode's time on
+        static float muscleStrength(const Ragdoll& ragdoll)
+        {
+            const float time = ragdoll.mMode == JoltWorld::RagdollMode::Death ? sMuscleTimeDeath : sMuscleTimeKnockdown;
+            return std::clamp(1.f - ragdoll.mMuscleAge / time, 0.f, 1.f);
+        }
 
         // First member: the ones below allocate through JPH::Allocate, null until RegisterDefaultAllocator
         struct Init
@@ -488,6 +501,8 @@ namespace MWPhysics
         if (ragdoll == nullptr)
             return false;
         ragdoll->AddToPhysicsSystem(JPH::EActivation::Activate);
+        holdRagdollPose(*ragdoll);
+        setRagdollMuscle(*ragdoll, build.mMuscleTorque, 1.f);
 
         // Start with the bones' own motion; the blow lands on the chest
         const float invDt = dt > 1e-4f ? 1.f / dt : 0.f;
@@ -511,6 +526,7 @@ namespace MWPhysics
         entry.mNames = std::move(build.mNames);
         entry.mScales = std::move(build.mScales);
         entry.mChest = build.mChest;
+        entry.mMuscleTorque = std::move(build.mMuscleTorque);
         entry.mOrder = mImpl->mRagdollCounter;
         entry.mMode = mode;
         return true;
@@ -648,6 +664,13 @@ namespace MWPhysics
         for (auto& [key, ragdoll] : mImpl->mRagdolls)
         {
             ragdoll.mAge += steps * sStep;
+            if (ragdoll.mMuscleOn)
+            {
+                ragdoll.mMuscleAge += steps * sStep;
+                const float strength = Impl::muscleStrength(ragdoll);
+                setRagdollMuscle(*ragdoll.mRagdoll, ragdoll.mMuscleTorque, strength);
+                ragdoll.mMuscleOn = strength > 0.f;
+            }
             if (ragdoll.mRollLeft > 0.f)
             {
                 ragdoll.mRollLeft = std::max(ragdoll.mRollLeft - steps * sStep, 0.f);

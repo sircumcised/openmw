@@ -63,6 +63,36 @@ namespace MWPhysics
         constexpr int sPartCount = static_cast<int>(std::size(sParts));
         constexpr float sDeg = JPH::JPH_PI / 180.f;
 
+        // Spring of the joint motors that hold the starting pose while the muscle tone lasts
+        constexpr float sMuscleFrequency = 6.f; // Hz
+        constexpr float sMuscleDamping = 1.f;
+
+        // Torque (N m) a joint's motor applies at full tone, for a 70 kg actor of size 1
+        float muscleTorque(Joint joint)
+        {
+            switch (joint)
+            {
+                case Joint::Spine:
+                case Joint::Hip:
+                    return 260.f;
+                case Joint::Knee:
+                    return 160.f;
+                case Joint::Shoulder:
+                    return 90.f;
+                case Joint::Neck:
+                    return 60.f;
+                case Joint::Elbow:
+                    return 50.f;
+                case Joint::Ankle:
+                    return 40.f;
+                case Joint::Wrist:
+                    return 10.f;
+                case Joint::Root:
+                    break;
+            }
+            return 0.f;
+        }
+
         const RagdollBone* findBone(const std::vector<RagdollBone>& bones, std::string_view name)
         {
             for (const RagdollBone& bone : bones)
@@ -252,9 +282,13 @@ namespace MWPhysics
             const JPH::Vec3 twist = safeNormal(b[i] - a[i], -up);
             const JPH::RVec3 at(i == 0 ? pos[0] : pos[i]);
             const Joint kind = sParts[i].mJoint;
+            const float torque = muscleTorque(kind) * (massKg / 70.f) * size;
+            build.mMuscleTorque.push_back(torque);
+            const JPH::MotorSettings motor(sMuscleFrequency, sMuscleDamping, 0.f, torque);
             if (kind == Joint::Elbow || kind == Joint::Knee)
             {
                 JPH::Ref<JPH::HingeConstraintSettings> hinge = new JPH::HingeConstraintSettings;
+                hinge->mMotorSettings = motor;
                 hinge->mPoint1 = hinge->mPoint2 = at;
                 hinge->mHingeAxis1 = hinge->mHingeAxis2 = right;
                 hinge->mNormalAxis1 = hinge->mNormalAxis2 = perpendicular(right, twist);
@@ -297,6 +331,7 @@ namespace MWPhysics
                     break;
             }
             JPH::Ref<JPH::SwingTwistConstraintSettings> swing = new JPH::SwingTwistConstraintSettings;
+            swing->mSwingMotorSettings = swing->mTwistMotorSettings = motor;
             swing->mPosition1 = swing->mPosition2 = at;
             swing->mTwistAxis1 = swing->mTwistAxis2 = twist;
             swing->mPlaneAxis1 = swing->mPlaneAxis2 = perpendicular(twist, right);
@@ -314,5 +349,48 @@ namespace MWPhysics
         build.mSettings->CalculateBodyIndexToConstraintIndex();
         build.mSettings->CalculateConstraintIndexToBodyIdxPair();
         return build;
+    }
+
+    void holdRagdollPose(JPH::Ragdoll& ragdoll)
+    {
+        for (int i = 0; i < static_cast<int>(ragdoll.GetConstraintCount()); ++i)
+        {
+            JPH::TwoBodyConstraint* constraint = ragdoll.GetConstraint(i);
+            if (constraint->GetSubType() == JPH::EConstraintSubType::Hinge)
+            {
+                auto* hinge = static_cast<JPH::HingeConstraint*>(constraint);
+                hinge->SetTargetAngle(hinge->GetCurrentAngle());
+            }
+            else if (constraint->GetSubType() == JPH::EConstraintSubType::SwingTwist)
+            {
+                auto* swing = static_cast<JPH::SwingTwistConstraint*>(constraint);
+                swing->SetTargetOrientationCS(swing->GetRotationInConstraintSpace());
+            }
+        }
+    }
+
+    void setRagdollMuscle(JPH::Ragdoll& ragdoll, const std::vector<float>& torque, float strength)
+    {
+        const int count = std::min(static_cast<int>(ragdoll.GetConstraintCount()), static_cast<int>(torque.size()));
+        for (int i = 0; i < count; ++i)
+        {
+            const float limit = torque[i] * std::clamp(strength, 0.f, 1.f);
+            const JPH::EMotorState state = limit > 0.f ? JPH::EMotorState::Position : JPH::EMotorState::Off;
+            JPH::TwoBodyConstraint* constraint = ragdoll.GetConstraint(i);
+            if (constraint->GetSubType() == JPH::EConstraintSubType::Hinge)
+            {
+                auto* hinge = static_cast<JPH::HingeConstraint*>(constraint);
+                hinge->GetMotorSettings().SetTorqueLimit(limit);
+                hinge->SetMotorState(state);
+            }
+            else if (constraint->GetSubType() == JPH::EConstraintSubType::SwingTwist)
+            {
+                auto* swing = static_cast<JPH::SwingTwistConstraint*>(constraint);
+                swing->GetSwingMotorSettings().SetTorqueLimit(limit);
+                swing->GetTwistMotorSettings().SetTorqueLimit(limit);
+                swing->SetSwingMotorState(state);
+                swing->SetTwistMotorState(state);
+            }
+        }
     }
 }
