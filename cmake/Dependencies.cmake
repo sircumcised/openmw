@@ -118,6 +118,11 @@ block(SCOPE_FOR VARIABLES PROPAGATE CRASHPAD_SOURCE_DIR)
         set(${option} OFF CACHE BOOL "" FORCE)
     endforeach()
     FetchContent_MakeAvailable(JoltPhysics)
+    # Jolt's project compiles with /fp:fast. MSVC 19.52 then miscompiles Vec4::FlipSign, which XORs with `-0.0f`
+    # literals: inside the library Quat::Conjugated() returns the quaternion unchanged. Every inverse transform of a
+    # rotated body is wrong, world-space constraints start torn (anchors 0.2 to 0.5 m apart) and ragdolls fly apart
+    # (fight of 21/12/2026). The last /fp option on the command line wins.
+    target_compile_options(Jolt PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/fp:precise>)
 
     # glm, the vectors and matrices of the Lua bindings and `Misc` beside OSG's: its headers alone, populated
     # without its project, as Crashpad's submodules are. The tree builds none of glm's sources, and glm 1.0.1's
