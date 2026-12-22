@@ -46,6 +46,14 @@ jobs:
           if-no-files-found: error
           compression-level: 6
 
+      # After the upload, so a failing test still leaves the package to download. It fails this job, so nothing is
+      # released. The release flavour, whose build directory and objects `Package` leaves behind: the archive builds
+      # no test target, so `omw` builds `components-tests` here. The air state's suites need no GPU and no game data.
+      - name: Host tests
+        run: >-
+          python omw release test components-tests
+          '--gtest_filter=RtxAirStateTest.*:RtxSeaPacerTest.*:RtxFrameWorldTest.*'
+
       - name: Logs
         if: failure()
         uses: ./.github/actions/logs
