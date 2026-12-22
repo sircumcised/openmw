@@ -3,24 +3,32 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 #include <type_traits>
+#include <utility>
 
 #include <osg/Vec4f>
 
 #include <apps/openmw/mwbase/environment.hpp>
 #include <apps/openmw/mwbase/world.hpp>
 #include <apps/openmw/mwlua/types/usertypeutil.hpp>
+#include <apps/openmw/mwrender/skystate.hpp>
 #include <apps/openmw/mwworld/cellstore.hpp>
 #include <apps/openmw/mwworld/esmstore.hpp>
 #include <apps/openmw/mwworld/scene.hpp>
 #include <apps/openmw/mwworld/weather.hpp>
 #include <components/esm3/loadregn.hpp>
+#include <components/lua/luastate.hpp>
 #include <components/lua/util.hpp>
 #include <components/misc/color.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/finitevalues.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/resource/resourcesystem.hpp>
+#include <components/sky/airstate.hpp>
 #include <components/sky/timeofday.hpp>
 
 #include "context.hpp"
@@ -129,6 +137,41 @@ namespace
         auto value = rec[key].get<std::optional<bool>>();
         if (value)
             property = *value;
+    }
+
+    /// NerevarMoon: the air fields `values` names. It throws at the first key or value `core.weather.setAir`
+    /// does not take; a number out of range or not finite is taken, since `Sky::patched` clamps it.
+    Sky::AirPatch airPatchFromTable(const sol::table& values)
+    {
+        // sol takes a userdata, a read-only table among them, for a table, and `lua_next` cannot walk one.
+        if (values.get_type() != sol::type::table)
+            throw std::runtime_error("core.weather.setAir: the argument must be a plain table");
+
+        Sky::AirPatch patch;
+        for (const auto& [key, value] : values)
+        {
+            const std::string name
+                = key.get_type() == sol::type::string ? key.as<std::string>() : LuaUtil::toString(key);
+            if (key.get_type() == sol::type::string)
+            {
+                if (name == "dustColour")
+                {
+                    if (!value.is<glm::vec3>())
+                        throw std::runtime_error("core.weather.setAir: field 'dustColour' must be a util.vector3");
+                    patch.mDustColour = Misc::Convert::toOsg(value.as<glm::vec3>());
+                    continue;
+                }
+                if (const std::optional<float Sky::AirState::*> field = Sky::airScalarNamed(name))
+                {
+                    if (value.get_type() != sol::type::number)
+                        throw std::runtime_error("core.weather.setAir: field '" + name + "' must be a number");
+                    patch.mScalars.emplace_back(*field, value.as<float>());
+                    continue;
+                }
+            }
+            throw std::runtime_error("core.weather.setAir: unknown field '" + name + "'");
+        }
+        return patch;
     }
 
     template <class T>
@@ -503,6 +546,25 @@ namespace MWLua
             context.mLuaManager->addAction([streak, haze, mx, my] {
                 MWBase::Environment::get().getWorld()->setWeatherRainLook(streak, haze, mx, my);
             });
+        };
+        // NerevarMoon: the air state. The table is read here, so the script that wrote a wrong field gets the
+        // error, and the write waits for the main thread. The action carries a patch, so two calls in one
+        // frame both land.
+        api["setAir"] = [context](const sol::table& values) {
+            context.mLuaManager->addAction([patch = airPatchFromTable(values)] {
+                MWBase::Environment::get().getWorld()->patchWeatherAir(patch);
+            });
+        };
+        api["getAir"] = [lua]() {
+            const Sky::AirState air = MWBase::Environment::get().getWorld()->getSkyState().mAir;
+            sol::table result(lua, sol::create);
+            for (const std::string_view name : Sky::airScalarNames())
+                result[name] = air.*Sky::airScalarNamed(name).value();
+            result["dustColour"] = Misc::Convert::toGlm(air.mDustColour);
+            return result;
+        };
+        api["resetAir"] = [context] {
+            context.mLuaManager->addAction([] { MWBase::Environment::get().getWorld()->resetWeatherAir(); });
         };
         api["getCurrentSunLightDirection"] = overloadForActiveCell(
             []() -> std::optional<glm::vec4> {

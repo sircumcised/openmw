@@ -2,6 +2,7 @@
 
 #include <osg/Vec3f>
 
+#include <components/sky/airstate.hpp>
 #include <components/sky/moonstate.hpp>
 #include <components/sky/timeofday.hpp>
 #include <components/vfs/pathutil.hpp>
@@ -63,6 +64,10 @@ namespace MWRender
 
         /// Masser and Secunda. An alpha of nothing is a moon that is not drawn.
         Sky::MoonState mMoons[2] = {};
+
+        /// NerevarMoon: the air a script asked for, neutral until one does. It stands outside `mWeather`,
+        /// which holds its last outdoor value in an interior, so a script reaches a room's air as well.
+        Sky::AirState mAir;
 
     private:
         static void keepName(VFS::Path::NormalizedView& view, VFS::Path::Normalized& owned)

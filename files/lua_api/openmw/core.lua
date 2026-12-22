@@ -1498,6 +1498,48 @@
 -- @param #number my camera-space motion, y forward, normalized or 0
 
 ---
+-- The state of the air, the clouds, the sea and the wetness of the ground, over what the weather records
+-- (NerevarMoon fork). Each number is clamped to its range, and NaN reads as the neutral value.
+-- RTX only; on the rasterizer the state is stored and read by nothing.
+-- @type AirState
+-- @field #number fogDensity 0.25..4, neutral 1. Multiple of the weather's fog density
+-- @field #number fogLift 0.25..4, neutral 1. Multiple of the height the fog stands to
+-- @field #number fogEven 0..1, neutral 0. Extra share of the fog that is even and not banked
+-- @field #number shaftGain 0.5..2, neutral 1. Multiple of the light the sun and the moons put into the air
+-- @field #number cloudDepth 0..1, neutral 0. Depth of the cloud deck, from the flat sheet to the full slab
+-- @field #number cloudDensity 0.25..4, neutral 1. Multiple of the cloud slab's extinction
+-- @field #number cloudShadow 0..1, neutral 0. Share of the clouds' shadow that falls
+-- @field #number dustDensity 0..4, neutral 0. Dust extinction as a share of clear weather's fog
+-- @field #number dustHeight 0.5..16, neutral 4. Dust scale height, as a multiple of the fog's
+-- @field openmw.util#Vector3 dustColour each channel 0..1, neutral (0.55, 0.42, 0.30). Linear albedo of the dust
+-- @field #number motes 0..1, neutral 0. Motes in the lit air near the eye
+-- @field #number seaHeight 1..40, neutral 9.4. Significant wave height, in world units
+-- @field #number seaWavelength 150..900, neutral 420. Peak wavelength of the sea, in world units
+-- @field #number wetness 0..1, neutral 0. Water film on surfaces open to the sky
+-- @field #number puddles 0..1, neutral 0. Share of flat ground standing under water
+
+---
+-- Set fields of the air state (NerevarMoon fork). Fields the table does not name keep their value. The change
+-- lands on the main thread, so @{#Weather.getAir} returns it from the next frame. A new game and a load start
+-- from the neutral state, which is not saved.
+-- RTX only; on the rasterizer the state is stored and read by nothing.
+-- Raises an error on an unknown field, on a value of the wrong type, and on a read-only table.
+-- @function [parent=#Weather] setAir
+-- @param #AirState air A table with any of the fields of @{#AirState}
+-- @usage core.weather.setAir({ fogDensity = 1.5, dustColour = util.vector3(0.6, 0.3, 0.2) })
+
+---
+-- Get a copy of the air state, clamped as the engine holds it (NerevarMoon fork).
+-- RTX only; on the rasterizer the state is stored and read by nothing.
+-- @function [parent=#Weather] getAir
+-- @return #AirState
+
+---
+-- Put every field of the air state back to its neutral value (NerevarMoon fork).
+-- RTX only; on the rasterizer the state is stored and read by nothing.
+-- @function [parent=#Weather] resetAir
+
+---
 -- Change the weather
 -- @function [parent=#Weather] changeWeather
 -- @param #string regionId

@@ -406,6 +406,10 @@ namespace MWWorld
 
         void setWeatherRainLook(float streak, float haze, float mx, float my) override;
 
+        // NerevarMoon: the air state from Lua
+        void patchWeatherAir(const Sky::AirPatch& patch) override;
+        void resetWeatherAir() override;
+
         std::uint32_t getNightDayMode() const override;
 
         std::int32_t getMasserPhase() const override;

@@ -17,6 +17,7 @@
 #include <components/esm/refid.hpp>
 #include <components/fallback/fallback.hpp>
 #include <components/misc/rng.hpp>
+#include <components/sky/airstate.hpp>
 #include <components/sky/timeofday.hpp>
 #include <components/vfs/pathutil.hpp>
 
@@ -374,6 +375,11 @@ namespace MWWorld
             mRainHaze = std::clamp(haze, 0.f, 1.f);
             mRainMotion = osg::Vec2f(std::clamp(mx, -1.f, 1.f), std::clamp(my, -1.f, 1.f));
         }
+
+        // NerevarMoon: the air state from Lua, clamped and written to the sky at once, indoors as well,
+        // for the ray tracer
+        void patchAir(const Sky::AirPatch& patch) { mSky.mAir = Sky::patched(mSky.mAir, patch); }
+        void resetAir() { mSky.mAir = Sky::AirState{}; }
 
         bool useTorches(float hour) const;
 

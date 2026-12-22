@@ -63,6 +63,12 @@ namespace ESM
     enum class GameFormat;
 }
 
+// NerevarMoon: the air state from Lua
+namespace Sky
+{
+    struct AirPatch;
+}
+
 namespace Terrain
 {
     enum class GateState : std::uint8_t;
@@ -250,6 +256,12 @@ namespace MWBase
         virtual void setWeatherSoundGain(float gain) = 0;
 
         virtual void setWeatherRainLook(float streak, float haze, float mx, float my) = 0;
+
+        /// NerevarMoon: writes the fields `patch` names over the air state in `getSkyState`, clamped.
+        virtual void patchWeatherAir(const Sky::AirPatch& patch) = 0;
+
+        /// NerevarMoon: puts the air state back to neutral.
+        virtual void resetWeatherAir() = 0;
 
         virtual std::uint32_t getNightDayMode() const = 0;
 

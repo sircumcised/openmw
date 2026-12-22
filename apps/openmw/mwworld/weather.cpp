@@ -1112,6 +1112,8 @@ namespace MWWorld
         mFastForward = false;
         mNightDayMode = Default;
         mMoonsSeen = false;
+        // NerevarMoon: a new game and a load start with neutral air, which no save holds
+        resetAir();
         forceWeather(ESM::Weather::indexToRefId(0));
         mRegions.clear();
         importRegions();

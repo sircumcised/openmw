@@ -2489,6 +2489,17 @@ namespace MWWorld
         mWeatherManager->setRainLook(streak, haze, mx, my);
     }
 
+    // NerevarMoon: the air state from Lua
+    void World::patchWeatherAir(const Sky::AirPatch& patch)
+    {
+        mWeatherManager->patchAir(patch);
+    }
+
+    void World::resetWeatherAir()
+    {
+        mWeatherManager->resetAir();
+    }
+
     std::uint32_t World::getNightDayMode() const
     {
         return mWeatherManager->getNightDayMode();
