@@ -132,6 +132,7 @@ target_sources(
         rtx/tables/tablesource.cpp
         rtxbuild/run.cpp
         rtx/view/offscreentrace.cpp
+        rtx/world/airstate.cpp
         rtx/world/fogbuilder.cpp
         rtx/world/frameworld.cpp
         rtx/world/moon.cpp

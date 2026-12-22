@@ -1447,12 +1447,14 @@ target_sources(
 target_sources(
     openmw-components
     PRIVATE
+        sky/airstate.cpp
         sky/sundisc.cpp
         sky/sunglarefader.cpp
         sky/timeofday.cpp
     PUBLIC
         FILE_SET HEADERS
             FILES
+                sky/airstate.hpp
                 sky/moonstate.hpp
                 sky/skyclock.hpp
                 sky/sundisc.hpp

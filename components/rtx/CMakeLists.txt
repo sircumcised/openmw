@@ -47,6 +47,7 @@ openmw_rtx_layer(
         shaders/halving.h
         shaders/hosttypes.h
         shaders/look.h
+        shaders/nmair.h
         shaders/octahedral.h
         shaders/portable.h
         shaders/scene.h
@@ -282,6 +283,7 @@ openmw_rtx_layer(
     world
     openmw-rtx-frame
     SOURCES
+        world/airstate.cpp
         world/atmosphere.cpp
         world/fogbuilder.cpp
         world/frameworld.cpp
@@ -291,6 +293,7 @@ openmw_rtx_layer(
         world/sunglare.cpp
         world/weather.cpp
     HEADERS
+        world/airstate.hpp
         world/atmosphere.hpp
         world/cloudshell.hpp
         world/fogbuilder.hpp
