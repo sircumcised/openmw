@@ -16,6 +16,7 @@
 #include "bindings.glsl"
 #include "frame.glsl"
 #include "lights.glsl"
+#include "nmair.glsl"
 #include "random.glsl"
 #include "sea.glsl"
 #include "traversal.glsl"
@@ -274,7 +275,9 @@ void stepSkyPassage(inout SkyPassageRun run, RayAnswer answered, inout RayAsk as
 vec3 beamAlong(SkySource source, vec3 from, vec3 direction, float path)
 {
     const SunUnderWater bent = sunUnderWater(source.mDirection);
-    const vec3 toward = source.mIrradiance * waterCrossingOf(source.mDirection).mBeam
+    // NerevarMoon: the clouds' shade once, where the stretch begins. A marched shaft is a share of this beam.
+    const vec3 toward = source.mIrradiance * cloudShadeToward(from, source.mDirection)
+        * waterCrossingOf(source.mDirection).mBeam
         * henyeyGreenstein(WATER_ASYMMETRY, -dot(direction, bent.mTravelling));
     return frame.mWaterScatter * toward * waterTransmittance(bent.mSlant * waterOver(from))
         * gatheredAlong(direction, bent.mSlant, path);

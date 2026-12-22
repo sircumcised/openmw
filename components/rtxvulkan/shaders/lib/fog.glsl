@@ -19,6 +19,7 @@
 #include "fogfield.glsl"
 #include "froxel.glsl"
 #include "lights.glsl"
+#include "nmair.glsl"
 #include "random.glsl"
 #include "traversal.glsl"
 #include "variants.glsl"
@@ -114,6 +115,13 @@ struct FogSources
     SkySource mDrawnSky;
 };
 
+/// NerevarMoon: what of a sky source's light reaches `position` through the air and the clouds over it, before any
+/// ray is asked. **`panes.comp` divides by this same number**, so the two stay one function.
+float skyBeamAt(vec3 position, vec3 towards)
+{
+    return exp(-fogBeamDepth(position, towards)) * cloudShadeToward(position, towards);
+}
+
 /// What the sun puts into one point of the air, before its own colour and before a phase function. Both
 /// are functions of the direction alone, so they factor out of the integral and the trace puts them back at
 /// the pixel's own angle; the froxel volume keeps the sun in an image of its own for that reason.
@@ -125,7 +133,7 @@ struct FogSources
 /// @param visible what a shadow ray found between the point and the sun.
 float sunInAir(vec3 position, float visible)
 {
-    return visible * exp(-fogBeamDepth(position, frame.mSun.mDirection));
+    return visible * skyBeamAt(position, frame.mSun.mDirection);
 }
 
 /// What the two moons put into one point of the air.
@@ -141,11 +149,10 @@ float sunInAir(vec3 position, float visible)
 vec3 moonsInAir(vec3 position, FogSources sources, float lunar)
 {
     if (!sources.mMoonlit)
-        return sources.mTerms.mMasser * exp(-fogBeamDepth(position, frame.mMoons[0].mSource.mDirection))
-            + sources.mTerms.mSecunda * exp(-fogBeamDepth(position, frame.mMoons[1].mSource.mDirection));
+        return sources.mTerms.mMasser * skyBeamAt(position, frame.mMoons[0].mSource.mDirection)
+            + sources.mTerms.mSecunda * skyBeamAt(position, frame.mMoons[1].mSource.mDirection);
 
-    return sources.mDrawn * exp(-fogBeamDepth(position, sources.mDrawnSky.mDirection))
-        * (lunar / sources.mChance);
+    return sources.mDrawn * skyBeamAt(position, sources.mDrawnSky.mDirection) * (lunar / sources.mChance);
 }
 
 /// The column's half of `FogSources`. A directional source holds its angle to a straight ray, so this is

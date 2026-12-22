@@ -59,7 +59,8 @@ layout(push_constant, scalar) uniform Push
 PathEndSeen seenInAirOf(PathEndLight light, uvec2 pixel, vec3 position, float distance)
 {
     const FogSeeing seeing = fogSeeingAt(froxelAlong(pixel, distance));
-    const float beam = exp(-fogBeamDepth(position, frame.mSun.mDirection));
+    // NerevarMoon: with the clouds' shade in it, which the layer's own light carries already (`skyTermOf`).
+    const float beam = skyBeamAt(position, frame.mSun.mDirection);
     const float sun = beam > 0.0 ? min(seeing.mTransport / beam, 1.0) : 0.0;
     const bool sunDrawn = light.mRays.mGather.mSkyPicked == SKY_SOURCE_SUN;
     return PathEndSeen(seeing.mAmbientSeen, sunDrawn ? sun : seeing.mAmbientSeen, seeing.mLampsSeen);

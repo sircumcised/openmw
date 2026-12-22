@@ -36,7 +36,8 @@ SkySource skySourceAt(uint source)
 /// `SUN_SHADOW_RADIUS` gives, a moon's at its own limb.
 ///
 /// **The cloud deck stands in no ray's way**: the content dims the sun per weather (`Sun_*_Color`), which is
-/// all a deck does to the light under it.
+/// all a deck does to the light under it. NerevarMoon: a script's cloud shadow multiplies the light and not the ray
+/// (`cloudShadeToward`).
 ///
 /// **Two halves, `Passage`'s**: whether the ray was stopped, and what the translucent surfaces it crossed
 /// let through.
