@@ -1,4 +1,5 @@
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -261,6 +262,92 @@ namespace Rtx
 
             sky.mShell.mTiles = osg::Vec2f();
             EXPECT_EQ(cover(0, 1, 0.25f), 0.0f) << "a mesh that gave up no shape is no deck";
+        }
+
+        /// What `cloudSlab` (`nmslab.glsl`) makes of one column that no noise and no sun touches: its cover, and the
+        /// share of the light it shows.
+        osg::Vec2f marchStill(float cover, float thickness, int steps)
+        {
+            const float top = Shaders::cloudTop(cover, thickness, 0.0f, 1.0f);
+            const float column = Shaders::cloudColumnDepth(cover, 0.0f, 1.0f);
+            const float count = static_cast<float>(steps);
+
+            float through = 1.0f;
+            float light = 0.0f;
+            for (int step = 0; step < steps && through > Shaders::CLOUD_SLAB_DONE; ++step)
+            {
+                const float at = static_cast<float>(step);
+                const float under = Shaders::cloudColumnShare(at / count / top);
+                const float over = Shaders::cloudColumnShare((at + 1.0f) / count / top);
+                const float left = through * std::exp2(-column * (over - under));
+                light += (through - left) * Shaders::cloudLight(thickness, 0.5f * (under + over), column, 0.0f, 1.0f);
+                through = left;
+            }
+
+            const float held = 1.0f - through;
+            return osg::Vec2f(Shaders::cloudSlabCover(held, cover), light / held);
+        }
+
+        /// A still column gives back the sheet's own cover and thickness, however many steps it is cut into.
+        TEST(RtxAirStateTest, aStillColumnIsTheFlatSheet)
+        {
+            for (const int steps : { 6, 24 })
+                for (const float cover : { 0.02f, 0.3f, 0.571f, 0.9f, 1.0f })
+                    for (const float thickness : { 0.0f, 0.25f, 0.5f, 0.7f })
+                    {
+                        const osg::Vec2f seen = marchStill(cover, thickness, steps);
+                        EXPECT_NEAR(seen.x(), cover, 1.0e-5f) << steps << " steps, thickness " << thickness;
+                        EXPECT_NEAR(seen.y(), thickness, 0.015f) << steps << " steps, cover " << cover;
+                    }
+        }
+
+        /// The slab grows out of the painted deck, so a weather that turns the depth on makes no step.
+        TEST(RtxAirStateTest, aSlabOfNoDepthIsTheFlatSheet)
+        {
+            EXPECT_EQ(Shaders::cloudWornCover(0.4f, 0.3f, 0.0f), 0.4f);
+            EXPECT_EQ(Shaders::cloudTop(0.4f, 0.5f, 0.3f, 0.0f), Shaders::cloudTop(0.4f, 0.5f, 0.0f, 0.0f));
+            EXPECT_EQ(Shaders::cloudLight(0.4f, 0.9f, 2.0f, 0.0f, 0.0f), 0.4f);
+            EXPECT_EQ(Shaders::cloudColumnDepth(0.4f, 3.0f, 0.0f), Shaders::cloudColumnDepth(0.4f, 0.0f, 0.0f))
+                << "a density the script asks for comes in with the depth";
+        }
+
+        /// A cloud is lighter toward its top, and the wear takes a little more than it gives.
+        TEST(RtxAirStateTest, aCloudIsLightestAtItsTop)
+        {
+            const float low = Shaders::cloudLight(0.4f, 0.1f, 2.0f, 0.0f, 1.0f);
+            EXPECT_GT(Shaders::cloudLight(0.4f, 0.9f, 2.0f, 0.0f, 1.0f), low);
+            EXPECT_LT(Shaders::cloudWornCover(0.5f, 0.0f, 1.0f), 0.5f);
+        }
+
+        TEST(RtxAirStateTest, wearLeavesClearAndClosedSkyAlone)
+        {
+            for (const float field : { -0.5f, 0.0f, 0.5f })
+            {
+                EXPECT_EQ(Shaders::cloudWornCover(0.0f, field, 1.0f), 0.0f);
+                EXPECT_EQ(Shaders::cloudWornCover(1.0f, field, 1.0f), 1.0f);
+            }
+        }
+
+        /// One per cent of the sun's disc is still a white disc, so a sheet with no gap leaves nothing.
+        TEST(RtxAirStateTest, aClosedSheetHidesWhatIsBehindIt)
+        {
+            EXPECT_EQ(Shaders::cloudSlabCover(0.9f, 1.0f), 1.0f);
+            for (int i = 0; i <= 100; ++i)
+            {
+                const float alpha = static_cast<float>(i) / 100.0f;
+                EXPECT_NEAR(Shaders::cloudSlabCover(alpha * Shaders::CLOUD_SLAB_CLOSE, alpha), alpha, 1.0e-3f);
+            }
+        }
+
+        TEST(RtxAirStateTest, theColumnStaysFinite)
+        {
+            EXPECT_NEAR(Shaders::cloudColumnDepth(1.0f, 3.0f, 1.0f), 22.576f, 0.01f);
+            EXPECT_EQ(Shaders::cloudColumnDepth(0.0f, 3.0f, 1.0f), 0.0f);
+            EXPECT_EQ(Shaders::cloudSeenShare(0.0f), 0.5f);
+            EXPECT_NEAR(Shaders::cloudSeenShare(0.0720f), Shaders::cloudSeenShare(0.0723f), 1.0e-3f);
+            EXPECT_GE(Shaders::cloudTop(0.0f, 0.0f, -0.5f, 1.0f), 0.05f);
+            EXPECT_EQ(Shaders::cloudLight(1.0f, 1.0f, 5.6f, 0.9f, 1.0f), 1.0f);
+            EXPECT_EQ(Shaders::cloudLight(0.0f, 0.0f, 5.6f, -0.9f, 1.0f), 0.0f);
         }
     }
 }

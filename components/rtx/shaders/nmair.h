@@ -92,6 +92,102 @@ namespace Rtx::Shaders
         return vec2(at[0] + towards[0] * run, at[1] + towards[1] * run);
     }
 
+    /// How many steps a ray takes through the slab the deck becomes under a `mCloudDepth`: an eye ray, and a ray a
+    /// mirror or the water sends up. A diffuse bounce reads the glow and takes none.
+    const uint CLOUD_SLAB_STEPS = 24u;
+    const uint CLOUD_SLAB_MIRROR_STEPS = 6u;
+
+    /// How thick the slab is at a depth of one, in world units: sixty metres. **As thick as the puffs the sheets paint
+    /// are wide**, sixty to a hundred and ten metres: a thicker slab draws each of them out into a streak.
+    const float CLOUD_SLAB_HEIGHT = 4200.0f;
+
+    /// The share of the light an opaque texel's column holds back. Short of one, because the column that holds all of
+    /// it back is infinitely deep; `cloudSlabCover` divides it out again.
+    const float CLOUD_SLAB_CLOSE = 0.98f;
+
+    /// The light left at which a march stops: what `CLOUD_SLAB_CLOSE` leaves.
+    const float CLOUD_SLAB_DONE = 0.02f;
+
+    /// How many tiles of the fog's field lie along a tile of the sheet. **A whole number, which its type holds**: the
+    /// scroll and the anchor wrap by whole tiles of the sheet, and a part of a tile would jump there.
+    const uint CLOUD_SLAB_NOISES = 4u;
+
+    /// How far the field pushes the sheet's read sideways at the top of the slab, in world units for one standard
+    /// deviation. What keeps a cloud's side from being its outline drawn straight up.
+    const float CLOUD_SLAB_PUSH = 1500.0f;
+
+    /// What the wear takes on average, as a share of the cover. A deck seen at a slant hides more than one seen from
+    /// under it, and this gives that back. Set on the Clear and the Cloudy sheet, whose mean cover it holds within
+    /// 0.04.
+    const float CLOUD_SLAB_WEAR = 0.12f;
+
+    /// How high the thinnest cloud stands, as a share of the slab.
+    const float CLOUD_SLAB_LOW = 0.35f;
+
+    /// How much lighter the top of a cloud is than its base, as a share of its own light.
+    const float CLOUD_SLAB_GRADIENT = 0.8f;
+
+    /// How strong the lit and the dark side of a cloud are, and how far from the crossing each of the two reads that
+    /// find them stands, in world units under a sun on the horizon.
+    const float CLOUD_SLAB_RELIEF = 0.9f;
+    const float CLOUD_SLAB_ARM = 3000.0f;
+
+    /// The sheet's `cover` with its edges worn by `field`, the fog's field less its mean. Clear sky and a closed sheet
+    /// have no edge and are left alone.
+    RTX_SHADER float cloudWornCover(float cover, float field, float depth)
+    {
+        return clamp(cover + depth * (field - CLOUD_SLAB_WEAR * cover) * 4.0f * cover * (1.0f - cover), 0.0f, 1.0f);
+    }
+
+    /// Where the top of a cloud stands, as a share of the slab: higher where it is thick, down at its edges.
+    RTX_SHADER float cloudTop(float cover, float thickness, float field, float depth)
+    {
+        return clamp(mix(CLOUD_SLAB_LOW, 1.0f, thickness) * sqrt(cover) * (1.0f + 2.0f * depth * field), 0.05f, 1.0f);
+    }
+
+    /// The extinction of a whole column, as a power of two: what leaves the sheet's `cover` of what is behind hidden,
+    /// for a ray straight up. `thicken` is `NmAir::mCloudThicken`, **which comes in with the depth**: a slab of no
+    /// depth is the painted deck, whatever density a script asks for.
+    RTX_SHADER float cloudColumnDepth(float cover, float thicken, float depth)
+    {
+        return -log2(1.0f - cover * CLOUD_SLAB_CLOSE) * (1.0f + thicken * depth);
+    }
+
+    /// The share of a column under `height`, where one is its top: a flat base and a rounded top. **A curve in closed
+    /// form**, so the steps of a march add up to the column whatever their number.
+    RTX_SHADER float cloudColumnShare(float height)
+    {
+        const float at = min(height, 1.0f);
+        return 1.25f * at - 0.25f * at * at * at * at * at;
+    }
+
+    /// How far up its column an eye under a cloud sees on average, as a share of the column: half way through a thin
+    /// one and near the base of a deep one. The mean of `u` under `exp(-t u)`, whose two terms cancel near nought,
+    /// where its series stands in.
+    RTX_SHADER float cloudSeenShare(float column)
+    {
+        const float natural = column * 0.69314718f;
+        return natural < 0.05f ? 0.5f - natural / 12.0f : 1.0f / natural - 1.0f / (exp2(column) - 1.0f);
+    }
+
+    /// How far from the shadowed colour to the lit one a point of a cloud is, `inside` its column. **Set against what
+    /// an eye under it sees**, so a still column shows the thickness the flat deck would. `lean` is what the sun's
+    /// side adds.
+    RTX_SHADER float cloudLight(float thickness, float inside, float column, float lean, float depth)
+    {
+        const float height = CLOUD_SLAB_GRADIENT * depth * (inside - cloudSeenShare(column));
+        return clamp(thickness * (1.0f + height) + lean, 0.0f, 1.0f);
+    }
+
+    /// How much of the sky a march that `held` back so much light hides. `solid` is the least alpha it read. **A sheet
+    /// with no gap hides all of it**: the march leaves up to a hundredth open, and the sun's disc
+    /// (`MAX_SUN_RADIANCE`) is white through a hundredth.
+    RTX_SHADER float cloudSlabCover(float held, float solid)
+    {
+        const float closed = clamp((solid - 0.96f) / 0.04f, 0.0f, 1.0f);
+        return max(min(held / CLOUD_SLAB_CLOSE, 1.0f), closed * closed * (3.0f - 2.0f * closed));
+    }
+
     // Pinned for the reason `scene.h` gives: the side that writes these bytes and the side that
     // reads them are different compilers.
 #ifdef RTX_HOST
