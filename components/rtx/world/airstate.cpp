@@ -29,4 +29,18 @@ namespace Rtx
     {
         return record * std::min(fogDensity * (1.0f + 1.5f * rainHaze), 4.0f);
     }
+
+    float cloudCover(const CloudCrossing& clouds, const SkyContent& sky)
+    {
+        if (!(sky.mShell.mTiles.x() > 0.0f))
+            return 0.0f;
+
+        const CloudSheet* const near = sky.drawable(clouds.mSheet);
+        const CloudSheet* const ahead = sky.drawable(clouds.mNext);
+        if (near == nullptr)
+            return ahead != nullptr ? ahead->mCover * clouds.mBlend : 0.0f;
+        if (ahead == nullptr)
+            return near->mCover;
+        return near->mCover * (1.0f - clouds.mBlend) + ahead->mCover * clouds.mBlend;
+    }
 }

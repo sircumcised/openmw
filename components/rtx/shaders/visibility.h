@@ -323,7 +323,7 @@ namespace Rtx::Shaders
         float mFogEdge;
 
         /// NerevarMoon: what a script says the air is like (`Rtx::WorldReading::mAir`), every member an offset
-        /// from neutral, so nought is the weather's own picture. Forty-eight bytes, a multiple of eight, so
+        /// from neutral, so nought is the weather's own picture. Fifty-six bytes, a multiple of eight, so
         /// `mTables` needs no pad for it.
         NmAir mNmAir RTX_ZERO;
 
@@ -498,11 +498,11 @@ namespace Rtx::Shaders
 
     // Pinned for the reason `scene.h` gives: the side that writes these bytes and the side that reads
     // them are different compilers.
-    static_assert(offsetof(VisibilityConstants, mTables) == 1592, "GpuTables must land eight-aligned and last");
+    static_assert(offsetof(VisibilityConstants, mTables) == 1600, "GpuTables must land eight-aligned and last");
     static_assert(offsetof(VisibilityConstants, mTables)
             == offsetof(VisibilityConstants, mPreviousJitter) + sizeof(VisibilityConstants::mPreviousJitter),
         "no implicit pad before GpuTables: name one, so a copy carries it and a comparison reads it");
-    static_assert(sizeof(VisibilityConstants) == 1832, "VisibilityConstants must be scalar-packed on every side");
+    static_assert(sizeof(VisibilityConstants) == 1840, "VisibilityConstants must be scalar-packed on every side");
     static_assert(sizeof(PuffConstants) == 152, "PuffConstants must be scalar-packed on every side");
 #endif
 

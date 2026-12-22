@@ -65,6 +65,8 @@ namespace Rtx
         // upload is about to take out of the same cache.
         const MeanTexel& painted = thread.factsOf(*image.value()).mMean;
         sheet.mMean = painted.opaque() * Shaders::LUMINANCE_WEIGHTS;
+        // NerevarMoon: what the clouds' shadow is set against.
+        sheet.mCover = painted.mAlpha;
         return at;
     }
 

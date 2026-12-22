@@ -1,15 +1,20 @@
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <limits>
+#include <span>
 #include <string_view>
 
 #include <gtest/gtest.h>
 
+#include <osg/Vec2f>
 #include <osg/Vec3f>
 
+#include <components/rtx/common/index.hpp>
 #include <components/rtx/shaders/nmair.h>
 #include <components/rtx/world/airstate.hpp>
+#include <components/rtx/world/skycontent.hpp>
 #include <components/sky/airstate.hpp>
 
 namespace Rtx
@@ -29,7 +34,7 @@ namespace Rtx
             const Shaders::NmAir air = describeAir(AirState{});
             const std::array<std::byte, sizeof(Shaders::NmAir)> zero{};
             EXPECT_EQ(std::memcmp(&air, zero.data(), sizeof(air)), 0);
-            EXPECT_EQ(sizeof(Shaders::NmAir), 48u);
+            EXPECT_EQ(sizeof(Shaders::NmAir), 56u);
         }
 
         TEST(RtxAirStateTest, clampedHoldsEveryFieldInItsRange)
@@ -168,6 +173,94 @@ namespace Rtx
             EXPECT_EQ(air.mMotes, 0.3f);
             EXPECT_EQ(air.mWetness, 0.4f);
             EXPECT_EQ(air.mPuddles, 0.5f);
+        }
+
+        /// The mean of the shade over a sheet of `texels`, each an alpha and a luminance, whose mean and cover are
+        /// taken as `CloudSheet` holds them.
+        float meanShade(std::span<const std::array<float, 2>> texels)
+        {
+            const float share = 1.0f / static_cast<float>(texels.size());
+            float cover = 0.0f;
+            float light = 0.0f;
+            for (const auto& [alpha, luminance] : texels)
+            {
+                cover += alpha * share;
+                light += alpha * luminance * share;
+            }
+
+            const float mean = light / cover;
+            float shade = 0.0f;
+            for (const auto& [alpha, luminance] : texels)
+                shade += Shaders::cloudShadeOf(alpha * luminance / mean, cover, 1.0f) * share;
+            return shade;
+        }
+
+        /// The mean of `alpha * luminance / mean` over a sheet is its mean alpha, so the shade averages one: under
+        /// broken cloud, and under a lid that covers the whole sky. Neither sheet holds a texel past 4/3 of the
+        /// mean, where the passing light stops at nought.
+        TEST(RtxAirStateTest, theCloudShadeKeepsTheMeanLight)
+        {
+            std::array<std::array<float, 2>, 16> broken{};
+            std::array<std::array<float, 2>, 16> lid{};
+            for (std::size_t i = 0; i < broken.size(); ++i)
+            {
+                broken[i] = { 0.25f * static_cast<float>(i % 4), 0.5f + 0.02f * static_cast<float>(i) };
+                lid[i] = { 1.0f, 0.24f + 0.004f * static_cast<float>(i) };
+            }
+            EXPECT_NEAR(meanShade(broken), 1.0f, 1.0e-5f);
+            EXPECT_NEAR(meanShade(lid), 1.0f, 1.0e-5f);
+        }
+
+        TEST(RtxAirStateTest, theCloudShadeStaysBetweenDarkAndTwice)
+        {
+            EXPECT_EQ(Shaders::cloudShadeOf(0.0f, 0.0f, 1.0f), 1.0f) << "a blank sheet shades nothing";
+            EXPECT_EQ(Shaders::cloudShadeOf(0.7f, 0.3f, 0.0f), 1.0f) << "no share is no shade";
+            EXPECT_EQ(Shaders::cloudShadeOf(5.0f, 0.5f, 1.0f), 0.0f) << "past the whole it is dark and not negative";
+            EXPECT_EQ(Shaders::cloudShadeOf(0.0f, 1.0f, 1.0f), 2.0f) << "a hole in a lid is held at twice";
+
+            // A quarter passes against the mean's 0.625, which is 0.4, and half the share stands half way to one.
+            EXPECT_NEAR(Shaders::cloudShadeOf(1.0f, 0.5f, 0.5f), 0.7f, 1.0e-6f);
+        }
+
+        /// Every point on one line toward the sun meets one point of the deck, so a beam is parallel to the sun.
+        TEST(RtxAirStateTest, aBeamStandsAlongTheSun)
+        {
+            const osg::Vec3f sun(0.6f, 0.0f, 0.8f);
+            const osg::Vec3f low(100.0f, 50.0f, 0.0f);
+            const osg::Vec3f high = low + sun * 1000.0f;
+            const osg::Vec2f fromLow = Shaders::cloudShadeCrossing(low, sun, 35000.0f - low.z());
+            const osg::Vec2f fromHigh = Shaders::cloudShadeCrossing(high, sun, 35000.0f - high.z());
+            EXPECT_NEAR(fromLow.x(), 100.0f + 0.75f * 35000.0f, 0.05f);
+            EXPECT_NEAR(fromLow.x(), fromHigh.x(), 0.05f);
+            EXPECT_EQ(fromLow.y(), 50.0f);
+
+            // A sun on the rim runs six heights and no further.
+            const osg::Vec3f rim(0.9999f, 0.0f, 0.01f);
+            EXPECT_NEAR(Shaders::cloudShadeCrossing(osg::Vec3f(), rim, 1000.0f).x(), 5999.4f, 0.1f);
+        }
+
+        /// The four cases of the deck itself (`describeClouds`): both sheets cross, either stands alone, or none.
+        TEST(RtxAirStateTest, theCoverFollowsTheDeck)
+        {
+            SkyContent sky;
+            sky.mSheets.push_back(
+                CloudSheet{ .mName = "a", .mTexture = TextureIndex(3), .mMean = 0.4f, .mCover = 0.8f });
+            sky.mSheets.push_back(
+                CloudSheet{ .mName = "b", .mTexture = TextureIndex(5), .mMean = 0.2f, .mCover = 0.4f });
+            sky.mSheets.push_back(CloudSheet{ .mName = "lost", .mTexture = sNoRow, .mMean = 0.2f, .mCover = 0.9f });
+            sky.mShell.mTiles = osg::Vec2f(0.75f, -0.75f);
+
+            const auto cover = [&](std::uint32_t sheet, std::uint32_t next, float blend) {
+                return cloudCover(CloudCrossing{ .mSheet = sheet, .mNext = next, .mBlend = blend }, sky);
+            };
+            EXPECT_NEAR(cover(0, 1, 0.25f), 0.7f, 1.0e-6f);
+            EXPECT_NEAR(cover(0, sNoSheet, 0.25f), 0.8f, 1.0e-6f);
+            EXPECT_NEAR(cover(sNoSheet, 1, 0.25f), 0.1f, 1.0e-6f);
+            EXPECT_EQ(cover(sNoSheet, sNoSheet, 0.25f), 0.0f);
+            EXPECT_EQ(cover(2, 2, 0.0f), 0.0f) << "a sheet that did not open covers nothing";
+
+            sky.mShell.mTiles = osg::Vec2f();
+            EXPECT_EQ(cover(0, 1, 0.25f), 0.0f) << "a mesh that gave up no shape is no deck";
         }
     }
 }

@@ -165,6 +165,8 @@ namespace Rtx
         constants.mFogUniform = std::min(air.mUniform + reading.mAir.mFogEven, 1.0f);
         constants.mFogLift = air.mLift * reading.mAir.mFogLift;
         constants.mNmAir = describeAir(reading.mAir);
+        if (reading.mOutdoors && constants.mNmAir.mCloudShadow > 0.0f)
+            constants.mNmAir.mCloudCover = cloudCover(reading.mClouds, sky);
 
         // On the deck's own heading, because there is one wind over a landscape. Swapped, because
         // `mBearing` is the cosine and sine of the rotation from north, which for a unit `(x, y)` is

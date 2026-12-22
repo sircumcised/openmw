@@ -38,8 +38,8 @@ namespace Rtx
         SkyContent skyWithSheets()
         {
             SkyContent textures;
-            textures.mSheets.push_back(
-                CloudSheet{ .mName = "tx_sky_clear.dds", .mTexture = TextureIndex(3), .mMean = 0.435f });
+            textures.mSheets.push_back(CloudSheet{
+                .mName = "tx_sky_clear.dds", .mTexture = TextureIndex(3), .mMean = 0.435f, .mCover = 0.4f });
             textures.mShell = Rtx::CloudShell{
                 .mTiles = osg::Vec2f(0.75f, -0.75f), .mCurvature = 0.06f, .mRings = osg::Vec3f(1.0f, 1.5f, 2.0f)
             };
@@ -869,6 +869,18 @@ namespace Rtx
             EXPECT_EQ(constantsOf(read).mNmAir.mShaftLift, 0.5f);
             read.mDaylight.mFog.mExtinction = 0.0f;
             EXPECT_EQ(constantsOf(read).mNmAir.mShaftLift, 0.5f);
+        }
+
+        /// The cover is written only beside a shadow to scale, so a neutral air stays nought to the byte.
+        TEST(RtxFrameWorldTest, theCloudCoverRidesWithTheShadow)
+        {
+            WorldReading read = foggyReading();
+            EXPECT_EQ(constantsOf(read).mNmAir.mCloudCover, 0.0f);
+            read.mAir.mCloudShadow = 0.5f;
+            EXPECT_EQ(constantsOf(read).mNmAir.mCloudShadow, 0.5f);
+            EXPECT_EQ(constantsOf(read).mNmAir.mCloudCover, 0.4f);
+            read.mOutdoors = false;
+            EXPECT_EQ(constantsOf(read).mNmAir.mCloudCover, 0.0f) << "a room has no deck";
         }
     }
 }

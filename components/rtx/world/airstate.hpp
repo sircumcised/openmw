@@ -3,6 +3,8 @@
 #include <components/rtx/shaders/nmair.h>
 #include <components/sky/airstate.hpp>
 
+#include "skycontent.hpp"
+
 namespace Rtx
 {
     /// NerevarMoon: `state` as the kernels read it, each field an offset from neutral. A neutral state is all
@@ -13,4 +15,8 @@ namespace Rtx
     /// `fogDensity`, and by up to two and a half as `rainHaze` runs from nought to one. **The two together
     /// never pass four times the record**, or a storm under a dense state would be a screen of fog colour.
     float airExtinction(float record, float fogDensity, float rainHaze);
+
+    /// The mean cover of the deck `clouds` names, nought to one: the sheets' own (`CloudSheet::mCover`) as
+    /// `describeClouds` stands them, each case of its four. Nought where there is no deck.
+    float cloudCover(const CloudCrossing& clouds, const SkyContent& sky);
 }

@@ -34,6 +34,10 @@ namespace Rtx
         /// painting gives shape and not a level (each sheet is a photograph with that day's light in it).
         /// Measured over the alpha, because clear weather's cirrus covers a quarter of its sheet.
         float mMean = 0.0f;
+
+        /// NerevarMoon: the mean of the sheet's alpha, how much of the sky it covers: what the clouds' shadow is
+        /// set against (`Rtx::cloudCover`).
+        float mCover = 0.0f;
     };
 
     /// No sheet: a weather that names none, which the shipped fallbacks do for ash and blight.

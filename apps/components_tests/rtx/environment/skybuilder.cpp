@@ -569,6 +569,7 @@ namespace Rtx
             EXPECT_NE(
                 Testing::findFile(scene.textures(), VFS::Path::NormalizedView("textures/tx_script_sky.dds")), sNoRow);
             EXPECT_NEAR(opened->mMean, 1.0f, 1e-5f);
+            EXPECT_NEAR(opened->mCover, 0.4f, 1e-5f);
 
             scene.drop(holds);
             EXPECT_TRUE(scene.isEmpty());
