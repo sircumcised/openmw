@@ -71,7 +71,9 @@ struct MoonTerms
 vec3 fogMoonTerm(SkySource moon, vec3 direction)
 {
     const float limb = sqrt(max(1.0 - moon.mLimb * moon.mLimb, 0.0));
-    return moonsUp() ? moon.mIrradiance * fogPhase(min(dot(direction, moon.mDirection), limb)) : vec3(0.0);
+    // NerevarMoon: a script's shaft gain over what the moon puts into the air, one at neutral (`NmAir::mShaftLift`).
+    const float shafts = 1.0 + frame.mNmAir.mShaftLift;
+    return moonsUp() ? shafts * moon.mIrradiance * fogPhase(min(dot(direction, moon.mDirection), limb)) : vec3(0.0);
 }
 
 /// What one froxel is to do about the sky's own lights: whether the sun is up, what the moons put into the
@@ -271,8 +273,11 @@ vec4 fogVolumeAlong(uvec2 pixel, vec3 direction, float distance)
     air = fogThrough(air, fogSliceAt(across, (float(slice) + onward) / slices), far ? reach - middle : 0.0,
         frame.mFogExtinction);
 
-    const vec3 sun
-        = sunUp() ? frame.mSun.mIrradiance * (air.mSunward * fogPhase(dot(direction, frame.mSun.mDirection))) : vec3(0.0);
+    // NerevarMoon: the same shaft gain over what the sun puts into the air, as `fogMoonTerm` takes it.
+    const float shafts = 1.0 + frame.mNmAir.mShaftLift;
+    const vec3 sun = sunUp()
+        ? shafts * frame.mSun.mIrradiance * (air.mSunward * fogPhase(dot(direction, frame.mSun.mDirection)))
+        : vec3(0.0);
 
     return vec4(air.mScattered + sun, air.mTransmittance);
 }

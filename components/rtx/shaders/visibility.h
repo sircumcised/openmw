@@ -290,10 +290,11 @@ namespace Rtx::Shaders
         float mFogExtinction;
 
         /// How much of the air is an even haze rather than banked: one in a room, and
-        /// `FOG_EXTERIOR_EVEN` out of doors. **A room is not a small valley**: a cell smaller than one
-        /// bank running the outdoor coverage field reads as a rendering fault. The two are mixed
-        /// rather than branched, and as the banked field is normalised to average one, the mix changes
-        /// the air's character and never how much of it there is.
+        /// `FOG_EXTERIOR_EVEN` out of doors. NerevarMoon: a script's `Sky::AirState::mFogEven` adds to
+        /// it, capped at one. **A room is not a small valley**: a cell smaller than one bank running
+        /// the outdoor coverage field reads as a rendering fault. The two are mixed rather than
+        /// branched, and as the banked field is normalised to average one, the mix changes the air's
+        /// character and never how much of it there is.
         float mFogUniform;
 
         /// How deep the fog's layer stands, as a multiple of `FOG_HEIGHT`. **A weather with more fog has

@@ -91,8 +91,8 @@ namespace Rtx
     };
 
     /// What a frame's world decides beside its block: what the display chain washes and lifts the
-    /// picture by, and the sea's clock. Made by `describeWorld` and read by the renderer, and
-    /// never stated by a host, which hands the world (`WorldReading`) and not what it comes to.
+    /// picture by, and the sea's clock and state. Made by `describeWorld` and read by the renderer,
+    /// and never stated by a host, which hands the world (`WorldReading`) and not what it comes to.
     struct WorldOptions
     {
         /// What to multiply the measured exposure by: the hour, which the histogram cannot see
