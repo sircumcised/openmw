@@ -110,7 +110,7 @@ namespace Rtx
             EXPECT_EQ(next, expected);
         }
 
-        TEST(RtxAirStateTest, indoorsKeepsFogDustAndMotesAndDropsTheRest)
+        TEST(RtxAirStateTest, indoorsKeepsFogDustMotesAndTheSeaAndDropsTheRest)
         {
             AirState set;
             set.mFogDensity = 2.0f;
@@ -127,6 +127,8 @@ namespace Rtx
             expected.mFogDensity = 2.0f;
             expected.mDustDensity = 1.0f;
             expected.mMotes = 0.5f;
+            expected.mSeaHeight = 30.0f;
+            expected.mSeaWavelength = 800.0f;
             EXPECT_EQ(indoors(set), expected);
         }
 

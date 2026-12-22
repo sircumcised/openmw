@@ -93,8 +93,6 @@ namespace Sky
         result.mCloudDepth = neutral.mCloudDepth;
         result.mCloudDensity = neutral.mCloudDensity;
         result.mCloudShadow = neutral.mCloudShadow;
-        result.mSeaHeight = neutral.mSeaHeight;
-        result.mSeaWavelength = neutral.mSeaWavelength;
         result.mWetness = neutral.mWetness;
         result.mPuddles = neutral.mPuddles;
         return result;

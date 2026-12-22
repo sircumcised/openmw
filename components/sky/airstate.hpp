@@ -72,6 +72,7 @@ namespace Sky
     /// `state` with `patch` written over it, and then clamped.
     AirState patched(const AirState& state, const AirPatch& patch);
 
-    /// `state` as a room has it: the cloud, sea, wetness and puddle fields neutral, the rest kept.
+    /// `state` as a room has it: the cloud, wetness and puddle fields neutral, the rest kept. The sea is kept
+    /// because it takes minutes to draw another (`Rtx::SeaPacer`), and a door would send it to calm and back.
     AirState indoors(const AirState& state);
 }

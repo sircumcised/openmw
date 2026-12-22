@@ -248,8 +248,8 @@ namespace MWRender
             .mRainHaze = world.isOutdoors() ? weather.mRainHaze : 0.0f,
             .mRainMotion = weather.mRainMotion,
 
-            // NerevarMoon: the air a script set. A room keeps its fog, dust and motes, and has no cloud, sea
-            // or wet ground of its own.
+            // NerevarMoon: the air a script set. A room keeps its fog, dust, motes and sea, and has no cloud or
+            // wet ground of its own.
             .mAir = world.isOutdoors() ? sky.mAir : Sky::indoors(sky.mAir),
 
             // The fader's strength as `SunGlareCallback` multiplies it up: `_Max` by the time-of-day fade by

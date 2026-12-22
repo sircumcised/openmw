@@ -114,8 +114,9 @@ namespace Rtx
         osg::Vec2f mRainMotion{};
 
         /// NerevarMoon: the sea the air asks for, its height and wavelength from `WorldReading::mAir` over the
-        /// default shelf. The shipped sea for a neutral air and for a frame no world was described over.
-        SeaState mSea{};
+        /// default shelf: the shipped sea for a neutral air. Nothing for a frame no world was described over, which
+        /// asks for no sea and is traced with the one already drawn.
+        std::optional<SeaState> mSea{};
     };
 
     /// How far the air has been carried downwind since a run began, in world units: the integral of the

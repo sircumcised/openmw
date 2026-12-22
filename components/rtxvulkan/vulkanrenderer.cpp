@@ -903,11 +903,15 @@ namespace Rtx
             && "a frame that stops where nothing was hit belongs to traceGuiTexture, which does not upscale");
 
         // NerevarMoon: the sea a step nearer the one the air asks for. Ahead of the frame's recording, because it
-        // submits an upload of its own and waits, and a submit takes no recording left open.
-        if (const std::optional<SeaState> next
-            = mSeaPacer.step(mMedia.getWaves().getSea(), described.mSea, described.mWaterSeconds);
-            next.has_value())
-            mMedia.describeSea(*next);
+        // submits an upload of its own and waits, and a submit takes no recording left open. A frame that asks for
+        // none keeps the sea that is drawn.
+        if (described.mSea.has_value())
+        {
+            const std::optional<SeaState> next
+                = mSeaPacer.step(mMedia.getWaves().getSea(), *described.mSea, described.mWaterSeconds);
+            if (next.has_value())
+                mMedia.describeSea(*next);
+        }
 
         // The frame a hand-over opened, or a new one where nothing was placed.
         FrameRecord& frame = mRing.begin();

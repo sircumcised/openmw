@@ -789,7 +789,8 @@ namespace Rtx
             EXPECT_EQ(constants.mFogUniform, 0.75f);
             EXPECT_EQ(constants.mFogLift, 2.75f);
             EXPECT_EQ(constants.mFogEdge, 24576.0f);
-            EXPECT_EQ(options.mSea, SeaState{});
+            ASSERT_TRUE(options.mSea.has_value());
+            EXPECT_EQ(*options.mSea, SeaState{});
 
             const std::array<std::byte, sizeof(Shaders::NmAir)> zero{};
             EXPECT_EQ(std::memcmp(&constants.mNmAir, zero.data(), sizeof(constants.mNmAir)), 0);
@@ -854,9 +855,10 @@ namespace Rtx
             Shaders::VisibilityConstants constants{};
             FogDrift drift;
             const WorldOptions options = describe(read, drift, constants);
-            EXPECT_EQ(options.mSea.mSignificantHeight, 20.0f);
-            EXPECT_EQ(options.mSea.mPeakWavelength, 600.0f);
-            EXPECT_EQ(options.mSea.mDepth, 300.0f);
+            ASSERT_TRUE(options.mSea.has_value());
+            EXPECT_EQ(options.mSea->mSignificantHeight, 20.0f);
+            EXPECT_EQ(options.mSea->mPeakWavelength, 600.0f);
+            EXPECT_EQ(options.mSea->mDepth, 300.0f);
         }
 
         /// With fog in the air and with none, since the block is read in every frame.
