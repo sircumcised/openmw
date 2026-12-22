@@ -1506,8 +1506,8 @@
 -- @field #number fogLift 0.25..4, neutral 1. Multiple of the height the fog stands to
 -- @field #number fogEven 0..1, neutral 0. Extra share of the fog that is even and not banked
 -- @field #number shaftGain 0.5..2, neutral 1. Multiple of the light the sun and the moons put into the air
--- @field #number cloudDepth 0..1, neutral 0. Depth of the cloud deck, from the flat sheet to the full slab
--- @field #number cloudDensity 0.25..4, neutral 1. Multiple of the cloud slab's extinction
+-- @field #number cloudDepth 0..1, neutral 0. Depth of the cloud deck, from the flat sheet to the full slab, 60 m thick
+-- @field #number cloudDensity 0.25..4, neutral 1. Multiple of the cloud slab's extinction. Applies in full at a cloudDepth of 1. A sheet with no gap stays closed
 -- @field #number cloudShadow 0..1, neutral 0. Share of the clouds' shadow that falls. The average light stays the weather's
 -- @field #number dustDensity 0..4, neutral 0. Dust extinction as a share of clear weather's fog
 -- @field #number dustHeight 0.5..16, neutral 4. Dust scale height, as a multiple of the fog's

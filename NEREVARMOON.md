@@ -28,8 +28,8 @@ Lua, in `core.weather` (documented in `files/lua_api/openmw/core.lua`):
 | `shaftGain` | 0.5 to 2 | 1 | sun and moon light in the air (`fog.glsl`) |
 | `seaHeight` | 1 to 40 | 9.4 | the sea (`SeaPacer`) |
 | `seaWavelength` | 150 to 900 | 420 | the sea (`SeaPacer`) |
-| `cloudDepth` | 0 to 1 | 0 | nothing yet |
-| `cloudDensity` | 0.25 to 4 | 1 | nothing yet |
+| `cloudDepth` | 0 to 1 | 0 | the slab a sky ray marches through (`cloudSlab`) |
+| `cloudDensity` | 0.25 to 4 | 1 | the slab's extinction, in full at a `cloudDepth` of 1 (`cloudColumnDepth`) |
 | `cloudShadow` | 0 to 1 | 0 | sun and moon light at surfaces, in the air and in water (`cloudShadeToward`) |
 | `dustDensity` | 0 to 4 | 0 | nothing yet |
 | `dustHeight` | 0.5 to 16 | 4 | nothing yet |
@@ -46,6 +46,7 @@ Path of a value: `Sky::AirState` (`components/sky/airstate.hpp/.cpp`) is held in
 - Fog: `fogDensity` times the rain haze's `1 + 1.5 * haze` is capped at four times the weather's extinction (`Rtx::airExtinction`).
 - Sea: `VulkanRenderer` asks `Rtx::SeaPacer` before it records a frame. The pacer moves the held height and wavelength by a factor of at most 1.1, at most once every 10 seconds of the water's clock, and leaves a sea within 1% of the asked one. On the first frame, or when the asked height or wavelength differs from the last frame's by more than a factor of 1.25, the pacer lands on the asked sea at once, whatever the time since the last draw: a load, a new game, `resetAir` or a settings switch jumps like that, and the director's smoothing does not. `TraceMedia::describeSea` draws it. `WorldOptions::mSea` is optional: a frame that asks for none keeps the sea that is drawn.
 - Cloud shadow: `cloudShadeToward` (`lib/nmair.glsl`) reads the cloud sheet once where the way to the sun or a moon meets a flat deck, and multiplies that source's light. It leaves the shadow ray's answer alone, which is one drawn bit at a surface. A cloud passes `1 - 0.75 * alpha * luminance / mean`, set against the same figure for the sheet's mean alpha (`CloudSheet::mCover`, `Rtx::cloudCover`), so the average light stays the weather's. The factor stops at 2. `panes.comp` divides the air's sun by `skyBeamAt`, so a change to that function changes both.
+- Cloud slab: with `cloudDepth` over nought, `cloudDeck` (`lib/sky.glsl`) marches a slab that stands on the painted deck (`cloudSlab`, `lib/nmslab.glsl`), 60 m thick at a depth of 1. The puffs of the sheets are 60 to 110 m wide, and a thicker slab draws them out into streaks. Eye rays take 24 steps, mirrors and water 6, diffuse bounces none. A step reads the fog's noise field once and the cloud sheet once, which is a fetch of the near sheet and one of the next. A still column gives the flat deck's cover and colour (`nmair.h`, `RtxAirStateTest`). The relief toward the sun comes from one pair of reads a ray, whose average is nought. Where every step read an opaque sheet, the cover is exactly one, or the sun's disc would show through the rest. The clouds' shadow still reads the flat sheet.
 - `VisibilityConstants` grew from 1784 to 1840 bytes, with `mTables` at 1600. `NmAir` is 56 of them.
 
 Existing files with a hook, for the next merge:
@@ -60,11 +61,11 @@ Existing files with a hook, for the next merge:
 - `components/rtx/shaders/visibility.h`
 - `components/rtx/world/frameworld.cpp`, `frameworld.hpp`, `skycontent.hpp`
 - `components/rtxvulkan/CMakeLists.txt`
-- `components/rtxvulkan/shaders/lib/fog.glsl`, `gather.glsl`, `lights.glsl`, `underwater.glsl`
+- `components/rtxvulkan/shaders/lib/fog.glsl`, `gather.glsl`, `lights.glsl`, `peel.glsl`, `sky.glsl`, `underwater.glsl`
 - `components/rtxvulkan/shaders/trace/panes.comp`
 - `components/rtxvulkan/trace/tracemedia.cpp`, `tracemedia.hpp`
 - `components/rtxvulkan/vulkanrenderer.cpp`, `vulkanrenderer.hpp`
 - `files/lua_api/openmw/core.lua`
 - `apps/components_tests/rtx/tests.cmake`, `rtx/world/frameworld.cpp`, `rtx/environment/skybuilder.cpp`
 
-New files: `components/sky/airstate.hpp/.cpp`, `components/rtx/shaders/nmair.h`, `components/rtx/world/airstate.hpp/.cpp`, `components/rtx/world/seapacer.hpp/.cpp`, `components/rtxvulkan/shaders/lib/nmair.glsl`, `apps/components_tests/rtx/world/airstate.cpp`, `seapacer.cpp`.
+New files: `components/sky/airstate.hpp/.cpp`, `components/rtx/shaders/nmair.h`, `components/rtx/world/airstate.hpp/.cpp`, `components/rtx/world/seapacer.hpp/.cpp`, `components/rtxvulkan/shaders/lib/nmair.glsl`, `components/rtxvulkan/shaders/lib/nmslab.glsl`, `apps/components_tests/rtx/world/airstate.cpp`, `seapacer.cpp`.
