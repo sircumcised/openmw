@@ -13,6 +13,8 @@
 #include "sky.h"
 #include "bindings.glsl"
 #include "frame.glsl"
+#include "hash.glsl"
+#include "nmslab.glsl"
 #include "starfield.glsl"
 #include "variants.glsl"
 
@@ -107,8 +109,10 @@ bool insideCap(vec3 direction, vec3 axis, float chord)
 /// @param origin where the ray started, which is what the sheet is laid out from.
 /// @param blur how far this ray's cone has spread from its axis, in radians, which is what decides
 ///        how much of the sheet the crossing averages.
+/// @param steps, draw how many steps a deck with a depth is marched in, and where in each it is read
+///        (`cloudSlab`). NerevarMoon.
 /// @param covered how much of what lies behind the deck it hides, which is what puts the stars out.
-vec3 cloudDeck(vec3 origin, vec3 direction, float blur, out float covered)
+vec3 cloudDeck(vec3 origin, vec3 direction, float blur, uint steps, float draw, out float covered)
 {
     covered = 0.0;
     if (direction.z <= 0.0)
@@ -152,6 +156,14 @@ vec3 cloudDeck(vec3 origin, vec3 direction, float blur, out float covered)
     const vec2 across = vec2(-radial.y, radial.x) * width;
     const vec2 along = radial
         * (width / (direction.z + 2.0 * frame.mClouds.mCurvature * fallen * outward * outward / direction.z));
+
+    // NerevarMoon: a deck with a depth is marched, and hands back the two readings taken below.
+    if (frame.mNmAir.mCloudDepth > 0.0)
+    {
+        const vec2 slab = cloudSlab(origin.xy + offset, plane * fallen, across, along, steps, draw);
+        covered = slab.x * reaches * frame.mClouds.mOpacity;
+        return mix(frame.mSkyHorizon, mix(frame.mClouds.mShadowed, frame.mClouds.mLit, slab.y), reaches) * covered;
+    }
 
     const vec4 cloud = cloudSheetAt(origin.xy + offset, across, along);
 
@@ -309,8 +321,9 @@ vec3 moonFace(MoonDisc moon, vec3 direction, float blur, out float covered)
 /// @param blur how far this ray's cone has spread from its axis, in radians.
 /// @param discs whether the sun and the moons are drawn: not for a surface whose lobe `GatherRun`
 ///        already asks them for, which a disc found again would count twice.
+/// @param steps, draw what a deck with a depth is marched by, which `cloudDeck` says. NerevarMoon.
 /// @param shown how much of the star field is still in front of what this returns, from none to all.
-vec3 skyRadiance(vec3 origin, vec3 direction, float blur, bool discs, out float shown)
+vec3 skyRadiance(vec3 origin, vec3 direction, float blur, bool discs, uint steps, float draw, out float shown)
 {
     // **A sky turned off is the fog colour the rasterizer clears to**, with nothing on it: `tsky`
     // hides the sky node and leaves its light, so what changes is what a ray that reached nothing
@@ -369,7 +382,7 @@ vec3 skyRadiance(vec3 origin, vec3 direction, float blur, bool discs, out float 
 
     // Last, and over everything: the deck is nearer than any of it.
     float covered;
-    const vec3 clouds = cloudDeck(origin, direction, blur, covered);
+    const vec3 clouds = cloudDeck(origin, direction, blur, steps, draw, covered);
     shown *= 1.0 - covered;
 
     return colour * (1.0 - covered) + clouds;
@@ -383,7 +396,10 @@ vec3 skyRadiance(vec3 origin, vec3 direction, float blur, bool discs, out float 
 vec3 reflectedSky(vec3 origin, vec3 direction, float blur, bool discs)
 {
     float shown;
-    const vec3 sky = skyRadiance(origin, direction, blur, discs, shown);
+    // NerevarMoon: a draw of the direction's own, because no caller holds a pixel here.
+    uint state = seededKey(floatBitsToUint(direction.x) ^ floatBitsToUint(direction.y) * 0x9E3779B9u, frame.mFrame);
+    const vec3 sky
+        = skyRadiance(origin, direction, blur, discs, CLOUD_SLAB_MIRROR_STEPS, randomNext(state), shown);
     return sky + starField(frame.mStars, sceneTexels(), direction, blur) * shown;
 }
 

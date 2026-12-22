@@ -257,8 +257,13 @@ EyeAnswer missedAlong(uvec2 pixel, vec3 origin, vec3 direction, bool shaded)
         // as well.
         const bool picture = frame.mTransparentBackground != 0u;
         if (!waterUnbounded(false, origin, direction) && !picture)
-            answer.mRadiance
-                = skyRadiance(origin, direction, pixelBlur(frame.mEyes.mWorld), true, answer.mBackdropShown);
+        {
+            // NerevarMoon: the clouds' march is drawn from the sun disc's stream, which only a ray that met a
+            // surface reads.
+            const float draw = randomAt(pixel, STREAM_SUN_DISC);
+            answer.mRadiance = skyRadiance(origin, direction, pixelBlur(frame.mEyes.mWorld), true, CLOUD_SLAB_STEPS,
+                draw, answer.mBackdropShown);
+        }
 
         // **And the interface behind a picture is its backdrop, shown whole**: no sky stands in front
         // of it, so whatever the kernel put in front of this miss is all that covers it.

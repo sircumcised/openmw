@@ -313,6 +313,7 @@ set(RTX_SHADER_LIB
     shaders/lib/material.glsl
     shaders/lib/medium.glsl
     shaders/lib/nmair.glsl
+    shaders/lib/nmslab.glsl
     shaders/lib/normaldecode.glsl
     shaders/lib/pathend.glsl
     shaders/lib/peel.glsl
