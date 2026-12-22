@@ -1508,7 +1508,7 @@
 -- @field #number shaftGain 0.5..2, neutral 1. Multiple of the light the sun and the moons put into the air
 -- @field #number cloudDepth 0..1, neutral 0. Depth of the cloud deck, from the flat sheet to the full slab
 -- @field #number cloudDensity 0.25..4, neutral 1. Multiple of the cloud slab's extinction
--- @field #number cloudShadow 0..1, neutral 0. Share of the clouds' shadow that falls
+-- @field #number cloudShadow 0..1, neutral 0. Share of the clouds' shadow that falls. The average light stays the weather's
 -- @field #number dustDensity 0..4, neutral 0. Dust extinction as a share of clear weather's fog
 -- @field #number dustHeight 0.5..16, neutral 4. Dust scale height, as a multiple of the fog's
 -- @field openmw.util#Vector3 dustColour each channel 0..1, neutral (0.55, 0.42, 0.30). Linear albedo of the dust

@@ -6,7 +6,7 @@ Lua API added by the fork: `types.Actor.knockDown/isKnockedDown/isKnockedOut`, `
 
 Patches to the ray tracer: the eye's view mask skips `Mask_PlayerHidden` (`renderingmanager.cpp`) and the world walk places it as `Rtx::InstanceClass::ShadowOnly` on `MASK_SHADOW_ONLY`, the sprite bit, which the eye's ray drops and every other ray keeps (`mwrender/rtx/classmasks.hpp`, `components/rtx/shaders/scene.h`): the hidden head still shadows the ground; an occluded window keeps the game running (`components/sdlutil/sdlvideowrapper.cpp`); a blended sheet's own emissive colour keeps the rasterizer's level instead of the tracer's `EMISSIVE_INTENSITY` gain of 8 (`Rtx::sheetGlowShare` in `components/rtx/scene/material.hpp`, applied by `materialresolver.cpp`), so Morrowind's sparks, smoke, blood and dust stop lighting the room; glow maps and opaque glowing surfaces keep the gain; a lamp's intensity and flame size stop growing at a recorded radius of 512 while its reach still follows the record (`sIntensityRadiusCap` in `components/rtx/mirror/lightbuilder.cpp`), so the content's fill lights of 768 to 4096 units (`red_3000`, `lava_light_4096`, the `blue water ref` records beside every waterfall) tint instead of flooding; the rain haze from `core.weather.setRainLook` scales the air's extinction by `1 + 1.5 * haze` (`describeWorld` in `components/rtx/world/frameworld.cpp`); its streak strength draws rain streaks on the lens after the tone pass (`RainLensPass`, `shaders/display/rainlens.comp`, the 0.51 `nm_rain.omwfx` formulas): on a frame with streaks of 0.01 or more the curve writes the pass's own image and the pass writes the shown picture, otherwise nothing is dispatched.
 
-CI: `.github/workflows/nerevarmoon-rtx.yml` builds the Windows package on every push to `nm-rtx`, `nm-rtx-rain` and `nm-rtx-2612`, uploads it, runs the host tests (`omw release test components-tests`, suites `RtxAirStateTest`, `RtxSeaPacerTest`, `RtxFrameWorldTest`) and publishes the release `nerevarmoon-rtx-build-N`. A failing test stops the release; the package stays on the run as an artifact.
+CI: `.github/workflows/nerevarmoon-rtx.yml` builds the Windows package on every push to `nm-rtx`, `nm-rtx-rain` and `nm-rtx-2612`, uploads it, runs the host tests (`omw release test components-tests`, suites `RtxAirStateTest`, `RtxSeaPacerTest`, `RtxFrameWorldTest` and one test of `RtxSkyBuilderTest`) and publishes the release `nerevarmoon-rtx-build-N`. A failing test stops the release; the package stays on the run as an artifact.
 
 Next rtx tag: `git fetch rtx --tags`, then on `nm-rtx-2612` `git merge rtx-vX.Y.Z`, resolve, commit, push. A merge and not a rebase: the branch already holds the merge of `rtx-v26.12.5`, so git compares with that tag, and a rebase would replay every NerevarMoon commit and drop the conflicts resolved in `5c1d2f2d36`.
 
@@ -30,7 +30,7 @@ Lua, in `core.weather` (documented in `files/lua_api/openmw/core.lua`):
 | `seaWavelength` | 150 to 900 | 420 | the sea (`SeaPacer`) |
 | `cloudDepth` | 0 to 1 | 0 | nothing yet |
 | `cloudDensity` | 0.25 to 4 | 1 | nothing yet |
-| `cloudShadow` | 0 to 1 | 0 | nothing yet |
+| `cloudShadow` | 0 to 1 | 0 | sun and moon light at surfaces, in the air and in water (`cloudShadeToward`) |
 | `dustDensity` | 0 to 4 | 0 | nothing yet |
 | `dustHeight` | 0.5 to 16 | 4 | nothing yet |
 | `dustColour` (`util.vector3`) | each 0 to 1 | (0.55, 0.42, 0.30) | nothing yet |
@@ -45,7 +45,8 @@ Path of a value: `Sky::AirState` (`components/sky/airstate.hpp/.cpp`) is held in
 - Indoors, `Sky::indoors` sets the cloud, wetness and puddle fields to neutral and passes the rest through. The sea ignores doors, because a door would send it to calm and back.
 - Fog: `fogDensity` times the rain haze's `1 + 1.5 * haze` is capped at four times the weather's extinction (`Rtx::airExtinction`).
 - Sea: `VulkanRenderer` asks `Rtx::SeaPacer` before it records a frame. The pacer moves the held height and wavelength by a factor of at most 1.1, at most once every 10 seconds of the water's clock, and leaves a sea within 1% of the asked one. On the first frame, or when the asked height or wavelength differs from the last frame's by more than a factor of 1.25, the pacer lands on the asked sea at once, whatever the time since the last draw: a load, a new game, `resetAir` or a settings switch jumps like that, and the director's smoothing does not. `TraceMedia::describeSea` draws it. `WorldOptions::mSea` is optional: a frame that asks for none keeps the sea that is drawn.
-- `VisibilityConstants` grew from 1784 to 1832 bytes, with `mTables` at 1592.
+- Cloud shadow: `cloudShadeToward` (`lib/nmair.glsl`) reads the cloud sheet once where the way to the sun or a moon meets a flat deck, and multiplies that source's light. It leaves the shadow ray's answer alone, which is one drawn bit at a surface. A cloud passes `1 - 0.75 * alpha * luminance / mean`, set against the same figure for the sheet's mean alpha (`CloudSheet::mCover`, `Rtx::cloudCover`), so the average light stays the weather's. The factor stops at 2. `panes.comp` divides the air's sun by `skyBeamAt`, so a change to that function changes both.
+- `VisibilityConstants` grew from 1784 to 1840 bytes, with `mTables` at 1600. `NmAir` is 56 of them.
 
 Existing files with a hook, for the next merge:
 
@@ -55,12 +56,15 @@ Existing files with a hook, for the next merge:
 - `apps/openmw/mwrender/skystate.hpp`
 - `apps/openmw/mwworld/weather.cpp`, `weather.hpp`, `worldimp.cpp`, `worldimp.hpp`
 - `components/CMakeLists.txt`, `components/rtx/CMakeLists.txt`
+- `components/rtx/environment/skybuilder.cpp`
 - `components/rtx/shaders/visibility.h`
-- `components/rtx/world/frameworld.cpp`, `frameworld.hpp`
-- `components/rtxvulkan/shaders/lib/fog.glsl`
+- `components/rtx/world/frameworld.cpp`, `frameworld.hpp`, `skycontent.hpp`
+- `components/rtxvulkan/CMakeLists.txt`
+- `components/rtxvulkan/shaders/lib/fog.glsl`, `gather.glsl`, `lights.glsl`, `underwater.glsl`
+- `components/rtxvulkan/shaders/trace/panes.comp`
 - `components/rtxvulkan/trace/tracemedia.cpp`, `tracemedia.hpp`
 - `components/rtxvulkan/vulkanrenderer.cpp`, `vulkanrenderer.hpp`
 - `files/lua_api/openmw/core.lua`
-- `apps/components_tests/rtx/tests.cmake`, `rtx/world/frameworld.cpp`
+- `apps/components_tests/rtx/tests.cmake`, `rtx/world/frameworld.cpp`, `rtx/environment/skybuilder.cpp`
 
-New files: `components/sky/airstate.hpp/.cpp`, `components/rtx/shaders/nmair.h`, `components/rtx/world/airstate.hpp/.cpp`, `components/rtx/world/seapacer.hpp/.cpp`, `apps/components_tests/rtx/world/airstate.cpp`, `seapacer.cpp`.
+New files: `components/sky/airstate.hpp/.cpp`, `components/rtx/shaders/nmair.h`, `components/rtx/world/airstate.hpp/.cpp`, `components/rtx/world/seapacer.hpp/.cpp`, `components/rtxvulkan/shaders/lib/nmair.glsl`, `apps/components_tests/rtx/world/airstate.cpp`, `seapacer.cpp`.
