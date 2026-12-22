@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 #include <gtest/gtest.h>
 
@@ -14,6 +15,7 @@
 #include <apps/components_tests/rtx/support/allocations.hpp>
 #include <components/rtx/scene/sceneorigin.hpp>
 #include <components/rtx/shaders/look.h>
+#include <components/rtx/shaders/nmair.h>
 #include <components/rtx/shaders/scene.h>
 #include <components/rtx/shaders/sky.h>
 #include <components/rtx/shaders/visibility.h>
@@ -25,6 +27,8 @@
 #include <components/rtx/world/skycontent.hpp>
 #include <components/rtx/world/skylight.hpp>
 #include <components/rtx/world/sunglare.hpp>
+#include <components/rtx/world/wavespectrum.hpp>
+#include <components/sky/airstate.hpp>
 
 namespace Rtx
 {
@@ -751,6 +755,118 @@ namespace Rtx
             EXPECT_GT(stars.mStars.mGlow.x(), night.mStars.mGlow.x()) << "the fade decided nothing";
             EXPECT_GT(stars.mClouds.mShadowed.x(), night.mClouds.mShadowed.x())
                 << "the deck was lit out of a sky the stars had not been counted into";
+        }
+
+        /// NerevarMoon: open air whose fog is round numbers, for what a script's air does to it.
+        WorldReading foggyReading()
+        {
+            WorldReading read = reading();
+            read.mDaylight.mFog.mExtinction = 1.0e-4f;
+            read.mDaylight.mFog.mLift = 1.0f;
+            read.mDaylight.mFog.mUniform = 0.25f;
+            return read;
+        }
+
+        /// The constants of `read` alone, over a zeroed frame and air that has not moved.
+        Shaders::VisibilityConstants constantsOf(const WorldReading& read)
+        {
+            Shaders::VisibilityConstants constants{};
+            FogDrift drift;
+            describe(read, drift, constants);
+            return constants;
+        }
+
+        /// The fog is the weather's own to the bit, and a script's air reaches the fog's three numbers and its
+        /// own block and nothing else in the frame.
+        TEST(RtxFrameWorldTest, aNeutralAirWritesTheConstantsItWroteBefore)
+        {
+            WorldReading read = distinctReading();
+            Shaders::VisibilityConstants constants{};
+            FogDrift drift;
+            const WorldOptions options = describe(read, drift, constants);
+
+            EXPECT_EQ(constants.mFogExtinction, 1.5e-4f);
+            EXPECT_EQ(constants.mFogUniform, 0.75f);
+            EXPECT_EQ(constants.mFogLift, 2.75f);
+            EXPECT_EQ(constants.mFogEdge, 24576.0f);
+            EXPECT_EQ(options.mSea, SeaState{});
+
+            const std::array<std::byte, sizeof(Shaders::NmAir)> zero{};
+            EXPECT_EQ(std::memcmp(&constants.mNmAir, zero.data(), sizeof(constants.mNmAir)), 0);
+
+            // The rain's haze alone comes to what it came to without an air beside it.
+            WorldReading rainy = read;
+            rainy.mRainHaze = 0.5f;
+            EXPECT_EQ(constantsOf(rainy).mFogExtinction, 1.5e-4f * (1.0f + 1.5f * 0.5f));
+
+            read.mAir.mFogDensity = 2.0f;
+            read.mAir.mFogLift = 0.5f;
+            read.mAir.mFogEven = 0.125f;
+            read.mAir.mShaftGain = 1.5f;
+            read.mAir.mSeaHeight = 20.0f;
+            Shaders::VisibilityConstants changed = constantsOf(read);
+            EXPECT_NE(std::memcmp(&changed, &constants, sizeof(constants)), 0);
+            changed.mFogExtinction = constants.mFogExtinction;
+            changed.mFogUniform = constants.mFogUniform;
+            changed.mFogLift = constants.mFogLift;
+            changed.mNmAir = constants.mNmAir;
+            EXPECT_EQ(std::memcmp(&changed, &constants, sizeof(constants)), 0) << "the air reached another constant";
+        }
+
+        TEST(RtxFrameWorldTest, fogDensityScalesTheExtinction)
+        {
+            WorldReading read = foggyReading();
+            EXPECT_EQ(constantsOf(read).mFogExtinction, 1.0e-4f);
+            read.mAir.mFogDensity = 2.0f;
+            EXPECT_EQ(constantsOf(read).mFogExtinction, 1.0e-4f * 2.0f);
+        }
+
+        TEST(RtxFrameWorldTest, theRainHazeAndTheAirShareOneCap)
+        {
+            WorldReading read = foggyReading();
+            read.mAir.mFogDensity = 4.0f;
+            read.mRainHaze = 1.0f;
+            EXPECT_EQ(constantsOf(read).mFogExtinction, 1.0e-4f * 4.0f);
+        }
+
+        TEST(RtxFrameWorldTest, fogLiftScalesTheLayer)
+        {
+            WorldReading read = foggyReading();
+            EXPECT_EQ(constantsOf(read).mFogLift, 1.0f);
+            read.mAir.mFogLift = 0.5f;
+            EXPECT_EQ(constantsOf(read).mFogLift, 0.5f);
+        }
+
+        TEST(RtxFrameWorldTest, fogEvenAddsAndStopsAtOne)
+        {
+            WorldReading read = foggyReading();
+            read.mAir.mFogEven = 0.5f;
+            EXPECT_EQ(constantsOf(read).mFogUniform, 0.75f);
+            read.mAir.mFogEven = 1.0f;
+            EXPECT_EQ(constantsOf(read).mFogUniform, 1.0f);
+        }
+
+        TEST(RtxFrameWorldTest, theSeaAsksForTheAirsHeightAndWavelength)
+        {
+            WorldReading read = foggyReading();
+            read.mAir.mSeaHeight = 20.0f;
+            read.mAir.mSeaWavelength = 600.0f;
+            Shaders::VisibilityConstants constants{};
+            FogDrift drift;
+            const WorldOptions options = describe(read, drift, constants);
+            EXPECT_EQ(options.mSea.mSignificantHeight, 20.0f);
+            EXPECT_EQ(options.mSea.mPeakWavelength, 600.0f);
+            EXPECT_EQ(options.mSea.mDepth, 300.0f);
+        }
+
+        /// With fog in the air and with none, since the block is read in every frame.
+        TEST(RtxFrameWorldTest, theShaftGainRidesTheFrameBlock)
+        {
+            WorldReading read = foggyReading();
+            read.mAir.mShaftGain = 1.5f;
+            EXPECT_EQ(constantsOf(read).mNmAir.mShaftLift, 0.5f);
+            read.mDaylight.mFog.mExtinction = 0.0f;
+            EXPECT_EQ(constantsOf(read).mNmAir.mShaftLift, 0.5f);
         }
     }
 }

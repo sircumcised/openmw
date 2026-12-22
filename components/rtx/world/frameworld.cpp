@@ -16,6 +16,7 @@
 #include <components/rtx/shaders/scene.h>
 #include <components/rtx/shaders/sky.h>
 
+#include "airstate.hpp"
 #include "fogbuilder.hpp"
 
 namespace Rtx
@@ -158,10 +159,12 @@ namespace Rtx
         }
 
         constants.mFogColour = air.mColour;
-        // NerevarMoon: the rain's haze thickens the air the weather settled, up to two and a half times.
-        constants.mFogExtinction = air.mExtinction * (1.0f + 1.5f * reading.mRainHaze);
-        constants.mFogUniform = air.mUniform;
-        constants.mFogLift = air.mLift;
+        // NerevarMoon: a script's air and the rain's haze thicken what the weather settled, under one cap
+        // (`airExtinction`). The air also lifts the layer and evens it, and an even share stops at the whole.
+        constants.mFogExtinction = airExtinction(air.mExtinction, reading.mAir.mFogDensity, reading.mRainHaze);
+        constants.mFogUniform = std::min(air.mUniform + reading.mAir.mFogEven, 1.0f);
+        constants.mFogLift = air.mLift * reading.mAir.mFogLift;
+        constants.mNmAir = describeAir(reading.mAir);
 
         // On the deck's own heading, because there is one wind over a landscape. Swapped, because
         // `mBearing` is the cosine and sine of the rotation from north, which for a unit `(x, y)` is
@@ -198,6 +201,10 @@ namespace Rtx
             .mWaterSeconds = reading.mSeconds,
             .mRainStreak = reading.mRainStreak,
             .mRainMotion = reading.mRainMotion,
+            .mSea = SeaState{
+                .mSignificantHeight = reading.mAir.mSeaHeight,
+                .mPeakWavelength = reading.mAir.mSeaWavelength,
+            },
         };
     }
 }

@@ -58,6 +58,34 @@ namespace Rtx
             EXPECT_EQ(clamped(broken), AirState{});
         }
 
+        TEST(RtxAirStateTest, aNaNColourChannelReadsAsThatChannelsNeutralValue)
+        {
+            AirState broken;
+            broken.mDustColour = osg::Vec3f(0.1f, std::numeric_limits<float>::quiet_NaN(), 0.9f);
+            EXPECT_EQ(clamped(broken).mDustColour, osg::Vec3f(0.1f, 0.42f, 0.9f));
+        }
+
+        TEST(RtxAirStateTest, anInfinityLandsOnTheEndOfTheRange)
+        {
+            AirState wild;
+            wild.mFogDensity = std::numeric_limits<float>::infinity();
+            wild.mFogLift = -std::numeric_limits<float>::infinity();
+            const AirState held = clamped(wild);
+            EXPECT_EQ(held.mFogDensity, 4.0f);
+            EXPECT_EQ(held.mFogLift, 0.25f);
+        }
+
+        /// A negative nought compares equal to nought and is not zero bytes, which is what neutral means to
+        /// the frame's block.
+        TEST(RtxAirStateTest, aNegativeNoughtIsHeldAsZeroBytes)
+        {
+            AirState state;
+            state.mWetness = -0.0f;
+            const Shaders::NmAir air = describeAir(clamped(state));
+            const std::array<std::byte, sizeof(Shaders::NmAir)> zero{};
+            EXPECT_EQ(std::memcmp(&air, zero.data(), sizeof(air)), 0);
+        }
+
         TEST(RtxAirStateTest, everyLuaNameNamesAField)
         {
             EXPECT_EQ(airScalarNames().size(), 14u);
@@ -65,6 +93,13 @@ namespace Rtx
                 EXPECT_TRUE(airScalarNamed(name).has_value()) << name;
             EXPECT_FALSE(airScalarNamed("dustColour").has_value());
             EXPECT_FALSE(airScalarNamed("fogdensity").has_value());
+        }
+
+        TEST(RtxAirStateTest, aLuaNameNamesItsOwnField)
+        {
+            EXPECT_TRUE(airScalarNamed("wetness") == &AirState::mWetness);
+            EXPECT_TRUE(airScalarNamed("fogDensity") == &AirState::mFogDensity);
+            EXPECT_TRUE(airScalarNamed("seaWavelength") == &AirState::mSeaWavelength);
         }
 
         TEST(RtxAirStateTest, aPatchChangesOnlyWhatItNamesAndIsClamped)
@@ -82,8 +117,10 @@ namespace Rtx
             set.mDustDensity = 1.0f;
             set.mMotes = 0.5f;
             set.mCloudDepth = 1.0f;
+            set.mCloudDensity = 3.0f;
             set.mCloudShadow = 1.0f;
             set.mSeaHeight = 30.0f;
+            set.mSeaWavelength = 800.0f;
             set.mWetness = 1.0f;
             set.mPuddles = 0.6f;
             AirState expected;
@@ -113,6 +150,22 @@ namespace Rtx
             EXPECT_FLOAT_EQ(air.mCloudThicken, 1.0f);
             EXPECT_FLOAT_EQ(air.mDustLift, 4.0f);
             EXPECT_FLOAT_EQ(air.mDustColour.x(), 0.55f);
+        }
+
+        TEST(RtxAirStateTest, fieldsNeutralAtNoughtAreDescribedAsTheyAre)
+        {
+            AirState set;
+            set.mCloudDepth = 0.1f;
+            set.mCloudShadow = 0.2f;
+            set.mMotes = 0.3f;
+            set.mWetness = 0.4f;
+            set.mPuddles = 0.5f;
+            const Shaders::NmAir air = describeAir(set);
+            EXPECT_EQ(air.mCloudDepth, 0.1f);
+            EXPECT_EQ(air.mCloudShadow, 0.2f);
+            EXPECT_EQ(air.mMotes, 0.3f);
+            EXPECT_EQ(air.mWetness, 0.4f);
+            EXPECT_EQ(air.mPuddles, 0.5f);
         }
     }
 }

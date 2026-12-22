@@ -26,6 +26,7 @@
 #include <components/rtx/world/sunglare.hpp>
 #include <components/rtx/world/weather.hpp>
 #include <components/settings/values.hpp>
+#include <components/sky/airstate.hpp>
 #include <components/sky/moonstate.hpp>
 #include <components/sky/skyclock.hpp>
 #include <components/vfs/manager.hpp>
@@ -246,6 +247,10 @@ namespace MWRender
             .mRainStreak = world.isOutdoors() ? weather.mRainStreak : 0.0f,
             .mRainHaze = world.isOutdoors() ? weather.mRainHaze : 0.0f,
             .mRainMotion = weather.mRainMotion,
+
+            // NerevarMoon: the air a script set. A room keeps its fog, dust and motes, and has no cloud, sea
+            // or wet ground of its own.
+            .mAir = world.isOutdoors() ? sky.mAir : Sky::indoors(sky.mAir),
 
             // The fader's strength as `SunGlareCallback` multiplies it up: `_Max` by the time-of-day fade by
             // the weather's `Glare_View` by the disc's sunrise and sunset alpha. The glare hangs under the

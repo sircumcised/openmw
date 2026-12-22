@@ -42,10 +42,11 @@ namespace Sky
             return names;
         }();
 
-        /// `value` within `low` and `high`, or `neutral` for a NaN, which `std::clamp` would hand on.
+        /// `value` within `low` and `high`, or `neutral` for a NaN, which `std::clamp` would hand on. Adding
+        /// nought turns a negative nought, which clamping keeps, into the zero bytes a neutral block has.
         float held(float value, float neutral, float low, float high)
         {
-            return std::isnan(value) ? neutral : std::clamp(value, low, high);
+            return std::isnan(value) ? neutral : std::clamp(value, low, high) + 0.0f;
         }
     }
 

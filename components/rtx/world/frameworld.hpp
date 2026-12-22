@@ -12,12 +12,14 @@
 #include <components/rtx/shaders/scene.h>
 #include <components/rtx/shaders/sky.h>
 #include <components/rtx/shaders/visibility.h>
+#include <components/sky/airstate.hpp>
 #include <components/sky/skyclock.hpp>
 
 #include "moon.hpp"
 #include "skycontent.hpp"
 #include "skylight.hpp"
 #include "sunglare.hpp"
+#include "wavespectrum.hpp"
 
 namespace Rtx
 {
@@ -75,6 +77,10 @@ namespace Rtx
         float mRainHaze = 0.0f;
         osg::Vec2f mRainMotion{};
 
+        /// NerevarMoon: the air a Lua script set (`core.weather.setAir`), neutral by default, already held in
+        /// its ranges (`Sky::clamped`) and a room's own indoors (`Sky::indoors`).
+        Sky::AirState mAir{};
+
         /// The sun glare fader as the game states it this frame, which the frame's options carry
         /// to the display chain.
         SunGlare mSunGlare;
@@ -106,6 +112,10 @@ namespace Rtx
         /// `WorldReading::mRainStreak` and `mRainMotion`, which the display chain draws after the curve.
         float mRainStreak = 0.0f;
         osg::Vec2f mRainMotion{};
+
+        /// NerevarMoon: the sea the air asks for, its height and wavelength from `WorldReading::mAir` over the
+        /// default shelf. The shipped sea for a neutral air and for a frame no world was described over.
+        SeaState mSea{};
     };
 
     /// How far the air has been carried downwind since a run began, in world units: the integral of the
@@ -159,7 +169,7 @@ namespace Rtx
         const osg::Vec2d& carried, double skySeconds, const SceneOrigin& origin);
 
     /// Writes the frame's world half into the constants it is traced with, and answers what rides
-    /// beside them: the exposure's bias, the glare fader and the sea's clock. The
+    /// beside them: the exposure's bias, the glare fader, the sea's clock and its state. The
     /// camera's half (`constantsFor`) is left alone. The order is the whole of what this is for: the stars
     /// before the sky's budget, the budget before the air, and both before the deck. `drift` is stepped
     /// here, because the heading it blows along is the deck's, which is settled here and nowhere else.

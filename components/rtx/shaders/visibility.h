@@ -4,6 +4,7 @@
 #include "camera.h"
 #include "hosttypes.h"
 #include "look.h"
+#include "nmair.h"
 #include "portable.h"
 #include "scene.h"
 #include "sky.h"
@@ -320,6 +321,11 @@ namespace Rtx::Shaders
         /// nearer (`FOG_EDGE_RAMP`, `FOG_EDGE_RISE`).
         float mFogEdge;
 
+        /// NerevarMoon: what a script says the air is like (`Rtx::WorldReading::mAir`), every member an offset
+        /// from neutral, so nought is the weather's own picture. Forty-eight bytes, a multiple of eight, so
+        /// `mTables` needs no pad for it.
+        NmAir mNmAir RTX_ZERO;
+
         /// Masser and Secunda, in that order. An interface trace and an interior leave both at an
         /// alpha of nothing, which costs the sky one compare each.
         MoonDisc mMoons[MOON_COUNT];
@@ -491,11 +497,11 @@ namespace Rtx::Shaders
 
     // Pinned for the reason `scene.h` gives: the side that writes these bytes and the side that reads
     // them are different compilers.
-    static_assert(offsetof(VisibilityConstants, mTables) == 1544, "GpuTables must land eight-aligned and last");
+    static_assert(offsetof(VisibilityConstants, mTables) == 1592, "GpuTables must land eight-aligned and last");
     static_assert(offsetof(VisibilityConstants, mTables)
             == offsetof(VisibilityConstants, mPreviousJitter) + sizeof(VisibilityConstants::mPreviousJitter),
         "no implicit pad before GpuTables: name one, so a copy carries it and a comparison reads it");
-    static_assert(sizeof(VisibilityConstants) == 1784, "VisibilityConstants must be scalar-packed on every side");
+    static_assert(sizeof(VisibilityConstants) == 1832, "VisibilityConstants must be scalar-packed on every side");
     static_assert(sizeof(PuffConstants) == 152, "PuffConstants must be scalar-packed on every side");
 #endif
 
