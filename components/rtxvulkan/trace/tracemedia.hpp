@@ -59,6 +59,10 @@ namespace Rtx
         const RipplePass& getRipples() const { return mRipples; }
         const FogTile& getFog() const { return mFog; }
 
+        /// NerevarMoon: draws another sea for every trace recorded from here on (`WavePass::describe`). Submits and
+        /// waits, so only while nothing is being recorded, and as seldom as `SeaPacer` allows.
+        void describeSea(const SeaState& sea);
+
         /// Copies what the world's scene says disturbed the water, at the two places the world's
         /// scene passes through: built and placed. A copy and not a span, because the scene's list
         /// is cleared by the next walk and nothing here would say so.
@@ -88,8 +92,8 @@ namespace Rtx
         void placeRipples(const SceneOrigin& origin, Shaders::VisibilityConstants& sampled) const;
 
     private:
-        /// Draws another sea or another fog field under a renderer that stands, which the game never does: its sea
-        /// and its fog field are the ones the media is made with.
+        /// Draws another sea at once, or another fog field, under a renderer that stands. NerevarMoon: the game draws
+        /// another sea too, a step at a time through `describeSea`; its fog field is the one the media is made with.
         friend class Testing::RendererProbe;
 
         WavePass mWaves;

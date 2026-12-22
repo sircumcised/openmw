@@ -63,6 +63,11 @@ namespace Rtx
         std::copy(curvature.mResolved.begin(), curvature.mResolved.end(), std::begin(described.mWaveResolved));
     }
 
+    void TraceMedia::describeSea(const SeaState& sea)
+    {
+        mWaves.describe(sea);
+    }
+
     void TraceMedia::keepRipples(const SceneDesc& scene)
     {
         mImpulses.assign(scene.ripples().begin(), scene.ripples().end());

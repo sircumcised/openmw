@@ -31,6 +31,7 @@
 #include <components/rtx/scene/refusal.hpp>
 #include <components/rtx/shaders/visibility.h>
 #include <components/rtx/world/frameworld.hpp>
+#include <components/rtx/world/seapacer.hpp>
 #include <components/rtxvulkan/device/device.hpp>
 #include <components/rtxvulkan/device/handles.hpp>
 #include <components/rtxvulkan/device/instance.hpp>
@@ -274,6 +275,9 @@ namespace Rtx
         DisplayChain mDisplay;
 
         TraceMedia mMedia;
+
+        /// NerevarMoon: when the media's sea is drawn again, and how far toward the one the air asks for.
+        SeaPacer mSeaPacer;
 
         /// The world's lamps as each placement left them, and as the last frame was traced under: what the
         /// bounce's history is dropped by where a lamp moved.

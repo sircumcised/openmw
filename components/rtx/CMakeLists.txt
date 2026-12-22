@@ -288,6 +288,7 @@ openmw_rtx_layer(
         world/fogbuilder.cpp
         world/frameworld.cpp
         world/moon.cpp
+        world/seapacer.cpp
         world/skycontent.cpp
         world/skylight.cpp
         world/sunglare.cpp
@@ -301,6 +302,7 @@ openmw_rtx_layer(
         world/frameworld.hpp
         world/moon.hpp
         world/nightsky.hpp
+        world/seapacer.hpp
         world/skycontent.hpp
         world/skylight.hpp
         world/sunglare.hpp

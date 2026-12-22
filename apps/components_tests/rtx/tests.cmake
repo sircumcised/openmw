@@ -136,6 +136,7 @@ target_sources(
         rtx/world/fogbuilder.cpp
         rtx/world/frameworld.cpp
         rtx/world/moon.cpp
+        rtx/world/seapacer.cpp
         rtx/world/skylight.cpp
         rtx/world/sun.cpp
         rtxtool/compare.cpp
