@@ -1,5 +1,6 @@
-# NerevarMoon engine on openmw-rtx: builds the Windows package on every push to nm-rtx (see NEREVARMOON.md)
-# and publishes it as the release "nerevarmoon-rtx-build-N", like rtx-release.yml does for a tag.
+# NerevarMoon engine on openmw-rtx: builds the Windows package on every push to nm-rtx, nm-rtx-rain and
+# nm-rtx-2612 (see NEREVARMOON.md) and publishes it as the release "nerevarmoon-rtx-build-N", like rtx-release.yml
+# does for a tag.
 name: NerevarMoon RTX Engine
 
 on:

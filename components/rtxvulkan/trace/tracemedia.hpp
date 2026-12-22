@@ -59,8 +59,9 @@ namespace Rtx
         const RipplePass& getRipples() const { return mRipples; }
         const FogTile& getFog() const { return mFog; }
 
-        /// NerevarMoon: draws another sea for every trace recorded from here on (`WavePass::describe`). Submits and
-        /// waits, so only while nothing is being recorded, and as seldom as `SeaPacer` allows.
+        /// NerevarMoon: draws another sea for every trace recorded from here on (`WavePass::describe`). Computes
+        /// the spectrum on the CPU, then submits its upload and waits, so only while nothing is being recorded, and
+        /// as seldom as `SeaPacer` allows.
         void describeSea(const SeaState& sea);
 
         /// Copies what the world's scene says disturbed the water, at the two places the world's

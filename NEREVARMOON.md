@@ -1,6 +1,6 @@
 # NerevarMoon engine on openmw-rtx
 
-Branch `nm-rtx`: the tag `rtx-v0.4.5` of xorza/openmw-rtx (OpenMW 0.53, Vulkan ray tracer) plus one squash commit of the NerevarMoon engine additions from branch `nm-jolt` (`f4bec41444..88c0458a58`, OpenMW 0.51 line).
+Branch `nm-rtx-2612`: branch `nm-rtx` at `97bcd2d5a8` with the tag `rtx-v26.12.5` of xorza/openmw-rtx (`bb3d6e0e29`, Vulkan ray tracer) merged into it by `5c1d2f2d36`, and the NerevarMoon commits made since. `nm-rtx` is the tag `rtx-v0.4.5` (OpenMW 0.53) plus one squash commit of the NerevarMoon engine additions from branch `nm-jolt` (`f4bec41444..88c0458a58`, OpenMW 0.51 line) and the commits after it.
 
 Lua API added by the fork: `types.Actor.knockDown/isKnockedDown/isKnockedOut`, `types.Actor.setTimeScale/getTimeScale`, `types.Actor.sever/isSevered/isRagdoll/setLowerBodyLocked`, event `NMHitResult`, `animation.getBoneTransform/hasBonePhysics/setHeadHidden`, `animation.addVfx` option `offset`, `camera.setStaticHeadTracking`, `world.physicsImpulse/physicsSetDynamic/isRagdoll`, `core.weather.setSoundGain(gain)`, `core.weather.setRainLook(streak, haze, mx, my)` (RTX only: carried through `WeatherResult` and `Rtx::WorldReading` to the tracer). Engine side: Jolt Physics ragdolls and knockdown (`[Physics] jolt`), dismemberment, bone physics chains (`<model>.physics.yaml`), Bodyview (`Mask_PlayerHidden`), `[Lua] lua timing log`.
 
@@ -8,7 +8,7 @@ Patches to the ray tracer: the eye's view mask skips `Mask_PlayerHidden` (`rende
 
 CI: `.github/workflows/nerevarmoon-rtx.yml` builds the Windows package on every push to `nm-rtx`, `nm-rtx-rain` and `nm-rtx-2612`, uploads it, runs the host tests (`omw release test components-tests`, suites `RtxAirStateTest`, `RtxSeaPacerTest`, `RtxFrameWorldTest`) and publishes the release `nerevarmoon-rtx-build-N`. A failing test stops the release; the package stays on the run as an artifact.
 
-Next rtx tag: `git rebase --onto rtx-vX.Y.Z rtx-v0.4.5 nm-rtx`, resolve, push.
+Next rtx tag: `git fetch rtx --tags`, then on `nm-rtx-2612` `git merge rtx-vX.Y.Z`, resolve, commit, push. A merge and not a rebase: the branch already holds the merge of `rtx-v26.12.5`, so git compares with that tag, and a rebase would replay every NerevarMoon commit and drop the conflicts resolved in `5c1d2f2d36`.
 
 ## Air state (branch `nm-rtx-2612`)
 
@@ -44,7 +44,7 @@ Path of a value: `Sky::AirState` (`components/sky/airstate.hpp/.cpp`) is held in
 
 - Indoors, `Sky::indoors` sets the cloud, wetness and puddle fields to neutral and passes the rest through. The sea ignores doors, because a door would send it to calm and back.
 - Fog: `fogDensity` times the rain haze's `1 + 1.5 * haze` is capped at four times the weather's extinction (`Rtx::airExtinction`).
-- Sea: `VulkanRenderer` asks `Rtx::SeaPacer` before it records a frame. The pacer moves the held height and wavelength by a factor of at most 1.1, at most once every 10 seconds of the water's clock, and leaves a sea within 1% of the asked one. `TraceMedia::describeSea` draws it. `WorldOptions::mSea` is optional: a frame that asks for none keeps the sea that is drawn.
+- Sea: `VulkanRenderer` asks `Rtx::SeaPacer` before it records a frame. The pacer moves the held height and wavelength by a factor of at most 1.1, at most once every 10 seconds of the water's clock, and leaves a sea within 1% of the asked one. On the first frame, or when the asked height or wavelength differs from the last frame's by more than a factor of 1.25, the pacer lands on the asked sea at once, whatever the time since the last draw: a load, a new game, `resetAir` or a settings switch jumps like that, and the director's smoothing does not. `TraceMedia::describeSea` draws it. `WorldOptions::mSea` is optional: a frame that asks for none keeps the sea that is drawn.
 - `VisibilityConstants` grew from 1784 to 1832 bytes, with `mTables` at 1592.
 
 Existing files with a hook, for the next merge:
