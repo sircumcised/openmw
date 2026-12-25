@@ -55,15 +55,25 @@ vec2 cloudUvStep(vec2 step, vec2 bearing)
 /// NerevarMoon: a crossing as the roll of the deck leaves it (`NmAir::mCloudRoll`), which is where the sheet is read.
 ///
 /// **One shift a ray, taken before any read**, so the deck, the slab over it, the slab's sun side and the shadow on
-/// the ground all move as one cloud. The waves lie on the sheet as it runs north, as the slab's field does
-/// (`cloudSlab` says why), so the scroll's wrap does not show in them.
+/// the ground all move as one cloud.
+///
+/// **The waves lie on the sheet as the weather lays it, bearing and scroll and all**, so they travel with the lobes
+/// and a lobe meets each wave at the wave's own pace. Waves laid north would cross a storm's sheet at twice its
+/// scroll, and the short ones would shake it. The price is that the waves turn in one frame when a storm's bearing
+/// goes back to north, so a script fades the roll out before its weather ends.
+///
+/// The shift comes back in the sheet's own axes, which a sheet's `mPerTile` may flip, and is turned back to the
+/// world's by undoing `cloudUvAt`'s turn.
 vec2 cloudRolled(vec2 crossing)
 {
     if (!(frame.mNmAir.mCloudRoll > 0.0))
         return crossing;
 
-    return crossing
-        + cloudRollShift(cloudUvAt(crossing, vec2(1.0, 0.0)), frame.mNmAir.mCloudRollPhase, frame.mNmAir.mCloudRoll);
+    const vec2 bearing = frame.mClouds.mBearing;
+    const vec2 shift
+        = cloudRollShift(cloudUvAt(crossing, bearing), frame.mNmAir.mCloudRollPhase, frame.mNmAir.mCloudRoll)
+        * sign(frame.mClouds.mPerTile);
+    return crossing + vec2(shift.x * bearing.x + shift.y * bearing.y, shift.y * bearing.x - shift.x * bearing.y);
 }
 
 /// The sheet where a crossing lands on it, across whatever transition the weather is part way through, read

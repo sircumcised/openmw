@@ -208,8 +208,9 @@ namespace Rtx::Shaders
         return amplitude * sin(6.28318531f * turns);
     }
 
-    /// How far, in world units, a `roll` shifts the point at which the sheet is read. `sheetUv` is that point in the
-    /// sheet's own coordinates, laid north (`cloudUvAt`), and `phase` a share of `CLOUD_ROLL_PERIOD`.
+    /// How far, in world units along the sheet's own two axes, a `roll` shifts the point at which the sheet is read
+    /// (`cloudRolled` turns it to the world's). `sheetUv` is that point in the
+    /// sheet's own coordinates (`cloudUvAt` on the sheet's bearing), and `phase` a share of `CLOUD_ROLL_PERIOD`.
     ///
     /// **Two long waves that push along their own way and three short ones that push across theirs**: the long ones
     /// crowd the lobes together and draw them apart, which reads as a swell that travels, and the short ones make

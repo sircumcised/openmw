@@ -1509,7 +1509,7 @@
 -- @field #number cloudDepth 0..1, neutral 0. Depth of the cloud deck, from the flat sheet to the full slab, 60 m thick
 -- @field #number cloudDensity 0.25..4, neutral 1. Multiple of the cloud slab's extinction. Applies in full at a cloudDepth of 1. A sheet with no gap stays closed
 -- @field #number cloudShadow 0..1, neutral 0. Share of the clouds' shadow that falls. The average light stays the weather's
--- @field #number cloudRoll 0..1, neutral 0. Rolling motion of the cloud sheet: slow waves shift where the sheet is read, by up to 1500 world units at 1, and come round every 240 s. The deck, the slab and the clouds' shadow move together
+-- @field #number cloudRoll 0..1, neutral 0. Rolling motion of the cloud sheet: slow waves shift where the sheet is read, by up to 1500 world units at 1, and come round every 240 s. The deck, the slab and the clouds' shadow move together. Bring it to 0 before a storm weather ends: the waves follow the sheet's bearing, which turns in one frame there
 -- @field #number dustDensity 0..4, neutral 0. Dust extinction as a share of clear weather's fog
 -- @field #number dustHeight 0.5..16, neutral 4. Dust scale height, as a multiple of the fog's
 -- @field openmw.util#Vector3 dustColour each channel 0..1, neutral (0.55, 0.42, 0.30). Linear albedo of the dust
