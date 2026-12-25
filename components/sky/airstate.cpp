@@ -26,6 +26,7 @@ namespace Sky
             AirScalar{ "cloudDepth", &AirState::mCloudDepth, 0.0f, 1.0f },
             AirScalar{ "cloudDensity", &AirState::mCloudDensity, 0.25f, 4.0f },
             AirScalar{ "cloudShadow", &AirState::mCloudShadow, 0.0f, 1.0f },
+            AirScalar{ "cloudRoll", &AirState::mCloudRoll, 0.0f, 1.0f },
             AirScalar{ "dustDensity", &AirState::mDustDensity, 0.0f, 4.0f },
             AirScalar{ "dustHeight", &AirState::mDustHeight, 0.5f, 16.0f },
             AirScalar{ "motes", &AirState::mMotes, 0.0f, 1.0f },
@@ -93,6 +94,7 @@ namespace Sky
         result.mCloudDepth = neutral.mCloudDepth;
         result.mCloudDensity = neutral.mCloudDensity;
         result.mCloudShadow = neutral.mCloudShadow;
+        result.mCloudRoll = neutral.mCloudRoll;
         result.mWetness = neutral.mWetness;
         result.mPuddles = neutral.mPuddles;
         return result;

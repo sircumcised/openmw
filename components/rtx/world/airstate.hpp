@@ -16,6 +16,11 @@ namespace Rtx
     /// never pass four times the record**, or a storm under a dense state would be a screen of fog colour.
     float airExtinction(float record, float fogDensity, float rainHaze);
 
+    /// Where the roll of the deck stands at `skySeconds` of the sky's clock, as a share of
+    /// `Shaders::CLOUD_ROLL_PERIOD` in `[0, 1)`. **Taken in double**: after a day of play a float's step across the
+    /// clock is eight milliseconds, and the waves would stutter.
+    float cloudRollPhase(double skySeconds);
+
     /// The mean cover of the deck `clouds` names, nought to one: the sheets' own (`CloudSheet::mCover`) as
     /// `describeClouds` stands them, each case of its four. Nought where there is no deck.
     float cloudCover(const CloudCrossing& clouds, const SkyContent& sky);

@@ -31,6 +31,9 @@ namespace Sky
         float mCloudDensity = 1.0f; // 0.25 to 4
         float mCloudShadow = 0.0f; // 0 to 1
 
+        /// How much the deck rolls: slow waves that shift where the sheet is read (`Shaders::cloudRollShift`).
+        float mCloudRoll = 0.0f; // 0 to 1
+
         /// The dust's extinction as a share of clear weather's fog, its scale height against `FOG_HEIGHT`,
         /// and the linear albedo it scatters.
         float mDustDensity = 0.0f; // 0 to 4
@@ -52,7 +55,7 @@ namespace Sky
     };
 
     /// The scalar fields by their Lua names: "fogDensity", "fogLift", "fogEven", "shaftGain", "cloudDepth",
-    /// "cloudDensity", "cloudShadow", "dustDensity", "dustHeight", "motes", "seaHeight", "seaWavelength",
+    /// "cloudDensity", "cloudShadow", "cloudRoll", "dustDensity", "dustHeight", "motes", "seaHeight", "seaWavelength",
     /// "wetness", "puddles". "dustColour" is not a scalar.
     std::span<const std::string_view> airScalarNames();
 

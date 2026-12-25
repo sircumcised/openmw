@@ -49,6 +49,13 @@ namespace Rtx::Shaders
         /// average light stays the weather's. Nought while `mCloudShadow` is nought.
         float mCloudCover RTX_ZERO;
 
+        /// How much the deck rolls, from a still sheet to the whole of `cloudRollShift`.
+        float mCloudRoll RTX_ZERO;
+
+        /// Where the roll's waves stand, as a share of `CLOUD_ROLL_PERIOD` (`Rtx::cloudRollPhase`). Nought while
+        /// `mCloudRoll` is nought.
+        float mCloudRollPhase RTX_ZERO;
+
         /// Keeps the block a multiple of eight, which `VisibilityConstants::mTables` needs.
         uint mPadding RTX_ZERO;
     };
@@ -188,10 +195,51 @@ namespace Rtx::Shaders
         return max(min(held / CLOUD_SLAB_CLOSE, 1.0f), closed * closed * (3.0f - 2.0f * closed));
     }
 
+    /// How long the roll takes to come back to where it began, in seconds of the sky's clock. **Every wave of
+    /// `cloudRollShift` turns a whole number of times in it**, so the phase wraps with no step.
+    const float CLOUD_ROLL_PERIOD = 240.0f;
+
+    /// The farthest a roll of one shifts a read of the sheet, in world units: the sum of the five waves.
+    const float CLOUD_ROLL_MOST = 1500.0f;
+
+    /// One wave of the roll: `amplitude` at the crest, `turns` counted in whole turns.
+    RTX_SHADER float cloudRollWave(float turns, float amplitude)
+    {
+        return amplitude * sin(6.28318531f * turns);
+    }
+
+    /// How far, in world units, a `roll` shifts the point at which the sheet is read. `sheetUv` is that point in the
+    /// sheet's own coordinates, laid north (`cloudUvAt`), and `phase` a share of `CLOUD_ROLL_PERIOD`.
+    ///
+    /// **Two long waves that push along their own way and three short ones that push across theirs**: the long ones
+    /// crowd the lobes together and draw them apart, which reads as a swell that travels, and the short ones make
+    /// each lobe swing. **Whole waves to a tile and whole turns to a period**, so neither the scroll's wrap nor the
+    /// phase's shows.
+    RTX_SHADER vec2 cloudRollShift(vec2 sheetUv, float phase, float roll)
+    {
+        const float u = sheetUv[0];
+        const float v = sheetUv[1];
+
+        // Along (2, 1) and along (1, -2), each over its length.
+        const float swell = cloudRollWave(2.0f * u + v + 4.0f * phase, 500.0f);
+        const float counter = cloudRollWave(u - 2.0f * v + 5.0f * phase, 400.0f);
+
+        // Across (5, 3), (-4, 6) and (7, -2): each wave's own direction turned a quarter.
+        const float first = cloudRollWave(5.0f * u + 3.0f * v + 12.0f * phase, 200.0f);
+        const float second = cloudRollWave(-4.0f * u + 6.0f * v + 15.0f * phase, 200.0f);
+        const float third = cloudRollWave(7.0f * u - 2.0f * v + 20.0f * phase, 200.0f);
+
+        const float east = 0.894427f * swell + 0.447214f * counter - 0.514496f * first - 0.832050f * second
+            + 0.274721f * third;
+        const float north = 0.447214f * swell - 0.894427f * counter + 0.857493f * first - 0.554700f * second
+            + 0.961524f * third;
+        return vec2(east * roll, north * roll);
+    }
+
     // Pinned for the reason `scene.h` gives: the side that writes these bytes and the side that
     // reads them are different compilers.
 #ifdef RTX_HOST
-    static_assert(sizeof(NmAir) == 56, "NmAir must be scalar-packed on every side");
+    static_assert(sizeof(NmAir) == 64, "NmAir must be scalar-packed on every side");
 }
 #endif
 

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -35,7 +36,7 @@ namespace Rtx
             const Shaders::NmAir air = describeAir(AirState{});
             const std::array<std::byte, sizeof(Shaders::NmAir)> zero{};
             EXPECT_EQ(std::memcmp(&air, zero.data(), sizeof(air)), 0);
-            EXPECT_EQ(sizeof(Shaders::NmAir), 56u);
+            EXPECT_EQ(sizeof(Shaders::NmAir), 64u);
         }
 
         TEST(RtxAirStateTest, clampedHoldsEveryFieldInItsRange)
@@ -94,7 +95,7 @@ namespace Rtx
 
         TEST(RtxAirStateTest, everyLuaNameNamesAField)
         {
-            EXPECT_EQ(airScalarNames().size(), 14u);
+            EXPECT_EQ(airScalarNames().size(), 15u);
             for (const std::string_view name : airScalarNames())
                 EXPECT_TRUE(airScalarNamed(name).has_value()) << name;
             EXPECT_FALSE(airScalarNamed("dustColour").has_value());
@@ -125,6 +126,7 @@ namespace Rtx
             set.mCloudDepth = 1.0f;
             set.mCloudDensity = 3.0f;
             set.mCloudShadow = 1.0f;
+            set.mCloudRoll = 1.0f;
             set.mSeaHeight = 30.0f;
             set.mSeaWavelength = 800.0f;
             set.mWetness = 1.0f;
@@ -136,6 +138,81 @@ namespace Rtx
             expected.mSeaHeight = 30.0f;
             expected.mSeaWavelength = 800.0f;
             EXPECT_EQ(indoors(set), expected);
+        }
+
+        TEST(RtxAirStateTest, theRollIsClampedAndNamed)
+        {
+            AirState wild;
+            wild.mCloudRoll = 3.0f;
+            EXPECT_EQ(clamped(wild).mCloudRoll, 1.0f);
+            wild.mCloudRoll = -1.0f;
+            EXPECT_EQ(clamped(wild).mCloudRoll, 0.0f);
+            wild.mCloudRoll = std::numeric_limits<float>::quiet_NaN();
+            EXPECT_EQ(clamped(wild).mCloudRoll, 0.0f);
+            EXPECT_TRUE(airScalarNamed("cloudRoll") == &AirState::mCloudRoll);
+
+            AirState set;
+            set.mCloudRoll = 0.5f;
+            EXPECT_EQ(describeAir(set).mCloudRoll, 0.5f);
+            EXPECT_EQ(describeAir(set).mCloudRollPhase, 0.0f);
+        }
+
+        /// A roll of nought is the sheet where the weather laid it, to the bit.
+        TEST(RtxAirStateTest, aStillSkyDoesNotRoll)
+        {
+            for (const float phase : { 0.0f, 0.25f, 0.9f })
+                EXPECT_EQ(Shaders::cloudRollShift(osg::Vec2f(0.3f, 0.7f), phase, 0.0f), osg::Vec2f(0.0f, 0.0f));
+        }
+
+        TEST(RtxAirStateTest, theRollNeverPassesItsBound)
+        {
+            float most = 0.0f;
+            for (int across = 0; across < 8; ++across)
+                for (int along = 0; along < 8; ++along)
+                    for (int moment = 0; moment < 16; ++moment)
+                    {
+                        const osg::Vec2f uv(static_cast<float>(across) / 8.0f, static_cast<float>(along) / 8.0f);
+                        const osg::Vec2f shift
+                            = Shaders::cloudRollShift(uv, static_cast<float>(moment) / 16.0f, 1.0f);
+                        EXPECT_LE(shift.length(), Shaders::CLOUD_ROLL_MOST * 1.0001f);
+                        most = std::max(most, shift.length());
+                    }
+
+            // And it does move: a roll that came to nothing everywhere would pass the bound too.
+            EXPECT_GT(most, 300.0f);
+
+            // Half the roll is half the shift.
+            const osg::Vec2f uv(0.3f, 0.7f);
+            const osg::Vec2f whole = Shaders::cloudRollShift(uv, 0.1f, 1.0f);
+            const osg::Vec2f half = Shaders::cloudRollShift(uv, 0.1f, 0.5f);
+            EXPECT_NEAR(half.x(), 0.5f * whole.x(), 1.0e-3f);
+            EXPECT_NEAR(half.y(), 0.5f * whole.y(), 1.0e-3f);
+        }
+
+        /// The phase wraps at one and the sheet's coordinates wrap by whole tiles, and neither may show.
+        TEST(RtxAirStateTest, theRollClosesOnItsPeriodAndItsTile)
+        {
+            const osg::Vec2f uv(0.3f, 0.7f);
+            const osg::Vec2f start = Shaders::cloudRollShift(uv, 0.0f, 1.0f);
+            for (const osg::Vec2f& same : { Shaders::cloudRollShift(uv, 1.0f, 1.0f),
+                     Shaders::cloudRollShift(uv + osg::Vec2f(1.0f, 0.0f), 0.0f, 1.0f),
+                     Shaders::cloudRollShift(uv + osg::Vec2f(0.0f, 1.0f), 0.0f, 1.0f) })
+            {
+                EXPECT_NEAR(same.x(), start.x(), 0.05f);
+                EXPECT_NEAR(same.y(), start.y(), 0.05f);
+            }
+        }
+
+        TEST(RtxAirStateTest, thePhaseIsAShareOfThePeriod)
+        {
+            EXPECT_EQ(cloudRollPhase(0.0), 0.0f);
+            EXPECT_NEAR(cloudRollPhase(60.0), 0.25f, 1.0e-6f);
+            EXPECT_NEAR(cloudRollPhase(240.0 * 1000.0 + 120.0), 0.5f, 1.0e-6f);
+            for (const double seconds : { 239.9999999999, 240.0, 1.0e9 + 0.123, -1.0 })
+            {
+                EXPECT_GE(cloudRollPhase(seconds), 0.0f) << seconds;
+                EXPECT_LT(cloudRollPhase(seconds), 1.0f) << seconds;
+            }
         }
 
         TEST(RtxAirStateTest, theAirIsNeverMoreThanFourTimesTheRecord)

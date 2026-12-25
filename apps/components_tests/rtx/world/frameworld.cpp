@@ -822,6 +822,22 @@ namespace Rtx
             EXPECT_EQ(constantsOf(read).mFogExtinction, 1.0e-4f * 2.0f);
         }
 
+        /// The roll's phase follows the sky's clock, and only a rolling sky under the open air carries one: a still
+        /// state has to stay all zero bytes.
+        TEST(RtxFrameWorldTest, onlyARollingSkyOutdoorsCarriesAPhase)
+        {
+            WorldReading read = foggyReading();
+            read.mSkySeconds = 60.0;
+            EXPECT_EQ(constantsOf(read).mNmAir.mCloudRollPhase, 0.0f);
+
+            read.mAir.mCloudRoll = 1.0f;
+            EXPECT_EQ(constantsOf(read).mNmAir.mCloudRoll, 1.0f);
+            EXPECT_NEAR(constantsOf(read).mNmAir.mCloudRollPhase, 0.25f, 1.0e-6f);
+
+            read.mOutdoors = false;
+            EXPECT_EQ(constantsOf(read).mNmAir.mCloudRollPhase, 0.0f);
+        }
+
         TEST(RtxFrameWorldTest, theRainHazeAndTheAirShareOneCap)
         {
             WorldReading read = foggyReading();

@@ -167,6 +167,8 @@ namespace Rtx
         constants.mNmAir = describeAir(reading.mAir);
         if (reading.mOutdoors && constants.mNmAir.mCloudShadow > 0.0f)
             constants.mNmAir.mCloudCover = cloudCover(reading.mClouds, sky);
+        if (reading.mOutdoors && constants.mNmAir.mCloudRoll > 0.0f)
+            constants.mNmAir.mCloudRollPhase = cloudRollPhase(reading.mSkySeconds);
 
         // On the deck's own heading, because there is one wind over a landscape. Swapped, because
         // `mBearing` is the cosine and sine of the rotation from north, which for a unit `(x, y)` is
