@@ -26,7 +26,8 @@ float cloudShadeToward(vec3 at, vec3 towards)
         return 1.0;
 
     // One read over a fixed width of sheet, so a texel finer than that makes no thin beam and no crawling edge.
-    const vec4 cloud = cloudSheetAt(cloudShadeCrossing(at, towards, height), vec2(CLOUD_SHADE_WIDTH, 0.0),
+    // Rolled as the deck an eye sees is (`cloudRolled`), so a lobe and its shadow move together.
+    const vec4 cloud = cloudSheetAt(cloudRolled(cloudShadeCrossing(at, towards, height)), vec2(CLOUD_SHADE_WIDTH, 0.0),
         vec2(0.0, CLOUD_SHADE_WIDTH));
 
     // A brighter texel is a thicker cloud, as `cloudDeck` reads the sheet. A sheet with no mean has no shape to give.

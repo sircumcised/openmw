@@ -52,6 +52,20 @@ vec2 cloudUvStep(vec2 step, vec2 bearing)
         * frame.mClouds.mPerTile;
 }
 
+/// NerevarMoon: a crossing as the roll of the deck leaves it (`NmAir::mCloudRoll`), which is where the sheet is read.
+///
+/// **One shift a ray, taken before any read**, so the deck, the slab over it, the slab's sun side and the shadow on
+/// the ground all move as one cloud. The waves lie on the sheet as it runs north, as the slab's field does
+/// (`cloudSlab` says why), so the scroll's wrap does not show in them.
+vec2 cloudRolled(vec2 crossing)
+{
+    if (!(frame.mNmAir.mCloudRoll > 0.0))
+        return crossing;
+
+    return crossing
+        + cloudRollShift(cloudUvAt(crossing, vec2(1.0, 0.0)), frame.mNmAir.mCloudRollPhase, frame.mNmAir.mCloudRoll);
+}
+
 /// The sheet where a crossing lands on it, across whatever transition the weather is part way through, read
 /// along the footprint `across` and `along` of the ray's cone there: two steps across the layer in the
 /// world, which `cloudDeck` works out.
@@ -157,15 +171,18 @@ vec3 cloudDeck(vec3 origin, vec3 direction, float blur, uint steps, float draw, 
     const vec2 along = radial
         * (width / (direction.z + 2.0 * frame.mClouds.mCurvature * fallen * outward * outward / direction.z));
 
+    // NerevarMoon: where the ray meets the deck, as the roll leaves it. The fade above stays the eye's own.
+    const vec2 crossing = cloudRolled(origin.xy + offset);
+
     // NerevarMoon: a deck with a depth is marched, and hands back the two readings taken below.
     if (frame.mNmAir.mCloudDepth > 0.0)
     {
-        const vec2 slab = cloudSlab(origin.xy + offset, plane * fallen, across, along, steps, draw);
+        const vec2 slab = cloudSlab(crossing, plane * fallen, across, along, steps, draw);
         covered = slab.x * reaches * frame.mClouds.mOpacity;
         return mix(frame.mSkyHorizon, mix(frame.mClouds.mShadowed, frame.mClouds.mLit, slab.y), reaches) * covered;
     }
 
-    const vec4 cloud = cloudSheetAt(origin.xy + offset, across, along);
+    const vec4 cloud = cloudSheetAt(crossing, across, along);
 
     covered = cloud.a * reaches * frame.mClouds.mOpacity;
 
