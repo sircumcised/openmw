@@ -181,6 +181,8 @@ namespace
         const Expected expected[] = {
             // stars: window 4..9, middle 6.5, (6.5 - 5) / 5 * 2
             { 5.f, 0.6f, 0.3f, osg::Vec4f(1, 1, 1, 1) },
+            // disc: half way through its fade in; fog: window 5.5..9, middle 7.25, 3/7 of the way to night
+            { 6.5f, 0.f, 0.5285714f, osg::Vec4f(1, 1, 1, 0.5f) },
             // disc: half way from white, then times 1 + ambient (0, 0.0490196, 0.0294118)
             { 17.25f, 0.f, 0.7f, osg::Vec4f(0.7f, 0.6294118f, 0.8235294f, 1) },
             // fog: window 16.5..20.5, middle 18.5, a quarter of the way to night; disc alpha: 1 - 0.5 * 0.5

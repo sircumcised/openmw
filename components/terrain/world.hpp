@@ -45,7 +45,7 @@ namespace Terrain
     class World
     {
     public:
-        /// @note takes ownership of \a storage
+        /// @note does not take ownership of \a storage, which must outlive this object
         /// @param storage Storage instance to get terrain data from (heights, normals, colors, textures..)
         /// @param nodeMask mask for the terrain root
         /// @param preCompileMask mask for pre compiling textures

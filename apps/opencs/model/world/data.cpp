@@ -1,6 +1,7 @@
 #include "data.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -721,6 +722,9 @@ void CSMWorld::Data::updateShaderDefines()
 
 void CSMWorld::Data::setGameSettings(GameSettings settings)
 {
+    // The active defines and automatic maps would keep the values of the previous settings.
+    assert(!mUseGameShaders);
+
     mGameSettings = std::move(settings);
 }
 
