@@ -86,6 +86,7 @@ namespace SceneUtil
         void apply(osg::StateSet* stateset, osg::NodeVisitor*) override;
 
         void setAmbientColor(const osg::Vec4f& col);
+        const osg::Vec4f& getAmbientColor() const { return mAmbientColor; }
 
         void setFogColor(const osg::Vec4f& col);
 

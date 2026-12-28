@@ -32,6 +32,7 @@
 #include <components/misc/constants.hpp>
 #include <components/misc/scalableicon.hpp>
 #include <components/sceneutil/lightmanager.hpp>
+#include <components/sceneutil/stateupdater.hpp>
 #include <components/sceneutil/util.hpp>
 #include <components/weather/fogcalc.hpp>
 #include <components/weather/weathercalc.hpp>
@@ -235,8 +236,11 @@ void CSVRender::WorldspaceWidget::selectLightingMode(const std::string& mode)
 
     mNormalLightingMode = mode;
 
-    if (mLightingMode == LightingMode::Game)
+    if (isGameLighting())
+    {
+        mAmbientBeforeGame.reset();
         setGameViewActive(false); // comes back through gameViewActiveChanged
+    }
     else
         SceneWidget::selectLightingMode(mode);
 }
@@ -252,7 +256,7 @@ void CSVRender::WorldspaceWidget::setGameViewActive(bool active)
 
 void CSVRender::WorldspaceWidget::gameViewActiveChanged(bool active)
 {
-    if (active == (mLightingMode == LightingMode::Game))
+    if (active == isGameLighting())
         return;
 
     if (active)
@@ -277,8 +281,10 @@ void CSVRender::WorldspaceWidget::enterGameView()
     applyLightSettings(static_cast<SceneUtil::LightManager&>(*mRootNode), maxLights, settings.mLightBoundsMultiplier,
         settings.mMaximumLightDistance, settings.mLightFadeStart);
 
+    mAmbientBeforeGame = mStateUpdater->getAmbientColor();
+
     detachGradientCamera();
-    updateGameView();
+    updateGameView(true);
     invalidateGameView();
 }
 
@@ -290,12 +296,17 @@ void CSVRender::WorldspaceWidget::leaveGameView()
 
     resetGameLighting();
     SceneWidget::selectLightingMode(mNormalLightingMode);
+
+    // Until a lighting button is pressed, an interior does not use the ambient light of its cell.
+    if (mAmbientBeforeGame.has_value())
+        mStateUpdater->setAmbientColor(*mAmbientBeforeGame);
 }
 
-void CSVRender::WorldspaceWidget::updateGameView()
+void CSVRender::WorldspaceWidget::updateGameView(bool contentChanged)
 {
     const CSMWorld::GameSettings& settings = mDocument.getData().getGameSettings();
     const CSMWorld::Cell* cell = getGameViewCell();
+    int dayNightIndex = 0;
 
     if (cell != nullptr && !cell->isExterior() && (cell->mData.mFlags & ESM::Cell::QuasiEx) == 0)
     {
@@ -307,8 +318,6 @@ void CSVRender::WorldspaceWidget::updateGameView()
             SceneUtil::colourFromRGB(cell->mAmbi.mSunlight), osg::Vec4f(-1.f, angle, angle, 0.f),
             WeatherCalc::interiorFog(
                 cell->mAmbi.mFogDensity, SceneUtil::colourFromRGB(cell->mAmbi.mFog), settings.mFog));
-
-        mGameDayNightIndex = 0;
     }
     else
     {
@@ -322,16 +331,20 @@ void CSVRender::WorldspaceWidget::updateGameView()
         applyGameLighting(state.mAmbientColor, state.mSunColor,
             osg::Vec4f(WeatherCalc::sunlightPosition(state.mSunDirection, settings.mMatchSunlightToSun), 0.f), fog);
 
-        mGameDayNightIndex = state.mSunVisible ? 0 : 1;
+        dayNightIndex = state.mSunVisible ? 0 : 1;
     }
 
-    setLighting(LightingMode::Game);
+    if (contentChanged || dayNightIndex != mGameDayNightIndex)
+    {
+        mGameDayNightIndex = dayNightIndex;
+        setDayNightIndex(dayNightIndex);
+    }
 }
 
 void CSVRender::WorldspaceWidget::gameViewParametersChanged()
 {
-    if (mLightingMode == LightingMode::Game)
-        updateGameView();
+    if (isGameLighting())
+        updateGameView(false);
 }
 
 void CSVRender::WorldspaceWidget::invalidateGameView()
@@ -341,7 +354,7 @@ void CSVRender::WorldspaceWidget::invalidateGameView()
 
 void CSVRender::WorldspaceWidget::updateGameViewCell()
 {
-    if (mLightingMode != LightingMode::Game || mGameView == nullptr)
+    if (!isGameLighting() || mGameView == nullptr)
         return;
 
     const CSMWorld::Cell* cell = getGameViewCell();
@@ -349,10 +362,11 @@ void CSVRender::WorldspaceWidget::updateGameViewCell()
     if (cell == mGameViewCell && !mGameViewOutdated)
         return;
 
+    const bool contentChanged = mGameViewOutdated;
     mGameViewCell = cell;
     mGameViewOutdated = false;
 
-    updateGameView();
+    updateGameView(contentChanged);
     emit gameViewCellChanged(cell);
 }
 

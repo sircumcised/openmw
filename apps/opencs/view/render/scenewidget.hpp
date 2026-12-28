@@ -108,6 +108,9 @@ namespace CSVRender
         /// Undoes the part of applyGameLighting that the other lighting modes do not set themselves.
         void resetGameLighting();
 
+        /// True from the first applyGameLighting to resetGameLighting, that is while the view is in the Game mode.
+        bool isGameLighting() const { return mGameLighting; }
+
     private:
         bool mGameLighting = false;
 
@@ -144,8 +147,7 @@ namespace CSVRender
         {
             Bright,
             Night,
-            Day,
-            Game ///< Entered and left by WorldspaceWidget only
+            Day
         };
 
         LightingMode mLightingMode = LightingMode::Day;
@@ -153,8 +155,10 @@ namespace CSVRender
         /// Child to show in the day/night switch nodes of the models while in the Game mode
         int mGameDayNightIndex = 0;
 
-        /// \note The Game mode only sets the switch nodes here, see applyGameLighting for the rest.
         void setLighting(LightingMode mode);
+
+        /// Sets the child to show in the day/night switch nodes of the whole scene.
+        void setDayNightIndex(int index);
 
         void detachGradientCamera();
 

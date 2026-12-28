@@ -423,8 +423,6 @@ namespace CSVRender
 
     void SceneWidget::setLighting(LightingMode mode)
     {
-        mLightingMode = mode;
-
         int index = 0;
         switch (mode)
         {
@@ -449,11 +447,13 @@ namespace CSVRender
                 mSunLight->setDiffuse(osg::Vec4f(1.f, 1.f, 1.f, 1.f));
                 mStateUpdater->setAmbientColor(osg::Vec4f(1.f, 1.f, 1.f, 1.f));
                 break;
-            case LightingMode::Game:
-                index = mGameDayNightIndex;
-                break;
         }
 
+        setDayNightIndex(index);
+    }
+
+    void SceneWidget::setDayNightIndex(int index)
+    {
         DayNightSwitchVisitor visitor(index);
         mRootNode->accept(visitor);
 
@@ -678,7 +678,10 @@ namespace CSVRender
         }
         else if (*setting == "Rendering/scene-day-night-switch-nodes")
         {
-            setLighting(mLightingMode);
+            if (isGameLighting())
+                setDayNightIndex(mGameDayNightIndex);
+            else
+                setLighting(mLightingMode);
         }
     }
 

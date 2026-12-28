@@ -6,8 +6,10 @@
 #include <QTimer>
 
 #include <osg/Vec3d>
+#include <osg/Vec4f>
 #include <osg/ref_ptr>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -99,6 +101,7 @@ namespace CSVRender
         QPointer<CSMDoc::GameView> mGameView;
         QPointer<CSVWidget::SceneToolMode> mLightingTool;
         std::string mNormalLightingMode = "day"; // mode to go back to after the Game mode
+        std::optional<osg::Vec4f> mAmbientBeforeGame; // empty if the user leaves the Game mode with a lighting button
         const CSMWorld::Cell* mGameViewCell = nullptr; // only for comparison, may be dangling
         bool mGameViewOutdated = false;
 
@@ -290,7 +293,8 @@ namespace CSVRender
         void leaveGameView();
 
         /// Called in the Game mode when the parameters, the cell under the camera or the scene content change.
-        void updateGameView();
+        /// \param contentChanged The scene may have new day/night switch nodes. Setting them walks the whole scene.
+        void updateGameView(bool contentChanged);
 
     protected slots:
 
