@@ -26,7 +26,10 @@
 
 #include <osgUtil/IntersectionVisitor>
 #include <osgUtil/LineSegmentIntersector>
+#include <osgUtil/RenderLeaf>
+#include <osgUtil/RenderStage>
 #include <osgUtil/SceneView>
+#include <osgUtil/StateGraph>
 #include <osgUtil/Statistics>
 
 #include <osgViewer/GraphicsWindow>
@@ -269,6 +272,37 @@ namespace CSVRender
             setScene(marker);
             mSplit.reset();
             EXPECT_EQ(countDrawn(*mView->getCamera()), 1);
+        }
+
+        // A driver may drop a display list behind the far plane, even with GL_DEPTH_CLAMP.
+        TEST_F(CSVRenderDepthSplitViewTest, nodesOnTopAreBeforeTheFarPlane)
+        {
+            const osg::ref_ptr<osg::Group> marker = makeSquare(20000, Mask_Reference);
+            keepOnTop(*marker);
+            setScene(marker);
+            mView->updateSlaves();
+
+            osg::Camera& camera = getSlave(1);
+            osg::ref_ptr<osgUtil::SceneView> sceneView = new osgUtil::SceneView;
+            sceneView->setDefaults(0u);
+            sceneView->setCamera(&camera, false);
+            sceneView->setFrameStamp(new osg::FrameStamp);
+            sceneView->inheritCullSettings(camera);
+            sceneView->cull();
+
+            int leaves = 0;
+            for (const osgUtil::StateGraph* graph : sceneView->getRenderStage()->getStateGraphList())
+            {
+                for (const osg::ref_ptr<osgUtil::RenderLeaf>& leaf : graph->_leaves)
+                {
+                    ++leaves;
+                    double left, right, bottom, top, nearDistance, farDistance;
+                    ASSERT_TRUE(leaf->_projection->getFrustum(left, right, bottom, top, nearDistance, farDistance));
+                    EXPECT_NEAR(nearDistance, sNear, 1e-6);
+                    EXPECT_NEAR(farDistance / sFar, 1, 1e-6);
+                }
+            }
+            EXPECT_EQ(leaves, 1);
         }
 
         TEST_F(CSVRenderDepthSplitViewTest, mainCameraCanStillPick)

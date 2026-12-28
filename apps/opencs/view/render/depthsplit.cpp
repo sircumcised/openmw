@@ -3,10 +3,12 @@
 #include <cstddef>
 #include <string>
 
+#include <osg/Camera>
 #include <osg/CullSettings>
 #include <osg/GL>
 #include <osg/GLDefines>
 #include <osg/Group>
+#include <osg/Matrix>
 #include <osg/Node>
 #include <osg/StateAttribute>
 #include <osg/StateSet>
@@ -70,7 +72,8 @@ namespace
         KeepOnTop()
             : mStateSet(new osg::StateSet)
         {
-            // Keeps what is behind the far plane.
+            // For shaders, which use the uniform "projectionMatrix" of the near range: keeps what is behind its far
+            // plane.
             mStateSet->setMode(GL_DEPTH_CLAMP, osg::StateAttribute::ON);
         }
 
@@ -91,7 +94,11 @@ namespace
             const osg::CullSettings settings(*visitor);
             visitor->setCullingMode(visitor->getCullingMode() & ~sPlaneCulling);
             visitor->pushStateSet(mStateSet);
-            visitor->pushProjectionMatrix(visitor->getProjectionMatrix());
+
+            // For everything else, the main camera has both ranges. The clamp is not enough here: the driver may still
+            // drop display lists behind the far plane.
+            const osg::Camera& master = *visitor->getCurrentCamera()->getView()->getCamera();
+            visitor->pushProjectionMatrix(new osg::RefMatrix(master.getProjectionMatrix()));
 
             traverse(node, visitor);
 
