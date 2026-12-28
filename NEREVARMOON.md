@@ -81,8 +81,12 @@ is not changed.
 - The values come from the `fallback=Weather_*` and `fallback=Water_*` entries of `openmw.cfg`, and from
   `defaults.bin` and `settings.cfg` of the game, which are only read.
 - Two depth ranges, split at 8192 units, keep near objects free of z-fighting with terrain many cells away.
-- Differences from the game: at most 8 lights per object, no shadows, moons, precipitation, distant objects or RTX.
-  The shaders are those in the folder of the editor, so shader edits made in the folder of the game do not show.
+- Differences from the game: at most 8 lights per object, no shadows, moons, sun glare, water reflections,
+  precipitation, distant objects or RTX. The water has the look and the opacity (`Water_World_Alpha`) of the simple
+  water of the game, also when the game is set to its water shader.
+- "Run game" does not work in this package: the editor starts `openmw.exe` from its own folder
+  (`apps/opencs/model/doc/runner.cpp`), and the package does not contain it. Start the game from MO2 instead.
+- The shaders are those in the folder of the editor, so shader edits made in the folder of the game do not show.
 - Code: `components/weather/*` (formulas), `apps/opencs/model/doc/gameview.*` (state),
   `apps/opencs/model/world/gamesettings.*` (settings of the game), and in `apps/opencs/view/render` `gameviewbar.*`,
   `gamesky.*`, `depthsplit.*`, `farcells.*` and `farterrain.*`.
