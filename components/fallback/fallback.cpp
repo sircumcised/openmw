@@ -30,6 +30,13 @@ namespace Fallback
         }
     }
 
+    void Map::clear()
+    {
+        mIntFallbackMap.clear();
+        mFloatFallbackMap.clear();
+        mNonNumericFallbackMap.clear();
+    }
+
     std::string_view Map::getString(std::string_view fall)
     {
         const auto it = mNonNumericFallbackMap.find(fall);

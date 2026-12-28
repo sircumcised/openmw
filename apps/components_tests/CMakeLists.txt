@@ -97,6 +97,9 @@ file(GLOB UNITTEST_SRC_FILES
 
     nif/node.hpp
     nif/testphysics.cpp
+
+    weather/testfogcalc.cpp
+    weather/testweathercalc.cpp
 )
 
 source_group(apps\\components-tests FILES ${UNITTEST_SRC_FILES})

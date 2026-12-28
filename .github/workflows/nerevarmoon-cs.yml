@@ -1,0 +1,17 @@
+# NerevarMoon engine: builds only the editor (OpenMW-CS) and runs its tests and the components tests.
+# No release is published. Test failures and compile errors show up as annotations of the run.
+name: NerevarMoon CS
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - nm-cs
+
+jobs:
+  Windows:
+    uses: ./.github/workflows/windows.yml
+    with:
+      image: "2022"
+      build-type: Release
+      cs-only: true

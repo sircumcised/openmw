@@ -19,6 +19,9 @@ namespace Fallback
     public:
         static void init(const std::map<std::string, std::string>& fallback);
 
+        /// Forgets all values. init() never overwrites a value, so tests need this.
+        static void clear();
+
         static const std::map<std::string, int, std::less<>>& getIntFallbackMap() { return mIntFallbackMap; }
         static const std::map<std::string, float, std::less<>>& getFloatFallbackMap() { return mFloatFallbackMap; }
         static const std::map<std::string, std::string, std::less<>>& getNonNumericFallbackMap()
