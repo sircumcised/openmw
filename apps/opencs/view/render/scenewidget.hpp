@@ -41,6 +41,11 @@ namespace osg
     class View;
 }
 
+namespace osgViewer
+{
+    class StatsHandler;
+}
+
 namespace CSVWidget
 {
     class SceneToolMode;
@@ -116,8 +121,13 @@ namespace CSVRender
         /// Two depth ranges in the Game mode, except with an orthographic camera.
         void updateDepthSplit();
 
+        /// The statistics overlay keeps the cameras it finds when it is first shown, and unowned pointers to their
+        /// statistics. A new one is needed whenever the cameras change. It starts hidden.
+        void resetStatsHandler();
+
         bool mGameLighting = false;
         std::unique_ptr<DepthSplit> mDepthSplit;
+        osg::ref_ptr<osgViewer::StatsHandler> mStatsHandler;
 
     protected slots:
 

@@ -717,8 +717,11 @@ void CSMWorld::Data::updateShaderDefines()
         defines["exponentialFog"] = toDefine(mGameSettings.mExponentialFog);
 
         // The depth of the views is not reversed. Without this define, the linear depth for the fog is the clip space
-        // depth, which is only right with a near plane at the eye, and CSVRender::DepthSplit has one at 8110. The other
-        // uses of the define compare with the depth texture of the game, which the views do not have.
+        // depth, which is only right with a near plane at the eye, and CSVRender::DepthSplit has one at 8171.
+        // The other uses of the define need the opaque depth texture, which the views do not bind. Soft particles still
+        // sample it if a model has the soft effect flag, which the NIF loader only sets in the game. The unbound
+        // texture gives 0, which this define turns from the near plane into the far plane: such particles are drawn
+        // without the soft edge, while they are invisible without the define.
         defines["reverseZ"] = "1";
     }
 

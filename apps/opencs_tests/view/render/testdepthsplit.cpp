@@ -66,7 +66,7 @@ namespace CSVRender
         TEST(CSVRenderDepthSplitTest, rangesOverlapAtBoundary)
         {
             const std::array<DepthRange, 2> ranges = splitDepth(sNear, sFar, sBoundary);
-            EXPECT_NEAR(ranges[0].mNear, 8110.08, 1e-6);
+            EXPECT_NEAR(ranges[0].mNear, 8171.52, 1e-6);
             EXPECT_EQ(ranges[0].mFar, 819200);
             EXPECT_EQ(ranges[1].mNear, 1);
             EXPECT_EQ(ranges[1].mFar, 8192);
@@ -188,6 +188,7 @@ namespace CSVRender
             {
                 SCOPED_TRACE(i);
                 EXPECT_FALSE(getSlave(i).getAllowEventFocus());
+                EXPECT_NE(getSlave(i).getStats(), nullptr); // for the statistics overlay
                 // Otherwise the viewer updates the scene again for every slave.
                 EXPECT_TRUE(mView->getSlave(i)._useMastersSceneData);
             }
@@ -233,21 +234,21 @@ namespace CSVRender
         {
             using Drawn = std::pair<int, int>;
             EXPECT_EQ(countDrawn(makeSquare(100, Mask_Reference)), Drawn(0, 1));
-            EXPECT_EQ(countDrawn(makeSquare(8150, Mask_Reference)), Drawn(1, 1));
+            EXPECT_EQ(countDrawn(makeSquare(8180, Mask_Reference)), Drawn(1, 1));
             EXPECT_EQ(countDrawn(makeSquare(20000, Mask_Reference)), Drawn(1, 0));
-            EXPECT_EQ(countDrawn(makeSquare(8150, Mask_FarTerrain)), Drawn(1, 1));
-            EXPECT_EQ(countDrawn(makeSquare(8150, Mask_Sky)), Drawn(1, 0));
-            EXPECT_EQ(countDrawn(makeSquare(8150, Mask_Pathgrid)), Drawn(0, 0));
+            EXPECT_EQ(countDrawn(makeSquare(8180, Mask_FarTerrain)), Drawn(1, 1));
+            EXPECT_EQ(countDrawn(makeSquare(8180, Mask_Sky)), Drawn(1, 0));
+            EXPECT_EQ(countDrawn(makeSquare(8180, Mask_Pathgrid)), Drawn(0, 0));
 
             mSplit->setCullMask(Mask_Pathgrid | Mask_Sky);
-            EXPECT_EQ(countDrawn(makeSquare(8150, Mask_Pathgrid)), Drawn(1, 1));
-            EXPECT_EQ(countDrawn(makeSquare(8150, Mask_Sky)), Drawn(1, 0));
-            EXPECT_EQ(countDrawn(makeSquare(8150, Mask_Reference)), Drawn(0, 0));
+            EXPECT_EQ(countDrawn(makeSquare(8180, Mask_Pathgrid)), Drawn(1, 1));
+            EXPECT_EQ(countDrawn(makeSquare(8180, Mask_Sky)), Drawn(1, 0));
+            EXPECT_EQ(countDrawn(makeSquare(8180, Mask_Reference)), Drawn(0, 0));
         }
 
         TEST_F(CSVRenderDepthSplitViewTest, nodesOnTopAreDrawnOnceInTheNearRange)
         {
-            for (const float distance : { 100.f, 8150.f, 20000.f })
+            for (const float distance : { 100.f, 8180.f, 20000.f })
             {
                 SCOPED_TRACE(distance);
                 const osg::ref_ptr<osg::Group> marker = makeSquare(distance, Mask_Reference);

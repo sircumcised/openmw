@@ -31,8 +31,9 @@ namespace CSVRender
         double mFar;
     };
 
-    /// \return The far range, then the near range. The far range starts 1% before \a boundary, so that rounding leaves
-    /// no gap between the two.
+    /// \return The far range, then the near range. The far range starts 0.25% before \a boundary, which is 20 units at
+    /// 8192. Rounding moves the end of the near range by up to 4 units there, or 12 on very long edges, so no gap
+    /// remains. A wider overlap would show, because it blends transparent surfaces twice.
     std::array<DepthRange, 2> splitDepth(double nearDistance, double farDistance, double boundary);
 
     /// Same angles as \a perspective, but another near and far plane.
