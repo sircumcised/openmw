@@ -143,6 +143,8 @@ CSMWorld::Data::Data(ToUTF8::FromType encoding, const Files::PathContainer& data
     , mDataPaths(dataPaths)
     , mArchives(archives)
     , mVFS(std::make_unique<VFS::Manager>())
+    , mGameSettings(loadGameSettings({}))
+    , mUseGameShaders(false)
 {
     VFS::registerArchives(mVFS.get(), Files::Collections(mDataPaths), mArchives, true, &mEncoder.getStatelessEncoder());
 
@@ -152,18 +154,7 @@ CSMWorld::Data::Data(ToUTF8::FromType encoding, const Files::PathContainer& data
     mResourceSystem
         = std::make_unique<Resource::ResourceSystem>(mVFS.get(), expiryDelay, &mEncoder.getStatelessEncoder());
 
-    auto defines = Shader::getDefaultDefines();
-
-    auto shadowDefines = SceneUtil::ShadowManager::getShadowsDisabledDefines();
-
-    osg::ref_ptr<SceneUtil::LightManager> lightManager = new SceneUtil::LightManager(SceneUtil::LightSettings{});
-    auto lightDefines = lightManager->getLightDefines();
-
-    for (const auto& define : shadowDefines)
-        defines[define.first] = define.second;
-    for (const auto& define : lightDefines)
-        defines[define.first] = define.second;
-    mResourceSystem->getSceneManager()->getShaderManager().setGlobalDefines(defines);
+    updateShaderDefines();
 
     mResourceSystem->getSceneManager()->setShaderPath(resDir / "shaders");
 
@@ -695,6 +686,75 @@ std::shared_ptr<Resource::ResourceSystem> CSMWorld::Data::getResourceSystem()
 std::shared_ptr<const Resource::ResourceSystem> CSMWorld::Data::getResourceSystem() const
 {
     return mResourceSystem;
+}
+
+void CSMWorld::Data::updateShaderDefines()
+{
+    // The defaults have reverseZ and skyBlending off, which holds for both sets.
+    auto defines = Shader::getDefaultDefines();
+
+    auto shadowDefines = SceneUtil::ShadowManager::getShadowsDisabledDefines();
+
+    // Same settings as the light manager of the views
+    osg::ref_ptr<SceneUtil::LightManager> lightManager = new SceneUtil::LightManager(SceneUtil::LightSettings{});
+    auto lightDefines = lightManager->getLightDefines();
+
+    for (const auto& define : shadowDefines)
+        defines[define.first] = define.second;
+    for (const auto& define : lightDefines)
+        defines[define.first] = define.second;
+
+    if (mUseGameShaders)
+    {
+        // As in the constructor of MWRender::RenderingManager
+        const auto toDefine = [](bool value) { return value ? "1" : "0"; };
+        defines["forcePPL"] = toDefine(mGameSettings.mForcePerPixelLighting);
+        defines["clamp"] = toDefine(mGameSettings.mClampLighting);
+        defines["preLightEnv"] = toDefine(mGameSettings.mApplyLightingToEnvironmentMaps);
+        defines["classicFalloff"] = toDefine(mGameSettings.mClassicFalloff);
+        defines["radialFog"] = toDefine(mGameSettings.mExponentialFog || mGameSettings.mRadialFog);
+        defines["exponentialFog"] = toDefine(mGameSettings.mExponentialFog);
+    }
+
+    mResourceSystem->getSceneManager()->getShaderManager().setGlobalDefines(defines);
+}
+
+void CSMWorld::Data::setGameSettings(GameSettings settings)
+{
+    mGameSettings = std::move(settings);
+}
+
+const CSMWorld::GameSettings& CSMWorld::Data::getGameSettings() const
+{
+    return mGameSettings;
+}
+
+bool CSMWorld::Data::usesGameShaders() const
+{
+    return mUseGameShaders;
+}
+
+void CSMWorld::Data::setUseGameShaders(bool value)
+{
+    if (mUseGameShaders == value)
+        return;
+
+    mUseGameShaders = value;
+
+    // Also rewrites the source of the shaders already created, so programs in use follow the new set.
+    updateShaderDefines();
+
+    Resource::SceneManager& sceneManager = *mResourceSystem->getSceneManager();
+    sceneManager.setNormalMapPattern(mGameSettings.mNormalMapPattern);
+    sceneManager.setNormalHeightMapPattern(mGameSettings.mNormalHeightMapPattern);
+    sceneManager.setSpecularMapPattern(mGameSettings.mSpecularMapPattern);
+    sceneManager.setAutoUseNormalMaps(value && mGameSettings.mAutoUseObjectNormalMaps);
+    sceneManager.setAutoUseSpecularMaps(value && mGameSettings.mAutoUseObjectSpecularMaps);
+
+    // Cached models have the maps and shaders of the previous set. Clear them before the views load them again.
+    mResourceSystem->clearCache();
+
+    emit assetTablesChanged();
 }
 
 const CSMWorld::IdCollection<ESM::Global>& CSMWorld::Data::getGlobals() const

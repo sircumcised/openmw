@@ -25,9 +25,12 @@ namespace CSVRender
     class TerrainStorage : public ESMTerrain::Storage
     {
     public:
+        /// Uses the automatic normal and specular maps of the game settings if the document uses the game shaders at
+        /// this moment.
         TerrainStorage(const CSMWorld::Data& data);
         void setAlteredHeight(int inCellX, int inCellY, float heightMap);
         void resetHeights();
+        void copyAlteredHeights(const TerrainStorage& other);
 
         bool useAlteration() const override { return true; }
         float getSumOfAlteredAndTrueHeight(int cellX, int cellY, int inCellX, int inCellY);

@@ -1,6 +1,7 @@
 #include "cell.hpp"
 
 #include <algorithm>
+#include <memory>
 #include <set>
 #include <utility>
 
@@ -116,6 +117,13 @@ bool CSVRender::Cell::addObjects(int start, int end)
     return modified;
 }
 
+void CSVRender::Cell::createTerrain()
+{
+    constexpr double expiryDelay = 0;
+    mTerrain = std::make_unique<Terrain::TerrainGrid>(mCellNode, mCellNode, mData.getResourceSystem().get(),
+        mTerrainStorage.get(), Mask_Terrain, ESM::Cell::sDefaultWorldspaceId, expiryDelay);
+}
+
 void CSVRender::Cell::updateLand()
 {
     if (!mUpdateLand || mLandDeleted)
@@ -143,11 +151,7 @@ void CSVRender::Cell::updateLand()
         mTerrain->clearAssociatedCaches();
     }
     else
-    {
-        constexpr double expiryDelay = 0;
-        mTerrain = std::make_unique<Terrain::TerrainGrid>(mCellNode, mCellNode, mData.getResourceSystem().get(),
-            mTerrainStorage, Mask_Terrain, ESM::Cell::sDefaultWorldspaceId, expiryDelay);
-    }
+        createTerrain();
 
     mTerrain->loadCell(esmLand.mX, esmLand.mY);
 
@@ -179,7 +183,7 @@ CSVRender::Cell::Cell(CSMDoc::Document& document, ObjectMarker* selectionMarker,
 {
     std::pair<CSMWorld::CellCoordinates, bool> result = CSMWorld::CellCoordinates::fromId(id);
 
-    mTerrainStorage = new TerrainStorage(mData);
+    mTerrainStorage = std::make_unique<TerrainStorage>(mData);
 
     if (result.second)
         mCoordinates = result.first;
@@ -433,9 +437,18 @@ void CSVRender::Cell::reloadAssets()
         iter->second->reloadAssets();
     }
 
-    if (mTerrain)
+    // The storage chooses the automatic terrain maps when it is created, and the terrain keeps a pointer to it.
+    // Build both again, with the heights of an unfinished brush stroke.
+    const bool hasTerrain = mTerrain != nullptr;
+    mTerrain.reset();
+
+    auto terrainStorage = std::make_unique<TerrainStorage>(mData);
+    terrainStorage->copyAlteredHeights(*mTerrainStorage);
+    mTerrainStorage = std::move(terrainStorage);
+
+    if (hasTerrain)
     {
-        mTerrain->unloadCell(mCoordinates.getX(), mCoordinates.getY());
+        createTerrain();
         mTerrain->loadCell(mCoordinates.getX(), mCoordinates.getY());
     }
 

@@ -41,6 +41,7 @@
 #include <components/toutf8/toutf8.hpp>
 
 #include "cell.hpp"
+#include "gamesettings.hpp"
 #include "idcollection.hpp"
 #include "infocollection.hpp"
 #include "land.hpp"
@@ -135,6 +136,8 @@ namespace CSMWorld
         std::unique_ptr<VFS::Manager> mVFS;
         ResourcesManager mResourcesManager;
         std::shared_ptr<Resource::ResourceSystem> mResourceSystem;
+        GameSettings mGameSettings;
+        bool mUseGameShaders;
 
         InfoOrderByTopic mJournalInfoOrder;
         InfoOrderByTopic mTopicInfoOrder;
@@ -151,6 +154,9 @@ namespace CSMWorld
 
         void loadFallbackEntries();
 
+        void updateShaderDefines();
+        ///< Set the global shader defines for the active shader set.
+
     public:
         Data(ToUTF8::FromType encoding, const Files::PathContainer& dataPaths, const std::vector<std::string>& archives,
             const std::filesystem::path& resDir);
@@ -162,6 +168,17 @@ namespace CSMWorld
         std::shared_ptr<Resource::ResourceSystem> getResourceSystem();
 
         std::shared_ptr<const Resource::ResourceSystem> getResourceSystem() const;
+
+        void setGameSettings(GameSettings settings);
+        ///< Must be called while the game shaders are not in use.
+
+        const GameSettings& getGameSettings() const;
+
+        bool usesGameShaders() const;
+
+        void setUseGameShaders(bool value);
+        ///< Switch every view of the document between the editor's shader set and the one described by the game
+        /// settings, then emit assetTablesChanged(). No effect if \a value is already active.
 
         const IdCollection<ESM::Global>& getGlobals() const;
 

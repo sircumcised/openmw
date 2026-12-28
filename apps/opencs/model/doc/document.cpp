@@ -8,6 +8,7 @@
 #include <apps/opencs/model/doc/saving.hpp>
 #include <apps/opencs/model/tools/tools.hpp>
 #include <apps/opencs/model/world/data.hpp>
+#include <apps/opencs/model/world/gamesettings.hpp>
 #include <apps/opencs/model/world/idcollection.hpp>
 #include <apps/opencs/model/world/record.hpp>
 
@@ -314,6 +315,8 @@ CSMDoc::Document::Document(const Files::ConfigurationManager& configuration, std
 {
     if (mContentFiles.empty())
         throw std::runtime_error("Empty content file sequence");
+
+    mData.setGameSettings(CSMWorld::loadGameSettings(configuration.getActiveConfigPaths()));
 
     if (mNew || !std::filesystem::exists(mProjectPath))
     {

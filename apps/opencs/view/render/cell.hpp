@@ -53,6 +53,7 @@ namespace CSVRender
         ESM::RefId mId;
         osg::ref_ptr<osg::Group> mCellNode;
         std::map<std::string, Object*, Misc::StringUtils::CiComp> mObjects;
+        std::unique_ptr<TerrainStorage> mTerrainStorage; // used by mTerrain, which does not own it
         std::unique_ptr<Terrain::TerrainGrid> mTerrain;
         CSMWorld::CellCoordinates mCoordinates;
         std::unique_ptr<CellArrow> mCellArrows[4];
@@ -64,7 +65,6 @@ namespace CSVRender
         int mSubMode;
         unsigned int mSubModeElementMask;
         bool mUpdateLand, mLandDeleted;
-        TerrainStorage* mTerrainStorage;
 
         /// Ignored if cell does not have an object with the given ID.
         ///
@@ -79,6 +79,7 @@ namespace CSVRender
         /// \return Have any objects been added?
         bool addObjects(int start, int end);
 
+        void createTerrain();
         void updateLand();
         void unloadLand();
 

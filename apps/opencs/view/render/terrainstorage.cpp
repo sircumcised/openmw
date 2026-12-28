@@ -21,7 +21,11 @@
 namespace CSVRender
 {
     TerrainStorage::TerrainStorage(const CSMWorld::Data& data)
-        : ESMTerrain::Storage(data.getResourceSystem()->getVFS())
+        : ESMTerrain::Storage(data.getResourceSystem()->getVFS(), data.getGameSettings().mNormalMapPattern,
+              data.getGameSettings().mNormalHeightMapPattern,
+              data.usesGameShaders() && data.getGameSettings().mAutoUseTerrainNormalMaps,
+              data.getGameSettings().mTerrainSpecularMapPattern,
+              data.usesGameShaders() && data.getGameSettings().mAutoUseTerrainSpecularMaps)
         , mData(data)
     {
         resetHeights();
@@ -55,6 +59,11 @@ namespace CSVRender
     void TerrainStorage::resetHeights()
     {
         std::fill(std::begin(mAlteredHeight), std::end(mAlteredHeight), 0);
+    }
+
+    void TerrainStorage::copyAlteredHeights(const TerrainStorage& other)
+    {
+        mAlteredHeight = other.mAlteredHeight;
     }
 
     float TerrainStorage::getSumOfAlteredAndTrueHeight(int cellX, int cellY, int inCellX, int inCellY)
