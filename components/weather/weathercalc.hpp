@@ -21,7 +21,9 @@ namespace WeatherCalc
         float mFogDepth, mDLFogFactor, mDLFogOffset; // offset in percent, as in the engine
         std::string mCloudTexture;
         float mCloudSpeed, mNightFade;
+        float mGlareView; // the sun disc and the stars are multiplied by it, 0 hides them behind the clouds
         bool mSunVisible;
+        bool mNight; // the stars are only drawn at night, whatever mNightFade is
         osg::Vec3f mSunDirection; // the vector passed to RenderingManager::setSunDirection
     };
 

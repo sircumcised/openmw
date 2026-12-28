@@ -982,6 +982,7 @@ namespace Resource
             {
                 Log(Debug::Error) << "Failed to load '" << path << "': " << e.what() << ", using marker_error instead";
                 loaded = cloneErrorMarker();
+                loaded->setUserValue(Misc::OsgUserValues::sErrorMarker, true);
             }
 
             // NerevarMoon: "<model>.physics.yaml" next to the model puts bone chains under the physics solver

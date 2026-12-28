@@ -1,6 +1,7 @@
 #include "worldspacewidget.hpp"
 
 #include <algorithm>
+#include <memory>
 #include <set>
 
 #include <QCursor>
@@ -31,6 +32,8 @@
 #include <components/esm3/loadcell.hpp>
 #include <components/misc/constants.hpp>
 #include <components/misc/scalableicon.hpp>
+#include <components/resource/resourcesystem.hpp>
+#include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/stateupdater.hpp>
 #include <components/sceneutil/util.hpp>
@@ -65,6 +68,7 @@
 #include "../widget/scenetooltoggle2.hpp"
 
 #include "cameracontroller.hpp"
+#include "gamesky.hpp"
 #include "instancemode.hpp"
 #include "mask.hpp"
 #include "pathgridmode.hpp"
@@ -153,7 +157,7 @@ CSVRender::WorldspaceWidget::WorldspaceWidget(CSMDoc::Document& document, QWidge
         connect(model, &QAbstractItemModel::rowsRemoved, this, &WorldspaceWidget::invalidateGameView);
     }
 
-    connect(&document.getData(), &CSMWorld::Data::assetTablesChanged, this, &WorldspaceWidget::invalidateGameView);
+    connect(&document.getData(), &CSMWorld::Data::assetTablesChanged, this, &WorldspaceWidget::gameViewAssetsChanged);
 
     mToolTipDelayTimer.setSingleShot(true);
     connect(&mToolTipDelayTimer, &QTimer::timeout, this, &WorldspaceWidget::showToolTip);
@@ -290,6 +294,8 @@ void CSVRender::WorldspaceWidget::enterGameView()
 
 void CSVRender::WorldspaceWidget::leaveGameView()
 {
+    mGameSky.reset();
+
     const SceneUtil::LightSettings settings;
     applyLightSettings(static_cast<SceneUtil::LightManager&>(*mRootNode), settings.mMaxLights,
         settings.mLightBoundsMultiplier, settings.mMaximumLightDistance, settings.mLightFadeStart);
@@ -318,6 +324,8 @@ void CSVRender::WorldspaceWidget::updateGameView(bool contentChanged)
             SceneUtil::colourFromRGB(cell->mAmbi.mSunlight), osg::Vec4f(-1.f, angle, angle, 0.f),
             WeatherCalc::interiorFog(
                 cell->mAmbi.mFogDensity, SceneUtil::colourFromRGB(cell->mAmbi.mFog), settings.mFog));
+
+        mGameSky.reset();
     }
     else
     {
@@ -330,6 +338,11 @@ void CSVRender::WorldspaceWidget::updateGameView(bool contentChanged)
 
         applyGameLighting(state.mAmbientColor, state.mSunColor,
             osg::Vec4f(WeatherCalc::sunlightPosition(state.mSunDirection, settings.mMatchSunlightToSun), 0.f), fog);
+
+        if (mGameSky == nullptr)
+            mGameSky = std::make_unique<GameSky>(
+                mRootNode.get(), *mDocument.getData().getResourceSystem()->getSceneManager(), settings);
+        mGameSky->setState(state);
 
         dayNightIndex = state.mSunVisible ? 0 : 1;
     }
@@ -352,10 +365,20 @@ void CSVRender::WorldspaceWidget::invalidateGameView()
     mGameViewOutdated = true;
 }
 
-void CSVRender::WorldspaceWidget::updateGameViewCell()
+void CSVRender::WorldspaceWidget::gameViewAssetsChanged()
+{
+    // The files may have changed: the next frame creates the sky again.
+    mGameSky.reset();
+    invalidateGameView();
+}
+
+void CSVRender::WorldspaceWidget::updateGameViewCell(double dt)
 {
     if (!isGameLighting() || mGameView == nullptr)
         return;
+
+    if (mGameSky != nullptr && mGameSky->update(static_cast<float>(dt)))
+        flagAsModified();
 
     const CSMWorld::Cell* cell = getGameViewCell();
 

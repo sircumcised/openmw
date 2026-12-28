@@ -9,6 +9,7 @@
 #include <osg/Vec4f>
 #include <osg/ref_ptr>
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -63,6 +64,7 @@ namespace CSVRender
 {
     class Cell;
     class EditMode;
+    class GameSky;
 
     struct WorldspaceHitResult
     {
@@ -104,6 +106,7 @@ namespace CSVRender
         std::optional<osg::Vec4f> mAmbientBeforeGame; // empty if the user leaves the Game mode with a lighting button
         const CSMWorld::Cell* mGameViewCell = nullptr; // only for comparison, may be dangling
         bool mGameViewOutdated = false;
+        std::unique_ptr<GameSky> mGameSky; // only in the Game mode and not in interiors
 
     public:
         enum DropType
@@ -332,7 +335,9 @@ namespace CSVRender
 
         void gameViewParametersChanged();
 
-        void updateGameViewCell();
+        void gameViewAssetsChanged();
+
+        void updateGameViewCell(double dt);
 
         virtual void referenceableDataChanged(const QModelIndex& topLeft, const QModelIndex& bottomRight) = 0;
 

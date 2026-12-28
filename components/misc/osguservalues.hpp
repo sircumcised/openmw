@@ -9,6 +9,7 @@ namespace Misc
     {
         static const std::string sFileHash;
         static const std::string sXSoftEffect;
+        static const std::string sErrorMarker; // bool, on the root node of a model that could not be loaded
     };
 }
 

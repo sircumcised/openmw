@@ -17,6 +17,11 @@ namespace CSVRender
         Mask_Water = 0x4,
         Mask_Terrain = 0x8,
 
+        // only visible in the "Game" lighting mode, see RenderWidget::setVisibilityMask
+        Mask_Sky = 0x10,
+        Mask_FarTerrain = 0x20,
+        Mask_GameLighting = Mask_Sky | Mask_FarTerrain,
+
         // used within models
         Mask_ParticleSystem = 0x100,
 

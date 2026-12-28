@@ -170,6 +170,7 @@ namespace
             { "Weather_Clear_Sun_Disc_Sunset_Color", "102,51,153" }, // 0.4, 0.2, 0.6
             { "Weather_Clear_Cloud_Texture", "tx_sky_clear.tga" },
             { "Weather_Clear_Cloud_Speed", "1.25" },
+            { "Weather_Clear_Glare_View", "0.25" },
         });
 
         struct Expected
@@ -202,6 +203,9 @@ namespace
             EXPECT_NEAR(state.mSunDiscColor.a(), value.mSunDiscColor.a(), 1e-4f);
             EXPECT_EQ(state.mCloudTexture, "tx_sky_clear.tga");
             EXPECT_FLOAT_EQ(state.mCloudSpeed, 1.25f);
+            EXPECT_FLOAT_EQ(state.mGlareView, 0.25f);
+            // night: before 6 or after 20 + 0.5 - 3 = 17.5
+            EXPECT_EQ(state.mNight, value.mHour < 6.f || value.mHour > 17.5f);
         }
     }
 
@@ -219,8 +223,8 @@ namespace
                     expectFinite(state.*member);
                 expectFinite(state.mSunDiscColor);
                 for (const float value : { state.mFogDepth, state.mDLFogFactor, state.mDLFogOffset,
-                         state.mCloudSpeed, state.mNightFade, state.mSunDirection.x(), state.mSunDirection.y(),
-                         state.mSunDirection.z() })
+                         state.mCloudSpeed, state.mNightFade, state.mGlareView, state.mSunDirection.x(),
+                         state.mSunDirection.y(), state.mSunDirection.z() })
                     EXPECT_TRUE(std::isfinite(value));
                 const WeatherCalc::Fog fog = WeatherCalc::exteriorFog(state, settings);
                 EXPECT_TRUE(std::isfinite(fog.mStart));

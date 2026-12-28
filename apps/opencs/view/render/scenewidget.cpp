@@ -225,7 +225,12 @@ namespace CSVRender
 
     void RenderWidget::setVisibilityMask(unsigned int mask)
     {
-        mView->getCamera()->setCullMask(mask | Mask_ParticleSystem | Mask_Lighting);
+        mask |= Mask_ParticleSystem | Mask_Lighting;
+
+        if (mGameLighting)
+            mask |= Mask_GameLighting;
+
+        mView->getCamera()->setCullMask(mask);
     }
 
     osg::Camera* RenderWidget::getCamera()
@@ -237,6 +242,7 @@ namespace CSVRender
         const osg::Vec4f& ambient, const osg::Vec4f& sun, const osg::Vec4f& sunPosition, const WeatherCalc::Fog& fog)
     {
         mGameLighting = true;
+        mView->getCamera()->setCullMask(mView->getCamera()->getCullMask() | Mask_GameLighting);
 
         mSunLight->setPosition(sunPosition);
         mSunLight->setDiffuse(sun);
@@ -256,6 +262,7 @@ namespace CSVRender
     void RenderWidget::resetGameLighting()
     {
         mGameLighting = false;
+        mView->getCamera()->setCullMask(mView->getCamera()->getCullMask() & ~Mask_GameLighting);
 
         mSunLight->setSpecular(osg::Vec4f(0, 0, 0, 0));
         mStateUpdater->setFogColor(osg::Vec4f());

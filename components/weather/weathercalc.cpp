@@ -110,6 +110,7 @@ namespace WeatherCalc
         state.mDLFogOffset = sDLFogOffset[weather];
         state.mCloudTexture = Fallback::Map::getString(prefix + "_Cloud_Texture");
         state.mCloudSpeed = Fallback::Map::getFloat(prefix + "_Cloud_Speed");
+        state.mGlareView = Fallback::Map::getFloat(prefix + "_Glare_View");
 
         // Stars use their own settings for the transition times.
         const float starsPostSunsetStart = Fallback::Map::getFloat("Weather_Stars_Post-Sunset_Start");
@@ -118,6 +119,7 @@ namespace WeatherCalc
         const Transition stars{ starsPreSunriseFinish, starsFadingDuration - starsPreSunriseFinish,
             starsPostSunsetStart, starsFadingDuration - starsPostSunsetStart };
         state.mNightFade = interpolate(hour, times, stars, 0.f, 0.f, 0.f, 1.f);
+        state.mNight = hour < sunriseTime || hour > times.mNightStart + starsPostSunsetStart - starsFadingDuration;
 
         const float preSunsetTime = readTransition("Sun").mPreSunset;
         state.mSunDiscColor = osg::Vec4f(1, 1, 1, 1);
