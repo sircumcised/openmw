@@ -1,8 +1,8 @@
 #include "farterrain.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <exception>
-#include <string>
 #include <utility>
 
 #include <osg/Array>
@@ -14,9 +14,7 @@
 #include <osg/Node>
 #include <osg/NodeVisitor>
 #include <osg/PrimitiveSet>
-#include <osg/StateAttribute>
 #include <osg/StateSet>
-#include <osg/Texture2D>
 #include <osg/Transform>
 #include <osg/Vec2f>
 #include <osg/Vec3f>
@@ -29,18 +27,15 @@
 #include <components/debug/debuglog.hpp>
 #include <components/esm/refid.hpp>
 #include <components/esm3/loadcell.hpp>
-#include <components/fallback/fallback.hpp>
 #include <components/misc/constants.hpp>
-#include <components/resource/imagemanager.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
-#include <components/sceneutil/waterutil.hpp>
 #include <components/terrain/chunkmanager.hpp>
 #include <components/terrain/compositemaprenderer.hpp>
 #include <components/terrain/texturemanager.hpp>
-#include <components/vfs/pathutil.hpp>
 
+#include "cellwater.hpp"
 #include "mask.hpp"
 #include "terrainstorage.hpp"
 
@@ -96,8 +91,6 @@ CSVRender::FarTerrain::FarTerrain(osg::Group* parent, CSMWorld::Data& data)
     mCompositeChunks->setCompositeMapSize(sCompositeMapSize);
     mCompositeChunks->setNodeMask(Mask_FarTerrain);
 
-    createWaterStateSet();
-
     const CSMWorld::IdCollection<CSMWorld::Land>& lands = mData.getLand();
     for (int i = 0; i < lands.getSize(); ++i)
     {
@@ -117,7 +110,7 @@ CSVRender::FarTerrain::FarTerrain(osg::Group* parent, CSMWorld::Data& data)
     camera->addChild(mCompositeMapRenderer);
 
     mRootNode->setName("Far Terrain");
-    mRootNode->setNodeMask(Mask_FarTerrain);
+    mRootNode->setNodeMask(Mask_FarTerrain | Mask_FarWater); // each child has one of them
     mRootNode->addChild(camera);
     parent->addChild(mRootNode);
 
@@ -135,25 +128,6 @@ CSVRender::FarTerrain::~FarTerrain()
     // The non-const getParents returns a copy, so removeChild does not change the list of the loop.
     for (osg::Group* parent : mRootNode->getParents())
         parent->removeChild(mRootNode);
-}
-
-void CSVRender::FarTerrain::createWaterStateSet()
-{
-    // The same water as CellWater
-    constexpr float alpha = 0.5f;
-    constexpr int renderBin = osg::StateSet::TRANSPARENT_BIN - 1;
-
-    constexpr VFS::Path::NormalizedView prefix("textures/water");
-    VFS::Path::Normalized texturePath(prefix);
-    texturePath /= std::string(Fallback::Map::getString("Water_SurfaceTexture")) + "00.dds";
-
-    const osg::ref_ptr<osg::Texture2D> texture = new osg::Texture2D;
-    texture->setImage(mResourceSystem->getImageManager()->getImage(texturePath));
-    texture->setWrap(osg::Texture::WRAP_S, osg::Texture::REPEAT);
-    texture->setWrap(osg::Texture::WRAP_T, osg::Texture::REPEAT);
-
-    mWaterStateSet = SceneUtil::createSimpleWaterStateSet(alpha, renderBin);
-    mWaterStateSet->setTextureAttributeAndModes(0, texture, osg::StateAttribute::ON);
 }
 
 void CSVRender::FarTerrain::setView(CellPos camera, int distance, const std::set<CellPos>& loaded)
@@ -242,6 +216,8 @@ void CSVRender::FarTerrain::applyChangedLand()
 void CSVRender::FarTerrain::select()
 {
     mCells = selectFarCells(mCamera, mDistance, mLoaded, [this](CellPos cell) { return mLand.contains(cell); });
+    // Cells in full detail touch a loaded one.
+    std::stable_partition(mCells.begin(), mCells.end(), [](const FarCell& cell) { return cell.mLod == 0; });
     mLodFlags = getLodFlags(mCells);
     mNextCell = 0;
     ++mSelection;
@@ -325,7 +301,9 @@ void CSVRender::FarTerrain::rebuildWater()
         return;
 
     constexpr float cellSize = static_cast<float>(Constants::CellSizeInUnits);
-    constexpr float textureRepeatsPerCell = 6.f; // a whole number, so the texture continues in the next cell
+    constexpr float height = CellWater::ExteriorHeight;
+    // A whole number, so the texture continues in the next cell
+    constexpr float textureRepeats = static_cast<float>(CellWater::TextureRepeatsPerCell);
 
     const osg::ref_ptr<osg::Vec3Array> vertices = new osg::Vec3Array;
     const osg::ref_ptr<osg::Vec2Array> texCoords = new osg::Vec2Array;
@@ -340,15 +318,15 @@ void CSVRender::FarTerrain::rebuildWater()
         const float east = west + cellSize;
         const float north = south + cellSize;
 
-        vertices->push_back(osg::Vec3f(west, north, 0.f));
-        vertices->push_back(osg::Vec3f(west, south, 0.f));
-        vertices->push_back(osg::Vec3f(east, south, 0.f));
-        vertices->push_back(osg::Vec3f(east, north, 0.f));
+        vertices->push_back(osg::Vec3f(west, north, height));
+        vertices->push_back(osg::Vec3f(west, south, height));
+        vertices->push_back(osg::Vec3f(east, south, height));
+        vertices->push_back(osg::Vec3f(east, north, height));
 
         texCoords->push_back(osg::Vec2f(0.f, 0.f));
-        texCoords->push_back(osg::Vec2f(0.f, textureRepeatsPerCell));
-        texCoords->push_back(osg::Vec2f(textureRepeatsPerCell, textureRepeatsPerCell));
-        texCoords->push_back(osg::Vec2f(textureRepeatsPerCell, 0.f));
+        texCoords->push_back(osg::Vec2f(0.f, textureRepeats));
+        texCoords->push_back(osg::Vec2f(textureRepeats, textureRepeats));
+        texCoords->push_back(osg::Vec2f(textureRepeats, 0.f));
     }
 
     const osg::ref_ptr<osg::Vec3Array> normal = new osg::Vec3Array;
@@ -356,14 +334,20 @@ void CSVRender::FarTerrain::rebuildWater()
 
     mWater = new osg::Geometry;
     mWater->setName("Far Water");
-    mWater->setNodeMask(Mask_FarTerrain);
+    mWater->setNodeMask(Mask_FarWater);
     mWater->setUseDisplayList(false);
     mWater->setUseVertexBufferObjects(true);
     mWater->setVertexArray(vertices);
     mWater->setTexCoordArray(0, texCoords, osg::Array::BIND_PER_VERTEX);
     mWater->setNormalArray(normal, osg::Array::BIND_OVERALL);
     mWater->addPrimitiveSet(new osg::DrawArrays(osg::PrimitiveSet::QUADS, 0, static_cast<GLsizei>(vertices->size())));
-    mWater->setStateSet(mWaterStateSet);
+    if (mWaterStateSet != nullptr)
+        mWater->setStateSet(mWaterStateSet);
+    else
+    {
+        CellWater::setAppearance(*mWater, *mResourceSystem, true);
+        mWaterStateSet = mWater->getStateSet();
+    }
     mRootNode->addChild(mWater);
 }
 

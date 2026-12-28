@@ -234,7 +234,7 @@ namespace CSVRender
         mask |= Mask_ParticleSystem | Mask_Lighting;
 
         if (mGameLighting)
-            mask |= Mask_GameLighting;
+            mask = addGameLighting(mask);
 
         if (mDepthSplit != nullptr)
             mDepthSplit->setCullMask(mask);
@@ -253,7 +253,7 @@ namespace CSVRender
         if (!mGameLighting)
         {
             mGameLighting = true;
-            mView->getCamera()->setCullMask(mView->getCamera()->getCullMask() | Mask_GameLighting);
+            mView->getCamera()->setCullMask(addGameLighting(mView->getCamera()->getCullMask()));
             updateDepthSplit();
         }
 

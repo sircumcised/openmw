@@ -59,8 +59,11 @@ namespace CSVRender
         FarTerrain(const FarTerrain&) = delete;
         FarTerrain& operator=(const FarTerrain&) = delete;
 
-        /// Cheap if nothing has changed. Cells that leave \a loaded get their terrain in this call, the others in
-        /// buildSome.
+        /// Cheap if nothing has changed.
+        ///
+        /// Cells that leave \a loaded get their terrain in this call, all of them and without the time limit of
+        /// buildSome. Their own terrain has just been deleted, so the next frame would show a hole. All other cells are
+        /// built in buildSome.
         /// \param distance In cells
         /// \param loaded Cells of the view, which draw their own terrain and water
         void setView(CellPos camera, int distance, const std::set<CellPos>& loaded);
@@ -71,6 +74,7 @@ namespace CSVRender
 
         void landTexturesChanged();
 
+        /// Cells that touch a loaded one come first, because there the cracks are closest.
         /// Works for at most 4 ms, plus the rest of the chunk that is being built at that moment.
         /// \return True if work remains
         bool buildSome();
@@ -109,8 +113,6 @@ namespace CSVRender
         std::map<CellPos, Chunk> mChunks;
         std::size_t mNextCell = 0; // the elements of mCells before this one are up to date
         std::size_t mSelection = 0;
-
-        void createWaterStateSet();
 
         bool isLand(CellPos cell) const;
 

@@ -23,6 +23,7 @@
 #include <components/misc/strings/lower.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/resourcesystem.hpp>
+#include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/waterutil.hpp>
 
 #include "../../model/world/cell.hpp"
@@ -88,7 +89,7 @@ namespace CSVRender
                 recreate();
             }
 
-            float waterHeight = -1;
+            float waterHeight = ExteriorHeight;
             if (!mExterior)
             {
                 waterHeight = cellRecord.get().mWater;
@@ -140,11 +141,6 @@ namespace CSVRender
     {
         const int interiorScalar = 20;
         const int segmentsPerCell = 1;
-        const int textureRepeatsPerCell = 6;
-
-        const float alpha = 0.5f;
-
-        const int renderBin = osg::StateSet::TRANSPARENT_BIN - 1;
 
         if (mWaterGeometry)
         {
@@ -163,32 +159,45 @@ namespace CSVRender
         {
             size = CellSize;
             segments = segmentsPerCell;
-            textureRepeats = textureRepeatsPerCell;
+            textureRepeats = TextureRepeatsPerCell;
         }
         else
         {
             size = CellSize * interiorScalar;
             segments = segmentsPerCell * interiorScalar;
-            textureRepeats = textureRepeatsPerCell * interiorScalar;
+            textureRepeats = TextureRepeatsPerCell * interiorScalar;
         }
 
         mWaterGeometry = SceneUtil::createWaterGeometry(size, segments, textureRepeats);
-        mWaterGeometry->setStateSet(SceneUtil::createSimpleWaterStateSet(alpha, renderBin));
+        setAppearance(*mWaterGeometry, *mData.getResourceSystem(), mData.usesGameShaders());
+
+        mWaterGroup->addChild(mWaterGeometry);
+    }
+
+    void CellWater::setAppearance(osg::Geometry& water, Resource::ResourceSystem& resourceSystem, bool useShaders)
+    {
+        const float alpha = 0.5f;
+
+        const int renderBin = osg::StateSet::TRANSPARENT_BIN - 1;
+
+        water.setStateSet(SceneUtil::createSimpleWaterStateSet(alpha, renderBin));
 
         // Add water texture
         constexpr VFS::Path::NormalizedView prefix("textures/water");
         VFS::Path::Normalized texturePath(prefix);
         texturePath /= std::string(Fallback::Map::getString("Water_SurfaceTexture")) + "00.dds";
 
-        Resource::ImageManager* imageManager = mData.getResourceSystem()->getImageManager();
+        Resource::ImageManager* imageManager = resourceSystem.getImageManager();
 
         osg::ref_ptr<osg::Texture2D> waterTexture = new osg::Texture2D();
         waterTexture->setImage(imageManager->getImage(texturePath));
         waterTexture->setWrap(osg::Texture::WRAP_S, osg::Texture::REPEAT);
         waterTexture->setWrap(osg::Texture::WRAP_T, osg::Texture::REPEAT);
 
-        mWaterGeometry->getStateSet()->setTextureAttributeAndModes(0, waterTexture, osg::StateAttribute::ON);
+        water.getStateSet()->setTextureAttributeAndModes(0, waterTexture, osg::StateAttribute::ON);
 
-        mWaterGroup->addChild(mWaterGeometry);
+        // As the simple water of the game
+        if (useShaders)
+            resourceSystem.getSceneManager()->recreateShaders(&water);
     }
 }

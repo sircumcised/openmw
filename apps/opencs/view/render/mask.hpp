@@ -20,7 +20,8 @@ namespace CSVRender
         // only visible in the "Game" lighting mode, see RenderWidget::setVisibilityMask
         Mask_Sky = 0x10,
         Mask_FarTerrain = 0x20,
-        Mask_GameLighting = Mask_Sky | Mask_FarTerrain,
+        Mask_FarWater = 0x40,
+        Mask_GameLighting = Mask_Sky | Mask_FarTerrain | Mask_FarWater,
 
         // used within models
         Mask_ParticleSystem = 0x100,
@@ -32,6 +33,18 @@ namespace CSVRender
         Mask_CellArrow = 0x20000,
         Mask_CellBorder = 0x40000
     };
+
+    /// The visibility in the "Game" lighting mode. Terrain and water of the distant cells follow those of the loaded
+    /// ones, so the buttons hide both.
+    constexpr unsigned int addGameLighting(unsigned int mask)
+    {
+        mask = (mask & ~Mask_GameLighting) | Mask_Sky;
+        if ((mask & Mask_Terrain) != 0)
+            mask |= Mask_FarTerrain;
+        if ((mask & Mask_Water) != 0)
+            mask |= Mask_FarWater;
+        return mask;
+    }
 }
 
 #endif

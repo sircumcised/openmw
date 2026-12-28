@@ -17,6 +17,11 @@ namespace osg
     class PositionAttitudeTransform;
 }
 
+namespace Resource
+{
+    class ResourceSystem;
+}
+
 namespace CSMWorld
 {
     struct Cell;
@@ -36,6 +41,14 @@ namespace CSVRender
         Q_OBJECT
 
     public:
+        static constexpr float ExteriorHeight = -1.f;
+        static constexpr int TextureRepeatsPerCell = 6;
+
+        /// Gives \a water the texture, opacity and render order of all water.
+        /// \param useShaders Light and fog as the terrain has them. Without it the fog is that of the fixed function
+        /// pipeline.
+        static void setAppearance(osg::Geometry& water, Resource::ResourceSystem& resourceSystem, bool useShaders);
+
         CellWater(CSMWorld::Data& data, osg::Group* cellNode, const std::string& id,
             const CSMWorld::CellCoordinates& cellCoords);
 

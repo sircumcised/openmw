@@ -102,7 +102,7 @@ namespace CSVRender
 
         struct CSVRenderDepthSplitViewTest : ::testing::Test
         {
-            static constexpr unsigned int sCullMask = Mask_Reference | Mask_Sky | Mask_FarTerrain;
+            static constexpr unsigned int sCullMask = Mask_Reference | Mask_Sky | Mask_FarTerrain | Mask_FarWater;
 
             CSMWorld::Data mData{ ToUTF8::WINDOWS_1252, Files::PathContainer(), std::vector<std::string>(),
                 std::filesystem::path() };
@@ -237,6 +237,7 @@ namespace CSVRender
             EXPECT_EQ(countDrawn(makeSquare(8180, Mask_Reference)), Drawn(1, 1));
             EXPECT_EQ(countDrawn(makeSquare(20000, Mask_Reference)), Drawn(1, 0));
             EXPECT_EQ(countDrawn(makeSquare(8180, Mask_FarTerrain)), Drawn(1, 1));
+            EXPECT_EQ(countDrawn(makeSquare(8180, Mask_FarWater)), Drawn(1, 1));
             EXPECT_EQ(countDrawn(makeSquare(8180, Mask_Sky)), Drawn(1, 0));
             EXPECT_EQ(countDrawn(makeSquare(8180, Mask_Pathgrid)), Drawn(0, 0));
 
