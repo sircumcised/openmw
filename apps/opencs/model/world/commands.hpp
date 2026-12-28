@@ -17,6 +17,8 @@
 #include "columnimp.hpp"
 #include "universalid.hpp"
 
+class QUndoStack;
+
 namespace CSMWorld
 {
     class IdTable;
@@ -112,6 +114,10 @@ namespace CSMWorld
 
         bool mChanged;
     };
+
+    /// Makes sure that a land record and the textures it uses belong to the current plugin. Every edit of a land record
+    /// needs this first, because the plugin always saves the texture indices too. Restores a deleted record.
+    void importLandTextures(QUndoStack& undoStack, IdTable& landTable, IdTable& ltexTable, const std::string& id);
 
     class ModifyCommand : public QUndoCommand
     {

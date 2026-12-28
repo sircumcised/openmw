@@ -16,6 +16,7 @@
 
 #include <QAbstractItemModel>
 #include <QAbstractProxyModel>
+#include <QUndoStack>
 
 #include "cellcoordinates.hpp"
 #include "idtable.hpp"
@@ -184,6 +185,23 @@ void CSMWorld::TouchLandCommand::onUndo()
         mLands.setRecord(mId, std::move(mOld));
         mChanged = false;
     }
+}
+
+void CSMWorld::importLandTextures(
+    QUndoStack& undoStack, IdTable& landTable, IdTable& ltexTable, const std::string& id)
+{
+    const int stateColumn = landTable.findColumnIndex(Columns::ColumnId_Modification);
+    if (landTable.data(landTable.getModelIndex(id, stateColumn)).toInt() == RecordBase::State_Deleted)
+    {
+        // A deleted record cannot be touched.
+        const QModelIndex textures
+            = landTable.getModelIndex(id, landTable.findColumnIndex(Columns::ColumnId_LandTexturesIndex));
+        undoStack.push(new ModifyCommand(landTable, textures, landTable.data(textures)));
+    }
+
+    const int pluginColumn = landTable.findColumnIndex(Columns::ColumnId_PluginIndex);
+    if (landTable.data(landTable.getModelIndex(id, pluginColumn)).toInt() != -1)
+        undoStack.push(new TouchLandCommand(landTable, ltexTable, id));
 }
 
 CSMWorld::ModifyCommand::ModifyCommand(

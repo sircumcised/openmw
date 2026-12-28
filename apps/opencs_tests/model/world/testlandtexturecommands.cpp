@@ -96,6 +96,8 @@ namespace CSMWorld
 
             std::vector<std::string> getTextures() { return { getTexture(0), getTexture(1), getTexture(2) }; }
 
+            void importTextures() { importLandTextures(mUndoStack, mLands, mTextures, sCell); }
+
             void touchLand() { mUndoStack.push(new TouchLandCommand(mLands, mTextures, sCell)); }
 
             void paintColour()
@@ -111,14 +113,13 @@ namespace CSMWorld
             void paintAsh(std::size_t square)
             {
                 mUndoStack.beginMacro("Edit texture records");
-                touchLand();
+                importTextures();
                 const QModelIndex index
                     = mLands.getModelIndex(sCell, mLands.findColumnIndex(Columns::ColumnId_LandTexturesIndex));
                 auto textures = mLands.data(index).value<LandTexturesColumn::DataType>();
                 textures[static_cast<int>(square)] = static_cast<std::uint16_t>(
                     mData.getLandTextures().getRecord(ESM::RefId::stringRefId("ash")).get().mIndex + 1);
                 mUndoStack.push(new ModifyCommand(mLands, index, QVariant::fromValue(textures)));
-                touchLand();
                 mUndoStack.endMacro();
             }
         };
@@ -144,6 +145,32 @@ namespace CSMWorld
 
             touchLand();
             EXPECT_EQ(getTextures(), (Textures{ "mud.dds", "moss.dds", "mud.dds" }));
+        }
+
+        TEST_F(CSMWorldLandTextureCommandsTest, importIsDoneOnce)
+        {
+            importTextures();
+            EXPECT_EQ(mUndoStack.count(), 1);
+            EXPECT_EQ(getLand().getPlugin(), -1);
+            importTextures();
+            EXPECT_EQ(mUndoStack.count(), 1);
+            EXPECT_EQ(getTextures(), (Textures{ "mud.dds", "moss.dds", "mud.dds" }));
+        }
+
+        TEST_F(CSMWorldLandTextureCommandsTest, importRestoresDeletedLand)
+        {
+            const auto getState = [&] { return mData.getLand().getRecord(ESM::RefId::stringRefId(sCell)).mState; };
+            mUndoStack.push(new DeleteCommand(mLands, sCell));
+            ASSERT_EQ(getState(), RecordBase::State_Deleted);
+
+            importTextures();
+            EXPECT_EQ(getState(), RecordBase::State_Modified);
+            EXPECT_EQ(getLand().getPlugin(), -1);
+            EXPECT_EQ(getTextures(), (Textures{ "mud.dds", "moss.dds", "mud.dds" }));
+
+            while (mUndoStack.index() > 1)
+                mUndoStack.undo();
+            EXPECT_EQ(getState(), RecordBase::State_Deleted);
         }
 
         TEST_F(CSMWorldLandTextureCommandsTest, paintingAfterColoursKeepsTheOtherTextures)
