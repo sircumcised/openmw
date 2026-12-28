@@ -84,7 +84,7 @@ is not changed.
 - Differences from the game: at most 8 lights per object, no shadows, moons, sun glare, water reflections,
   precipitation, distant objects or RTX. The water has the look and the opacity (`Water_World_Alpha`) of the simple
   water of the game, also when the game is set to its water shader.
-- "Run game" does not work in this package: the editor starts `openmw.exe` from its own folder
+- "Run OpenMW" does not work in this package: the editor starts `openmw.exe` from its own folder
   (`apps/opencs/model/doc/runner.cpp`), and the package does not contain it. Start the game from MO2 instead.
 - The shaders are those in the folder of the editor, so shader edits made in the folder of the game do not show.
 - Code: `components/weather/*` (formulas), `apps/opencs/model/doc/gameview.*` (state),
