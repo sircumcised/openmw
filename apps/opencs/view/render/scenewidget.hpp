@@ -59,6 +59,11 @@ namespace SceneUtil
     class StateUpdater;
 }
 
+namespace WeatherCalc
+{
+    struct Fog;
+}
+
 namespace CSVRender
 {
     class CameraController;
@@ -81,6 +86,10 @@ namespace CSVRender
 
         osg::Camera* getCamera();
 
+        /// Light, fog and background as in the game. The fog stays as given until resetGameLighting is called.
+        void applyGameLighting(const osg::Vec4f& ambient, const osg::Vec4f& sun, const osg::Vec4f& sunPosition,
+            const WeatherCalc::Fog& fog);
+
     protected:
         osgQOpenGLWidget* mWidget;
         CompositeOsgRenderer* mRenderer;
@@ -96,6 +105,12 @@ namespace CSVRender
 
         void updateCameraParameters(double overrideAspect = -1.0);
 
+        /// Undoes the part of applyGameLighting that the other lighting modes do not set themselves.
+        void resetGameLighting();
+
+    private:
+        bool mGameLighting = false;
+
     protected slots:
 
         void toggleRenderStats();
@@ -110,7 +125,7 @@ namespace CSVRender
             Qt::WindowFlags f = Qt::WindowFlags(), bool retrieveInput = true);
         virtual ~SceneWidget();
 
-        CSVWidget::SceneToolMode* makeLightingSelector(CSVWidget::SceneToolbar* parent);
+        virtual CSVWidget::SceneToolMode* makeLightingSelector(CSVWidget::SceneToolbar* parent);
         ///< \attention The created tool is not added to the toolbar (via addTool). Doing that
         /// is the responsibility of the calling function.
 
@@ -129,12 +144,19 @@ namespace CSVRender
         {
             Bright,
             Night,
-            Day
+            Day,
+            Game ///< Entered and left by WorldspaceWidget only
         };
 
         LightingMode mLightingMode = LightingMode::Day;
 
+        /// Child to show in the day/night switch nodes of the models while in the Game mode
+        int mGameDayNightIndex = 0;
+
+        /// \note The Game mode only sets the switch nodes here, see applyGameLighting for the rest.
         void setLighting(LightingMode mode);
+
+        void detachGradientCamera();
 
         void mouseMoveEvent(QMouseEvent* event) override;
         void wheelEvent(QWheelEvent* event) override;
@@ -171,9 +193,7 @@ namespace CSVRender
 
         void selectNavigationMode(const std::string& mode);
 
-    private slots:
-
-        void selectLightingMode(const std::string& mode);
+        virtual void selectLightingMode(const std::string& mode);
 
     signals:
 

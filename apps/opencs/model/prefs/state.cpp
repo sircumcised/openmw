@@ -196,6 +196,25 @@ void CSMPrefs::State::declare()
             "Sets the gradient color to use in conjunction with the night background color. Ignored if "
             "the gradient option is disabled.");
     declareBool(mValues->mRendering.mSceneDayNightSwitchNodes, "Use Day/Night Switch Nodes");
+    declareDouble(mValues->mRendering.mGameViewHour, "Game View Time")
+        .setTooltip(
+            "Hour of the day in the game lighting mode when a document is opened. The bar below the 3D view changes "
+            "it too.")
+        .setRange(0, 24);
+    declareInt(mValues->mRendering.mGameViewWeather, "Game View Weather")
+        .setTooltip(
+            "Weather in the game lighting mode when a document is opened, from 0 (Clear) to 9 (Blizzard). The bar "
+            "below the 3D view changes it too.")
+        .setRange(0, 9);
+    declareInt(mValues->mRendering.mGameViewDistance, "Game View Distance")
+        .setTooltip(
+            "Distance in cells in the game lighting mode when a document is opened. The bar below the 3D view changes "
+            "it too.")
+        .setRange(0, 50);
+    declareBool(mValues->mRendering.mGameViewFog, "Game View Uses Game Fog")
+        .setTooltip(
+            "Fog of the game in the game lighting mode when a document is opened. The bar below the 3D view changes "
+            "it too.");
 
     declareCategory("Tooltips");
     declareBool(mValues->mTooltips.mScene, "Show Tooltips in 3D Scenes");

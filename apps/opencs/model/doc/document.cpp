@@ -312,11 +312,13 @@ CSMDoc::Document::Document(const Files::ConfigurationManager& configuration, std
     , mRunner(mProjectPath)
     , mDirty(false)
     , mIdCompletionManager(mData)
+    , mGameView(mData)
 {
     if (mContentFiles.empty())
         throw std::runtime_error("Empty content file sequence");
 
     mData.setGameSettings(CSMWorld::loadGameSettings(configuration.getActiveConfigPaths()));
+    mGameView.usePreferences();
 
     if (mNew || !std::filesystem::exists(mProjectPath))
     {
@@ -542,6 +544,11 @@ void CSMDoc::Document::progress(int current, int max, int type)
 CSMWorld::IdCompletionManager& CSMDoc::Document::getIdCompletionManager()
 {
     return mIdCompletionManager;
+}
+
+CSMDoc::GameView& CSMDoc::Document::getGameView()
+{
+    return mGameView;
 }
 
 void CSMDoc::Document::flagAsDirty()

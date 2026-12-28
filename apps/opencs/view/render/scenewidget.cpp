@@ -52,6 +52,7 @@
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/stateupdater.hpp>
 #include <components/shader/removedalphafunc.hpp>
+#include <components/weather/fogcalc.hpp>
 
 #include "../widget/scenetoolmode.hpp"
 
@@ -232,6 +233,37 @@ namespace CSVRender
         return mView->getCamera();
     }
 
+    void RenderWidget::applyGameLighting(
+        const osg::Vec4f& ambient, const osg::Vec4f& sun, const osg::Vec4f& sunPosition, const WeatherCalc::Fog& fog)
+    {
+        mGameLighting = true;
+
+        mSunLight->setPosition(sunPosition);
+        mSunLight->setDiffuse(sun);
+        mSunLight->setSpecular(sun);
+
+        mStateUpdater->setAmbientColor(ambient);
+        mStateUpdater->setFogColor(fog.mColor);
+        mStateUpdater->setFogStart(fog.mStart);
+        mStateUpdater->setFogEnd(fog.mEnd);
+
+        mView->getCamera()->setClearMask(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        mView->getCamera()->setClearColor(fog.mColor);
+
+        flagAsModified();
+    }
+
+    void RenderWidget::resetGameLighting()
+    {
+        mGameLighting = false;
+
+        mSunLight->setSpecular(osg::Vec4f(0, 0, 0, 0));
+        mStateUpdater->setFogColor(osg::Vec4f());
+        updateCameraParameters(); // fog start and end
+
+        flagAsModified();
+    }
+
     void RenderWidget::toggleRenderStats()
     {
         osgViewer::GraphicsWindow* window
@@ -383,8 +415,16 @@ namespace CSVRender
         mGradientCamera->setChild(0, gradientRect.get());
     }
 
+    void SceneWidget::detachGradientCamera()
+    {
+        if (mGradientCamera != nullptr && mView->getCamera()->containsNode(mGradientCamera.get()))
+            mView->getCamera()->removeChild(mGradientCamera.get());
+    }
+
     void SceneWidget::setLighting(LightingMode mode)
     {
+        mLightingMode = mode;
+
         int index = 0;
         switch (mode)
         {
@@ -408,6 +448,9 @@ namespace CSVRender
                 mSunLight->setAmbient(osg::Vec4f(0.f, 0.f, 0.f, 1.f));
                 mSunLight->setDiffuse(osg::Vec4f(1.f, 1.f, 1.f, 1.f));
                 mStateUpdater->setAmbientColor(osg::Vec4f(1.f, 1.f, 1.f, 1.f));
+                break;
+            case LightingMode::Game:
+                index = mGameDayNightIndex;
                 break;
         }
 
@@ -467,11 +510,8 @@ namespace CSVRender
             mView->getCamera()->setClearMask(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             mView->getCamera()->setClearColor(
                 osg::Vec4(backgroundColour.redF(), backgroundColour.greenF(), backgroundColour.blueF(), 1.0f));
-            if (mGradientCamera.get() != nullptr && mView->getCamera()->containsNode(mGradientCamera.get()))
-            {
-                // Remove the child to prevent the gradient from rendering
-                mView->getCamera()->removeChild(mGradientCamera.get());
-            }
+            // Remove the child to prevent the gradient from rendering
+            detachGradientCamera();
         }
     }
 
@@ -667,8 +707,11 @@ namespace CSVRender
         mSharedUniformStateUpdater->setFar(farDist);
         mPerViewUniformStateUpdater->setProjectionMatrix(mView->getCamera()->getProjectionMatrix());
 
-        mStateUpdater->setFogStart(nearDist);
-        mStateUpdater->setFogEnd(farDist);
+        if (!mGameLighting)
+        {
+            mStateUpdater->setFogStart(nearDist);
+            mStateUpdater->setFogEnd(farDist);
+        }
     }
 
     void SceneWidget::selectNavigationMode(const std::string& mode)

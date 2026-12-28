@@ -3,30 +3,44 @@
 #include <algorithm>
 #include <set>
 
+#include <QCursor>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QGuiApplication>
 #include <QMouseEvent>
 #include <QScreen>
+#include <QSignalBlocker>
 #include <QToolTip>
 #include <QWindow>
 
 #include <apps/opencs/model/doc/document.hpp>
+#include <apps/opencs/model/doc/gameview.hpp>
 #include <apps/opencs/model/prefs/category.hpp>
 #include <apps/opencs/model/prefs/setting.hpp>
+#include <apps/opencs/model/world/cell.hpp>
 #include <apps/opencs/model/world/columns.hpp>
 #include <apps/opencs/model/world/data.hpp>
+#include <apps/opencs/model/world/gamesettings.hpp>
 #include <apps/opencs/model/world/record.hpp>
 #include <apps/opencs/view/render/editmode.hpp>
 #include <apps/opencs/view/render/scenewidget.hpp>
 #include <apps/opencs/view/widget/modebutton.hpp>
 
 #include <components/esm/defs.hpp>
+#include <components/esm3/loadcell.hpp>
+#include <components/misc/constants.hpp>
 #include <components/misc/scalableicon.hpp>
+#include <components/sceneutil/lightmanager.hpp>
+#include <components/sceneutil/util.hpp>
+#include <components/weather/fogcalc.hpp>
+#include <components/weather/weathercalc.hpp>
+
+#include <osgQt/CompositeOsgRenderer.hpp>
 
 #include <osg/Camera>
 #include <osg/Group>
+#include <osg/Math>
 #include <osg/Matrixd>
 #include <osg/Node>
 #include <osg/Referenced>
@@ -54,6 +68,25 @@
 #include "mask.hpp"
 #include "pathgridmode.hpp"
 
+namespace
+{
+    struct WaitCursor
+    {
+        WaitCursor() { QGuiApplication::setOverrideCursor(QCursor(Qt::WaitCursor)); }
+
+        WaitCursor(const WaitCursor&) = delete;
+
+        ~WaitCursor() { QGuiApplication::restoreOverrideCursor(); }
+    };
+
+    void applyLightSettings(SceneUtil::LightManager& lightManager, int maxLights, float boundsMultiplier,
+        float maximumDistance, float fadeStart)
+    {
+        lightManager.updateMaxLights(maxLights);
+        lightManager.processChangedSettings(boundsMultiplier, maximumDistance, fadeStart);
+    }
+}
+
 CSVRender::WorldspaceWidget::WorldspaceWidget(CSMDoc::Document& document, QWidget* parent)
     : SceneWidget(document.getData().getResourceSystem(), parent, Qt::WindowFlags(), false)
     , mSceneElements(nullptr)
@@ -74,6 +107,7 @@ CSVRender::WorldspaceWidget::WorldspaceWidget(CSMDoc::Document& document, QWidge
     , mShowToolTips(false)
     , mToolTipDelay(0)
     , mSelectedNavigationMode(0)
+    , mGameView(&document.getGameView())
     , mSelectionMarker(ObjectMarker::create(this, document.getData().getResourceSystem().get()))
 {
     setAcceptDrops(true);
@@ -102,6 +136,23 @@ CSVRender::WorldspaceWidget::WorldspaceWidget(CSMDoc::Document& document, QWidge
     connect(debugProfiles, &QAbstractItemModel::dataChanged, this, &WorldspaceWidget::debugProfileDataChanged);
     connect(debugProfiles, &QAbstractItemModel::rowsAboutToBeRemoved, this,
         &WorldspaceWidget::debugProfileAboutToBeRemoved);
+
+    connect(mGameView, &CSMDoc::GameView::activeChanged, this, &WorldspaceWidget::gameViewActiveChanged);
+    connect(mGameView, &CSMDoc::GameView::parametersChanged, this, &WorldspaceWidget::gameViewParametersChanged);
+    connect(mRenderer, &CompositeOsgRenderer::simulationUpdated, this, &WorldspaceWidget::updateGameViewCell);
+
+    // Objects are created again when their records change, which resets their day/night switch nodes.
+    QAbstractItemModel* cells = document.getData().getTableModel(CSMWorld::UniversalId::Type_Cells);
+    QAbstractItemModel* regions = document.getData().getTableModel(CSMWorld::UniversalId::Type_Regions);
+
+    for (QAbstractItemModel* model : { cells, regions, referenceables, references })
+    {
+        connect(model, &QAbstractItemModel::dataChanged, this, &WorldspaceWidget::invalidateGameView);
+        connect(model, &QAbstractItemModel::rowsInserted, this, &WorldspaceWidget::invalidateGameView);
+        connect(model, &QAbstractItemModel::rowsRemoved, this, &WorldspaceWidget::invalidateGameView);
+    }
+
+    connect(&document.getData(), &CSMWorld::Data::assetTablesChanged, this, &WorldspaceWidget::invalidateGameView);
 
     mToolTipDelayTimer.setSingleShot(true);
     connect(&mToolTipDelayTimer, &QTimer::timeout, this, &WorldspaceWidget::showToolTip);
@@ -152,6 +203,157 @@ CSVRender::WorldspaceWidget::WorldspaceWidget(CSMDoc::Document& document, QWidge
 
     connect(new CSMPrefs::Shortcut("scene-toggle-marker", this), qOverload<>(&CSMPrefs::Shortcut::activated), this,
         [this]() { mSelectionMarker->toggleVisibility(); });
+}
+
+CSVRender::WorldspaceWidget::~WorldspaceWidget() = default;
+
+CSVWidget::SceneToolMode* CSVRender::WorldspaceWidget::makeLightingSelector(CSVWidget::SceneToolbar* parent)
+{
+    CSVWidget::SceneToolMode* tool = SceneWidget::makeLightingSelector(parent);
+
+    tool->addButton(":scenetoolbar/game", "game",
+        "Game"
+        "<ul><li>Light and fog as in the game</li>"
+        "<li>Time and weather can be chosen in exteriors</li>"
+        "<li>Applies to all the 3D views of the document and reloads their cells</li></ul>");
+
+    mLightingTool = tool;
+
+    if (mGameView != nullptr && mGameView->isActive())
+        gameViewActiveChanged(true);
+
+    return tool;
+}
+
+void CSVRender::WorldspaceWidget::selectLightingMode(const std::string& mode)
+{
+    if (mode == "game")
+    {
+        setGameViewActive(true);
+        return;
+    }
+
+    mNormalLightingMode = mode;
+
+    if (mLightingMode == LightingMode::Game)
+        setGameViewActive(false); // comes back through gameViewActiveChanged
+    else
+        SceneWidget::selectLightingMode(mode);
+}
+
+void CSVRender::WorldspaceWidget::setGameViewActive(bool active)
+{
+    if (mGameView == nullptr)
+        return;
+
+    const WaitCursor cursor;
+    mGameView->setActive(active);
+}
+
+void CSVRender::WorldspaceWidget::gameViewActiveChanged(bool active)
+{
+    if (active == (mLightingMode == LightingMode::Game))
+        return;
+
+    if (active)
+        enterGameView();
+    else
+        leaveGameView();
+
+    if (mLightingTool != nullptr)
+    {
+        // The change may come from another view: show it without asking for it again.
+        const QSignalBlocker blocker(mLightingTool.data());
+        mLightingTool->setButton(active ? std::string("game") : mNormalLightingMode);
+    }
+}
+
+void CSVRender::WorldspaceWidget::enterGameView()
+{
+    const CSMWorld::GameSettings& settings = mDocument.getData().getGameSettings();
+
+    // The light array of the shaders has a fixed size, see CSMWorld::Data::updateShaderDefines.
+    const int maxLights = std::min(settings.mMaxLights, SceneUtil::LightSettings{}.mMaxLights);
+    applyLightSettings(static_cast<SceneUtil::LightManager&>(*mRootNode), maxLights, settings.mLightBoundsMultiplier,
+        settings.mMaximumLightDistance, settings.mLightFadeStart);
+
+    detachGradientCamera();
+    updateGameView();
+    invalidateGameView();
+}
+
+void CSVRender::WorldspaceWidget::leaveGameView()
+{
+    const SceneUtil::LightSettings settings;
+    applyLightSettings(static_cast<SceneUtil::LightManager&>(*mRootNode), settings.mMaxLights,
+        settings.mLightBoundsMultiplier, settings.mMaximumLightDistance, settings.mLightFadeStart);
+
+    resetGameLighting();
+    SceneWidget::selectLightingMode(mNormalLightingMode);
+}
+
+void CSVRender::WorldspaceWidget::updateGameView()
+{
+    const CSMWorld::GameSettings& settings = mDocument.getData().getGameSettings();
+    const CSMWorld::Cell* cell = getGameViewCell();
+
+    if (cell != nullptr && !cell->isExterior() && (cell->mData.mFlags & ESM::Cell::QuasiEx) == 0)
+    {
+        // As in RenderingManager::configureAmbient
+        const float angle = osg::DegreesToRadians(45.f);
+
+        applyGameLighting(WeatherCalc::interiorAmbient(SceneUtil::colourFromRGB(cell->mAmbi.mAmbient),
+                              settings.mClassicFalloff, settings.mMinimumInteriorBrightness),
+            SceneUtil::colourFromRGB(cell->mAmbi.mSunlight), osg::Vec4f(-1.f, angle, angle, 0.f),
+            WeatherCalc::interiorFog(
+                cell->mAmbi.mFogDensity, SceneUtil::colourFromRGB(cell->mAmbi.mFog), settings.mFog));
+
+        mGameDayNightIndex = 0;
+    }
+    else
+    {
+        const WeatherCalc::State state = WeatherCalc::calculate(mGameView->getWeather(), mGameView->getHour());
+
+        WeatherCalc::Fog fog = WeatherCalc::exteriorFog(state, settings.mFog);
+        if (!mGameView->useGameFog())
+            fog = WeatherCalc::stretchFog(
+                fog, static_cast<float>(mGameView->getDistance()) * Constants::CellSizeInUnits);
+
+        applyGameLighting(state.mAmbientColor, state.mSunColor,
+            osg::Vec4f(WeatherCalc::sunlightPosition(state.mSunDirection, settings.mMatchSunlightToSun), 0.f), fog);
+
+        mGameDayNightIndex = state.mSunVisible ? 0 : 1;
+    }
+
+    setLighting(LightingMode::Game);
+}
+
+void CSVRender::WorldspaceWidget::gameViewParametersChanged()
+{
+    if (mLightingMode == LightingMode::Game)
+        updateGameView();
+}
+
+void CSVRender::WorldspaceWidget::invalidateGameView()
+{
+    mGameViewOutdated = true;
+}
+
+void CSVRender::WorldspaceWidget::updateGameViewCell()
+{
+    if (mLightingMode != LightingMode::Game || mGameView == nullptr)
+        return;
+
+    const CSMWorld::Cell* cell = getGameViewCell();
+
+    if (cell == mGameViewCell && !mGameViewOutdated)
+        return;
+
+    mGameViewCell = cell;
+    mGameViewOutdated = false;
+
+    updateGameView();
+    emit gameViewCellChanged(cell);
 }
 
 void CSVRender::WorldspaceWidget::settingChanged(const CSMPrefs::Setting* setting)

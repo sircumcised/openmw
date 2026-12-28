@@ -108,6 +108,7 @@
         <file alias="night">lighting-moon.svg</file>
         <file alias="day">lighting-sun.svg</file>
         <file alias="bright">lighting-lamp.svg</file>
+        <file alias="game">lighting-game.svg</file>
         <file alias="1st-person">camera-first-person.svg</file>
         <file alias="free-camera">camera-free.svg</file>
         <file alias="orbiting-camera">camera-orbit.svg</file>

@@ -8,6 +8,7 @@
 #include <type_traits>
 
 #include <apps/opencs/model/doc/document.hpp>
+#include <apps/opencs/model/world/cell.hpp>
 #include <apps/opencs/model/world/cellselection.hpp>
 #include <apps/opencs/model/world/columns.hpp>
 #include <apps/opencs/model/world/data.hpp>
@@ -59,6 +60,8 @@ namespace CSVWidget
 bool CSVRender::PagedWorldspaceWidget::adjustCells()
 {
     bool modified = false;
+
+    invalidateGameView();
 
     const CSMWorld::IdCollection<CSMWorld::Cell>& cells = mDocument.getData().getCells();
 
@@ -471,6 +474,8 @@ void CSVRender::PagedWorldspaceWidget::addCellToScene(const CSMWorld::CellCoordi
     cell->setSubMode(editMode->getSubMode(), editMode->getInteractionMask());
 
     mCells.insert(std::make_pair(coordinates, cell.release()));
+
+    invalidateGameView();
 }
 
 void CSVRender::PagedWorldspaceWidget::removeCellFromScene(const CSMWorld::CellCoordinates& coordinates)
@@ -801,6 +806,20 @@ std::string CSVRender::PagedWorldspaceWidget::getCellId(const osg::Vec3f& point)
         static_cast<int>(std::floor(point.y() / Constants::CellSizeInUnits)));
 
     return cellCoordinates.getId(mWorldspace);
+}
+
+const CSMWorld::Cell* CSVRender::PagedWorldspaceWidget::getGameViewCell() const
+{
+    osg::Vec3f eye, center, up;
+    mView->getCamera()->getViewMatrixAsLookAt(eye, center, up);
+
+    const CSMWorld::IdCollection<CSMWorld::Cell>& cells = mDocument.getData().getCells();
+    const int index = cells.searchId(ESM::RefId::stringRefId(getCellId(eye)));
+
+    if (index == -1 || cells.getRecord(index).isDeleted())
+        return nullptr;
+
+    return &cells.getRecord(index).get();
 }
 
 CSVRender::Cell* CSVRender::PagedWorldspaceWidget::getCell(const osg::Vec3d& point) const

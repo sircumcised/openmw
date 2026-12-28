@@ -22,6 +22,7 @@ namespace CSMDoc
 
 namespace CSVRender
 {
+    class GameViewBar;
     class WorldspaceWidget;
     class PagedWorldspaceWidget;
     class UnpagedWorldspaceWidget;
@@ -41,6 +42,7 @@ namespace CSVWorld
         Q_OBJECT
 
         TableBottomBox* mBottom;
+        CSVRender::GameViewBar* mGameViewBar;
         CSVRender::WorldspaceWidget* mScene;
         QHBoxLayout* mLayout;
         CSMDoc::Document& mDocument;

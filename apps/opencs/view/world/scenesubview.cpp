@@ -10,6 +10,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <apps/opencs/model/world/cell.hpp>
 #include <apps/opencs/model/world/cellcoordinates.hpp>
 #include <apps/opencs/view/doc/subview.hpp>
 #include <apps/opencs/view/render/worldspacewidget.hpp>
@@ -20,6 +21,7 @@
 
 #include "../filter/filterbox.hpp"
 
+#include "../render/gameviewbar.hpp"
 #include "../render/pagedworldspacewidget.hpp"
 #include "../render/unpagedworldspacewidget.hpp"
 
@@ -33,6 +35,7 @@
 
 CSVWorld::SceneSubView::SceneSubView(const CSMWorld::UniversalId& id, CSMDoc::Document& document)
     : SubView(id)
+    , mGameViewBar(new CSVRender::GameViewBar(document.getGameView(), this))
     , mScene(nullptr)
     , mLayout(new QHBoxLayout)
     , mDocument(document)
@@ -72,6 +75,7 @@ CSVWorld::SceneSubView::SceneSubView(const CSMWorld::UniversalId& id, CSMDoc::Do
     replaceToolbarAndWorldspace(worldspaceWidget, makeToolbar(worldspaceWidget, whatWidget));
 
     layout->insertLayout(0, mLayout, 1);
+    layout->insertWidget(1, mGameViewBar);
 
     CSVFilter::FilterBox* filterBox = new CSVFilter::FilterBox(document.getData(), this);
 
@@ -240,6 +244,7 @@ void CSVWorld::SceneSubView::replaceToolbarAndWorldspace(
     if (mScene)
     {
         mLayout->removeWidget(mScene);
+        disconnect(mScene, nullptr, mGameViewBar, nullptr);
         mScene->deleteLater();
     }
 
@@ -256,6 +261,8 @@ void CSVWorld::SceneSubView::replaceToolbarAndWorldspace(
         qOverload<>(&CSVWidget::SceneToolbar::setFocus));
     connect(mToolbar, &CSVWidget::SceneToolbar::focusSceneRequest, mScene,
         qOverload<>(&CSVRender::WorldspaceWidget::setFocus));
+
+    connect(mScene, &CSVRender::WorldspaceWidget::gameViewCellChanged, mGameViewBar, &CSVRender::GameViewBar::setCell);
 
     mLayout->addWidget(mToolbar, 0);
     mLayout->addWidget(mScene, 1);

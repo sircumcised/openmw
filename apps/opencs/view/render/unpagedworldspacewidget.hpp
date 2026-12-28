@@ -85,6 +85,8 @@ namespace CSVRender
 
         std::string getCellId(const osg::Vec3f& point) const override;
 
+        const CSMWorld::Cell* getGameViewCell() const override;
+
         Cell* getCell(const osg::Vec3d& point) const override;
 
         Cell* getCell(const CSMWorld::CellCoordinates& coords) const override;

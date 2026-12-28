@@ -280,6 +280,10 @@ namespace CSMPrefs
         Settings::SettingValue<std::string> mSceneNightGradientColour{ mIndex, sName, "scene-night-gradient-colour",
             "#2f3333" };
         Settings::SettingValue<bool> mSceneDayNightSwitchNodes{ mIndex, sName, "scene-day-night-switch-nodes", true };
+        Settings::SettingValue<double> mGameViewHour{ mIndex, sName, "game-view-hour", 12.0 };
+        Settings::SettingValue<int> mGameViewWeather{ mIndex, sName, "game-view-weather", 0 };
+        Settings::SettingValue<int> mGameViewDistance{ mIndex, sName, "game-view-distance", 5 };
+        Settings::SettingValue<bool> mGameViewFog{ mIndex, sName, "game-view-fog", true };
     };
 
     struct TooltipsCategory : Settings::WithIndex

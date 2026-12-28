@@ -7,6 +7,7 @@
 #include <apps/opencs/model/world/cell.hpp>
 #include <apps/opencs/model/world/cellcoordinates.hpp>
 #include <apps/opencs/model/world/columns.hpp>
+#include <apps/opencs/model/world/idcollection.hpp>
 #include <apps/opencs/model/world/pathgrid.hpp>
 #include <apps/opencs/model/world/record.hpp>
 #include <apps/opencs/model/world/subcellcollection.hpp>
@@ -53,7 +54,8 @@ void CSVRender::UnpagedWorldspaceWidget::update()
 
     setExterior(behaveLikeExterior || !isInterior);
 
-    /// \todo deal with mSunlight and mFog/mForDensity
+    // Only the Game mode uses the sunlight and the fog of the record.
+    invalidateGameView();
 
     flagAsModified();
 }
@@ -177,6 +179,17 @@ void CSVRender::UnpagedWorldspaceWidget::selectWithinDistance(
 std::string CSVRender::UnpagedWorldspaceWidget::getCellId(const osg::Vec3f& point) const
 {
     return mCellId;
+}
+
+const CSMWorld::Cell* CSVRender::UnpagedWorldspaceWidget::getGameViewCell() const
+{
+    const CSMWorld::IdCollection<CSMWorld::Cell>& cells = mDocument.getData().getCells();
+    const int index = cells.searchId(ESM::RefId::stringRefId(mCellId));
+
+    if (index == -1 || cells.getRecord(index).isDeleted())
+        return nullptr;
+
+    return &cells.getRecord(index).get();
 }
 
 CSVRender::Cell* CSVRender::UnpagedWorldspaceWidget::getCell(const osg::Vec3d& point) const

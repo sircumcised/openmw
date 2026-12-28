@@ -19,6 +19,7 @@
 
 #include "../tools/tools.hpp"
 
+#include "gameview.hpp"
 #include "operationholder.hpp"
 #include "runner.hpp"
 #include "saving.hpp"
@@ -64,6 +65,7 @@ namespace CSMDoc
         bool mDirty;
 
         CSMWorld::IdCompletionManager mIdCompletionManager;
+        GameView mGameView;
 
         // It is important that the undo stack is declared last, because on desctruction it fires a signal, that is
         // connected to a slot, that is using other member variables.  Unfortunately this connection is cut only in the
@@ -140,6 +142,8 @@ namespace CSMDoc
         QTextDocument* getRunLog();
 
         CSMWorld::IdCompletionManager& getIdCompletionManager();
+
+        GameView& getGameView();
 
         void flagAsDirty();
 

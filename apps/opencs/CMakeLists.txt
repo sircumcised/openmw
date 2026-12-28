@@ -4,7 +4,7 @@ set (OPENCS_SRC
 opencs_units (. editor)
 
 opencs_units (model/doc
-    document operation saving documentmanager loader runner operationholder
+    document operation saving documentmanager loader runner operationholder gameview
     )
 
 opencs_units (model/doc
@@ -89,6 +89,7 @@ opencs_units (view/render
     previewwidget editmode instancemode instanceselectionmode instancemovemode
     orbitcameramode pathgridmode selectionmode pathgridselectionmode cameracontroller
     cellwater terraintexturemode terrainvertexpaintmode actor terrainselection terrainshapemode brushdraw commands objectmarker
+    gameviewbar
     )
 
 opencs_units (view/render

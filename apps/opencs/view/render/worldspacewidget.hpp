@@ -2,6 +2,7 @@
 #define OPENCS_VIEW_WORLDSPACEWIDGET_H
 
 #include <QPoint>
+#include <QPointer>
 #include <QTimer>
 
 #include <osg/Vec3d>
@@ -28,6 +29,7 @@ class QWidget;
 namespace CSMDoc
 {
     class Document;
+    class GameView;
 }
 
 namespace osg
@@ -42,6 +44,7 @@ namespace CSMPrefs
 
 namespace CSMWorld
 {
+    struct Cell;
     class CellCoordinates;
     class UniversalId;
 }
@@ -92,6 +95,13 @@ namespace CSVRender
         int mToolTipDelay;
         int mSelectedNavigationMode;
 
+        // The view can outlive the document for a moment, while its frame timer is still running.
+        QPointer<CSMDoc::GameView> mGameView;
+        QPointer<CSVWidget::SceneToolMode> mLightingTool;
+        std::string mNormalLightingMode = "day"; // mode to go back to after the Game mode
+        const CSMWorld::Cell* mGameViewCell = nullptr; // only for comparison, may be dangling
+        bool mGameViewOutdated = false;
+
     public:
         enum DropType
         {
@@ -121,7 +131,10 @@ namespace CSVRender
         };
 
         WorldspaceWidget(CSMDoc::Document& document, QWidget* parent = nullptr);
-        ~WorldspaceWidget() = default;
+        ~WorldspaceWidget();
+
+        /// Adds the Game mode, and enters it if it is active in the document.
+        CSVWidget::SceneToolMode* makeLightingSelector(CSVWidget::SceneToolbar* parent) override;
 
         CSVWidget::SceneToolMode* makeNavigationSelector(CSVWidget::SceneToolbar* parent);
         ///< \attention The created tool is not added to the toolbar (via addTool). Doing that
@@ -201,6 +214,9 @@ namespace CSVRender
 
         virtual std::string getCellId(const osg::Vec3f& point) const = 0;
 
+        /// \return Cell under the camera, or the open interior. A null pointer if there is no such record.
+        virtual const CSMWorld::Cell* getGameViewCell() const = 0;
+
         /// \note Returns the cell if it exists, otherwise a null pointer
         virtual Cell* getCell(const osg::Vec3d& point) const = 0;
 
@@ -263,7 +279,27 @@ namespace CSVRender
 
         void cycleNavigationMode();
 
+        void selectLightingMode(const std::string& mode) override;
+
+        /// Called when the Game mode starts in this view. The shaders of the game are already in use and the assets
+        /// have been reloaded. Everything that exists only in the Game mode is created here.
+        void enterGameView();
+
+        /// Called when the Game mode ends in this view, never by the destructor. The shaders of the editor are back in
+        /// use and the assets have been reloaded.
+        void leaveGameView();
+
+        /// Called in the Game mode when the parameters, the cell under the camera or the scene content change.
+        void updateGameView();
+
+    protected slots:
+
+        /// Makes the next frame call updateGameView and emit gameViewCellChanged. Does nothing outside the Game mode.
+        void invalidateGameView();
+
     private:
+        void setGameViewActive(bool active);
+
         bool hitBehindMarker(const osg::Vec3d& hitPos) const;
 
         void handleMarkerHighlight(const int x, const int y);
@@ -287,6 +323,12 @@ namespace CSVRender
         void abortDrag();
 
     private slots:
+
+        void gameViewActiveChanged(bool active);
+
+        void gameViewParametersChanged();
+
+        void updateGameViewCell();
 
         virtual void referenceableDataChanged(const QModelIndex& topLeft, const QModelIndex& bottomRight) = 0;
 
@@ -343,6 +385,9 @@ namespace CSVRender
         void dataDropped(const std::vector<CSMWorld::UniversalId>& data);
 
         void requestFocus(const std::string& id);
+
+        /// Only emitted in the Game mode. \a cell is only valid during the call, see getGameViewCell.
+        void gameViewCellChanged(const CSMWorld::Cell* cell);
 
         friend class MouseState;
     };
