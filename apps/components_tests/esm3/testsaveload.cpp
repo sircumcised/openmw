@@ -784,6 +784,41 @@ namespace ESM
             EXPECT_EQ(result.mLandData->mDataLoaded, record.mLandData->mDataLoaded);
         }
 
+        TEST_P(Esm3SaveLoadRecordTest, landHeightErrorShouldNotAddUp)
+        {
+            Land record;
+            record.blank();
+            constexpr std::size_t size = LandRecordData::sLandSize;
+            for (std::size_t y = 0; y < size; ++y)
+                for (std::size_t x = 0; x < size; ++x)
+                    record.mLandData->mHeights[y * size + x] = 1 + 3.f * x - 5.f * y;
+
+            Land result;
+            saveAndLoadRecord(record, GetParam(), result);
+
+            for (std::size_t i = 0; i < LandRecordData::sLandNumVerts; ++i)
+                ASSERT_NEAR(result.mLandData->mHeights[i], record.mLandData->mHeights[i], Land::sHeightScale / 2.f)
+                    << "vertex " << i;
+        }
+
+        TEST_P(Esm3SaveLoadRecordTest, landShouldRecoverAfterTooSteepStep)
+        {
+            Land record;
+            record.blank();
+            constexpr std::size_t size = LandRecordData::sLandSize;
+            for (std::size_t y = 0; y < size; ++y)
+                for (std::size_t x = 0; x < size; ++x)
+                    record.mLandData->mHeights[y * size + x] = x < 10 ? 0.f : 1600.f;
+
+            Land result;
+            saveAndLoadRecord(record, GetParam(), result);
+
+            EXPECT_EQ(result.mLandData->mHeights[9], 0);
+            EXPECT_EQ(result.mLandData->mHeights[10], 127 * Land::sHeightScale);
+            EXPECT_EQ(result.mLandData->mHeights[11], 1600);
+            EXPECT_EQ(result.mLandData->mHeights[size - 1], 1600);
+        }
+
         INSTANTIATE_TEST_SUITE_P(FormatVersions, Esm3SaveLoadRecordTest, ValuesIn(getFormats()));
     }
 }

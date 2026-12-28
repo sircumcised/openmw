@@ -1,6 +1,7 @@
 #include "loadland.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <utility>
@@ -26,6 +27,14 @@ namespace ESM
         {
             char padding[3] = { 0, 0, 0 };
             f(v.mHeightOffset, v.mHeightData, padding);
+        }
+
+        // Difference between a height and the level that the reader has reached. Using the stored level instead of the
+        // previous height keeps rounding errors from adding up along the cell.
+        std::int8_t getHeightStep(float height, float level)
+        {
+            const float step = std::round(height / Land::sHeightScale) - level;
+            return static_cast<std::int8_t>(std::clamp(step, -127.f, 127.f));
         }
 
         void transposeTextureData(const std::uint16_t* in, std::uint16_t* out)
@@ -155,26 +164,21 @@ namespace ESM
             if (mDataTypes & Land::DATA_VHGT)
             {
                 VHGT offsets;
-                offsets.mHeightOffset = mLandData->mHeights[0] / sHeightScale;
+                float rowLevel = std::round(mLandData->mHeights[0] / sHeightScale);
+                offsets.mHeightOffset = rowLevel;
 
-                float prevY = mLandData->mHeights[0];
                 size_t number = 0; // avoid multiplication
                 for (unsigned i = 0; i < LandRecordData::sLandSize; ++i)
                 {
-                    float diff = (mLandData->mHeights[number] - prevY) / sHeightScale;
-                    offsets.mHeightData[number]
-                        = diff >= 0 ? static_cast<std::int8_t>(diff + 0.5) : static_cast<std::int8_t>(diff - 0.5);
-
-                    float prevX = prevY = mLandData->mHeights[number];
+                    offsets.mHeightData[number] = getHeightStep(mLandData->mHeights[number], rowLevel);
+                    rowLevel += offsets.mHeightData[number];
                     ++number;
 
+                    float level = rowLevel;
                     for (unsigned j = 1; j < LandRecordData::sLandSize; ++j)
                     {
-                        diff = (mLandData->mHeights[number] - prevX) / sHeightScale;
-                        offsets.mHeightData[number]
-                            = diff >= 0 ? static_cast<std::int8_t>(diff + 0.5) : static_cast<std::int8_t>(diff - 0.5);
-
-                        prevX = mLandData->mHeights[number];
+                        offsets.mHeightData[number] = getHeightStep(mLandData->mHeights[number], level);
+                        level += offsets.mHeightData[number];
                         ++number;
                     }
                 }
