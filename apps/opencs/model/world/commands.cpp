@@ -204,7 +204,7 @@ void CSMWorld::importLandTextures(
         if (landTable.data(landTable.getModelIndex(id, pluginColumn)).toInt() != -1)
             return false;
 
-        // The user can revert a texture that the cell uses.
+        // The user can revert a texture that the cell uses. It gets a new index when it is touched again.
         const int textureColumn = landTable.findColumnIndex(Columns::ColumnId_LandTexturesIndex);
         const auto textures
             = landTable.data(landTable.getModelIndex(id, textureColumn)).value<LandTexturesColumn::DataType>();
@@ -213,7 +213,8 @@ void CSMWorld::importLandTextures(
                 return true;
             const Record<ESM::LandTexture>* record
                 = static_cast<LandTextureIdTable&>(ltexTable).searchRecord(index - 1, -1);
-            return record == nullptr || record->isDeleted() || record->isModified();
+            return record == nullptr || record->isDeleted()
+                || (record->isModified() && record->get().mIndex == static_cast<std::uint32_t>(index - 1));
         });
     };
 

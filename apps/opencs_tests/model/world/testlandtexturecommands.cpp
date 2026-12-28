@@ -172,6 +172,22 @@ namespace CSMWorld
             EXPECT_EQ(getTextures(), (Textures{ "mud.dds", "moss.dds", "mud.dds" }));
         }
 
+        TEST_F(CSMWorldLandTextureCommandsTest, importRepeatsForNewIndexOfTexture)
+        {
+            const auto getIndex = [&] {
+                return mData.getLandTextures().getRecord(ESM::RefId::stringRefId("mud")).get().mIndex;
+            };
+            importTextures();
+            const auto oldIndex = getIndex();
+            mUndoStack.push(new RevertCommand(mTextures, "mud"));
+            mUndoStack.push(new TouchCommand(mTextures, "mud"));
+            ASSERT_NE(getIndex(), oldIndex);
+
+            importTextures();
+            EXPECT_EQ(getLand().getLandData()->mTextures[0], getIndex() + 1);
+            EXPECT_EQ(getTextures(), (Textures{ "mud.dds", "moss.dds", "mud.dds" }));
+        }
+
         TEST_F(CSMWorldLandTextureCommandsTest, importRestoresDeletedLand)
         {
             const auto getState = [&] { return mData.getLand().getRecord(ESM::RefId::stringRefId(sCell)).mState; };
