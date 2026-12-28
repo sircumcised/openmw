@@ -196,6 +196,7 @@ jobs:
         }
 
     - name: Install OpenMW
+      id: install
       if: ${{ ! inputs.package }}
       run: cmake --install ${{ github.workspace }}/build --prefix ${{ github.workspace }}/install
 
@@ -211,11 +212,6 @@ jobs:
       run: |
         rm -rf install/bin
         rm -rf install/_deps
-
-    - name: Check the files of the editor package
-      if: ${{ inputs.cs-only }}
-      shell: pwsh
-      run: '& "${{ github.workspace }}/CI/Check-CsInstall.ps1" -InstallDir "${{ github.workspace }}/install"'
 
     - name: Generate CI-ID.txt
       shell: bash
@@ -296,6 +292,12 @@ jobs:
       shell: pwsh
       working-directory: ${{ github.workspace }}/build
       run: '& "${{ github.workspace }}/CI/Run-GTest.ps1" ./openmw-cs-tests.exe'
+
+    # Also after failed tests, so that one run shows both problems, but not without an install folder.
+    - name: Check the files of the editor package
+      if: ${{ ! cancelled() && inputs.cs-only && steps.install.conclusion == 'success' }}
+      shell: pwsh
+      run: '& "${{ github.workspace }}/CI/Check-CsInstall.ps1" -InstallDir "${{ github.workspace }}/install"'
 
     - name: Run detournavigator navmeshtilescache benchmark
       if: ${{ ! inputs.package && ! inputs.cs-only }}

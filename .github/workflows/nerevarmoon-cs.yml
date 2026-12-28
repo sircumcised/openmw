@@ -49,9 +49,15 @@ jobs:
           exit 1
         fi
         # A manual run on a branch creates the tag, so it must not reuse one of another commit.
-        if [ "$GITHUB_REF_TYPE" != tag ] && gh api --silent "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>/dev/null; then
-          echo "::error::The tag $tag exists already, choose another number"
-          exit 1
+        # Only the answer 404 means that the tag is free.
+        if [ "$GITHUB_REF_TYPE" != tag ]; then
+          if answer=$(gh api --silent "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>&1); then
+            echo "::error::The tag $tag exists already, choose another number"
+            exit 1
+          elif [[ "$answer" != *"(HTTP 404)"* ]]; then
+            echo "::error::Could not check whether the tag $tag exists: $answer"
+            exit 1
+          fi
         fi
         echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
         echo "RELEASE_NAME=nerevarmoon-cs-build-${tag##*-}" >> "$GITHUB_ENV"
