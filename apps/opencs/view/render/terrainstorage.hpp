@@ -27,17 +27,20 @@ namespace CSVRender
     public:
         /// Uses the automatic normal and specular maps of the game settings if the document uses the game shaders at
         /// this moment.
-        TerrainStorage(const CSMWorld::Data& data);
+        /// \param alteration Show the heights of an edit in progress, and mark slopes over the limit in red. If false,
+        /// a deleted record counts as no land.
+        TerrainStorage(const CSMWorld::Data& data, bool alteration = true);
         void setAlteredHeight(int inCellX, int inCellY, float heightMap);
         void resetHeights();
         void copyAlteredHeights(const TerrainStorage& other);
 
-        bool useAlteration() const override { return true; }
+        bool useAlteration() const override { return mAlteration; }
         float getSumOfAlteredAndTrueHeight(int cellX, int cellY, int inCellX, int inCellY);
         float* getAlteredHeight(int inCellX, int inCellY);
 
     private:
         const CSMWorld::Data& mData;
+        const bool mAlteration;
         std::array<float, ESM::Land::LAND_SIZE * ESM::Land::LAND_SIZE> mAlteredHeight;
 
         osg::ref_ptr<const ESMTerrain::LandObject> getLand(ESM::ExteriorCellLocation cellLocation) override;

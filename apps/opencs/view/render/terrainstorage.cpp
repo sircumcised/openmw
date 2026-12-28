@@ -20,13 +20,14 @@
 
 namespace CSVRender
 {
-    TerrainStorage::TerrainStorage(const CSMWorld::Data& data)
+    TerrainStorage::TerrainStorage(const CSMWorld::Data& data, bool alteration)
         : ESMTerrain::Storage(data.getResourceSystem()->getVFS(), data.getGameSettings().mNormalMapPattern,
               data.getGameSettings().mNormalHeightMapPattern,
               data.usesGameShaders() && data.getGameSettings().mAutoUseTerrainNormalMaps,
               data.getGameSettings().mTerrainSpecularMapPattern,
               data.usesGameShaders() && data.getGameSettings().mAutoUseTerrainSpecularMaps)
         , mData(data)
+        , mAlteration(alteration)
     {
         resetHeights();
     }
@@ -40,7 +41,11 @@ namespace CSVRender
         if (index == -1)
             return nullptr;
 
-        const ESM::Land& land = mData.getLand().getRecord(index).get();
+        const CSMWorld::Record<CSMWorld::Land>& record = mData.getLand().getRecord(index);
+        if (!mAlteration && record.isDeleted())
+            return nullptr;
+
+        const ESM::Land& land = record.get();
         return new ESMTerrain::LandObject(
             land, ESM::Land::DATA_VHGT | ESM::Land::DATA_VNML | ESM::Land::DATA_VCLR | ESM::Land::DATA_VTEX);
     }

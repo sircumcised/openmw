@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <type_traits>
 
 #include <apps/opencs/model/doc/document.hpp>
+#include <apps/opencs/model/doc/gameview.hpp>
 #include <apps/opencs/model/world/cell.hpp>
 #include <apps/opencs/model/world/cellselection.hpp>
 #include <apps/opencs/model/world/columns.hpp>
@@ -26,6 +28,8 @@
 #include <components/misc/constants.hpp>
 #include <components/misc/scalableicon.hpp>
 
+#include <osgQt/CompositeOsgRenderer.hpp>
+
 #include <osg/Camera>
 #include <osg/Vec3f>
 #include <osg/ref_ptr>
@@ -40,6 +44,8 @@
 
 #include "cellarrow.hpp"
 #include "editmode.hpp"
+#include "farcells.hpp"
+#include "farterrain.hpp"
 #include "mask.hpp"
 #include "terrainshapemode.hpp"
 #include "terraintexturemode.hpp"
@@ -157,6 +163,10 @@ bool CSVRender::PagedWorldspaceWidget::adjustCells()
             iter->second->setCellArrows(mask);
         }
     }
+
+    // Every change of mCells ends here, so no frame shows a cell twice or not at all.
+    if (mFarTerrain != nullptr)
+        updateFarTerrain();
 
     return modified;
 }
@@ -386,7 +396,12 @@ void CSVRender::PagedWorldspaceWidget::landDataChanged(const QModelIndex& topLef
     {
         const auto& id = mDocument.getData().getLand().getId(r);
 
-        auto cellIt = mCells.find(CSMWorld::CellCoordinates::fromId(id.getRefIdString()).first);
+        const CSMWorld::CellCoordinates coordinates = CSMWorld::CellCoordinates::fromId(id.getRefIdString()).first;
+
+        if (mFarTerrain != nullptr)
+            mFarTerrain->landChanged(CellPos(coordinates.getX(), coordinates.getY()));
+
+        auto cellIt = mCells.find(coordinates);
         if (cellIt != mCells.end())
         {
             cellIt->second->landDataChanged(topLeft, bottomRight);
@@ -401,7 +416,12 @@ void CSVRender::PagedWorldspaceWidget::landAboutToBeRemoved(const QModelIndex& p
     {
         const auto& id = mDocument.getData().getLand().getId(r);
 
-        auto cellIt = mCells.find(CSMWorld::CellCoordinates::fromId(id.getRefIdString()).first);
+        const CSMWorld::CellCoordinates coordinates = CSMWorld::CellCoordinates::fromId(id.getRefIdString()).first;
+
+        if (mFarTerrain != nullptr)
+            mFarTerrain->landChanged(CellPos(coordinates.getX(), coordinates.getY()));
+
+        auto cellIt = mCells.find(coordinates);
         if (cellIt != mCells.end())
         {
             cellIt->second->landAboutToBeRemoved(parent, start, end);
@@ -416,7 +436,12 @@ void CSVRender::PagedWorldspaceWidget::landAdded(const QModelIndex& parent, int 
     {
         const auto& id = mDocument.getData().getLand().getId(r);
 
-        auto cellIt = mCells.find(CSMWorld::CellCoordinates::fromId(id.getRefIdString()).first);
+        const CSMWorld::CellCoordinates coordinates = CSMWorld::CellCoordinates::fromId(id.getRefIdString()).first;
+
+        if (mFarTerrain != nullptr)
+            mFarTerrain->landChanged(CellPos(coordinates.getX(), coordinates.getY()));
+
+        auto cellIt = mCells.find(coordinates);
         if (cellIt != mCells.end())
         {
             cellIt->second->landAdded(parent, start, end);
@@ -430,6 +455,8 @@ void CSVRender::PagedWorldspaceWidget::landTextureDataChanged(
 {
     for (auto cellIt : mCells)
         cellIt.second->landTextureChanged(topLeft, bottomRight);
+    if (mFarTerrain != nullptr)
+        mFarTerrain->landTexturesChanged();
     flagAsModified();
 }
 
@@ -437,6 +464,8 @@ void CSVRender::PagedWorldspaceWidget::landTextureAboutToBeRemoved(const QModelI
 {
     for (auto cellIt : mCells)
         cellIt.second->landTextureAboutToBeRemoved(parent, start, end);
+    if (mFarTerrain != nullptr)
+        mFarTerrain->landTexturesChanged();
     flagAsModified();
 }
 
@@ -444,6 +473,8 @@ void CSVRender::PagedWorldspaceWidget::landTextureAdded(const QModelIndex& paren
 {
     for (auto cellIt : mCells)
         cellIt.second->landTextureAdded(parent, start, end);
+    if (mFarTerrain != nullptr)
+        mFarTerrain->landTexturesChanged();
     flagAsModified();
 }
 
@@ -591,6 +622,9 @@ CSVRender::PagedWorldspaceWidget::PagedWorldspaceWidget(QWidget* parent, CSMDoc:
     CSMPrefs::Shortcut* loadCameraSouthCellShortcut = new CSMPrefs::Shortcut("scene-load-cam-southcell", this);
     connect(loadCameraSouthCellShortcut, qOverload<>(&CSMPrefs::Shortcut::activated), this,
         &PagedWorldspaceWidget::loadSouthCell);
+
+    // Connected after the slots of the base classes: the camera has moved and the Game mode is up to date.
+    connect(mRenderer, &CompositeOsgRenderer::simulationUpdated, this, &PagedWorldspaceWidget::buildFarTerrain);
 }
 
 CSVRender::PagedWorldspaceWidget::~PagedWorldspaceWidget()
@@ -982,6 +1016,44 @@ void CSVRender::PagedWorldspaceWidget::assetTablesChanged()
     {
         iter->second->reloadAssets();
     }
+
+    // The next frame creates it again if the Game mode is active.
+    mFarTerrain.reset();
+}
+
+void CSVRender::PagedWorldspaceWidget::updateFarTerrain()
+{
+    const CSMDoc::GameView* const gameView = getGameView();
+
+    if (!isGameLighting() || gameView == nullptr)
+    {
+        mFarTerrain.reset();
+        return;
+    }
+
+    if (mFarTerrain == nullptr)
+        mFarTerrain = std::make_unique<FarTerrain>(mRootNode.get(), mDocument.getData());
+
+    // A cell without a cell record has no terrain and no water of its own.
+    std::set<CellPos> loaded;
+    for (const auto& [coordinates, cell] : mCells)
+        if (!cell->isDeleted())
+            loaded.emplace(coordinates.getX(), coordinates.getY());
+
+    osg::Vec3f eye, center, up;
+    mView->getCamera()->getViewMatrixAsLookAt(eye, center, up);
+    const CellPos camera(static_cast<int>(std::floor(eye.x() / Constants::CellSizeInUnits)),
+        static_cast<int>(std::floor(eye.y() / Constants::CellSizeInUnits)));
+
+    mFarTerrain->setView(camera, gameView->getDistance(), loaded);
+}
+
+void CSVRender::PagedWorldspaceWidget::buildFarTerrain()
+{
+    updateFarTerrain();
+
+    if (mFarTerrain != nullptr && mFarTerrain->buildSome())
+        flagAsModified();
 }
 
 void CSVRender::PagedWorldspaceWidget::loadCameraCell()

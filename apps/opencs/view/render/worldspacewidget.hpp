@@ -299,6 +299,9 @@ namespace CSVRender
         /// \param contentChanged The scene may have new day/night switch nodes. Setting them walks the whole scene.
         void updateGameView(bool contentChanged);
 
+        /// \return A null pointer if the document is gone, see mGameView.
+        const CSMDoc::GameView* getGameView() const;
+
     protected slots:
 
         /// Makes the next frame call updateGameView and emit gameViewCellChanged. Does nothing outside the Game mode.

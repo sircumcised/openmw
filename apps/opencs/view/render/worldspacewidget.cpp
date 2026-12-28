@@ -355,6 +355,11 @@ void CSVRender::WorldspaceWidget::updateGameView(bool contentChanged)
     }
 }
 
+const CSMDoc::GameView* CSVRender::WorldspaceWidget::getGameView() const
+{
+    return mGameView;
+}
+
 void CSVRender::WorldspaceWidget::updateStormDirection()
 {
     const osg::Vec3f eye = mView->getCamera()->getInverseViewMatrix().getTrans();

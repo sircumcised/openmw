@@ -2,6 +2,7 @@
 #define OPENCS_VIEW_PAGEDWORLDSPACEWIDGET_H
 
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -45,6 +46,7 @@ namespace CSVWidget
 namespace CSVRender
 {
     class Cell;
+    class FarTerrain;
     class TagBase;
 
     class PagedWorldspaceWidget : public WorldspaceWidget
@@ -57,6 +59,7 @@ namespace CSVRender
         std::string mWorldspace;
         CSVWidget::SceneToolToggle2* mControlElements;
         bool mDisplayCellCoord;
+        std::unique_ptr<FarTerrain> mFarTerrain; // only in the Game mode
 
     private:
         std::pair<int, int> getCoordinatesFromId(const std::string& record) const;
@@ -101,6 +104,9 @@ namespace CSVRender
         void moveCellSelection(int x, int y);
 
         void addCellToSceneFromCamera(int offsetX, int offsetY);
+
+        /// Bring the distant terrain into sync with the camera, the parameters of the Game mode and mCells.
+        void updateFarTerrain();
 
     public:
         PagedWorldspaceWidget(QWidget* parent, CSMDoc::Document& document);
@@ -206,6 +212,9 @@ namespace CSVRender
         virtual void landTextureAdded(const QModelIndex& parent, int start, int end);
 
         void assetTablesChanged();
+
+        /// Runs before each frame.
+        void buildFarTerrain();
 
         void loadCameraCell();
 
