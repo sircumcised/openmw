@@ -10,7 +10,6 @@
 #include <osg/Node>
 #include <osg/StateAttribute>
 #include <osg/StateSet>
-#include <osg/Stats>
 #include <osg/View>
 
 #include <osgUtil/CullVisitor>
@@ -144,7 +143,6 @@ CSVRender::DepthSplit::DepthSplit(osgViewer::View& view, osg::Group& scene, Reso
         camera->setRenderOrder(master.getRenderOrder(), master.getRenderOrderNum() + 1 + static_cast<int>(i));
         camera->setClearMask(isFar ? 0 : GL_DEPTH_BUFFER_BIT);
         camera->setAllowEventFocus(false);
-        camera->setStats(new osg::Stats(camera->getName())); // for the statistics overlay
 
         // addSlave copies the cull settings of the main camera, except those set here.
         camera->setComputeNearFarMode(osg::CullSettings::DO_NOT_COMPUTE_NEAR_FAR);

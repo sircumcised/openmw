@@ -36,7 +36,6 @@
 #include <osg/Vec4ub>
 #include <osg/View>
 #include <osg/Viewport>
-#include <osg/observer_ptr>
 
 #include <osgGA/EventQueue>
 #include <osgGA/GUIEventAdapter>
@@ -67,32 +66,6 @@
 
 namespace
 {
-    /// Statistics of the cameras of one view. The base class takes those of all views, whose depth split can end while
-    /// this overlay is shown.
-    class ViewStatsHandler : public osgViewer::StatsHandler
-    {
-    public:
-        explicit ViewStatsHandler(osgViewer::View& view)
-            : mView(&view)
-        {
-        }
-
-        void collectWhichCamerasToRenderStatsFor(
-            osgViewer::ViewerBase* /*viewer*/, osgViewer::ViewerBase::Cameras& cameras) override
-        {
-            osg::ref_ptr<osgViewer::View> view;
-            if (!mView.lock(view))
-                return;
-
-            cameras.push_back(view->getCamera());
-            for (unsigned int i = 0; i < view->getNumSlaves(); ++i)
-                cameras.push_back(view->getSlave(i)._camera.get());
-        }
-
-    private:
-        osg::observer_ptr<osgViewer::View> mView;
-    };
-
     class DayNightSwitchVisitor : public osg::NodeVisitor
     {
     public:
@@ -227,7 +200,7 @@ namespace CSVRender
         mView->setSceneData(mRootNode);
 
         // Add ability to signal osg to show its statistics for debugging purposes
-        resetStatsHandler();
+        mView->addEventHandler(new osgViewer::StatsHandler);
 
         mRenderer->addView(mView);
         mRenderer->setDone(false);
@@ -330,17 +303,6 @@ namespace CSVRender
             mDepthSplit.reset();
             mRootNode->addCullCallback(mPerViewUniformStateUpdater);
         }
-
-        resetStatsHandler();
-    }
-
-    void RenderWidget::resetStatsHandler()
-    {
-        if (mStatsHandler != nullptr)
-            mView->removeEventHandler(mStatsHandler);
-
-        mStatsHandler = new ViewStatsHandler(*mView);
-        mView->addEventHandler(mStatsHandler);
     }
 
     void RenderWidget::toggleRenderStats()
