@@ -157,6 +157,21 @@ namespace CSMWorld
             EXPECT_EQ(getTextures(), (Textures{ "mud.dds", "moss.dds", "mud.dds" }));
         }
 
+        TEST_F(CSMWorldLandTextureCommandsTest, importRepeatsForRevertedTexture)
+        {
+            const auto isModified = [&](const std::string& id) {
+                return mData.getLandTextures().getRecord(ESM::RefId::stringRefId(id)).isModified();
+            };
+            importTextures();
+            mUndoStack.push(new RevertCommand(mTextures, "mud"));
+            ASSERT_FALSE(isModified("mud"));
+
+            importTextures();
+            EXPECT_TRUE(isModified("mud"));
+            EXPECT_TRUE(isModified("moss"));
+            EXPECT_EQ(getTextures(), (Textures{ "mud.dds", "moss.dds", "mud.dds" }));
+        }
+
         TEST_F(CSMWorldLandTextureCommandsTest, importRestoresDeletedLand)
         {
             const auto getState = [&] { return mData.getLand().getRecord(ESM::RefId::stringRefId(sCell)).mState; };

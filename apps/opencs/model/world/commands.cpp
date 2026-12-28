@@ -199,8 +199,25 @@ void CSMWorld::importLandTextures(
         undoStack.push(new ModifyCommand(landTable, textures, landTable.data(textures)));
     }
 
-    const int pluginColumn = landTable.findColumnIndex(Columns::ColumnId_PluginIndex);
-    if (landTable.data(landTable.getModelIndex(id, pluginColumn)).toInt() != -1)
+    const auto isImported = [&] {
+        const int pluginColumn = landTable.findColumnIndex(Columns::ColumnId_PluginIndex);
+        if (landTable.data(landTable.getModelIndex(id, pluginColumn)).toInt() != -1)
+            return false;
+
+        // The user can revert a texture that the cell uses.
+        const int textureColumn = landTable.findColumnIndex(Columns::ColumnId_LandTexturesIndex);
+        const auto textures
+            = landTable.data(landTable.getModelIndex(id, textureColumn)).value<LandTexturesColumn::DataType>();
+        return std::all_of(textures.begin(), textures.end(), [&](std::uint16_t index) {
+            if (index == 0)
+                return true;
+            const Record<ESM::LandTexture>* record
+                = static_cast<LandTextureIdTable&>(ltexTable).searchRecord(index - 1, -1);
+            return record == nullptr || record->isDeleted() || record->isModified();
+        });
+    };
+
+    if (!isImported())
         undoStack.push(new TouchLandCommand(landTable, ltexTable, id));
 }
 

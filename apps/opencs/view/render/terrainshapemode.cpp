@@ -324,7 +324,7 @@ void CSVRender::TerrainShapeMode::applyTerrainEditChanges()
     for (CSMWorld::CellCoordinates cellCoordinates : mAlteredCells)
     {
         std::string cellId = CSMWorld::CellCoordinates::generateId(cellCoordinates.getX(), cellCoordinates.getY());
-        undoStack.push(new CSMWorld::TouchLandCommand(landTable, ltexTable, cellId));
+        CSMWorld::importLandTextures(undoStack, landTable, ltexTable, cellId);
         const CSMWorld::LandHeightsColumn::DataType landShapePointer
             = landTable.data(landTable.getModelIndex(cellId, landshapeColumn))
                   .value<CSMWorld::LandHeightsColumn::DataType>();
