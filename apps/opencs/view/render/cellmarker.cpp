@@ -16,6 +16,7 @@
 #include <components/misc/constants.hpp>
 
 #include <apps/opencs/model/world/cellcoordinates.hpp>
+#include <apps/opencs/view/render/depthsplit.hpp>
 #include <apps/opencs/view/render/mask.hpp>
 #include <apps/opencs/view/render/tagbase.hpp>
 
@@ -82,6 +83,7 @@ CSVRender::CellMarker::CellMarker(
     mMarkerNode->setAutoScaleToScreen(true);
     mMarkerNode->getOrCreateStateSet()->setMode(GL_DEPTH_TEST, osg::StateAttribute::OFF);
     mMarkerNode->getOrCreateStateSet()->setRenderBinDetails(11, "RenderBin");
+    keepOnTop(*mMarkerNode);
     osg::ref_ptr<osg::Material> mat = new osg::Material;
     mat->setColorMode(osg::Material::AMBIENT_AND_DIFFUSE);
     mMarkerNode->getOrCreateStateSet()->setAttribute(mat);

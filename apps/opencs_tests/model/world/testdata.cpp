@@ -53,6 +53,7 @@ namespace CSMWorld
             expected["classicFalloff"] = "0";
             expected["radialFog"] = "1"; // exponential fog is always radial
             expected["exponentialFog"] = "1";
+            expected["reverseZ"] = "1"; // fog by the distance from the eye in both depth ranges
 
             mData.setUseGameShaders(true);
             EXPECT_EQ(getDefines(), expected);

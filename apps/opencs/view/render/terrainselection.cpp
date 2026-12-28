@@ -22,6 +22,7 @@
 #include <components/esm3/loadland.hpp>
 
 #include "cell.hpp"
+#include "depthsplit.hpp"
 #include "worldspacewidget.hpp"
 
 namespace CSMWorld
@@ -40,6 +41,7 @@ CSVRender::TerrainSelection::TerrainSelection(
     mSelectionNode = new osg::Group();
     mSelectionNode->getOrCreateStateSet()->setMode(GL_DEPTH_TEST, osg::StateAttribute::OFF);
     mSelectionNode->getOrCreateStateSet()->setRenderBinDetails(11, "RenderBin");
+    keepOnTop(*mSelectionNode);
     mSelectionNode->addChild(mGeometry);
 
     activate();

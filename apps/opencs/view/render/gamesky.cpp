@@ -51,6 +51,7 @@
 #include <components/vfs/pathutil.hpp>
 #include <components/weather/weathercalc.hpp>
 
+#include "depthsplit.hpp"
 #include "mask.hpp"
 
 namespace
@@ -285,10 +286,7 @@ osg::Matrixd CSVRender::getSkyProjection(const osg::Matrixd& projection)
         return osg::Matrixd::perspective(fieldOfView, projection(1, 1) / projection(0, 0), nearDistance, farDistance);
     }
 
-    osg::Matrixd result = projection;
-    result(2, 2) = -(farDistance + nearDistance) / (farDistance - nearDistance);
-    result(3, 2) = -2.0 * farDistance * nearDistance / (farDistance - nearDistance);
-    return result;
+    return replaceDepthRange(projection, { nearDistance, farDistance });
 }
 
 CSVRender::GameSky::GameSky(

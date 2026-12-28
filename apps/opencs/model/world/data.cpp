@@ -691,7 +691,7 @@ std::shared_ptr<const Resource::ResourceSystem> CSMWorld::Data::getResourceSyste
 
 void CSMWorld::Data::updateShaderDefines()
 {
-    // The defaults have reverseZ and skyBlending off, which holds for both sets.
+    // The defaults have skyBlending off, which holds for both sets.
     auto defines = Shader::getDefaultDefines();
 
     auto shadowDefines = SceneUtil::ShadowManager::getShadowsDisabledDefines();
@@ -715,6 +715,11 @@ void CSMWorld::Data::updateShaderDefines()
         defines["classicFalloff"] = toDefine(mGameSettings.mClassicFalloff);
         defines["radialFog"] = toDefine(mGameSettings.mExponentialFog || mGameSettings.mRadialFog);
         defines["exponentialFog"] = toDefine(mGameSettings.mExponentialFog);
+
+        // The depth of the views is not reversed. Without this define, the linear depth for the fog is the clip space
+        // depth, which is only right with a near plane at the eye, and CSVRender::DepthSplit has one at 8110. The other
+        // uses of the define compare with the depth texture of the game, which the views do not have.
+        defines["reverseZ"] = "1";
     }
 
     mResourceSystem->getSceneManager()->getShaderManager().setGlobalDefines(defines);

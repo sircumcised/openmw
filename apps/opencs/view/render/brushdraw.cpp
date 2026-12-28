@@ -21,6 +21,7 @@
 
 #include "../../model/world/cellcoordinates.hpp"
 #include "../widget/brushshapes.hpp"
+#include "depthsplit.hpp"
 #include "mask.hpp"
 
 CSVRender::BrushDraw::BrushDraw(osg::ref_ptr<osg::Group> parentNode, bool textureMode)
@@ -32,6 +33,7 @@ CSVRender::BrushDraw::BrushDraw(osg::ref_ptr<osg::Group> parentNode, bool textur
     mBrushDrawNode->addChild(mGeometry);
     mBrushDrawNode->getOrCreateStateSet()->setMode(GL_DEPTH_TEST, osg::StateAttribute::OFF);
     mBrushDrawNode->getOrCreateStateSet()->setRenderBinDetails(11, "RenderBin");
+    keepOnTop(*mBrushDrawNode);
     mParentNode->addChild(mBrushDrawNode);
     if (mTextureMode)
         mLandSizeFactor = static_cast<float>(ESM::Land::REAL_SIZE) / static_cast<float>(ESM::Land::LAND_TEXTURE_SIZE);

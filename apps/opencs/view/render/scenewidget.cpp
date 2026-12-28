@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <exception>
+#include <memory>
 #include <thread>
 
 #include <QLayout>
@@ -60,6 +61,7 @@
 #include "../../model/prefs/state.hpp"
 
 #include "cameracontroller.hpp"
+#include "depthsplit.hpp"
 #include "mask.hpp"
 
 namespace
@@ -118,6 +120,7 @@ namespace CSVRender
         std::shared_ptr<Resource::ResourceSystem> resourceSystem, QWidget* parent, Qt::WindowFlags f)
         : QWidget(parent, f)
         , mRootNode(nullptr)
+        , mResourceSystem(resourceSystem)
     {
         mView = new osgViewer::View;
 
@@ -207,6 +210,9 @@ namespace CSVRender
 
     RenderWidget::~RenderWidget()
     {
+        // While the view and the graphics context exist
+        mDepthSplit.reset();
+
         try
         {
             mRenderer->removeView(mView);
@@ -230,7 +236,10 @@ namespace CSVRender
         if (mGameLighting)
             mask |= Mask_GameLighting;
 
-        mView->getCamera()->setCullMask(mask);
+        if (mDepthSplit != nullptr)
+            mDepthSplit->setCullMask(mask);
+        else
+            mView->getCamera()->setCullMask(mask);
     }
 
     osg::Camera* RenderWidget::getCamera()
@@ -241,8 +250,12 @@ namespace CSVRender
     void RenderWidget::applyGameLighting(
         const osg::Vec4f& ambient, const osg::Vec4f& sun, const osg::Vec4f& sunPosition, const WeatherCalc::Fog& fog)
     {
-        mGameLighting = true;
-        mView->getCamera()->setCullMask(mView->getCamera()->getCullMask() | Mask_GameLighting);
+        if (!mGameLighting)
+        {
+            mGameLighting = true;
+            mView->getCamera()->setCullMask(mView->getCamera()->getCullMask() | Mask_GameLighting);
+            updateDepthSplit();
+        }
 
         mSunLight->setPosition(sunPosition);
         mSunLight->setDiffuse(sun);
@@ -262,6 +275,7 @@ namespace CSVRender
     void RenderWidget::resetGameLighting()
     {
         mGameLighting = false;
+        updateDepthSplit(); // gives the cull mask back to the camera
         mView->getCamera()->setCullMask(mView->getCamera()->getCullMask() & ~Mask_GameLighting);
 
         mSunLight->setSpecular(osg::Vec4f(0, 0, 0, 0));
@@ -269,6 +283,26 @@ namespace CSVRender
         updateCameraParameters(); // fog start and end
 
         flagAsModified();
+    }
+
+    void RenderWidget::updateDepthSplit()
+    {
+        const bool enable = mGameLighting && !CSMPrefs::get()["Rendering"]["camera-ortho"].isTrue();
+
+        if (enable == (mDepthSplit != nullptr))
+            return;
+
+        // The scene and the depth split must not both set the projection for the shaders.
+        if (enable)
+        {
+            mRootNode->removeCullCallback(mPerViewUniformStateUpdater);
+            mDepthSplit = std::make_unique<DepthSplit>(*mView, *mRootNode, *mResourceSystem->getSceneManager());
+        }
+        else
+        {
+            mDepthSplit.reset();
+            mRootNode->addCullCallback(mPerViewUniformStateUpdater);
+        }
     }
 
     void RenderWidget::toggleRenderStats()
@@ -722,6 +756,8 @@ namespace CSVRender
             mStateUpdater->setFogStart(nearDist);
             mStateUpdater->setFogEnd(farDist);
         }
+
+        updateDepthSplit(); // the camera may have become orthographic, or a perspective again
     }
 
     void SceneWidget::selectNavigationMode(const std::string& mode)

@@ -5,6 +5,7 @@ file(GLOB OPENCS_TESTS_SRC_FILES
     model/world/testgamesettings.cpp
     model/world/testinfocollection.cpp
     model/world/testuniversalid.cpp
+    view/render/testdepthsplit.cpp
     view/render/testgamesky.cpp
 )
 

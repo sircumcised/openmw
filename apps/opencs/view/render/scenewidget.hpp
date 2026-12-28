@@ -67,6 +67,7 @@ namespace WeatherCalc
 namespace CSVRender
 {
     class CameraController;
+    class DepthSplit;
     class FreeCameraController;
     class OrbitCameraController;
 
@@ -112,7 +113,11 @@ namespace CSVRender
         bool isGameLighting() const { return mGameLighting; }
 
     private:
+        /// Two depth ranges in the Game mode, except with an orthographic camera.
+        void updateDepthSplit();
+
         bool mGameLighting = false;
+        std::unique_ptr<DepthSplit> mDepthSplit;
 
     protected slots:
 
