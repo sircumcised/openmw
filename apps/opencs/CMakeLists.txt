@@ -97,7 +97,7 @@ opencs_units (view/render
     )
 
 opencs_hdrs (view/render
-    mask tagbase
+    mask tagbase gameuniforms
     )
 
 

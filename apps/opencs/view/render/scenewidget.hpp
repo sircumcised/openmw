@@ -69,6 +69,7 @@ namespace CSVRender
     class CameraController;
     class DepthSplit;
     class FreeCameraController;
+    class GameUniforms;
     class OrbitCameraController;
 
     class RenderWidget : public QWidget
@@ -118,6 +119,7 @@ namespace CSVRender
 
         bool mGameLighting = false;
         std::unique_ptr<DepthSplit> mDepthSplit;
+        osg::ref_ptr<GameUniforms> mGameUniforms; // on the root node in the Game mode
 
     protected slots:
 

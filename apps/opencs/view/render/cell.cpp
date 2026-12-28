@@ -449,7 +449,8 @@ void CSVRender::Cell::reloadAssets()
     if (hasTerrain)
     {
         createTerrain();
-        mTerrain->loadCell(mCoordinates.getX(), mCoordinates.getY());
+        if (!mLandDeleted) // landAdded lets updateLand load it
+            mTerrain->loadCell(mCoordinates.getX(), mCoordinates.getY());
     }
 
     if (mCellWater)

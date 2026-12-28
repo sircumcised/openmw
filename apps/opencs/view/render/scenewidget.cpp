@@ -62,6 +62,7 @@
 
 #include "cameracontroller.hpp"
 #include "depthsplit.hpp"
+#include "gameuniforms.hpp"
 #include "mask.hpp"
 
 namespace
@@ -178,6 +179,8 @@ namespace CSVRender
         mPerViewUniformStateUpdater = new SceneUtil::PerViewUniformStateUpdater(resourceSystem->getSceneManager());
         mRootNode->addCullCallback(mPerViewUniformStateUpdater);
 
+        mGameUniforms = new GameUniforms;
+
         mRootNode->getOrCreateStateSet()->setAttribute(Shader::RemovedAlphaFunc::getInstance(GL_ALWAYS));
         mRootNode->getOrCreateStateSet()->setMode(GL_ALPHA_TEST, osg::StateAttribute::OFF);
         mRootNode->getOrCreateStateSet()->setMode(
@@ -254,6 +257,7 @@ namespace CSVRender
         {
             mGameLighting = true;
             mView->getCamera()->setCullMask(addGameLighting(mView->getCamera()->getCullMask()));
+            mRootNode->addCullCallback(mGameUniforms);
             updateDepthSplit();
         }
 
@@ -277,6 +281,7 @@ namespace CSVRender
         mGameLighting = false;
         updateDepthSplit(); // gives the cull mask back to the camera
         mView->getCamera()->setCullMask(mView->getCamera()->getCullMask() & ~Mask_GameLighting);
+        mRootNode->removeCullCallback(mGameUniforms);
 
         mSunLight->setSpecular(osg::Vec4f(0, 0, 0, 0));
         mStateUpdater->setFogColor(osg::Vec4f());
