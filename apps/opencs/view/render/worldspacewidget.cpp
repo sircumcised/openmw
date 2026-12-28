@@ -343,6 +343,7 @@ void CSVRender::WorldspaceWidget::updateGameView(bool contentChanged)
             mGameSky = std::make_unique<GameSky>(
                 mRootNode.get(), *mDocument.getData().getResourceSystem()->getSceneManager(), settings);
         mGameSky->setState(state);
+        updateStormDirection();
 
         dayNightIndex = state.mSunVisible ? 0 : 1;
     }
@@ -352,6 +353,12 @@ void CSVRender::WorldspaceWidget::updateGameView(bool contentChanged)
         mGameDayNightIndex = dayNightIndex;
         setDayNightIndex(dayNightIndex);
     }
+}
+
+void CSVRender::WorldspaceWidget::updateStormDirection()
+{
+    const osg::Vec3f eye = mView->getCamera()->getInverseViewMatrix().getTrans();
+    mGameSky->setStormDirection(WeatherCalc::stormDirection(mGameView->getWeather(), eye));
 }
 
 void CSVRender::WorldspaceWidget::gameViewParametersChanged()
@@ -377,8 +384,12 @@ void CSVRender::WorldspaceWidget::updateGameViewCell(double dt)
     if (!isGameLighting() || mGameView == nullptr)
         return;
 
-    if (mGameSky != nullptr && mGameSky->update(static_cast<float>(dt)))
-        flagAsModified();
+    if (mGameSky != nullptr)
+    {
+        updateStormDirection();
+        if (mGameSky->update(static_cast<float>(dt)))
+            flagAsModified();
+    }
 
     const CSMWorld::Cell* cell = getGameViewCell();
 

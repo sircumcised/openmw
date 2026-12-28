@@ -4,6 +4,7 @@
 #include <string>
 
 #include <osg/Matrixd>
+#include <osg/Vec3f>
 #include <osg/ref_ptr>
 
 namespace osg
@@ -66,6 +67,9 @@ namespace CSVRender
 
         void setState(const WeatherCalc::State& state);
 
+        /// Turns the clouds, see WeatherCalc::stormDirection. Cheap enough for every frame.
+        void setStormDirection(const osg::Vec3f& direction);
+
         /// Moves the clouds.
         /// \return Has the picture changed?
         bool update(float dt);
@@ -90,10 +94,11 @@ namespace CSVRender
         osg::ref_ptr<osg::PositionAttitudeTransform> mSun;
         osg::ref_ptr<osg::Material> mSunMaterial;
 
-        osg::ref_ptr<osg::Group> mClouds; // hidden without a texture
+        osg::ref_ptr<osg::PositionAttitudeTransform> mClouds; // hidden without a texture
         osg::ref_ptr<osg::Material> mCloudMaterial;
         osg::ref_ptr<osg::TexMat> mCloudTexMat;
         std::string mCloudTexture;
+        osg::Vec3f mStormDirection;
         float mCloudSpeed = 0.f;
         float mCloudOffset = 0.f;
     };

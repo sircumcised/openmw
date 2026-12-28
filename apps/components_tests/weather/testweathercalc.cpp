@@ -151,6 +151,20 @@ namespace
         expectVec(WeatherCalc::sunlightPosition(direction, true), osg::Vec3f(400, -75, 0));
     }
 
+    TEST(WeatherCalcStormTest, onlyAshstormAndBlightPointAwayFromRedMountain)
+    {
+        const osg::Vec3f defaultDirection(0, 1, 0);
+        const osg::Vec3f south(25000, 60000, 500);
+        const osg::Vec3f redMountain(25000, 70000, 0);
+        for (int weather = 0; weather < 10; ++weather)
+        {
+            SCOPED_TRACE(weather);
+            const bool turns = weather == 6 || weather == 7;
+            expectVec(WeatherCalc::stormDirection(weather, south), turns ? osg::Vec3f(0, -1, 0) : defaultDirection);
+            expectVec(WeatherCalc::stormDirection(weather, redMountain), defaultDirection);
+        }
+    }
+
     TEST_F(WeatherCalcFixture, sunHiddenAtNight)
     {
         EXPECT_FALSE(WeatherCalc::calculate(0, 3).mSunVisible);

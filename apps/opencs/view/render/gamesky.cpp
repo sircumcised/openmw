@@ -295,6 +295,7 @@ CSVRender::GameSky::GameSky(
     osg::Group* parent, Resource::SceneManager& sceneManager, const CSMWorld::GameSettings& settings)
     : mSceneManager(sceneManager)
     , mRootNode(new SkyNode)
+    , mStormDirection(WeatherCalc::sDefaultStormDirection)
 {
     mRootNode->setName("Game Sky");
     mRootNode->setNodeMask(Mask_Sky);
@@ -329,6 +330,7 @@ CSVRender::GameSky::GameSky(
 
 CSVRender::GameSky::~GameSky()
 {
+    // The non-const getParents returns a copy, so removeChild does not change the list of the loop.
     for (osg::Group* parent : mRootNode->getParents())
         parent->removeChild(mRootNode);
 }
@@ -384,7 +386,14 @@ void CSVRender::GameSky::createSun()
 
 void CSVRender::GameSky::createClouds(const std::string& model)
 {
-    mClouds = loadMesh(mSceneManager, model, SkyMesh::Clouds);
+    const osg::ref_ptr<osg::Group> mesh = loadMesh(mSceneManager, model, SkyMesh::Clouds);
+
+    // SkyManager::create attaches the same mesh twice: through getInstance with a parent, then with addChild. The game
+    // blends the clouds twice, which makes them denser than their texture.
+    mClouds = new osg::PositionAttitudeTransform;
+    mClouds->addChild(mesh);
+    mClouds->addChild(mesh);
+
     mCloudMaterial = createUnlitMaterial(osg::Material::DIFFUSE);
     mCloudTexMat = new osg::TexMat;
 
@@ -451,6 +460,18 @@ void CSVRender::GameSky::setState(const WeatherCalc::State& state)
             osg::Material::FRONT_AND_BACK, state.mFogColor + osg::Vec4f(0.13f, 0.13f, 0.13f, 0.f));
         mCloudSpeed = state.mCloudSpeed;
     }
+}
+
+void CSVRender::GameSky::setStormDirection(const osg::Vec3f& direction)
+{
+    if (mClouds == nullptr || mStormDirection == direction)
+        return;
+
+    mStormDirection = direction;
+
+    osg::Quat attitude;
+    attitude.makeRotate(WeatherCalc::sDefaultStormDirection, direction);
+    mClouds->setAttitude(attitude);
 }
 
 bool CSVRender::GameSky::update(float dt)

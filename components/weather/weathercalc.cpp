@@ -189,4 +189,20 @@ namespace WeatherCalc
     {
         return matchSunlightToSun ? sunDiscPosition(direction) : -direction;
     }
+
+    osg::Vec3f stormDirection(int weather, const osg::Vec3f& position)
+    {
+        constexpr int ashstorm = 6;
+        constexpr int blight = 7;
+
+        if (weather != ashstorm && weather != blight)
+            return sDefaultStormDirection;
+
+        // Position of Red Mountain, hardcoded in the engine too
+        osg::Vec3f direction(position.x() - 25000.f, position.y() - 70000.f, 0.f);
+        if (direction.normalize() == 0.f)
+            return sDefaultStormDirection;
+
+        return direction;
+    }
 }

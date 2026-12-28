@@ -36,6 +36,13 @@ namespace WeatherCalc
 
     /// Position of the directional light for a sun direction.
     osg::Vec3f sunlightPosition(const osg::Vec3f& direction, bool matchSunlightToSun);
+
+    /// Direction of the clouds when they are not turned, MWWorld::Weather::defaultDirection in the engine.
+    inline const osg::Vec3f sDefaultStormDirection(0.f, 1.f, 0.f);
+
+    /// Direction of the clouds seen from a position. In an ashstorm or blight they move away from Red Mountain.
+    /// \param weather index into sNames
+    osg::Vec3f stormDirection(int weather, const osg::Vec3f& position);
 }
 
 #endif

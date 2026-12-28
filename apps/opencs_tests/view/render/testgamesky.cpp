@@ -146,8 +146,11 @@ namespace CSVRender
 
             ASSERT_EQ(root->getNumChildren(), 1u);
             EXPECT_EQ(root->getChild(0)->getNodeMask(), static_cast<osg::Node::NodeMask>(Mask_Sky));
+            ASSERT_NE(root->getChild(0)->asGroup(), nullptr);
+            EXPECT_EQ(root->getChild(0)->asGroup()->getNumChildren(), 0u);
 
             sky->setState(WeatherCalc::calculate(0, 12));
+            sky->setStormDirection(osg::Vec3f(1.f, 0.f, 0.f));
             EXPECT_FALSE(sky->update(1.f));
 
             sky.reset();

@@ -307,6 +307,9 @@ namespace CSVRender
     private:
         void setGameViewActive(bool active);
 
+        /// The clouds of a storm depend on the position of the camera.
+        void updateStormDirection();
+
         bool hitBehindMarker(const osg::Vec3d& hitPos) const;
 
         void handleMarkerHighlight(const int x, const int y);
