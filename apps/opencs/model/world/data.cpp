@@ -718,10 +718,11 @@ void CSMWorld::Data::updateShaderDefines()
 
         // The depth of the views is not reversed. Without this define, the linear depth for the fog is the clip space
         // depth, which is only right with a near plane at the eye, and CSVRender::DepthSplit has one at 8171.
-        // The other uses of the define need the opaque depth texture, which the views do not bind. Soft particles still
-        // sample it if a model has the soft effect flag, which the NIF loader only sets in the game. The unbound
-        // texture gives 0, which this define turns from the near plane into the far plane: such particles are drawn
-        // without the soft edge, while they are invisible without the define.
+        // The other uses read depth textures that the views do not have. The water shader (refraction depth map) and the
+        // particle occlusion (orthographic depth map) are off in the editor. Soft particles (opaque depth texture) still
+        // run if a model has the soft effect flag, which the NIF loader only sets in the game. The unbound texture gives
+        // 0, which this define turns from the near plane into the far plane: such particles are drawn without the soft
+        // edge, while they are invisible without the define.
         defines["reverseZ"] = "1";
     }
 
