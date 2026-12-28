@@ -69,3 +69,20 @@ additive: a stock OpenMW mod keeps working, a mod that uses these additions need
 - `types.Actor.setTimeScale(actor, 0..2)` / `getTimeScale`: `CreatureStats::mTimeScale` (not saved) multiplies the
   duration of the actor's `CharacterController::update` (`mwmechanics/actors.cpp`), its turning and the walking,
   swimming and flying speed queued to the physics (`mwmechanics/character.cpp`). AI decisions run at normal speed.
+
+## OpenMW-CS: "Game" view (branch nm-cs)
+Built alone by the workflow "NerevarMoon CS" (tag `nm-cs-build-N`, release `nerevarmoon-cs-build-N`). The game itself
+is not changed.
+
+- The lighting button of the 3D view has a fourth mode, "Game", beside Day, Night and Bright. It shows light, fog, sky,
+  water opacity and distant terrain as the 0.51 engine draws them. The other three modes look as before.
+- A bar under the view sets Time (0..24), Weather (the 10 weathers, with the chances of the region), Distance
+  (0..50 cells of distant terrain) and Game fog. All views of a document share these values. No record is changed.
+- The values come from the `fallback=Weather_*` and `fallback=Water_*` entries of `openmw.cfg`, and from
+  `defaults.bin` and `settings.cfg` of the game, which are only read.
+- Two depth ranges, split at 8192 units, keep near objects free of z-fighting with terrain many cells away.
+- Differences from the game: at most 8 lights per object, no shadows, moons, precipitation, distant objects or RTX.
+  The shaders are those in the folder of the editor, so shader edits made in the folder of the game do not show.
+- Code: `components/weather/*` (formulas), `apps/opencs/model/doc/gameview.*` (state),
+  `apps/opencs/model/world/gamesettings.*` (settings of the game), and in `apps/opencs/view/render` `gameviewbar.*`,
+  `gamesky.*`, `depthsplit.*`, `farcells.*` and `farterrain.*`.

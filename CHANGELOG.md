@@ -1,3 +1,8 @@
+NerevarMoon additions to 0.51.0 (see NEREVARMOON.md)
+------
+
+    Feature: Editor: "Game" mode of the 3D view with the light, fog, sky, water opacity and distant terrain of the game
+
 0.51.0
 ------
 
