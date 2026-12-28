@@ -158,6 +158,51 @@ namespace
         EXPECT_FALSE(WeatherCalc::calculate(0, 21).mSunVisible);
     }
 
+    TEST_F(WeatherCalcFixture, starsFogDepthDiscAndClouds)
+    {
+        // The four transition times of the stars are all different: 2, 3 - 2 = 1, 0.5, 3 - 0.5 = 2.5
+        Fallback::Map::init({
+            { "Weather_Stars_Pre-Sunrise_Finish", "2" },
+            { "Weather_Stars_Post-Sunset_Start", "0.5" },
+            { "Weather_Stars_Fading_Duration", "3" },
+            { "Weather_Clear_Land_Fog_Day_Depth", "0.7" },
+            { "Weather_Clear_Land_Fog_Night_Depth", "0.3" },
+            { "Weather_Clear_Sun_Disc_Sunset_Color", "102,51,153" }, // 0.4, 0.2, 0.6
+            { "Weather_Clear_Cloud_Texture", "tx_sky_clear.tga" },
+            { "Weather_Clear_Cloud_Speed", "1.25" },
+        });
+
+        struct Expected
+        {
+            float mHour, mNightFade, mFogDepth;
+            osg::Vec4f mSunDiscColor;
+        };
+
+        const Expected expected[] = {
+            // stars: window 4..9, middle 6.5, (6.5 - 5) / 5 * 2
+            { 5.f, 0.6f, 0.3f, osg::Vec4f(1, 1, 1, 1) },
+            // disc: half way from white, then times 1 + ambient (0, 0.0490196, 0.0294118)
+            { 17.25f, 0.f, 0.7f, osg::Vec4f(0.7f, 0.6294118f, 0.8235294f, 1) },
+            // fog: window 16.5..20.5, middle 18.5, a quarter of the way to night; disc alpha: 1 - 0.5 * 0.5
+            { 19.f, 0.f, 0.6f, osg::Vec4f(0.4f, 0.2f, 0.6352941f, 0.75f) },
+            // stars: window 17.5..22.5, middle 20, (21 - 20) / 5 * 2
+            { 21.f, 0.4f, 0.3f, osg::Vec4f(0.4f, 0.2f, 0.6f, 0) },
+        };
+
+        for (const Expected& value : expected)
+        {
+            SCOPED_TRACE("hour " + std::to_string(value.mHour));
+            const WeatherCalc::State state = WeatherCalc::calculate(0, value.mHour);
+            EXPECT_NEAR(state.mNightFade, value.mNightFade, 1e-4f);
+            EXPECT_NEAR(state.mFogDepth, value.mFogDepth, 1e-4f);
+            expectColour(
+                state.mSunDiscColor, value.mSunDiscColor.r(), value.mSunDiscColor.g(), value.mSunDiscColor.b());
+            EXPECT_NEAR(state.mSunDiscColor.a(), value.mSunDiscColor.a(), 1e-4f);
+            EXPECT_EQ(state.mCloudTexture, "tx_sky_clear.tga");
+            EXPECT_FLOAT_EQ(state.mCloudSpeed, 1.25f);
+        }
+    }
+
     TEST_F(WeatherCalcFixture, missingFallbackGivesFiniteValues)
     {
         Fallback::Map::clear();

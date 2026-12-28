@@ -284,25 +284,13 @@ jobs:
       if: ${{ inputs.cs-only }}
       shell: pwsh
       working-directory: ${{ github.workspace }}/build
-      run: |
-        ./components-tests.exe 2>&1 | ForEach-Object {
-          $line = "$_"
-          $line
-          if ($line -match '^\[  FAILED  \]') { "::error::$line" }
-        }
-        exit $LASTEXITCODE
+      run: '& "${{ github.workspace }}/CI/Run-GTest.ps1" ./components-tests.exe'
 
     - name: Run OpenMW-CS tests (editor-only build)
       if: ${{ inputs.cs-only && (success() || steps.cs-components-tests.conclusion == 'failure') }}
       shell: pwsh
       working-directory: ${{ github.workspace }}/build
-      run: |
-        ./openmw-cs-tests.exe 2>&1 | ForEach-Object {
-          $line = "$_"
-          $line
-          if ($line -match '^\[  FAILED  \]') { "::error::$line" }
-        }
-        exit $LASTEXITCODE
+      run: '& "${{ github.workspace }}/CI/Run-GTest.ps1" ./openmw-cs-tests.exe'
 
     - name: Run detournavigator navmeshtilescache benchmark
       if: ${{ ! inputs.package && ! inputs.cs-only }}
