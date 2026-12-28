@@ -154,6 +154,7 @@ CSVRender::DepthSplit::DepthSplit(osgViewer::View& view, osg::Group& scene, Reso
 
         // A slave with its own scene data would run the update callbacks of the scene once more in every frame.
         view.addSlave(camera, true);
+        camera->setStats(nullptr); // the statistics overlay would keep raw pointers to them after the slave is gone
         view.getSlave(view.findSlaveIndexForCamera(camera))._updateSlaveCallback = new UpdateRange(i, uniforms);
 
         // The scene has to be a direct child, as in the main camera: the graphics context releases the OpenGL objects

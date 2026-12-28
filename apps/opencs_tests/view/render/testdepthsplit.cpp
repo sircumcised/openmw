@@ -188,6 +188,7 @@ namespace CSVRender
             {
                 SCOPED_TRACE(i);
                 EXPECT_FALSE(getSlave(i).getAllowEventFocus());
+                EXPECT_EQ(getSlave(i).getStats(), nullptr);
                 // Otherwise the viewer updates the scene again for every slave.
                 EXPECT_TRUE(mView->getSlave(i)._useMastersSceneData);
             }
