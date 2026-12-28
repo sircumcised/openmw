@@ -347,6 +347,16 @@ void CSVRender::TerrainVertexPaintMode::pushEditToCommand(const CSMWorld::LandCo
         landTable.getModelIndex(cellId, landTable.findColumnIndex(CSMWorld::Columns::ColumnId_LandColoursIndex)));
 
     QUndoStack& undoStack = document.getUndoStack();
+
+    // The plugin saves the textures of the cell too, so it needs its own texture records.
+    const int pluginColumn = landTable.findColumnIndex(CSMWorld::Columns::ColumnId_PluginIndex);
+    if (landTable.data(landTable.getModelIndex(cellId, pluginColumn)).toInt() != -1)
+    {
+        CSMWorld::IdTable& ltexTable = dynamic_cast<CSMWorld::IdTable&>(
+            *document.getData().getTableModel(CSMWorld::UniversalId::Type_LandTextures));
+        undoStack.push(new CSMWorld::TouchLandCommand(landTable, ltexTable, cellId));
+    }
+
     undoStack.push(new CSMWorld::ModifyCommand(landTable, index, changedLand));
 }
 

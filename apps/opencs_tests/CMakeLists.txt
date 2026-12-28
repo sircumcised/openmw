@@ -4,6 +4,7 @@ file(GLOB OPENCS_TESTS_SRC_FILES
     model/world/testdata.cpp
     model/world/testgamesettings.cpp
     model/world/testinfocollection.cpp
+    model/world/testlandtexturecommands.cpp
     model/world/testuniversalid.cpp
     view/render/testdepthsplit.cpp
     view/render/testfarcells.cpp

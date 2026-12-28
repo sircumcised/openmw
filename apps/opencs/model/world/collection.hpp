@@ -315,14 +315,15 @@ namespace CSMWorld
     template <>
     inline bool Collection<Land>::touchRecord(const ESM::RefId& id)
     {
-        const int index = touchRecordImp(id);
-        if (index >= 0)
-        {
-            mRecords.at(index)->get().setPlugin(-1);
-            return true;
-        }
+        touchRecordImp(id);
 
-        return false;
+        // Other edits can modify the record before its texture indices belong to the current plugin.
+        Land& land = mRecords.at(getIndex(id))->get();
+        if (land.getPlugin() == -1)
+            return false;
+
+        land.setPlugin(-1);
+        return true;
     }
 
     template <typename ESXRecordT>
