@@ -15,6 +15,7 @@
 #include <components/esm/refid.hpp>
 #include <components/esm3/loadcell.hpp>
 #include <components/esmterrain/storage.hpp>
+#include <components/fallback/fallback.hpp>
 #include <components/misc/constants.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
@@ -27,6 +28,7 @@
 #include <osg/ComputeBoundsVisitor>
 #include <osg/Geometry>
 #include <osg/Group>
+#include <osg/Material>
 #include <osg/Node>
 #include <osg/PositionAttitudeTransform>
 #include <osg/StateAttribute>
@@ -66,6 +68,57 @@ namespace CSVRender
             CSMWorld::Data mData{ ToUTF8::WINDOWS_1252, Files::PathContainer(), std::vector<std::string>(),
                 makeResources() };
             osg::ref_ptr<osg::Group> mRoot = new osg::Group;
+
+            void SetUp() override { Fallback::Map::clear(); }
+
+            void TearDown() override { Fallback::Map::clear(); }
+
+            /// \return The ID of the new cell
+            std::string addCell(int x, int y)
+            {
+                const std::string id = CSMWorld::CellCoordinates::generateId(x, y);
+                CSMWorld::Cell cell;
+                cell.blank();
+                cell.mId = ESM::RefId::stringRefId(id);
+                auto& table = dynamic_cast<CSMWorld::IdTable&>(*mData.getTableModel(CSMWorld::UniversalId::Type_Cells));
+                table.setRecord(id,
+                    std::make_unique<CSMWorld::Record<CSMWorld::Cell>>(
+                        CSMWorld::RecordBase::State_BaseOnly, &cell, &cell));
+                return id;
+            }
+
+            /// \return -1 without a material
+            static float getOpacity(const osg::Node& water)
+            {
+                const auto* const material = dynamic_cast<const osg::Material*>(
+                    water.getStateSet()->getAttribute(osg::StateAttribute::MATERIAL));
+                return material == nullptr ? -1.f : material->getDiffuse(osg::Material::FRONT).a();
+            }
+
+            /// Checks the opacity of near and far water outside and inside the Game mode, and after leaving it.
+            void checkOpacity(float inGame)
+            {
+                const osg::ref_ptr<osg::Group> cellNode = new osg::Group;
+                CellWater cellWater(mData, cellNode, addCell(0, 0), CSMWorld::CellCoordinates(0, 0));
+                const auto getCellWater = [&]() -> const osg::Node& {
+                    return *cellNode->getChild(0)->asGroup()->getChild(0)->asGroup()->getChild(0);
+                };
+                EXPECT_FLOAT_EQ(getOpacity(getCellWater()), 0.5f);
+
+                mData.setUseGameShaders(true);
+                cellWater.reloadAssets(); // as the views do
+                EXPECT_FLOAT_EQ(getOpacity(getCellWater()), inGame);
+                {
+                    FarTerrain terrain(mRoot, mData);
+                    terrain.setView({ 0, 0 }, 1, { { 0, 0 } });
+                    ASSERT_NE(getWater(), nullptr);
+                    EXPECT_FLOAT_EQ(getOpacity(*getWater()), inGame);
+                }
+
+                mData.setUseGameShaders(false);
+                cellWater.reloadAssets();
+                EXPECT_FLOAT_EQ(getOpacity(getCellWater()), 0.5f);
+            }
 
             void setLand(int x, int y, CSMWorld::RecordBase::State state, float height = ESM::Land::DEFAULT_HEIGHT)
             {
@@ -280,16 +333,8 @@ namespace CSVRender
 
         TEST_F(CSVRenderFarTerrainTest, waterIsTheSameInLoadedAndFarCells)
         {
-            const std::string id = CSMWorld::CellCoordinates::generateId(0, 0);
-            CSMWorld::Cell cell;
-            cell.blank();
-            cell.mId = ESM::RefId::stringRefId(id);
-            auto& table = dynamic_cast<CSMWorld::IdTable&>(*mData.getTableModel(CSMWorld::UniversalId::Type_Cells));
-            table.setRecord(id,
-                std::make_unique<CSMWorld::Record<CSMWorld::Cell>>(CSMWorld::RecordBase::State_BaseOnly, &cell, &cell));
-
             const osg::ref_ptr<osg::Group> cellNode = new osg::Group;
-            CellWater cellWater(mData, cellNode, id, CSMWorld::CellCoordinates(0, 0));
+            CellWater cellWater(mData, cellNode, addCell(0, 0), CSMWorld::CellCoordinates(0, 0));
 
             const auto getTransform
                 = [&] { return dynamic_cast<osg::PositionAttitudeTransform*>(cellNode->getChild(0)); };
@@ -327,6 +372,17 @@ namespace CSVRender
             mData.setUseGameShaders(false);
             cellWater.reloadAssets();
             EXPECT_FALSE(hasShader(getCellWater()));
+        }
+
+        TEST_F(CSVRenderFarTerrainTest, waterHasTheOpacityOfTheGameOnlyInGameMode)
+        {
+            Fallback::Map::init({ { "Water_World_Alpha", "0.75" } });
+            checkOpacity(0.75f);
+        }
+
+        TEST_F(CSVRenderFarTerrainTest, waterKeepsTheOpacityOfTheEditorWithoutTheFallback)
+        {
+            checkOpacity(0.5f);
         }
 
         TEST_F(CSVRenderFarTerrainTest, landIsAddedAndDeleted)

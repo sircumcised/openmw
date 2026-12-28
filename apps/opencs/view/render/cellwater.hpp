@@ -45,8 +45,8 @@ namespace CSVRender
         static constexpr int TextureRepeatsPerCell = 6;
 
         /// Gives \a water the texture, opacity and render order of all water.
-        /// \param useShaders Light and fog as the terrain has them. Without it the fog is that of the fixed function
-        /// pipeline.
+        /// \param useShaders Light and fog as the terrain has them, opacity as in the game. Without it the fog is that
+        /// of the fixed function pipeline and the opacity is that of the editor.
         static void setAppearance(osg::Geometry& water, Resource::ResourceSystem& resourceSystem, bool useShaders);
 
         CellWater(CSMWorld::Data& data, osg::Group* cellNode, const std::string& id,

@@ -176,7 +176,14 @@ namespace CSVRender
 
     void CellWater::setAppearance(osg::Geometry& water, Resource::ResourceSystem& resourceSystem, bool useShaders)
     {
-        const float alpha = 0.5f;
+        float alpha = 0.5f;
+        if (useShaders)
+        {
+            // As the simple water of the game. Fallback::Map::getFloat gives 0 for a missing key.
+            const auto& values = Fallback::Map::getFloatFallbackMap();
+            if (const auto it = values.find("Water_World_Alpha"); it != values.end())
+                alpha = it->second;
+        }
 
         const int renderBin = osg::StateSet::TRANSPARENT_BIN - 1;
 
