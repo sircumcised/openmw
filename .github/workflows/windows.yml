@@ -212,6 +212,11 @@ jobs:
         rm -rf install/bin
         rm -rf install/_deps
 
+    - name: Check the files of the editor package
+      if: ${{ inputs.cs-only }}
+      shell: pwsh
+      run: '& "${{ github.workspace }}/CI/Check-CsInstall.ps1" -InstallDir "${{ github.workspace }}/install"'
+
     - name: Generate CI-ID.txt
       shell: bash
       env:

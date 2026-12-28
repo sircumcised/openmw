@@ -1,12 +1,23 @@
 # NerevarMoon engine: builds only the editor (OpenMW-CS) and runs its tests and the components tests.
-# No release is published. Test failures and compile errors show up as annotations of the run.
+# Test failures and compile errors show up as annotations of the run.
+#
+# A push to the branch nm-cs publishes nothing. Pushing the tag "nm-cs-build-N" also publishes the prerelease
+# "nerevarmoon-cs-build-N", attached to that tag. A manual run does the same with the number typed in; GitHub only
+# offers it when this file is on the default branch.
 name: NerevarMoon CS
 
 on:
   workflow_dispatch:
+    inputs:
+      number:
+        description: Number N of the release nerevarmoon-cs-build-N. Ignored when the run is started on a tag.
+        type: number
+        required: true
   push:
     branches:
       - nm-cs
+    tags:
+      - nm-cs-build-*
 
 jobs:
   Windows:
@@ -15,3 +26,51 @@ jobs:
       image: "2022"
       build-type: Release
       cs-only: true
+
+  Release:
+    if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/nm-cs-build-') }}
+    needs: Windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - name: Choose tag and name
+      env:
+        GH_TOKEN: ${{ github.token }}
+        NUMBER: ${{ inputs.number }}
+      run: |
+        if [ "$GITHUB_REF_TYPE" = tag ]; then
+          tag="$GITHUB_REF_NAME"
+        else
+          tag="nm-cs-build-$NUMBER"
+        fi
+        if ! [[ "$tag" =~ ^nm-cs-build-[0-9]+$ ]]; then
+          echo "::error::'$tag' is not nm-cs-build-N"
+          exit 1
+        fi
+        # A manual run on a branch creates the tag, so it must not reuse one of another commit.
+        if [ "$GITHUB_REF_TYPE" != tag ] && gh api --silent "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>/dev/null; then
+          echo "::error::The tag $tag exists already, choose another number"
+          exit 1
+        fi
+        echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+        echo "RELEASE_NAME=nerevarmoon-cs-build-${tag##*-}" >> "$GITHUB_ENV"
+
+    - uses: actions/download-artifact@v6
+      with:
+        name: openmw-windows-2022-${{ github.sha }}
+        path: OpenMW-CS-NerevarMoon
+
+    - name: Pack
+      run: zip -r -q "OpenMW-CS-${RELEASE_NAME}-win64.zip" OpenMW-CS-NerevarMoon
+
+    # For a pushed tag the release uses that tag. The tag of a manual run is created with the token of the run,
+    # and GitHub starts no workflow for that.
+    - uses: softprops/action-gh-release@v2
+      with:
+        tag_name: ${{ env.RELEASE_TAG }}
+        target_commitish: ${{ github.sha }}
+        name: ${{ env.RELEASE_NAME }}
+        body: The editor OpenMW-CS 0.51.0 with the "Game" view (see NEREVARMOON.md in the repository). It holds no game. Unzip into a folder of its own and run openmw-cs.exe from there.
+        files: OpenMW-CS-${{ env.RELEASE_NAME }}-win64.zip
+        prerelease: true
