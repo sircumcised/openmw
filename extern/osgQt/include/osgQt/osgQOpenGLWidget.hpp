@@ -28,7 +28,6 @@ protected:
     CompositeOsgRenderer* m_renderer {nullptr};
     std::mutex _osgMutex;
     osg::ArgumentParser* _arguments {nullptr};
-    bool _isFirstFrame {true};
 
     friend class CompositeOsgRenderer;
 

@@ -54,13 +54,10 @@ void osgQOpenGLWidget::resizeGL(int w, int h)
 void osgQOpenGLWidget::paintGL()
 {
     std::scoped_lock locker(_osgMutex);
-    if (_isFirstFrame)
+    // Qt creates another framebuffer when the widget is resized or moved to another window.
+    for (unsigned int i = 0; i < m_renderer->getNumViews(); ++i)
     {
-        _isFirstFrame = false;
-        for (unsigned int i = 0; i < m_renderer->getNumViews(); ++i)
-        {
-            m_renderer->getView(i)->getCamera()->getGraphicsContext()->setDefaultFboId(defaultFramebufferObject());
-        }
+        m_renderer->getView(i)->getCamera()->getGraphicsContext()->setDefaultFboId(defaultFramebufferObject());
     }
     m_renderer->frame();
 }
