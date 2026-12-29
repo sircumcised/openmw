@@ -10,6 +10,7 @@
 #include <utility>
 
 #include <QObject>
+#include <QUndoCommand>
 #include <QUndoStack>
 #include <QVariant>
 
@@ -58,10 +59,37 @@ namespace CSMWorld
             return static_cast<std::size_t>(y) * cells.mWidth + x;
         }
 
+        /// Calls \a function with every cell that contains a vertex, counted from the south-west corner of the map.
+        void visitCellsOfVertex(int x, int y, const auto& function)
+        {
+            const auto divide = [](int value) { return value < 0 ? -1 : value / sSteps; };
+            const int cellX = divide(x);
+            const int cellY = divide(y);
+            for (int i = cellX; i >= cellX - (x % sSteps == 0); --i)
+                for (int j = cellY; j >= cellY - (y % sSteps == 0); --j)
+                    function(i, j);
+        }
+
+        bool isInside(const CellRectangle& cells, int x, int y)
+        {
+            return x >= 0 && y >= 0 && x < cells.mWidth && y < cells.mHeight;
+        }
+
+        /// \return Whether one of the cells that contain a vertex will be written
+        bool isWritten(const CellRectangle& cells, const std::vector<bool>& write, int x, int y)
+        {
+            bool result = false;
+            visitCellsOfVertex(x, y, [&](int cellX, int cellY) {
+                result = result || (isInside(cells, cellX, cellY) && write[getCellIndex(cells, cellX, cellY)]);
+            });
+            return result;
+        }
+
         /// Finds the heights of the surrounding land on the border of the map. The first cell in the order west, south,
-        /// east, north, corners decides where they differ.
+        /// east, north, corners decides where they differ. Vertices of cells that will not be written do not matter.
         std::vector<FixedVertex> findFixedVertices(
-            const Data& data, const CellRectangle& cells, std::set<CellCoordinates>& cracks)
+            const Data& data, const CellRectangle& cells, const std::vector<bool>& write,
+            std::set<CellCoordinates>& cracks)
         {
             std::vector<CellCoordinates> neighbours;
             for (int y = 0; y < cells.mHeight; ++y)
@@ -90,7 +118,7 @@ namespace CSMWorld
                     for (int x = 0; x <= sSteps; ++x)
                     {
                         const int mapX = cell.getX() * sSteps + x;
-                        if (mapX < 0 || mapX > cells.mWidth * sSteps)
+                        if (mapX < 0 || mapX > cells.mWidth * sSteps || !isWritten(cells, write, mapX, mapY))
                             continue;
                         const float height = roundHeight(heights[y * Land::LAND_SIZE + x]);
                         const auto [it, inserted] = found.emplace(std::make_pair(mapX, mapY), height);
@@ -107,28 +135,42 @@ namespace CSMWorld
             return result;
         }
 
-        /// The vertices on the border can belong to land of the next cell.
-        bool isEmptySea(const Heightmap& map, int cellX, int cellY)
+        /// \return Whether a cell without land has only vertices at the default height, apart from those on its border
+        /// that belong to land of another cell
+        bool isEmptySea(const Data& data, const CellRectangle& cells, const std::vector<bool>& write,
+            const Heightmap& map, int cellX, int cellY)
+        {
+            for (int y = cellY * sSteps; y <= (cellY + 1) * sSteps; ++y)
+            {
+                for (int x = cellX * sSteps; x <= (cellX + 1) * sSteps; ++x)
+                {
+                    if (map.at(x, y) == Heightmap::sDefaultHeight)
+                        continue;
+                    if (x % sSteps != 0 && y % sSteps != 0)
+                        return false;
+                    bool shared = isWritten(cells, write, x, y);
+                    visitCellsOfVertex(x, y, [&](int otherX, int otherY) {
+                        shared = shared
+                            || (!isInside(cells, otherX, otherY)
+                                && findHeights(data, cells.mX + otherX, cells.mY + otherY) != nullptr);
+                    });
+                    if (!shared)
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        bool hasInnerHeights(const Heightmap& map, int cellX, int cellY)
         {
             for (int y = 1; y < sSteps; ++y)
                 for (int x = 1; x < sSteps; ++x)
                     if (map.at(cellX * sSteps + x, cellY * sSteps + y) != Heightmap::sDefaultHeight)
-                        return false;
-            return true;
+                        return true;
+            return false;
         }
 
-        /// Calls \a function with every cell that contains a vertex, counted from the south-west corner of the map.
-        void visitCellsOfVertex(int x, int y, const auto& function)
-        {
-            const auto divide = [](int value) { return value < 0 ? -1 : value / sSteps; };
-            const int cellX = divide(x);
-            const int cellY = divide(y);
-            for (int i = cellX; i >= cellX - (x % sSteps == 0); --i)
-                for (int j = cellY; j >= cellY - (y % sSteps == 0); --j)
-                    function(i, j);
-        }
-
-        /// \return The height after the plan, inside and around the map
+        /// \return The height after the import, inside and around the map
         std::optional<float> findHeight(const Data& data, const HeightmapImport& plan, int x, int y)
         {
             const CellRectangle& cells = plan.mCells;
@@ -136,8 +178,7 @@ namespace CSMWorld
             visitCellsOfVertex(x, y, [&](int cellX, int cellY) {
                 if (result.has_value())
                     return;
-                const bool inside = cellX >= 0 && cellY >= 0 && cellX < cells.mWidth && cellY < cells.mHeight;
-                if (inside)
+                if (isInside(cells, cellX, cellY))
                 {
                     if (plan.mWrite[getCellIndex(cells, cellX, cellY)])
                         result = plan.mMap.at(x, y);
@@ -172,6 +213,27 @@ namespace CSMWorld
             }
             return result;
         }
+
+        /// Restores land without heights on undo. Setting the old heights again would give it flat land.
+        class RestoreLandCommand : public QUndoCommand
+        {
+        public:
+            RestoreLandCommand(IdTable& landTable, const std::string& id)
+                : mLandTable(landTable)
+                , mId(id)
+                , mOld(landTable.getRecord(id).clone())
+            {
+            }
+
+            void redo() override {}
+
+            void undo() override { mLandTable.setRecord(mId, mOld->clone()); }
+
+        private:
+            IdTable& mLandTable;
+            std::string mId;
+            std::unique_ptr<RecordBase> mOld;
+        };
 
         /// Ends the macro after an exception too. Undo would not work any more with an open macro.
         class Macro
@@ -223,6 +285,7 @@ namespace CSMWorld
         HeightmapImport result;
         result.mCells = cells;
         std::set<ESM::RefId> ids;
+        std::vector<bool>& write = result.mWrite;
 
         for (float& height : map.getHeights())
             height = roundHeight(height);
@@ -235,24 +298,33 @@ namespace CSMWorld
                 const ESM::RefId id
                     = ESM::RefId::stringRefId(CellCoordinates::generateId(coordinates.getX(), coordinates.getY()));
                 const bool hasHeights = findHeights(data, coordinates.getX(), coordinates.getY()) != nullptr;
-                const bool write = hasHeights || !isEmptySea(map, x, y);
-                result.mWrite.push_back(write);
-                if (!write)
-                {
-                    ++result.mSkippedCells;
-                    continue;
-                }
-
-                ++(hasHeights ? result.mModifiedCells : result.mNewCells);
-                ids.insert(id);
+                write.push_back(hasHeights || hasInnerHeights(map, x, y));
+                if (hasHeights)
+                    ++result.mModifiedCells;
                 const int cell = data.getCells().searchId(id);
                 if (cell != -1 && data.getCells().getRecord(cell).isDeleted())
                     result.mDeletedCells.push_back(coordinates);
             }
         }
 
+        // Heights on the border of a cell only count when no other land has them.
+        for (int y = 0; y < cells.mHeight; ++y)
+        {
+            for (int x = 0; x < cells.mWidth; ++x)
+            {
+                const std::size_t index = getCellIndex(cells, x, y);
+                if (!write[index] && !isEmptySea(data, cells, write, map, x, y))
+                    write[index] = true;
+                if (write[index])
+                    ids.insert(ESM::RefId::stringRefId(CellCoordinates::generateId(cells.mX + x, cells.mY + y)));
+            }
+        }
+        const int written = static_cast<int>(std::count(write.begin(), write.end(), true));
+        result.mNewCells = written - result.mModifiedCells;
+        result.mSkippedCells = cells.getCellCount() - written;
+
         std::set<CellCoordinates> cracks;
-        const std::vector<FixedVertex> fixed = findFixedVertices(data, cells, cracks);
+        const std::vector<FixedVertex> fixed = findFixedVertices(data, cells, write, cracks);
         blend(map, fixed, std::clamp(blendDistance, 0, sMaxHeightmapBlendDistance));
         for (float& height : map.getHeights())
             height = roundHeight(height);
@@ -315,6 +387,8 @@ namespace CSMWorld
         for (std::size_t i = 0; i < cells.size(); ++i)
         {
             const std::string id = getId(cells[i]);
+            if (!data.getLand().getRecord(ESM::RefId::stringRefId(id)).get().isDataLoaded(Land::DATA_VHGT))
+                undoStack.push(new RestoreLandCommand(landTable, id));
             importLandTextures(undoStack, landTable, textureTable, id);
 
             const std::vector<float> values = getCellHeights(plan.mMap, cells[i].first, cells[i].second);

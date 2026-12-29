@@ -8,6 +8,7 @@
 #include <apps/opencs/model/world/idtable.hpp>
 #include <apps/opencs/model/world/land.hpp>
 #include <apps/opencs/model/world/record.hpp>
+#include <apps/opencs/model/world/regionmap.hpp>
 #include <apps/opencs/model/world/universalid.hpp>
 
 #include <components/esm/refid.hpp>
@@ -16,8 +17,13 @@
 
 #include <gtest/gtest.h>
 
+#include <QAbstractItemModel>
 #include <QImage>
+#include <QModelIndex>
+#include <QObject>
+#include <QString>
 #include <QUndoStack>
+#include <QVariant>
 
 #include <algorithm>
 #include <filesystem>
@@ -255,6 +261,97 @@ namespace CSMWorld
                 EXPECT_EQ(normals[(10 * 65 + x) * 3], -90) << x;
                 EXPECT_EQ(normals[(10 * 65 + x) * 3 + 1], 0) << x;
                 EXPECT_EQ(normals[(10 * 65 + x) * 3 + 2], 90) << x;
+            }
+        }
+
+        TEST_F(CSMWorldHeightmapCommandsTest, skippedSeaDoesNotChangeOtherCells)
+        {
+            // The land in the north touches the import at the empty cell only, apart from one corner.
+            addFlatLand(0, 0, 0);
+            addFlatLand(1, 1, 0);
+            const CellRectangle cells{ 0, 0, 2, 1 };
+            const HeightmapImport result = prepareHeightmapImport(mData, cells, readHeightmap(mData, cells), 16);
+            EXPECT_EQ(result.mSkippedCells, 1);
+            EXPECT_EQ(getCellHeights(result.mMap, 0, 0), std::vector<float>(65 * 65, 0.f));
+        }
+
+        TEST_F(CSMWorldHeightmapCommandsTest, heightsOnTheOuterBorderAreLand)
+        {
+            Heightmap map(1, 1);
+            map.at(0, 5) = -1600;
+            EXPECT_EQ(prepareHeightmapImport(mData, { 0, 0, 1, 1 }, map, 16).mNewCells, 1);
+
+            addFlatLand(-1, 0, -1600); // now they belong to this cell
+            EXPECT_EQ(prepareHeightmapImport(mData, { 0, 0, 1, 1 }, map, 16).mNewCells, 0);
+        }
+
+        TEST_F(CSMWorldHeightmapCommandsTest, undoRestoresLandWithoutHeights)
+        {
+            addCell(0, 0);
+            Land land;
+            land.blank();
+            land.mX = 0;
+            land.mY = 0;
+            land.setPlugin(-1); // as after painting a texture
+            constexpr int missing = Land::DATA_VHGT | Land::DATA_WNAM;
+            land.mDataTypes &= ~missing;
+            land.getLandData()->mDataLoaded &= ~missing;
+            mData.getLand().appendRecord(
+                std::make_unique<Record<Land>>(Record<Land>(RecordBase::State_BaseOnly, &land)));
+
+            importMap({ 0, 0, 1, 1 }, Heightmap(1, 1, 80));
+            for (int i = 0; i < 2; ++i)
+            {
+                EXPECT_EQ(getHeight(0, 0, 5, 5), 80);
+                EXPECT_EQ(getRecord(0, 0).get().mDataTypes & missing, missing); // needed for the world map
+                mUndoStack.undo();
+                EXPECT_FALSE(getRecord(0, 0).get().isDataLoaded(Land::DATA_VHGT));
+                EXPECT_EQ(getRecord(0, 0).mState, RecordBase::State_BaseOnly);
+                mUndoStack.redo();
+            }
+        }
+
+        TEST_F(CSMWorldHeightmapCommandsTest, refusesDeletedCellsInEmptySea)
+        {
+            addCell(0, 0, RecordBase::State_Deleted);
+            EXPECT_EQ(prepareHeightmapImport(mData, { 0, 0, 1, 1 }, Heightmap(1, 1), 16).mDeletedCells.size(), 1);
+        }
+
+        TEST_F(CSMWorldHeightmapCommandsTest, regionMapFollowsUndoAndRedo)
+        {
+            addFlatLand(0, 0, 160);
+            const auto& map = dynamic_cast<const RegionMap&>(*mData.getTableModel(UniversalId::Type_RegionMap));
+            const auto getCell = [&](int row, int column) {
+                return map.data(map.index(row, column), RegionMap::Role_CellId).toString().toStdString();
+            };
+            int columns = map.columnCount();
+            int rows = map.rowCount();
+            QObject::connect(&map, &QAbstractItemModel::columnsInserted, &map,
+                [&](const QModelIndex&, int first, int last) { columns += last - first + 1; });
+            QObject::connect(&map, &QAbstractItemModel::columnsRemoved, &map,
+                [&](const QModelIndex&, int first, int last) { columns -= last - first + 1; });
+            QObject::connect(&map, &QAbstractItemModel::rowsInserted, &map,
+                [&](const QModelIndex&, int first, int last) { rows += last - first + 1; });
+            QObject::connect(&map, &QAbstractItemModel::rowsRemoved, &map,
+                [&](const QModelIndex&, int first, int last) { rows -= last - first + 1; });
+
+            importMap({ -2, -1, 4, 5 }, Heightmap(4, 5, 80));
+            for (int i = 0; i < 2; ++i)
+            {
+                EXPECT_EQ(map.columnCount(), 4);
+                EXPECT_EQ(map.rowCount(), 5);
+                EXPECT_EQ(columns, 4); // what a view has counted
+                EXPECT_EQ(rows, 5);
+                EXPECT_EQ(getCell(0, 0), "#-2 3");
+                EXPECT_EQ(getCell(4, 3), "#1 -1");
+
+                mUndoStack.undo();
+                EXPECT_EQ(map.columnCount(), 1);
+                EXPECT_EQ(map.rowCount(), 1);
+                EXPECT_EQ(columns, 1);
+                EXPECT_EQ(rows, 1);
+                EXPECT_EQ(getCell(0, 0), "#0 0");
+                mUndoStack.redo();
             }
         }
 

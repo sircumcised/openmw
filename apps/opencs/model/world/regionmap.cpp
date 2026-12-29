@@ -131,9 +131,14 @@ void CSMWorld::RegionMap::addCell(const CellCoordinates& index, const CellDescri
     }
     else
     {
-        updateSize();
-
+        const bool wasEmpty = mMap.empty();
         mMap.insert(std::make_pair(index, description));
+
+        // The position of an empty map has no meaning.
+        if (wasEmpty)
+            mMin = mMax = index;
+
+        updateSize();
     }
 
     QModelIndex index2 = getIndex(index);
@@ -211,89 +216,91 @@ void CSMWorld::RegionMap::updateRegions(const std::vector<ESM::RefId>& regions)
 
 void CSMWorld::RegionMap::updateSize()
 {
-    std::pair<CellCoordinates, CellCoordinates> size = getSize();
+    const auto [min, max] = getSize();
 
-    if (int diff = size.first.getX() - mMin.getX())
+    // Grow first, so that the map never has a negative size in between.
+    if (const int count = mMin.getX() - min.getX(); count > 0)
     {
-        beginInsertColumns(QModelIndex(), 0, std::abs(diff) - 1);
-        mMin = CellCoordinates(size.first.getX(), mMin.getY());
+        beginInsertColumns(QModelIndex(), 0, count - 1);
+        mMin = CellCoordinates(min.getX(), mMin.getY());
         endInsertColumns();
     }
 
-    if (int diff = size.first.getY() - mMin.getY())
+    if (const int count = max.getX() - mMax.getX(); count > 0)
     {
-        beginInsertRows(QModelIndex(), 0, std::abs(diff) - 1);
-        mMin = CellCoordinates(mMin.getX(), size.first.getY());
-        endInsertRows();
-    }
-
-    if (int diff = size.second.getX() - mMax.getX())
-    {
-        int columns = columnCount();
-
-        if (diff > 0)
-            beginInsertColumns(QModelIndex(), columns, columns + diff - 1);
-        else
-            beginRemoveColumns(QModelIndex(), columns + diff, columns - 1);
-
-        mMax = CellCoordinates(size.second.getX(), mMax.getY());
+        const int columns = columnCount();
+        beginInsertColumns(QModelIndex(), columns, columns + count - 1);
+        mMax = CellCoordinates(max.getX(), mMax.getY());
         endInsertColumns();
     }
 
-    if (int diff = size.second.getY() - mMax.getY())
+    // The first row is in the north.
+    if (const int count = mMin.getY() - min.getY(); count > 0)
     {
-        int rows = rowCount();
-
-        if (diff > 0)
-            beginInsertRows(QModelIndex(), rows, rows + diff - 1);
-        else
-            beginRemoveRows(QModelIndex(), rows + diff, rows - 1);
-
-        mMax = CellCoordinates(mMax.getX(), size.second.getY());
+        const int rows = rowCount();
+        beginInsertRows(QModelIndex(), rows, rows + count - 1);
+        mMin = CellCoordinates(mMin.getX(), min.getY());
         endInsertRows();
+    }
+
+    if (const int count = max.getY() - mMax.getY(); count > 0)
+    {
+        beginInsertRows(QModelIndex(), 0, count - 1);
+        mMax = CellCoordinates(mMax.getX(), max.getY());
+        endInsertRows();
+    }
+
+    if (const int count = min.getX() - mMin.getX(); count > 0)
+    {
+        beginRemoveColumns(QModelIndex(), 0, count - 1);
+        mMin = CellCoordinates(min.getX(), mMin.getY());
+        endRemoveColumns();
+    }
+
+    if (const int count = mMax.getX() - max.getX(); count > 0)
+    {
+        const int columns = columnCount();
+        beginRemoveColumns(QModelIndex(), columns - count, columns - 1);
+        mMax = CellCoordinates(max.getX(), mMax.getY());
+        endRemoveColumns();
+    }
+
+    if (const int count = min.getY() - mMin.getY(); count > 0)
+    {
+        const int rows = rowCount();
+        beginRemoveRows(QModelIndex(), rows - count, rows - 1);
+        mMin = CellCoordinates(mMin.getX(), min.getY());
+        endRemoveRows();
+    }
+
+    if (const int count = mMax.getY() - max.getY(); count > 0)
+    {
+        beginRemoveRows(QModelIndex(), 0, count - 1);
+        mMax = CellCoordinates(mMax.getX(), max.getY());
+        endRemoveRows();
     }
 }
 
 std::pair<CSMWorld::CellCoordinates, CSMWorld::CellCoordinates> CSMWorld::RegionMap::getSize() const
 {
-    const IdCollection<Cell>& cells = mData.getCells();
+    if (mMap.empty())
+        return std::make_pair(mMin, mMin);
 
-    int size = cells.getSize();
+    const CellCoordinates& first = mMap.begin()->first;
+    int minX = first.getX();
+    int maxX = minX;
+    int minY = first.getY();
+    int maxY = minY;
 
-    CellCoordinates min(0, 0);
-    CellCoordinates max(0, 0);
-
-    for (int i = 0; i < size; ++i)
+    for (const auto& [index, description] : mMap)
     {
-        const Record<Cell>& cell = cells.getRecord(i);
-
-        const Cell& cell2 = cell.get();
-
-        if (cell2.isExterior())
-        {
-            CellCoordinates index = getIndex(cell2);
-
-            if (min == max)
-            {
-                min = index;
-                max = min.move(1, 1);
-            }
-            else
-            {
-                if (index.getX() < min.getX())
-                    min = CellCoordinates(index.getX(), min.getY());
-                else if (index.getX() >= max.getX())
-                    max = CellCoordinates(index.getX() + 1, max.getY());
-
-                if (index.getY() < min.getY())
-                    min = CellCoordinates(min.getX(), index.getY());
-                else if (index.getY() >= max.getY())
-                    max = CellCoordinates(max.getX(), index.getY() + 1);
-            }
-        }
+        minX = std::min(minX, index.getX());
+        maxX = std::max(maxX, index.getX());
+        minY = std::min(minY, index.getY());
+        maxY = std::max(maxY, index.getY());
     }
 
-    return std::make_pair(min, max);
+    return std::make_pair(CellCoordinates(minX, minY), CellCoordinates(maxX + 1, maxY + 1));
 }
 
 CSMWorld::RegionMap::RegionMap(Data& data)

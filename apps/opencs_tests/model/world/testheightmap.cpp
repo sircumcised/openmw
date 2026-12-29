@@ -96,8 +96,15 @@ namespace CSMWorld
                 for (int x = 0; x < 65; ++x)
                     map.at(x, y) = 10.f * x;
             const Heightmap original = map;
-            blend(map, makeWestBorder(map, 0), 16);
-            EXPECT_EQ(map.getHeights(), original.getHeights());
+            std::vector<FixedVertex> fixed = makeWestBorder(map, 0);
+            fixed.push_back({ 64, 64, 1000 }); // the only one with another height
+            blend(map, fixed, 16);
+            for (int y = 0; y < 65; ++y)
+                for (int x = 0; x < 65; ++x)
+                    if (x <= 48 || y <= 48)
+                        ASSERT_EQ(map.at(x, y), original.at(x, y)) << x << " " << y;
+            EXPECT_EQ(map.at(64, 64), 1000);
+            EXPECT_GT(map.at(60, 60), original.at(60, 60));
         }
 
         TEST(CSMWorldHeightmapTest, blendWithoutDistanceChangesTheBorderOnly)

@@ -146,7 +146,7 @@ namespace CSMWorld
             throw std::runtime_error("invalid land heights data");
 
         Land copy = record.get();
-        copy.add(Land::DATA_VHGT);
+        copy.add(Land::DATA_VHGT | Land::DATA_WNAM); // the image for the world map is made from the heights
 
         for (int i = 0; i < values.size(); ++i)
         {
