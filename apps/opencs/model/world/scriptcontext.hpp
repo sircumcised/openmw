@@ -27,6 +27,7 @@ namespace CSMWorld
         mutable std::map<ESM::RefId, Compiler::Locals, std::less<>> mLocals;
         mutable std::map<std::pair<int, int>, const ScriptArgument*> mArguments; // by command and position
         mutable std::set<std::string, std::less<>> mCellNames; // lower case, with the names and IDs of regions
+        mutable std::set<std::string, std::less<>> mExteriorCellNames; // lower case
         mutable bool mCellNamesUpdated = false;
         bool mCheckIds = false;
         bool mDialogue = false;

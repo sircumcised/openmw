@@ -43,7 +43,12 @@ namespace CSMTools
                 if (loc.mColumn == 0 && loc.mLine > 0)
                     --result.mLine;
                 else
-                    result.mColumn = std::max(0, loc.mColumn - static_cast<int>(loc.mLiteral.size()));
+                {
+                    // The scanner counts characters, and the literal is in UTF-8.
+                    const auto length = std::count_if(loc.mLiteral.begin(), loc.mLiteral.end(),
+                        [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; });
+                    result.mColumn = std::max(0, loc.mColumn - static_cast<int>(length));
+                }
                 mMessages.push_back(std::move(result));
             }
 
@@ -137,6 +142,30 @@ namespace CSMTools
             return result;
         }
 
+        /// After a MessageBox the scanner lets text in quotes continue on the next line.
+        /// \return Is there such text at the start or the end of a line? Without that line the rest would lose its
+        /// meaning, because the closing quote would open new text.
+        bool touchesOpenString(const std::vector<std::string>& lines, int line)
+        {
+            bool open = false;
+            bool multiline = false;
+            for (int i = 0; i <= line; ++i)
+            {
+                if (i == line && open)
+                    return true;
+                multiline = multiline || Misc::StringUtils::lowerCase(lines[i]).find("messagebox") != std::string::npos;
+                for (const char c : lines[i])
+                {
+                    if (c == '"')
+                        open = !open;
+                    else if (c == ';' && !open)
+                        break;
+                }
+                open = open && multiline;
+            }
+            return open;
+        }
+
         std::string joinLines(const std::vector<std::string>& lines)
         {
             std::string result;
@@ -182,10 +211,16 @@ namespace CSMTools
             const bool stopped = compile(text, context, resultLocals, collector);
             std::vector<ScriptMessage>& messages = collector.mMessages;
 
+            // The parser goes on after a declaration in a result, so it also misses the end of the text.
+            if (resultLocals != nullptr && stopped && messages.size() > 1 && messages.back().mLine < 0
+                && !context.canDeclareLocals())
+                messages.pop_back();
+
             // The last message is the one that stopped the compiler.
             const int line = stopped && !messages.empty() ? messages.back().mLine : -1;
             if (pass == sMaxPasses || line < 0 || line >= static_cast<int>(lines.size())
-                || !removed.insert(line).second || !removeLine(lines[line], context.getExtensions()))
+                || !removed.insert(line).second || touchesOpenString(lines, line)
+                || !removeLine(lines[line], context.getExtensions()))
             {
                 std::move(messages.begin(), messages.end(), std::back_inserter(result));
                 break;

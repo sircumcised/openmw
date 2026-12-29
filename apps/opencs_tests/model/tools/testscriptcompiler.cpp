@@ -5,6 +5,8 @@
 #include "apps/opencs/model/world/columns.hpp"
 #include "apps/opencs/model/world/data.hpp"
 #include "apps/opencs/model/world/idcollection.hpp"
+#include "apps/opencs/model/world/info.hpp"
+#include "apps/opencs/model/world/infocollection.hpp"
 #include "apps/opencs/model/world/record.hpp"
 #include "apps/opencs/model/world/refidcollection.hpp"
 #include "apps/opencs/model/world/scriptarguments.hpp"
@@ -17,6 +19,7 @@
 #include <components/esm3/loaddial.hpp>
 #include <components/esm3/loadench.hpp>
 #include <components/esm3/loadfact.hpp>
+#include <components/esm3/loadgmst.hpp>
 #include <components/esm3/loadregn.hpp>
 #include <components/esm3/loadscpt.hpp>
 #include <components/esm3/loadsoun.hpp>
@@ -30,8 +33,10 @@
 #include <QVariant>
 
 #include <filesystem>
+#include <iterator>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace CSMTools
@@ -74,7 +79,12 @@ namespace CSMTools
                 add(mData.getJournals(), "quest");
                 add(mData.getTopics(), "rumors");
                 add(mData.getRegions(), "coast").mName = "The Coast";
-                add(mData.getCells(), "Balmora, Inn").mName = "Balmora, Inn";
+                CSMWorld::Cell& interior = add(mData.getCells(), "Balmora, Inn");
+                interior.mName = "Balmora, Inn";
+                interior.mData.mFlags |= ESM::Cell::Interior;
+                ESM::GameSetting& defaultName = add(mData.getGmsts(), "sDefaultCellname");
+                defaultName.mValue.setType(ESM::VT_String);
+                defaultName.mValue.setString("Wilderness");
                 add(mData.getCells(), "#1 2").mName = "Seyda Neen";
                 addScript("helper", "begin helper\nshort count\nend\n");
             }
@@ -186,8 +196,9 @@ namespace CSMTools
                                      "PositionCell 0 0 0 0 \"The Coast\"\n"
                                      "PositionCell 0 0 0 0 coast\n"
                                      "COC \"3,-4\"\n"
-                                     "ShowMap Balmora\n"
-                                     "if ( GetPCCell seyda == 1 )\n"
+                                     "PositionCell 0 0 0 0 wilderness\n"
+                                     "ShowMap Seyda\n"
+                                     "if ( GetPCCell balmora == 1 )\n"
                                      "endif\n"
                                      "AiFollowCell player \"Balmora, Inn\" 0 0 0 0"),
                 IsEmpty());
@@ -205,6 +216,44 @@ namespace CSMTools
                 ElementsAre("E 2 Item 'axe' does not exist (axe)", "E 3 Cell 'Balmora' does not exist (\"Balmora\")",
                     "E 4 Interior cell 'Seyda Neen' does not exist (\"Seyda Neen\")",
                     "W 5 Item 'axe' does not exist (axe)", "W 7 Journal 'other' does not exist (other)"));
+        }
+
+        TEST_F(CSMToolsScriptCompilerTest, showMapShouldNeedAnExteriorCell)
+        {
+            EXPECT_THAT(compileLines("ShowMap Balmora\nShowMap \"The Coast\"\nShowMap \"\""),
+                ElementsAre("W 2 Exterior cell 'Balmora' does not exist (Balmora)",
+                    "W 3 Exterior cell 'The Coast' does not exist (\"The Coast\")",
+                    "W 4 Exterior cell '' does not exist (\"\")"));
+        }
+
+        TEST_F(CSMToolsScriptCompilerTest, shouldReportEveryTypeOfMissingId)
+        {
+            const std::vector<std::pair<std::string, std::string>> commands = {
+                { "AddSpell x", "Spell" },
+                { "RemoveSpellEffects x", "Spell" },
+                { "StartScript x", "Script" },
+                { "PlaySound x", "Sound" },
+                { "Journal x 1", "Journal" },
+                { "AddTopic x", "Topic" },
+                { "StartCombat x", "Actor" },
+                { "COC x", "Cell" },
+                { "PlaceAtPC x 1 1 1", "Object" },
+                { "PCJoinFaction x", "Faction" },
+                { "ChangeWeather x 1", "Region" },
+                { "AddToLevCreature x rat 1", "Levelled creature list" },
+                { "AddToLevCreature rats x 1", "Creature" },
+                { "AddToLevItem x sword 1", "Levelled item list" },
+                { "AddToLevItem loot x 1", "Item" },
+                { "AddSoulGem x sword", "Creature" },
+                { "if ( GetRace x == 1 )\nendif", "Race" },
+            };
+            for (const auto& [command, type] : commands)
+            {
+                SCOPED_TRACE(command);
+                const std::vector<std::string> messages = compileLines(command);
+                ASSERT_EQ(messages.size(), 1);
+                EXPECT_THAT(messages[0], testing::HasSubstr("2 " + type + " 'x' does not exist"));
+            }
         }
 
         TEST_F(CSMToolsScriptCompilerTest, shouldReportDeletedIdsAndWrongTypes)
@@ -300,6 +349,45 @@ namespace CSMTools
             EXPECT_EQ(compileLines("whlie ( 1 == 1 )\nendwhile").size(), 1);
         }
 
+        TEST_F(CSMToolsScriptCompilerTest, missingParenthesisShouldNotHideOtherErrors)
+        {
+            EXPECT_THAT(compileLines("if ( 1 == 1\nAddItem axe 1\nendif\nAddItem axe 2"),
+                ElementsAre("E 2 Missing ) in expression (1)", "E 3 Item 'axe' does not exist (axe)",
+                    "E 5 Item 'axe' does not exist (axe)"));
+        }
+
+        TEST_F(CSMToolsScriptCompilerTest, missingExpressionShouldBelongToItsLine)
+        {
+            const std::vector<ScriptMessage> messages
+                = compileScript("begin test\nshort x\nset x to 1\nset x to\nend\n", mContext, 1);
+            ASSERT_EQ(messages.size(), 1);
+            EXPECT_EQ(messages[0].mLine, 3);
+        }
+
+        TEST_F(CSMToolsScriptCompilerTest, openStringShouldNotCauseErrorsOnOtherLines)
+        {
+            const std::vector<ScriptMessage> messages = compileScript("begin test\n"
+                                                                      "MessageBox \"hi\"\n"
+                                                                      "AddItem \"sword 1\n"
+                                                                      "AddItem \"sword\" 1\n"
+                                                                      "AddItem \"sword\" 2\n"
+                                                                      "AddItem \"sword\" 3\n"
+                                                                      "end\n",
+                mContext, 1);
+            ASSERT_FALSE(messages.empty());
+            // The open text ends in the next line and the text after it in the line below.
+            for (const ScriptMessage& message : messages)
+                EXPECT_LE(message.mLine, 4) << message.mText;
+        }
+
+        TEST_F(CSMToolsScriptCompilerTest, columnShouldCountCharacters)
+        {
+            const std::vector<ScriptMessage> messages
+                = compileScript("begin test\nAddItem \"\xd0\xbc\xd0\xb5\xd1\x87\" 1\nend\n", mContext, 1);
+            ASSERT_EQ(messages.size(), 1);
+            EXPECT_EQ(messages[0].mColumn, 8);
+        }
+
         TEST_F(CSMToolsScriptCompilerTest, shouldLimitTheNumberOfErrors)
         {
             std::string lines;
@@ -320,6 +408,38 @@ namespace CSMTools
             EXPECT_THAT(compileResult("set angry to 1\nset hungry to 1", ""), IsEmpty());
             EXPECT_THAT(compileResult("set angry to 1\nset hungry to 1", "guard"),
                 ElementsAre("W 2 Unknown variable (to)"));
+        }
+
+        TEST_F(CSMToolsScriptCompilerTest, resultStageShouldSkipDeletedRecordsAndTopics)
+        {
+            add(mData.getTopics(), "secrets");
+            setDeleted(mData.getTopics(), "secrets");
+            const auto addInfo = [&](const std::string& id, const std::string& topic, RecordBase::State state) {
+                CSMWorld::Info info;
+                info.blank();
+                info.mId = ESM::RefId::stringRefId(topic + "#" + id);
+                info.mOriginalId = ESM::RefId::stringRefId(id);
+                info.mTopicId = ESM::RefId::stringRefId(topic);
+                info.mResultScript = "set";
+                auto record = std::make_unique<CSMWorld::Record<CSMWorld::Info>>();
+                record->mState = state;
+                record->mBase = info;
+                record->mModified = info;
+                mData.getTopicInfos().appendRecord(std::move(record));
+            };
+            addInfo("1", "rumors", RecordBase::State_ModifiedOnly);
+            addInfo("2", "rumors", RecordBase::State_Deleted);
+            addInfo("3", "secrets", RecordBase::State_ModifiedOnly);
+
+            ResultScriptCheckStage stage(mData);
+            CSMDoc::Messages messages(CSMDoc::Message::Severity_Error);
+            for (int i = 0; i < mData.getTopicInfos().getSize(); ++i)
+                stage.perform(i, messages);
+
+            ASSERT_EQ(std::distance(messages.begin(), messages.end()), 1);
+            EXPECT_EQ(messages.begin()->mId.getId(), "rumors#1");
+            EXPECT_THAT(messages.begin()->mMessage, testing::StartsWith("Result script: "));
+            EXPECT_EQ(messages.begin()->mSeverity, CSMDoc::Message::Severity_Error);
         }
 
         TEST_F(CSMToolsScriptCompilerTest, resultShouldReportMissingIdsAndDeclarations)

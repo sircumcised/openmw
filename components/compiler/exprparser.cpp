@@ -610,6 +610,7 @@ namespace Compiler
         mExplicit.clear();
         mRefOp = false;
         mMemberOp = false;
+        mTokenLoc = TokenLoc();
         Parser::reset();
     }
 
@@ -626,6 +627,9 @@ namespace Compiler
             getErrorHandler().error("Syntax error in expression", mTokenLoc);
             return 'l';
         }
+
+        if (isOpen())
+            reportSeriousError("Missing ) in expression", mTokenLoc);
 
         while (!mOperators.empty())
             pop();

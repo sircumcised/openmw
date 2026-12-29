@@ -259,6 +259,7 @@ void CSMWorld::ScriptContext::updateCellNames() const
         return;
 
     mCellNames.clear();
+    mExteriorCellNames.clear();
     const auto insert = [this](std::string_view name) {
         if (!name.empty())
             mCellNames.insert(Misc::StringUtils::lowerCase(name));
@@ -266,8 +267,14 @@ void CSMWorld::ScriptContext::updateCellNames() const
 
     const auto& cells = mData.getCells();
     for (int i = 0; i < cells.getSize(); ++i)
-        if (!cells.getRecord(i).isDeleted())
-            insert(cells.getRecord(i).get().mName);
+    {
+        if (cells.getRecord(i).isDeleted())
+            continue;
+        const Cell& cell = cells.getRecord(i).get();
+        insert(cell.mName);
+        if (cell.isExterior() && !cell.mName.empty())
+            mExteriorCellNames.insert(Misc::StringUtils::lowerCase(cell.mName));
+    }
 
     // The game uses the name of the region for an exterior cell without a name.
     const auto& regions = mData.getRegions();
@@ -296,11 +303,11 @@ std::string CSMWorld::ScriptContext::findProblem(ScriptIdType type, const std::s
     IdState state = IdState::Missing;
     std::string_view name;
 
-    const auto findCell = [&](bool prefix) {
+    const auto findCell = [&](const std::set<std::string, std::less<>>& names, bool prefix) {
         updateCellNames();
         const std::string lower = Misc::StringUtils::lowerCase(value);
-        const auto it = mCellNames.lower_bound(lower);
-        if (it != mCellNames.end() && (prefix ? it->starts_with(lower) : *it == lower))
+        const auto it = names.lower_bound(lower);
+        if (it != names.end() && (prefix ? it->starts_with(lower) : *it == lower))
             return IdState::Valid;
         return IdState::Missing;
     };
@@ -345,11 +352,11 @@ std::string CSMWorld::ScriptContext::findProblem(ScriptIdType type, const std::s
             break;
         case ScriptIdType::Cell:
             name = "Cell";
-            state = findCell(false);
+            state = findCell(mCellNames, false);
             break;
         case ScriptIdType::CellOrCoordinates:
             name = "Cell";
-            state = isCoordinates(value) ? IdState::Valid : findCell(false);
+            state = isCoordinates(value) ? IdState::Valid : findCell(mCellNames, false);
             break;
         case ScriptIdType::InteriorCell:
             name = "Interior cell";
@@ -359,7 +366,12 @@ std::string CSMWorld::ScriptContext::findProblem(ScriptIdType type, const std::s
             break;
         case ScriptIdType::CellPrefix:
             name = "Cell";
-            state = findCell(true);
+            state = findCell(mCellNames, true);
+            break;
+        case ScriptIdType::ExteriorCellPrefix:
+            name = "Exterior cell";
+            if (!value.empty()) // stops the script in the game
+                state = findCell(mExteriorCellNames, true);
             break;
         case ScriptIdType::Object:
             name = "Object";
@@ -427,7 +439,7 @@ void CSMWorld::ScriptContext::checkArgument(int command, int index, const std::s
         return;
 
     const ScriptArgument& argument = *found->second;
-    if (value.empty() && argument.mHarmless)
+    if (value.empty() && argument.mHarmless && argument.mType != ScriptIdType::ExteriorCellPrefix)
         return;
 
     const std::string problem = findProblem(argument.mType, value);
@@ -461,6 +473,9 @@ void CSMWorld::ScriptContext::checkReference(
 
 bool CSMWorld::ScriptContext::isId(const ESM::RefId& name) const
 {
+    if (name == "player") // always exists in the game
+        return true;
+
     if (!mIdsUpdated)
     {
         mIds = mData.getIds();

@@ -26,7 +26,7 @@ namespace Compiler
         Locals mLocals;
 
     public:
-        FileParser(ErrorHandler& errorHandler, Context& context);
+        FileParser(ErrorHandler& errorHandler, const Context& context);
 
         Interpreter::Program getProgram() const;
 

@@ -21,6 +21,7 @@ namespace CSMWorld
         CellOrCoordinates,
         InteriorCell,
         CellPrefix, // first part of the name of a cell or a region
+        ExteriorCellPrefix, // first part of the name of an exterior cell
         Object,
         Faction,
         Race,

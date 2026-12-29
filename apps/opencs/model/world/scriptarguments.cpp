@@ -52,7 +52,7 @@ namespace CSMWorld
             { "aifollowcell", 1, ScriptIdType::InteriorCell, false },
             { "aiescortcell", 1, ScriptIdType::InteriorCell, false },
             { "getpccell", 0, ScriptIdType::CellPrefix, true },
-            { "showmap", 0, ScriptIdType::CellPrefix, true },
+            { "showmap", 0, ScriptIdType::ExteriorCellPrefix, true },
             { "placeatpc", 0, ScriptIdType::Object, false },
             { "placeatme", 0, ScriptIdType::Object, false },
             { "placeitem", 0, ScriptIdType::Object, false },

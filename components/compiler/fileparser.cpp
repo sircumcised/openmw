@@ -7,7 +7,7 @@
 
 namespace Compiler
 {
-    FileParser::FileParser(ErrorHandler& errorHandler, Context& context)
+    FileParser::FileParser(ErrorHandler& errorHandler, const Context& context)
         : Parser(errorHandler, context)
         , mScriptParser(errorHandler, context, mLocals, true)
         , mState(BeginState)
