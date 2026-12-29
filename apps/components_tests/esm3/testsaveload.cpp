@@ -788,6 +788,7 @@ namespace ESM
         {
             Land record;
             record.blank();
+            record.mFlags = Land::Flag_HeightsNormals;
             constexpr std::size_t size = LandRecordData::sLandSize;
             for (std::size_t y = 0; y < size; ++y)
                 for (std::size_t x = 0; x < size; ++x)
@@ -805,6 +806,7 @@ namespace ESM
         {
             Land record;
             record.blank();
+            record.mFlags = Land::Flag_HeightsNormals;
             constexpr std::size_t size = LandRecordData::sLandSize;
             for (std::size_t y = 0; y < size; ++y)
                 for (std::size_t x = 0; x < size; ++x)
