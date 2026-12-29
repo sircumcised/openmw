@@ -1746,6 +1746,19 @@ namespace MWWorld
         return true;
     }
 
+    std::vector<MWPhysics::RagdollBone> World::getMovingRagdollBones(
+        const Ptr& actor, const MWRender::Animation& animation) const
+    {
+        std::vector<MWPhysics::RagdollBone> bones = animation.getRagdollBones();
+        if (const MWPhysics::Actor* physicActor = mPhysics->getActor(actor))
+        {
+            const osg::Vec3f motion = physicActor->getStepMotion();
+            for (MWPhysics::RagdollBone& bone : bones)
+                bone.mWorldPrev.postMultTranslate(-motion);
+        }
+        return bones;
+    }
+
     bool World::startRagdoll(const Ptr& actor)
     {
         MWPhysics::JoltWorld* jolt = mPhysics->getJolt();
@@ -1768,7 +1781,7 @@ namespace MWWorld
                 return true;
             }
         }
-        const std::vector<MWPhysics::RagdollBone> bones = animation->getRagdollBones();
+        const std::vector<MWPhysics::RagdollBone> bones = getMovingRagdollBones(actor, *animation);
 
         // The blow: from the last attacker towards the victim, harder for a charged attack. JoltWorld::addRagdoll
         // spreads it over the whole body for a death (08/11/2026): on the chest alone it only folded the corpse.
@@ -1787,7 +1800,7 @@ namespace MWWorld
             }
         }
         const float mass = 70.f * std::pow(actor.getCellRef().getScale(), 3.f);
-        if (!jolt->addRagdoll(actor, bones, 1.f / 60.f, impulse, mass))
+        if (!jolt->addRagdoll(actor, bones, mPhysics->getPhysicsDt(), impulse, mass))
             return false;
         enableActorCollision(actor, false); // no standing Bullet capsule over the falling body
 
@@ -2005,11 +2018,11 @@ namespace MWWorld
         MWRender::Animation* animation = getAnimation(actor);
         if (animation == nullptr || animation->isRagdoll())
             return false;
-        const std::vector<MWPhysics::RagdollBone> bones = animation->getRagdollBones();
+        const std::vector<MWPhysics::RagdollBone> bones = getMovingRagdollBones(actor, *animation);
 
         const float mass = 70.f * std::pow(actor.getCellRef().getScale(), 3.f);
-        if (!jolt->addRagdoll(
-                actor, bones, 1.f / 60.f, knockdownImpulse(actor), mass, MWPhysics::JoltWorld::RagdollMode::Knockdown))
+        if (!jolt->addRagdoll(actor, bones, mPhysics->getPhysicsDt(), knockdownImpulse(actor), mass,
+                MWPhysics::JoltWorld::RagdollMode::Knockdown))
             return false;
         setKnockdownCollision(actor, true);
         Knockdown& knockdown = mKnockdowns[refNum];

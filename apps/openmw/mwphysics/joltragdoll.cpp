@@ -310,12 +310,12 @@ namespace MWPhysics
                 // depend on the pose the ragdoll starts from
                 const int upperPart = sParts[i].mParent;
                 const JPH::Vec3 upper = safeNormal(b[upperPart] - a[upperPart], -up);
-                const JPH::Vec3 axis = hingeAxis(upper, twist, kind == Joint::Elbow, right, forward);
-                hinge->mHingeAxis1 = hinge->mHingeAxis2 = axis;
-                hinge->mNormalAxis1 = perpendicular(axis, upper);
-                hinge->mNormalAxis2 = perpendicular(axis, twist);
+                const JPH::Vec3 bendAxis = hingeAxis(upper, twist, kind == Joint::Elbow, right, forward);
+                hinge->mHingeAxis1 = hinge->mHingeAxis2 = bendAxis;
+                hinge->mNormalAxis1 = perpendicular(bendAxis, upper);
+                hinge->mNormalAxis2 = perpendicular(bendAxis, twist);
                 const float start = std::atan2(
-                    hinge->mNormalAxis1.Cross(hinge->mNormalAxis2).Dot(axis), hinge->mNormalAxis1.Dot(hinge->mNormalAxis2));
+                    hinge->mNormalAxis1.Cross(hinge->mNormalAxis2).Dot(bendAxis), hinge->mNormalAxis1.Dot(hinge->mNormalAxis2));
                 // Elbows bend forward, knees back
                 if (kind == Joint::Elbow)
                 {

@@ -25,7 +25,7 @@ namespace Resource
 
 namespace MWPhysics
 {
-    /// One skeleton bone handed to the ragdoll: world transforms now and one frame earlier (game units).
+    /// One skeleton bone handed to the ragdoll: world transforms now and `dt` earlier (game units).
     struct RagdollBone
     {
         std::string mName;
@@ -49,6 +49,8 @@ namespace MWPhysics
         JoltWorld();
         ~JoltWorld();
 
+        /// The heights are copied. Terrain and statics are converted on a thread of their own: their bodies exist from a
+        /// later step() on, at the latest from the first one with something to simulate.
         void addHeightField(const float* heights, int x, int y, int size, int verts);
         void removeHeightField(int x, int y);
 
@@ -87,7 +89,7 @@ namespace MWPhysics
         };
 
         /// Death: frozen when it sleeps or after 6 s. Knockdown: never frozen on its own (the caller freezes or
-        /// drops it); both count in the cap of 8 active ragdolls.
+        /// drops it); both count in the cap of 16 active ragdolls.
         enum class RagdollMode
         {
             Death,
@@ -95,7 +97,7 @@ namespace MWPhysics
         };
 
         /// Bodies built from `bones` (see joltragdoll.cpp for the required ones), started at the bones' own
-        /// motion plus `impulse` (units/s) on the chest. False, with nothing created, when a required bone is missing.
+        /// motion plus `impulse` (units/s), see sDeathBlowSpread. False, with nothing created, when a required bone is missing.
         bool addRagdoll(const MWWorld::Ptr& ptr, const std::vector<RagdollBone>& bones, float dt,
             const osg::Vec3f& impulse, float massKg, RagdollMode mode = RagdollMode::Death);
         /// z of the direction the chest faces (from head, pelvis and upper arms); 0 without an active ragdoll.
@@ -110,10 +112,10 @@ namespace MWPhysics
         void freezeRagdoll(const MWWorld::Ptr& ptr);
         /// Removes the ragdoll without a final pose and forgets its pending poses.
         void dropRagdoll(const MWWorld::Ptr& ptr);
-        /// Poses produced since the last call (each step, plus freezes).
+        /// Poses produced since the last call: one per step() and ragdoll, between the last two steps, plus freezes.
         std::vector<RagdollPose> takeRagdollPoses();
 
-        /// Fixed 1/60 s steps, at most 4 per call. Returns the dynamic bodies that moved, with their new transforms.
+        /// Fixed 1/60 s steps, at most 8 per call. Returns every dynamic body, placed between the last two steps.
         std::vector<Moved> step(float dt);
 
     private:

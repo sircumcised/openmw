@@ -95,6 +95,9 @@ namespace MWPhysics
         // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
         bool setPosition(const osg::Vec3d& position);
 
+        /// NerevarMoon: how far the last simulation step carried the actor
+        osg::Vec3f getStepMotion() const;
+
         // force set actor position to be as in Ptr::RefData
         void updatePosition();
 

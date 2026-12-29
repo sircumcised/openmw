@@ -74,6 +74,7 @@ namespace ToUTF8
 
 namespace MWPhysics
 {
+    struct RagdollBone;
     class Object;
 }
 
@@ -145,6 +146,9 @@ namespace MWWorld
         void applyGibs(float duration);
         void applyGib(const ESM::GibState& gib);
         void updateKnockdowns(float duration);
+        /// The actor's ragdoll bones, moving as its last physics step moved it
+        std::vector<MWPhysics::RagdollBone> getMovingRagdollBones(
+            const Ptr& actor, const MWRender::Animation& animation) const;
         void endKnockdownFall(const Ptr& actor, Knockdown& knockdown);
         void beginGetup(const Ptr& actor, Knockdown& knockdown);
         osg::Vec3f knockdownImpulse(const Ptr& actor);

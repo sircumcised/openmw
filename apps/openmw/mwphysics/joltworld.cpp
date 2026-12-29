@@ -18,14 +18,19 @@
 #include <Jolt/RegisterTypes.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdarg>
-#include <cstdio>
 #include <cstdint>
+#include <cstdio>
+#include <deque>
+#include <functional>
 #include <limits>
 #include <map>
 #include <mutex>
-
+#include <set>
+#include <thread>
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/strings/algorithm.hpp>
@@ -41,8 +46,8 @@ namespace MWPhysics
         constexpr JPH::ObjectLayer sLayerStatic = 0;
         constexpr JPH::ObjectLayer sLayerMoving = 1;
         constexpr float sStep = 1.f / 60.f;
-        constexpr int sMaxSteps = 4;
-        constexpr std::size_t sMaxRagdolls = 8;
+        constexpr int sMaxSteps = 8; // falls keep real time down to 7.5 fps
+        constexpr std::size_t sMaxRagdolls = 16;
         constexpr float sRagdollTimeout = 6.f; // seconds before a fall is frozen anyway
         constexpr float sLandingSpeed = 150.f; // units/s
         constexpr float sDeathBlowSpread = 0.7f; // share of the killing blow given to every body besides the chest
@@ -92,6 +97,128 @@ namespace MWPhysics
                 return shape;
             return new JPH::ScaledShape(shape, JPH::Vec3::sReplicate(scale));
         }
+
+        struct BodyPlace
+        {
+            JPH::RVec3 mPosition = JPH::RVec3::sZero();
+            JPH::Quat mRotation = JPH::Quat::sIdentity();
+        };
+
+        BodyPlace between(const BodyPlace& from, const BodyPlace& to, float share)
+        {
+            return { from.mPosition + (to.mPosition - from.mPosition) * share,
+                from.mRotation.SLERP(to.mRotation, share).Normalized() };
+        }
+
+        osg::Vec3f toGame(JPH::RVec3 metres)
+        {
+            const JPH::RVec3 p = metres * sJoltUnitsPerMetre;
+            return osg::Vec3f(
+                static_cast<float>(p.GetX()), static_cast<float>(p.GetY()), static_cast<float>(p.GetZ()));
+        }
+
+        osg::Quat toGame(JPH::Quat q)
+        {
+            return osg::Quat(q.GetX(), q.GetY(), q.GetZ(), q.GetW());
+        }
+
+        /// A collision shape on its way from Bullet or the terrain heights to Jolt. mShape and mStats belong to the
+        /// converting thread until mReady.
+        struct Conversion
+        {
+            std::shared_ptr<const Resource::BulletShape> mSource; // null for terrain; keeps the cache's key alive
+            JPH::ShapeRefC mShape; // null when there is nothing to collide with
+            JoltShapeStats mStats;
+            std::atomic<bool> mReady = false;
+        };
+
+        /// One thread that converts shapes, so that a cell load does not wait for Jolt's mesh trees.
+        class ShapeConverter
+        {
+        public:
+            ShapeConverter()
+                : mThread([this] { work(); })
+            {
+            }
+
+            ~ShapeConverter()
+            {
+                {
+                    const std::scoped_lock lock(mMutex);
+                    mStop = true;
+                    mQueue.clear();
+                }
+                mWake.notify_one();
+                mThread.join();
+            }
+
+            void push(std::shared_ptr<Conversion> target, std::function<JPH::ShapeRefC(JoltShapeStats&)> convert)
+            {
+                {
+                    const std::scoped_lock lock(mMutex);
+                    mQueue.push_back({ std::move(target), std::move(convert) });
+                }
+                mWake.notify_one();
+            }
+
+            /// Converts what is still queued on the calling thread too; one conversion may be left on the worker.
+            void help()
+            {
+                while (true)
+                {
+                    std::unique_lock lock(mMutex);
+                    if (mQueue.empty())
+                        return;
+                    const Job job = std::move(mQueue.front());
+                    mQueue.pop_front();
+                    lock.unlock();
+                    run(job);
+                }
+            }
+
+        private:
+            struct Job
+            {
+                std::shared_ptr<Conversion> mTarget;
+                std::function<JPH::ShapeRefC(JoltShapeStats&)> mConvert;
+            };
+
+            static void run(const Job& job)
+            {
+                try
+                {
+                    job.mTarget->mShape = job.mConvert(job.mTarget->mStats);
+                }
+                catch (const std::exception& e)
+                {
+                    ++job.mTarget->mStats.mFailed;
+                    Log(Debug::Warning) << "Jolt: shape conversion failed: " << e.what();
+                }
+                job.mTarget->mReady.store(true, std::memory_order_release);
+                job.mTarget->mReady.notify_all();
+            }
+
+            void work()
+            {
+                while (true)
+                {
+                    std::unique_lock lock(mMutex);
+                    mWake.wait(lock, [this] { return mStop || !mQueue.empty(); });
+                    if (mStop)
+                        return;
+                    const Job job = std::move(mQueue.front());
+                    mQueue.pop_front();
+                    lock.unlock();
+                    run(job);
+                }
+            }
+
+            std::mutex mMutex;
+            std::condition_variable mWake;
+            std::deque<Job> mQueue;
+            bool mStop = false;
+            std::thread mThread; // last: it uses the members above
+        };
     }
 
     struct JoltWorld::Impl
@@ -100,14 +227,24 @@ namespace MWPhysics
 
         struct Static
         {
+            JPH::BodyID mBody; // invalid while the shape is converted, and for good when it has no triangles
+            std::shared_ptr<Conversion> mShape; // unscaled
+            osg::Vec3f mPosition;
+            osg::Quat mRotation;
+            float mScale = 1.f;
+        };
+
+        struct Terrain
+        {
             JPH::BodyID mBody;
-            JPH::ShapeRefC mShape; // unscaled
+            std::shared_ptr<Conversion> mShape;
         };
 
         struct Dynamic
         {
             MWWorld::Ptr mPtr;
             JPH::BodyID mBody;
+            BodyPlace mPrevious; // before the last step
             std::uint64_t mPieceOrder = 0; // dismember pieces only: order of creation, 0 for other objects
             float mAge = 0.f;
         };
@@ -120,10 +257,12 @@ namespace MWPhysics
             JPH::Ref<JPH::Ragdoll> mRagdoll;
             std::vector<std::string> mNames;
             std::vector<float> mScales;
+            std::vector<BodyPlace> mPrevious; // per body, before the last step
             int mChest = 0;
             float mAge = 0.f;
-            float mFallSpeed = 0.f; // downward speed of pelvis/chest at the previous step
+            float mFallSpeed = 0.f; // highest downward speed of pelvis/chest so far
             bool mLanded = false;
+            std::optional<float> mLanding; // landing speed not reported yet
             std::uint64_t mOrder = 0;
             JoltWorld::RagdollMode mMode = JoltWorld::RagdollMode::Death;
             float mRollLeft = 0.f; // seconds of roll left, 0 when not rolling
@@ -151,19 +290,22 @@ namespace MWPhysics
         std::unique_ptr<JPH::JobSystemThreadPool> mJobs;
         JPH::PhysicsSystem mSystem;
 
-        std::map<std::pair<int, int>, JPH::BodyID> mTerrain;
+        std::map<std::pair<int, int>, Terrain> mTerrain;
         std::map<Key, Static> mStatics;
+        // Bodies waiting for their shape
+        std::set<std::pair<int, int>> mPendingTerrain;
+        std::set<Key> mPendingStatics;
         std::map<Key, Dynamic> mDynamics;
         std::map<Key, Ragdoll> mRagdolls;
         std::vector<RagdollPose> mPoses;
         std::uint64_t mRagdollCounter = 0;
-        // One converted shape per collision mesh; the shared_ptr keeps the key's BulletShape alive
-        std::map<const Resource::BulletShape*, std::pair<std::shared_ptr<const Resource::BulletShape>, JPH::ShapeRefC>>
-            mShapes;
+        // One converted shape per collision mesh; Conversion::mSource keeps the key's BulletShape alive
+        std::map<const Resource::BulletShape*, std::shared_ptr<Conversion>> mShapes;
         JoltShapeStats mShapeStats;
         float mTimeAccum = 0.f;
         bool mOptimizePending = false;
         int mRemovedSincePrune = 0;
+        ShapeConverter mConverter; // last: its thread ends before anything else goes
 
         Impl()
         {
@@ -189,15 +331,63 @@ namespace MWPhysics
             bodies().DestroyBody(id);
         }
 
-        JPH::ShapeRefC shapeFor(const std::shared_ptr<const Resource::BulletShape>& source)
+        std::shared_ptr<Conversion> shapeFor(const std::shared_ptr<const Resource::BulletShape>& source)
         {
-            if (auto found = mShapes.find(source.get()); found != mShapes.end())
-                return found->second.second;
-            JPH::ShapeRefC shape;
-            if (source->mCollisionShape)
-                shape = convertBulletShape(*source->mCollisionShape, mShapeStats);
-            mShapes.emplace(source.get(), std::make_pair(source, shape));
+            std::shared_ptr<Conversion>& shape = mShapes[source.get()];
+            if (shape == nullptr)
+            {
+                shape = std::make_shared<Conversion>();
+                shape->mSource = source;
+                // The source is never written once loaded: Bullet's own threads read the same meshes
+                mConverter.push(shape, [source](JoltShapeStats& stats) {
+                    return source->mCollisionShape ? convertBulletShape(*source->mCollisionShape, stats)
+                                                   : JPH::ShapeRefC();
+                });
+            }
             return shape;
+        }
+
+        JPH::BodyID addFixed(const JPH::ShapeRefC& shape, JPH::RVec3 position, JPH::Quat rotation)
+        {
+            const JPH::BodyCreationSettings settings(
+                shape, position, rotation, JPH::EMotionType::Static, sLayerStatic);
+            const JPH::BodyID id = bodies().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
+            if (id.IsInvalid())
+                Log(Debug::Warning) << "Jolt: no room for another static body";
+            else
+                mOptimizePending = true;
+            return id;
+        }
+
+        // Adds the bodies whose shapes are converted. `wait`: all of them, something is about to fall on them.
+        void addConverted(bool wait)
+        {
+            if (mPendingTerrain.empty() && mPendingStatics.empty())
+                return;
+            if (wait)
+                mConverter.help();
+            const auto ready = [wait](Conversion& shape) {
+                if (wait)
+                    shape.mReady.wait(false, std::memory_order_acquire);
+                return shape.mReady.load(std::memory_order_acquire);
+            };
+            std::erase_if(mPendingTerrain, [&](const std::pair<int, int>& cell) {
+                Terrain& terrain = mTerrain.at(cell);
+                if (!ready(*terrain.mShape))
+                    return false;
+                if (terrain.mShape->mShape != nullptr)
+                    terrain.mBody = addFixed(terrain.mShape->mShape, JPH::RVec3::sZero(), JPH::Quat::sIdentity());
+                return true;
+            });
+            std::erase_if(mPendingStatics, [&](Key key) {
+                Static& body = mStatics.at(key);
+                if (!ready(*body.mShape))
+                    return false;
+                if (body.mShape->mShape != nullptr)
+                    body.mBody = addFixed(
+                        scaled(body.mShape->mShape, body.mScale), toJolt(body.mPosition), toJolt(body.mRotation));
+                return true;
+            });
         }
 
         void prune()
@@ -208,11 +398,21 @@ namespace MWPhysics
             // shortcut: a shape only the cache still holds is dropped; the mesh is converted again if it comes back
             for (auto it = mShapes.begin(); it != mShapes.end();)
             {
-                if (it->second.second == nullptr || it->second.second->GetRefCount() <= 1)
+                if (it->second.use_count() == 1)
+                {
+                    count(*it->second);
                     it = mShapes.erase(it);
+                }
                 else
                     ++it;
             }
+        }
+
+        void count(const Conversion& shape)
+        {
+            mShapeStats.mConverted += shape.mStats.mConverted;
+            mShapeStats.mUnsupported += shape.mStats.mUnsupported;
+            mShapeStats.mFailed += shape.mStats.mFailed;
         }
 
         void removeStatic(Key key)
@@ -220,12 +420,22 @@ namespace MWPhysics
             auto found = mStatics.find(key);
             if (found == mStatics.end())
                 return;
-            destroy(found->second.mBody);
+            if (!found->second.mBody.IsInvalid())
+                destroy(found->second.mBody);
+            mPendingStatics.erase(key);
             mStatics.erase(found);
             prune();
         }
 
-        RagdollPose poseOf(const Ragdoll& ragdoll, bool frozen)
+        BodyPlace placeOf(JPH::BodyID id)
+        {
+            BodyPlace place;
+            bodies().GetPositionAndRotation(id, place.mPosition, place.mRotation);
+            return place;
+        }
+
+        // `share` of the way from the step before the last one to the last one
+        RagdollPose poseOf(const Ragdoll& ragdoll, bool frozen, float share = 1.f)
         {
             RagdollPose pose{ ragdoll.mPtr, {}, osg::Vec3f(), frozen, std::nullopt };
             pose.mAge = ragdoll.mAge;
@@ -233,15 +443,12 @@ namespace MWPhysics
             float lowest = std::numeric_limits<float>::max();
             for (std::size_t i = 0; i < ragdoll.mNames.size(); ++i)
             {
-                const JPH::BodyID id = ragdoll.mRagdoll->GetBodyID(static_cast<int>(i));
-                const JPH::RVec3 p = bodies().GetPosition(id) * sJoltUnitsPerMetre;
-                const JPH::Quat q = bodies().GetRotation(id);
-                const osg::Vec3f t(
-                    static_cast<float>(p.GetX()), static_cast<float>(p.GetY()), static_cast<float>(p.GetZ()));
+                const BodyPlace place = between(
+                    ragdoll.mPrevious[i], placeOf(ragdoll.mRagdoll->GetBodyID(static_cast<int>(i))), share);
+                const osg::Vec3f t = toGame(place.mPosition);
                 const float s = ragdoll.mScales[i];
                 pose.mWorld.emplace_back(ragdoll.mNames[i],
-                    osg::Matrixf::scale(s, s, s)
-                        * osg::Matrixf::rotate(osg::Quat(q.GetX(), q.GetY(), q.GetZ(), q.GetW()))
+                    osg::Matrixf::scale(s, s, s) * osg::Matrixf::rotate(toGame(place.mRotation))
                         * osg::Matrixf::translate(t));
                 lowest = std::min(lowest, t.z());
                 if (i == 0)
@@ -315,6 +522,46 @@ namespace MWPhysics
             }
         }
 
+        void keepPlaces()
+        {
+            for (auto& [key, ragdoll] : mRagdolls)
+                for (std::size_t i = 0; i < ragdoll.mPrevious.size(); ++i)
+                    ragdoll.mPrevious[i] = placeOf(ragdoll.mRagdoll->GetBodyID(static_cast<int>(i)));
+            for (auto& [key, body] : mDynamics)
+                body.mPrevious = placeOf(body.mBody);
+        }
+
+        // What a ragdoll does besides falling, after each step
+        void afterStep(Ragdoll& ragdoll)
+        {
+            ragdoll.mAge += sStep;
+            if (ragdoll.mMuscleOn)
+            {
+                ragdoll.mMuscleAge += sStep;
+                const float strength = muscleStrength(ragdoll);
+                setRagdollMuscle(*ragdoll.mRagdoll, ragdoll.mMuscleTorque, strength);
+                ragdoll.mMuscleOn = strength > 0.f;
+            }
+            if (ragdoll.mRollLeft > 0.f)
+            {
+                ragdoll.mRollLeft = std::max(ragdoll.mRollLeft - sStep, 0.f);
+                if (ragdoll.mRollLeft > 0.f)
+                    rollStep(ragdoll);
+            }
+            // First hard landing: the downward speed of pelvis or chest is lost, at once or over the steps of a soft
+            // landing (joint motors, a body that turns over its feet)
+            float down = 0.f;
+            for (int i : { 0, ragdoll.mChest })
+                down = std::max(down,
+                    -bodies().GetLinearVelocity(ragdoll.mRagdoll->GetBodyID(i)).GetZ() * sJoltUnitsPerMetre);
+            if (!ragdoll.mLanded && ragdoll.mFallSpeed > sLandingSpeed && down < ragdoll.mFallSpeed * 0.4f)
+            {
+                ragdoll.mLanded = true;
+                ragdoll.mLanding = ragdoll.mFallSpeed;
+            }
+            ragdoll.mFallSpeed = std::max(ragdoll.mFallSpeed, down);
+        }
+
         void removeDynamic(Key key)
         {
             auto found = mDynamics.find(key);
@@ -332,6 +579,9 @@ namespace MWPhysics
 
     JoltWorld::~JoltWorld()
     {
+        mImpl->addConverted(true); // nothing is left on the converting thread
+        for (const auto& [source, shape] : mImpl->mShapes)
+            mImpl->count(*shape);
         Log(Debug::Info) << "Jolt: shapes converted " << mImpl->mShapeStats.mConverted << ", unsupported "
                          << mImpl->mShapeStats.mUnsupported << ", failed " << mImpl->mShapeStats.mFailed;
         for (const auto& [key, ragdoll] : mImpl->mRagdolls)
@@ -340,27 +590,22 @@ namespace MWPhysics
         for (const auto& [key, body] : mImpl->mDynamics)
             mImpl->destroy(body.mBody);
         for (const auto& [key, body] : mImpl->mStatics)
-            mImpl->destroy(body.mBody);
-        for (const auto& [cell, id] : mImpl->mTerrain)
-            mImpl->destroy(id);
+            if (!body.mBody.IsInvalid())
+                mImpl->destroy(body.mBody);
+        for (const auto& [cell, terrain] : mImpl->mTerrain)
+            if (!terrain.mBody.IsInvalid())
+                mImpl->destroy(terrain.mBody);
     }
 
     void JoltWorld::addHeightField(const float* heights, int x, int y, int size, int verts)
     {
         removeHeightField(x, y);
-        JPH::ShapeRefC shape = makeTerrainShape(heights, x, y, size, verts);
-        if (shape == nullptr)
-            return;
-        JPH::BodyCreationSettings settings(
-            shape, JPH::RVec3::sZero(), JPH::Quat::sIdentity(), JPH::EMotionType::Static, sLayerStatic);
-        const JPH::BodyID id = mImpl->bodies().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
-        if (id.IsInvalid())
-        {
-            Log(Debug::Warning) << "Jolt: no room for terrain " << x << "," << y;
-            return;
-        }
-        mImpl->mTerrain[{ x, y }] = id;
-        mImpl->mOptimizePending = true;
+        auto shape = std::make_shared<Conversion>();
+        mImpl->mConverter.push(shape,
+            [copy = std::vector<float>(heights, heights + static_cast<std::size_t>(verts) * verts), x, y, size, verts](
+                JoltShapeStats&) { return makeTerrainShape(copy.data(), x, y, size, verts); });
+        mImpl->mTerrain[{ x, y }] = Impl::Terrain{ JPH::BodyID(), std::move(shape) };
+        mImpl->mPendingTerrain.insert({ x, y });
     }
 
     void JoltWorld::removeHeightField(int x, int y)
@@ -368,7 +613,9 @@ namespace MWPhysics
         auto found = mImpl->mTerrain.find({ x, y });
         if (found == mImpl->mTerrain.end())
             return;
-        mImpl->destroy(found->second);
+        if (!found->second.mBody.IsInvalid())
+            mImpl->destroy(found->second.mBody);
+        mImpl->mPendingTerrain.erase(found->first);
         mImpl->mTerrain.erase(found);
     }
 
@@ -376,35 +623,39 @@ namespace MWPhysics
         const osg::Vec3f& position, const osg::Quat& rotation, float scale)
     {
         mImpl->removeStatic(ptr.mRef);
-        JPH::ShapeRefC shape = mImpl->shapeFor(source);
-        if (shape == nullptr)
-            return;
-        JPH::BodyCreationSettings settings(
-            scaled(shape, scale), toJolt(position), toJolt(rotation), JPH::EMotionType::Static, sLayerStatic);
-        const JPH::BodyID id = mImpl->bodies().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
-        if (id.IsInvalid())
-            return;
-        mImpl->mStatics[ptr.mRef] = Impl::Static{ id, shape };
-        mImpl->mOptimizePending = true;
+        mImpl->mStatics[ptr.mRef] = Impl::Static{ JPH::BodyID(), mImpl->shapeFor(source), position, rotation, scale };
+        mImpl->mPendingStatics.insert(ptr.mRef);
     }
 
     void JoltWorld::setStaticPosition(const MWWorld::Ptr& ptr, const osg::Vec3f& position)
     {
-        if (auto found = mImpl->mStatics.find(ptr.mRef); found != mImpl->mStatics.end())
+        auto found = mImpl->mStatics.find(ptr.mRef);
+        if (found == mImpl->mStatics.end())
+            return;
+        found->second.mPosition = position;
+        if (!found->second.mBody.IsInvalid())
             mImpl->bodies().SetPosition(found->second.mBody, toJolt(position), JPH::EActivation::DontActivate);
     }
 
     void JoltWorld::setStaticRotation(const MWWorld::Ptr& ptr, const osg::Quat& rotation)
     {
-        if (auto found = mImpl->mStatics.find(ptr.mRef); found != mImpl->mStatics.end())
+        auto found = mImpl->mStatics.find(ptr.mRef);
+        if (found == mImpl->mStatics.end())
+            return;
+        found->second.mRotation = rotation;
+        if (!found->second.mBody.IsInvalid())
             mImpl->bodies().SetRotation(found->second.mBody, toJolt(rotation), JPH::EActivation::DontActivate);
     }
 
     void JoltWorld::setStaticScale(const MWWorld::Ptr& ptr, float scale)
     {
-        if (auto found = mImpl->mStatics.find(ptr.mRef); found != mImpl->mStatics.end())
-            mImpl->bodies().SetShape(
-                found->second.mBody, scaled(found->second.mShape, scale), false, JPH::EActivation::DontActivate);
+        auto found = mImpl->mStatics.find(ptr.mRef);
+        if (found == mImpl->mStatics.end())
+            return;
+        found->second.mScale = scale;
+        if (!found->second.mBody.IsInvalid())
+            mImpl->bodies().SetShape(found->second.mBody, scaled(found->second.mShape->mShape, scale), false,
+                JPH::EActivation::DontActivate);
     }
 
     bool JoltWorld::addDynamic(const MWWorld::Ptr& ptr, const osg::Vec3f& halfExtents, const osg::Vec3f& centre,
@@ -429,7 +680,7 @@ namespace MWPhysics
         const JPH::BodyID id = mImpl->bodies().CreateAndAddBody(settings, JPH::EActivation::Activate);
         if (id.IsInvalid())
             return false;
-        mImpl->mDynamics[ptr.mRef] = Impl::Dynamic{ ptr, id };
+        mImpl->mDynamics[ptr.mRef] = Impl::Dynamic{ ptr, id, mImpl->placeOf(id) };
         return true;
     }
 
@@ -449,11 +700,9 @@ namespace MWPhysics
         }
         if (pieces >= maxPieces && oldest != mImpl->mDynamics.end())
         {
-            const JPH::RVec3 p = mImpl->bodies().GetPosition(oldest->second.mBody) * sJoltUnitsPerMetre;
-            const JPH::Quat q = mImpl->bodies().GetRotation(oldest->second.mBody);
-            mImpl->mStopped.push_back(Moved{ oldest->second.mPtr,
-                osg::Vec3f(static_cast<float>(p.GetX()), static_cast<float>(p.GetY()), static_cast<float>(p.GetZ())),
-                osg::Quat(q.GetX(), q.GetY(), q.GetZ(), q.GetW()), true });
+            const BodyPlace place = mImpl->placeOf(oldest->second.mBody);
+            mImpl->mStopped.push_back(
+                Moved{ oldest->second.mPtr, toGame(place.mPosition), toGame(place.mRotation), true });
             mImpl->removeDynamic(oldest->first);
         }
         mImpl->removeStatic(ptr.mRef);
@@ -472,7 +721,7 @@ namespace MWPhysics
         const JPH::BodyID id = mImpl->bodies().CreateAndAddBody(settings, JPH::EActivation::Activate);
         if (id.IsInvalid())
             return false;
-        mImpl->mDynamics[ptr.mRef] = Impl::Dynamic{ ptr, id, ++mImpl->mPieceCounter };
+        mImpl->mDynamics[ptr.mRef] = Impl::Dynamic{ ptr, id, mImpl->placeOf(id), ++mImpl->mPieceCounter };
         return true;
     }
 
@@ -530,6 +779,8 @@ namespace MWPhysics
         entry.mRagdoll = ragdoll;
         entry.mNames = std::move(build.mNames);
         entry.mScales = std::move(build.mScales);
+        for (std::size_t i = 0; i < entry.mNames.size(); ++i)
+            entry.mPrevious.push_back(mImpl->placeOf(ragdoll->GetBodyID(static_cast<int>(i))));
         entry.mChest = build.mChest;
         entry.mMuscleTorque = std::move(build.mMuscleTorque);
         entry.mOrder = mImpl->mRagdollCounter;
@@ -623,15 +874,19 @@ namespace MWPhysics
         }
         if (auto found = mImpl->mStatics.find(old.mRef); found != mImpl->mStatics.end())
         {
-            Impl::Static body = found->second;
+            Impl::Static body = std::move(found->second);
             mImpl->mStatics.erase(found);
-            mImpl->mStatics[updated.mRef] = body;
+            mImpl->mStatics[updated.mRef] = std::move(body);
+            if (mImpl->mPendingStatics.erase(old.mRef) > 0)
+                mImpl->mPendingStatics.insert(updated.mRef);
         }
         if (auto found = mImpl->mDynamics.find(old.mRef); found != mImpl->mDynamics.end())
         {
-            const JPH::BodyID id = found->second.mBody;
+            // A dismember piece keeps its order and age, or the cap of 16 and the timeout forget it
+            Impl::Dynamic body = found->second;
+            body.mPtr = updated;
             mImpl->mDynamics.erase(found);
-            mImpl->mDynamics[updated.mRef] = Impl::Dynamic{ updated, id };
+            mImpl->mDynamics[updated.mRef] = body;
         }
         if (auto found = mImpl->mRagdolls.find(old.mRef); found != mImpl->mRagdolls.end())
         {
@@ -647,7 +902,9 @@ namespace MWPhysics
     std::vector<JoltWorld::Moved> JoltWorld::step(float dt)
     {
         std::vector<Moved> moved = std::exchange(mImpl->mStopped, {});
-        if (mImpl->mDynamics.empty() && mImpl->mRagdolls.empty())
+        const bool idle = mImpl->mDynamics.empty() && mImpl->mRagdolls.empty();
+        mImpl->addConverted(!idle);
+        if (idle)
         {
             mImpl->mTimeAccum = 0.f;
             return moved;
@@ -662,46 +919,26 @@ namespace MWPhysics
         int steps = 0;
         while (mImpl->mTimeAccum >= sStep && steps < sMaxSteps)
         {
+            mImpl->keepPlaces();
             mImpl->mSystem.Update(sStep, 1, mImpl->mTempAllocator.get(), mImpl->mJobs.get());
+            for (auto& [key, ragdoll] : mImpl->mRagdolls)
+                mImpl->afterStep(ragdoll);
             mImpl->mTimeAccum -= sStep;
             ++steps;
         }
         mImpl->mTimeAccum = std::min(mImpl->mTimeAccum, sStep);
-        if (steps == 0)
-            return moved;
+        // Shown between the last two steps, as Bullet's actors are: every frame has a place of its own at any frame
+        // rate and time scale, one step late
+        const float share = mImpl->mTimeAccum / sStep;
 
         JPH::BodyInterface& bodies = mImpl->bodies();
         std::vector<Impl::Key> stopped;
         for (auto& [key, ragdoll] : mImpl->mRagdolls)
         {
-            ragdoll.mAge += steps * sStep;
-            if (ragdoll.mMuscleOn)
-            {
-                ragdoll.mMuscleAge += steps * sStep;
-                const float strength = Impl::muscleStrength(ragdoll);
-                setRagdollMuscle(*ragdoll.mRagdoll, ragdoll.mMuscleTorque, strength);
-                ragdoll.mMuscleOn = strength > 0.f;
-            }
-            if (ragdoll.mRollLeft > 0.f)
-            {
-                ragdoll.mRollLeft = std::max(ragdoll.mRollLeft - steps * sStep, 0.f);
-                if (ragdoll.mRollLeft > 0.f)
-                    mImpl->rollStep(ragdoll);
-            }
-            RagdollPose pose = mImpl->poseOf(ragdoll, false);
+            RagdollPose pose = mImpl->poseOf(ragdoll, false, share);
             pose.mAsleep = !ragdoll.mRagdoll->IsActive();
-            // First hard landing: the downward speed of pelvis or chest collapses
-            float down = 0.f;
-            for (int i : { 0, ragdoll.mChest })
-                down = std::max(down,
-                    -bodies.GetLinearVelocity(ragdoll.mRagdoll->GetBodyID(i)).GetZ() * sJoltUnitsPerMetre);
-            if (!ragdoll.mLanded && ragdoll.mFallSpeed > sLandingSpeed && down < ragdoll.mFallSpeed * 0.4f)
-            {
-                ragdoll.mLanded = true;
-                pose.mFallSpeed = ragdoll.mFallSpeed;
-            }
-            ragdoll.mFallSpeed = down;
-            if (ragdoll.mMode == RagdollMode::Death
+            pose.mFallSpeed = std::exchange(ragdoll.mLanding, std::nullopt);
+            if (steps > 0 && ragdoll.mMode == RagdollMode::Death
                 && (!ragdoll.mRagdoll->IsActive() || ragdoll.mAge >= sRagdollTimeout))
                 stopped.push_back(key);
             else
@@ -715,14 +952,11 @@ namespace MWPhysics
         for (auto& [key, body] : mImpl->mDynamics)
         {
             body.mAge += steps * sStep;
-            const JPH::RVec3 p = bodies.GetPosition(body.mBody) * sJoltUnitsPerMetre;
-            const JPH::Quat q = bodies.GetRotation(body.mBody);
             // a piece can roll on flat ground for a long time: it stops after the ragdoll timeout
-            const bool asleep
-                = !bodies.IsActive(body.mBody) || (body.mPieceOrder != 0 && body.mAge >= sRagdollTimeout);
-            moved.push_back(Moved{ body.mPtr,
-                osg::Vec3f(static_cast<float>(p.GetX()), static_cast<float>(p.GetY()), static_cast<float>(p.GetZ())),
-                osg::Quat(q.GetX(), q.GetY(), q.GetZ(), q.GetW()), asleep });
+            const bool asleep = steps > 0
+                && (!bodies.IsActive(body.mBody) || (body.mPieceOrder != 0 && body.mAge >= sRagdollTimeout));
+            const BodyPlace place = between(body.mPrevious, mImpl->placeOf(body.mBody), asleep ? 1.f : share);
+            moved.push_back(Moved{ body.mPtr, toGame(place.mPosition), toGame(place.mRotation), asleep });
             if (asleep)
                 settled.push_back(key);
         }

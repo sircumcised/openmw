@@ -222,6 +222,12 @@ namespace MWPhysics
         return mPreviousPosition != mPosition;
     }
 
+    osg::Vec3f Actor::getStepMotion() const
+    {
+        std::scoped_lock lock(mPositionMutex);
+        return osg::Vec3f(mPosition - mPreviousPosition);
+    }
+
     void Actor::adjustPosition(const osg::Vec3d& offset)
     {
         std::scoped_lock lock(mPositionMutex);
