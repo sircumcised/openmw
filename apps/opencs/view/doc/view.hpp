@@ -207,6 +207,10 @@ namespace CSVDoc
 
         void addRegionMapSubView();
 
+        void importHeightmap();
+
+        void exportHeightmap();
+
         void addFiltersSubView();
 
         void addTopicsSubView();

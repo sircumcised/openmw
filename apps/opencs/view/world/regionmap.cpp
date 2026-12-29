@@ -18,14 +18,18 @@
 
 #include "../../model/doc/document.hpp"
 
+#include "../../model/world/cellcoordinates.hpp"
 #include "../../model/world/columns.hpp"
 #include "../../model/world/commandmacro.hpp"
 #include "../../model/world/commands.hpp"
 #include "../../model/world/data.hpp"
+#include "../../model/world/heightmap.hpp"
 #include "../../model/world/idtable.hpp"
 #include "../../model/world/regionmap.hpp"
 #include "../../model/world/tablemimedata.hpp"
 #include "../../model/world/universalid.hpp"
+
+#include "heightmapdialog.hpp"
 
 void CSVWorld::RegionMap::contextMenuEvent(QContextMenuEvent* event)
 {
@@ -70,7 +74,15 @@ void CSVWorld::RegionMap::contextMenuEvent(QContextMenuEvent* event)
     }
 
     if (selectionModel()->selectedIndexes().size() > 0)
+    {
         menu.addAction(mViewAction);
+
+        mImportHeightmapAction->setEnabled(!mEditLock);
+        mExportHeightmapAction->setEnabled(!mEditLock);
+        menu.addSeparator();
+        menu.addAction(mImportHeightmapAction);
+        menu.addAction(mExportHeightmapAction);
+    }
 
     menu.exec(event->globalPos());
 }
@@ -154,6 +166,31 @@ QModelIndexList CSVWorld::RegionMap::getMissingRegionCells() const
     return list;
 }
 
+CSMWorld::CellRectangle CSVWorld::RegionMap::getSelectedRectangle() const
+{
+    CSMWorld::CellRectangle result;
+    bool first = true;
+    for (const QModelIndex& index : selectionModel()->selectedIndexes())
+    {
+        const std::string id = model()->data(index, CSMWorld::RegionMap::Role_CellId).toString().toStdString();
+        const CSMWorld::CellCoordinates cell = CSMWorld::CellCoordinates::fromId(id).first;
+        if (first)
+        {
+            result.mX = cell.getX();
+            result.mY = cell.getY();
+            first = false;
+            continue;
+        }
+        const int maxX = std::max(result.mX + result.mWidth, cell.getX() + 1);
+        const int maxY = std::max(result.mY + result.mHeight, cell.getY() + 1);
+        result.mX = std::min(result.mX, cell.getX());
+        result.mY = std::min(result.mY, cell.getY());
+        result.mWidth = maxX - result.mX;
+        result.mHeight = maxY - result.mY;
+    }
+    return result;
+}
+
 void CSVWorld::RegionMap::setRegion(const std::string& regionId)
 {
     QModelIndexList selected = getSelectedCells();
@@ -222,6 +259,14 @@ CSVWorld::RegionMap::RegionMap(const CSMWorld::UniversalId& universalId, CSMDoc:
     mViewInTableAction = new QAction(tr("View Cells in Table"), this);
     connect(mViewInTableAction, &QAction::triggered, this, &RegionMap::viewInTable);
     addAction(mViewInTableAction);
+
+    mImportHeightmapAction = new QAction(tr("Import Heightmap..."), this);
+    connect(mImportHeightmapAction, &QAction::triggered, this, &RegionMap::importHeightmap);
+    addAction(mImportHeightmapAction);
+
+    mExportHeightmapAction = new QAction(tr("Export Heightmap..."), this);
+    connect(mExportHeightmapAction, &QAction::triggered, this, &RegionMap::exportHeightmap);
+    addAction(mExportHeightmapAction);
 
     setAcceptDrops(true);
 
@@ -311,6 +356,18 @@ void CSVWorld::RegionMap::view()
     emit editRequest(
         CSMWorld::UniversalId(CSMWorld::UniversalId::Type_Scene, ESM::Cell::sDefaultWorldspaceId.getValue()),
         hint.str());
+}
+
+void CSVWorld::RegionMap::importHeightmap()
+{
+    if (!mEditLock)
+        ImportHeightmapDialog(mDocument, getSelectedRectangle(), this).exec();
+}
+
+void CSVWorld::RegionMap::exportHeightmap()
+{
+    if (!mEditLock)
+        ExportHeightmapDialog(mDocument, getSelectedRectangle(), this).exec();
 }
 
 void CSVWorld::RegionMap::viewInTable()

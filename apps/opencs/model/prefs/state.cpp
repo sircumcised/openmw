@@ -291,6 +291,8 @@ void CSMPrefs::State::declare()
     declareShortcut(mValues->mKeyBindings.mDocumentWorldLandtextures, "Open Land Textures List");
     declareShortcut(mValues->mKeyBindings.mDocumentWorldPathgrid, "Open Pathgrid List");
     declareShortcut(mValues->mKeyBindings.mDocumentWorldRegionmap, "Open Region Map");
+    declareShortcut(mValues->mKeyBindings.mDocumentWorldImportHeightmap, "Import Heightmap");
+    declareShortcut(mValues->mKeyBindings.mDocumentWorldExportHeightmap, "Export Heightmap");
     declareShortcut(mValues->mKeyBindings.mDocumentMechanicsGlobals, "Open Global List");
     declareShortcut(mValues->mKeyBindings.mDocumentMechanicsGamesettings, "Open Game Settings");
     declareShortcut(mValues->mKeyBindings.mDocumentMechanicsScripts, "Open Script List");

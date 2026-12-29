@@ -153,6 +153,10 @@ namespace CSMWorld
             copy.getLandData()->mHeights[i] = values[i];
         }
 
+        const auto [min, max] = std::minmax_element(values.cbegin(), values.cend());
+        copy.getLandData()->mMinHeight = *min;
+        copy.getLandData()->mMaxHeight = *max;
+
         copy.mFlags |= Land::Flag_HeightsNormals;
 
         record.setModified(copy);

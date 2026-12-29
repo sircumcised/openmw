@@ -118,6 +118,8 @@ namespace CSMWorld
         void cellsInserted(const QModelIndex& parent, int start, int end);
 
         void cellsChanged(const QModelIndex& topLeft, const QModelIndex& bottomRight);
+
+        void landsChanged(const QModelIndex& topLeft, const QModelIndex& bottomRight);
     };
 }
 

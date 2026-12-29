@@ -388,6 +388,10 @@ namespace CSMPrefs
             "" };
         Settings::SettingValue<std::string> mDocumentWorldPathgrid{ mIndex, sName, "document-world-pathgrid", "" };
         Settings::SettingValue<std::string> mDocumentWorldRegionmap{ mIndex, sName, "document-world-regionmap", "" };
+        Settings::SettingValue<std::string> mDocumentWorldImportHeightmap{ mIndex, sName,
+            "document-world-importheightmap", "" };
+        Settings::SettingValue<std::string> mDocumentWorldExportHeightmap{ mIndex, sName,
+            "document-world-exportheightmap", "" };
         Settings::SettingValue<std::string> mDocumentMechanicsGlobals{ mIndex, sName, "document-mechanics-globals",
             "" };
         Settings::SettingValue<std::string> mDocumentMechanicsGamesettings{ mIndex, sName,

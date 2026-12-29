@@ -27,6 +27,7 @@ opencs_units (model/world
     refiddata refidadapterimp ref collectionbase refcollection columns infocollection tablemimedata cellcoordinates cellselection resources resourcesmanager scope
     pathgrid land nestedcollection nestedcoladapterimp nestedinfocollection
     idcompletionmanager metadata defaultgmsts infoselectwrapper commandmacro gamesettings
+    heightmap heightmapimage heightmapcommands
     )
 
 opencs_hdrs (model/world
@@ -70,7 +71,7 @@ opencs_units (view/world
     cellcreator pathgridcreator referenceablecreator startscriptcreator referencecreator scenesubview
     infocreator scriptedit dialoguesubview previewsubview regionmap dragrecordtable nestedtable
     dialoguespinbox recordbuttonbar tableeditidaction scripterrortable extendedcommandconfigurator
-    bodypartcreator landcreator tableheadermouseeventhandler
+    bodypartcreator landcreator tableheadermouseeventhandler heightmapdialog
     )
 
 opencs_units (view/world

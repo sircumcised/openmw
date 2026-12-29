@@ -22,6 +22,7 @@ namespace CSMDoc
 
 namespace CSMWorld
 {
+    struct CellRectangle;
     class UniversalId;
 }
 
@@ -39,6 +40,8 @@ namespace CSVWorld
         QAction* mUnsetRegionAction;
         QAction* mViewAction;
         QAction* mViewInTableAction;
+        QAction* mImportHeightmapAction;
+        QAction* mExportHeightmapAction;
         std::string mRegionId;
 
     private:
@@ -53,6 +56,9 @@ namespace CSVWorld
 
         QModelIndexList getMissingRegionCells() const;
         ///< Unselected cells within all regions that have at least one selected cell.
+
+        CSMWorld::CellRectangle getSelectedRectangle() const;
+        ///< Smallest rectangle around all selected cells.
 
         void setRegion(const std::string& regionId);
         ///< Set region Id of selected cells.
@@ -89,6 +95,10 @@ namespace CSVWorld
         void view();
 
         void viewInTable();
+
+        void importHeightmap();
+
+        void exportHeightmap();
     };
 }
 

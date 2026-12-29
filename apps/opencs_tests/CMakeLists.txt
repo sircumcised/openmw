@@ -3,6 +3,9 @@ file(GLOB OPENCS_TESTS_SRC_FILES
     model/doc/testgameview.cpp
     model/world/testdata.cpp
     model/world/testgamesettings.cpp
+    model/world/testheightmap.cpp
+    model/world/testheightmapcommands.cpp
+    model/world/testheightmapimage.cpp
     model/world/testinfocollection.cpp
     model/world/testlandtexturecommands.cpp
     model/world/testuniversalid.cpp

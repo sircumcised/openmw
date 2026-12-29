@@ -313,6 +313,10 @@ CSMWorld::RegionMap::RegionMap(Data& data)
     connect(cells, &QAbstractItemModel::rowsAboutToBeRemoved, this, &RegionMap::cellsAboutToBeRemoved);
     connect(cells, &QAbstractItemModel::rowsInserted, this, &RegionMap::cellsInserted);
     connect(cells, &QAbstractItemModel::dataChanged, this, &RegionMap::cellsChanged);
+
+    QAbstractItemModel* lands = data.getTableModel(UniversalId(UniversalId::Type_Lands));
+
+    connect(lands, &QAbstractItemModel::dataChanged, this, &RegionMap::landsChanged);
 }
 
 int CSMWorld::RegionMap::rowCount(const QModelIndex& parent) const
@@ -515,4 +519,14 @@ void CSMWorld::RegionMap::cellsChanged(const QModelIndex& topLeft, const QModelI
     // columns we are interested in. If not we can exit the function here and avoid all updating.
 
     addCells(topLeft.row(), bottomRight.row());
+}
+
+void CSMWorld::RegionMap::landsChanged(const QModelIndex& topLeft, const QModelIndex& bottomRight)
+{
+    for (int i = topLeft.row(); i <= bottomRight.row(); ++i)
+    {
+        const int cell = mData.getCells().searchId(mData.getLand().getId(i));
+        if (cell != -1)
+            addCells(cell, cell);
+    }
 }

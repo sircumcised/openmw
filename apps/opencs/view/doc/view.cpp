@@ -21,6 +21,7 @@
 #include "../../model/world/idtable.hpp"
 
 #include "../world/dialoguesubview.hpp"
+#include "../world/heightmapdialog.hpp"
 #include "../world/scenesubview.hpp"
 #include "../world/scriptsubview.hpp"
 #include "../world/subviews.hpp"
@@ -209,6 +210,18 @@ void CSVDoc::View::setupWorldMenu()
 
     QAction* regionMap = createMenuEntry(CSMWorld::UniversalId::Type_RegionMap, world, "document-world-regionmap");
     connect(regionMap, &QAction::triggered, this, &View::addRegionMapSubView);
+
+    world->addSeparator();
+
+    QAction* importHeightmap
+        = createMenuEntry("Import Heightmap...", ":land-heightmap", world, "document-world-importheightmap");
+    connect(importHeightmap, &QAction::triggered, this, &View::importHeightmap);
+    mEditingActions.push_back(importHeightmap);
+
+    QAction* exportHeightmap
+        = createMenuEntry("Export Heightmap...", ":land-heightmap", world, "document-world-exportheightmap");
+    connect(exportHeightmap, &QAction::triggered, this, &View::exportHeightmap);
+    mEditingActions.push_back(exportHeightmap);
 }
 
 void CSVDoc::View::setupMechanicsMenu()
@@ -918,6 +931,16 @@ void CSVDoc::View::addReferencesSubView()
 void CSVDoc::View::addRegionMapSubView()
 {
     addSubView(CSMWorld::UniversalId::Type_RegionMap);
+}
+
+void CSVDoc::View::importHeightmap()
+{
+    CSVWorld::ImportHeightmapDialog(*mDocument, CSMWorld::CellRectangle(), this).exec();
+}
+
+void CSVDoc::View::exportHeightmap()
+{
+    CSVWorld::ExportHeightmapDialog(*mDocument, CSMWorld::CellRectangle(), this).exec();
 }
 
 void CSVDoc::View::addFiltersSubView()
