@@ -24,6 +24,7 @@
 #include "referencecheck.hpp"
 #include "regioncheck.hpp"
 #include "reportmodel.hpp"
+#include "resultscriptcheck.hpp"
 #include "scriptcheck.hpp"
 #include "searchoperation.hpp"
 #include "skillcheck.hpp"
@@ -126,6 +127,8 @@ CSMDoc::OperationHolder* CSMTools::Tools::getVerifier()
             mData.getClasses(), mData.getFactions(), mData.getGmsts(), mData.getGlobals(), mData.getJournals(),
             mData.getRaces(), mData.getRegions(), mData.getTopics(), mData.getReferenceables().getDataSet(),
             mData.getResources(CSMWorld::UniversalId::Type_SoundsRes)));
+
+        mVerifierOperation->appendStage(new ResultScriptCheckStage(mData));
 
         mVerifierOperation->appendStage(new JournalCheckStage(mData.getJournals(), mData.getJournalInfos()));
 

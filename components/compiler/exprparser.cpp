@@ -195,9 +195,9 @@ namespace Compiler
         popOperator();
     }
 
-    int ExprParser::parseArguments(const std::string& arguments, Scanner& scanner)
+    int ExprParser::parseArguments(const std::string& arguments, Scanner& scanner, int command)
     {
-        return parseArguments(arguments, scanner, mCode);
+        return parseArguments(arguments, scanner, mCode, -1, false, command);
     }
 
     bool ExprParser::handleMemberAccess(const std::string& name)
@@ -328,6 +328,7 @@ namespace Compiler
             if (mExplicit.empty() && getContext().isId(ESM::RefId::stringRefId(name2)))
             {
                 mExplicit = std::move(name2);
+                mExplicitLoc = loc;
                 return true;
             }
 
@@ -410,7 +411,7 @@ namespace Compiler
                         start();
 
                         mTokenLoc = loc;
-                        int optionals = parseArguments(argumentType, scanner);
+                        int optionals = parseArguments(argumentType, scanner, keyword);
 
                         extensions->generateFunctionCode(keyword, mCode, mLiterals, mExplicit, optionals);
                         mOperands.push_back(returnType);
@@ -441,7 +442,7 @@ namespace Compiler
                 if (extensions->isFunction(keyword, returnType, argumentType, hasExplicit))
                 {
                     mTokenLoc = loc;
-                    int optionals = parseArguments(argumentType, scanner);
+                    int optionals = parseArguments(argumentType, scanner, keyword);
 
                     extensions->generateFunctionCode(keyword, mCode, mLiterals, "", optionals);
                     mOperands.push_back(returnType);
@@ -474,6 +475,7 @@ namespace Compiler
 
             if (!mRefOp && code == Scanner::S_ref)
             {
+                getContext().checkReference(mExplicit, mExplicitLoc, getErrorHandler());
                 mRefOp = true;
                 return true;
             }
@@ -635,10 +637,11 @@ namespace Compiler
     }
 
     int ExprParser::parseArguments(const std::string& arguments, Scanner& scanner,
-        std::vector<Interpreter::Type_Code>& code, int ignoreKeyword, bool expectNames)
+        std::vector<Interpreter::Type_Code>& code, int ignoreKeyword, bool expectNames, int command)
     {
         bool optional = false;
         int optionalCount = 0;
+        int index = -1;
 
         ExprParser parser(getErrorHandler(), getContext(), mLocals, mLiterals, true);
         StringParser stringParser(getErrorHandler(), getContext(), mLiterals);
@@ -649,6 +652,9 @@ namespace Compiler
 
         for (char argument : arguments)
         {
+            if (argument != '/')
+                ++index;
+
             if (argument == '/')
             {
                 optional = true;
@@ -676,6 +682,10 @@ namespace Compiler
                     stringParser.append(tmp);
 
                     stack.push(tmp);
+
+                    if (command != 0)
+                        getContext().checkArgument(
+                            command, index, stringParser.getValue(), stringParser.getTokenLoc(), getErrorHandler());
 
                     if (optional)
                         ++optionalCount;

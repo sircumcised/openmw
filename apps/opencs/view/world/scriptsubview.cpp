@@ -158,6 +158,13 @@ CSVWorld::ScriptSubView::ScriptSubView(const CSMWorld::UniversalId& id, CSMDoc::
     mCompileDelay->setSingleShot(true);
     connect(mCompileDelay, &QTimer::timeout, this, &ScriptSubView::updateRequest);
 
+    connect(&document.getData(), &CSMWorld::Data::idListChanged, this, &ScriptSubView::idsChanged);
+    // The script can name a cell by its name, its region or the default name.
+    for (const CSMWorld::UniversalId::Type type : { CSMWorld::UniversalId::Type_Cells,
+             CSMWorld::UniversalId::Type_Regions, CSMWorld::UniversalId::Type_Gmsts })
+        connect(document.getData().getTableModel(type), &QAbstractItemModel::dataChanged, this,
+            &ScriptSubView::idsChanged);
+
     updateDeletedState();
 
     connect(&CSMPrefs::State::get(), &CSMPrefs::State::settingChanged, this, &ScriptSubView::settingChanged);
@@ -188,7 +195,7 @@ void CSVWorld::ScriptSubView::settingChanged(const CSMPrefs::Setting* setting)
     {
         mCompileDelay->setInterval(setting->toInt());
     }
-    else if (*setting == "Scripts/warnings")
+    else if (*setting == "Scripts/warnings" || *setting == "Scripts/check-ids")
         recompile();
 }
 
@@ -365,6 +372,12 @@ void CSVWorld::ScriptSubView::highlightError(int line, int column)
 
     mEditor->setFocus();
     mEditor->setTextCursor(cursor);
+}
+
+void CSVWorld::ScriptSubView::idsChanged()
+{
+    mErrors->invalidateIds();
+    recompile();
 }
 
 void CSVWorld::ScriptSubView::updateRequest()

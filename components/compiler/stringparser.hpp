@@ -19,6 +19,7 @@ namespace Compiler
         bool mSmashCase;
         TokenLoc mTokenLoc;
         bool mDiscard;
+        std::string mValue;
 
     public:
         StringParser(ErrorHandler& errorHandler, const Context& context, Literals& literals);
@@ -47,6 +48,9 @@ namespace Compiler
         /// Returns TokenLoc object for string. If no string has been parsed, the TokenLoc
         /// object will be default initialised.
         const TokenLoc& getTokenLoc() const;
+
+        /// Returns the string that has been parsed, without quotes and with its original case.
+        const std::string& getValue() const { return mValue; }
 
         /// If parsing a string, do not add it to the literal table and do not create code
         /// for it.

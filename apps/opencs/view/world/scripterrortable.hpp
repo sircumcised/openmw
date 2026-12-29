@@ -5,16 +5,10 @@
 
 #include <string>
 
-#include <components/compiler/errorhandler.hpp>
 #include <components/compiler/extensions.hpp>
 
 #include "../../model/doc/messages.hpp"
 #include "../../model/world/scriptcontext.hpp"
-
-namespace Compiler
-{
-    struct TokenLoc;
-}
 
 namespace CSMDoc
 {
@@ -28,22 +22,15 @@ namespace CSMPrefs
 
 namespace CSVWorld
 {
-    class ScriptErrorTable : public QTableWidget, private Compiler::ErrorHandler
+    class ScriptErrorTable : public QTableWidget
     {
         Q_OBJECT
 
         Compiler::Extensions mExtensions;
         CSMWorld::ScriptContext mContext;
-
-        void report(const std::string& message, const Compiler::TokenLoc& loc, Type type) override;
-        ///< Report error to the user.
-
-        void report(const std::string& message, Type type) override;
-        ///< Report a file related error
+        int mWarningsMode = 1;
 
         void addMessage(const std::string& message, CSMDoc::Message::Severity severity, int line = -1, int column = -1);
-
-        void setWarningsMode(const std::string& value);
 
     public:
         ScriptErrorTable(const CSMDoc::Document& document, QWidget* parent = nullptr);
@@ -56,6 +43,9 @@ namespace CSVWorld
         ///
         /// \return Were there any locals that needed clearing?
         bool clearLocals(const std::string& script);
+
+        /// Forget all IDs and names of cells.
+        void invalidateIds();
 
     private slots:
 

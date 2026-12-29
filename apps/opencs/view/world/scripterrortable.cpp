@@ -1,8 +1,5 @@
 #include "scripterrortable.hpp"
 
-#include <exception>
-#include <sstream>
-
 #include <QHeaderView>
 
 #include <apps/opencs/model/doc/messages.hpp>
@@ -10,33 +7,13 @@
 #include <apps/opencs/model/prefs/setting.hpp>
 #include <apps/opencs/model/world/scriptcontext.hpp>
 
-#include <components/compiler/exception.hpp>
 #include <components/compiler/extensions0.hpp>
-#include <components/compiler/fileparser.hpp>
-#include <components/compiler/scanner.hpp>
-#include <components/compiler/tokenloc.hpp>
 
 #include "../../model/doc/document.hpp"
 
 #include "../../model/prefs/state.hpp"
 
-void CSVWorld::ScriptErrorTable::report(const std::string& message, const Compiler::TokenLoc& loc, Type type)
-{
-    std::ostringstream stream;
-    stream << message << " (" << loc.mLiteral << ")";
-
-    addMessage(stream.str(),
-        type == Compiler::ErrorHandler::WarningMessage ? CSMDoc::Message::Severity_Warning
-                                                       : CSMDoc::Message::Severity_Error,
-        loc.mLine, loc.mColumn - static_cast<int>(loc.mLiteral.length()));
-}
-
-void CSVWorld::ScriptErrorTable::report(const std::string& message, Type type)
-{
-    addMessage(message,
-        type == Compiler::ErrorHandler::WarningMessage ? CSMDoc::Message::Severity_Warning
-                                                       : CSMDoc::Message::Severity_Error);
-}
+#include "../../model/tools/scriptcompiler.hpp"
 
 void CSVWorld::ScriptErrorTable::addMessage(
     const std::string& message, CSMDoc::Message::Severity severity, int line, int column)
@@ -75,16 +52,6 @@ void CSVWorld::ScriptErrorTable::addMessage(
     setItem(row, 2, messageItem);
 }
 
-void CSVWorld::ScriptErrorTable::setWarningsMode(const std::string& value)
-{
-    if (value == "Ignore")
-        Compiler::ErrorHandler::setWarningsMode(0);
-    else if (value == "Normal")
-        Compiler::ErrorHandler::setWarningsMode(1);
-    else if (value == "Strict")
-        Compiler::ErrorHandler::setWarningsMode(2);
-}
-
 CSVWorld::ScriptErrorTable::ScriptErrorTable(const CSMDoc::Document& document, QWidget* parent)
     : QTableWidget(parent)
     , mContext(document.getData())
@@ -117,24 +84,8 @@ void CSVWorld::ScriptErrorTable::update(const std::string& source)
 {
     clear();
 
-    try
-    {
-        std::istringstream input(source);
-
-        Compiler::Scanner scanner(*this, input, mContext.getExtensions());
-
-        Compiler::FileParser parser(*this, mContext);
-
-        scanner.scan(parser);
-    }
-    catch (const Compiler::SourceException&)
-    {
-        // error has already been reported via error handler
-    }
-    catch (const std::exception& error)
-    {
-        addMessage(error.what(), CSMDoc::Message::Severity_SeriousError);
-    }
+    for (const CSMTools::ScriptMessage& message : CSMTools::compileScript(source, mContext, mWarningsMode))
+        addMessage(message.mText, message.mSeverity, message.mLine, message.mColumn);
 }
 
 void CSVWorld::ScriptErrorTable::clear()
@@ -147,10 +98,17 @@ bool CSVWorld::ScriptErrorTable::clearLocals(const std::string& script)
     return mContext.clearLocals(script);
 }
 
+void CSVWorld::ScriptErrorTable::invalidateIds()
+{
+    mContext.invalidateIds();
+}
+
 void CSVWorld::ScriptErrorTable::settingChanged(const CSMPrefs::Setting* setting)
 {
     if (*setting == "Scripts/warnings")
-        setWarningsMode(setting->toString());
+        mWarningsMode = CSMTools::getWarningsMode(setting->toString());
+    else if (*setting == "Scripts/check-ids")
+        mContext.setCheckIds(setting->isTrue());
 }
 
 void CSVWorld::ScriptErrorTable::cellClicked(int row, int column)

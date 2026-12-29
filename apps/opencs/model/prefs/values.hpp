@@ -207,6 +207,7 @@ namespace CSMPrefs
         Settings::SettingValue<bool> mMonoFont{ mIndex, sName, "mono-font", true };
         Settings::SettingValue<int> mTabWidth{ mIndex, sName, "tab-width", 4 };
         EnumSettingValue mWarnings{ mIndex, sName, "warnings", sWarningValues, 1 };
+        Settings::SettingValue<bool> mCheckIds{ mIndex, sName, "check-ids", true };
         Settings::SettingValue<bool> mToolbar{ mIndex, sName, "toolbar", true };
         Settings::SettingValue<int> mCompileDelay{ mIndex, sName, "compile-delay", 100 };
         Settings::SettingValue<int> mErrorHeight{ mIndex, sName, "error-height", 100 };

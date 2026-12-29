@@ -1,7 +1,5 @@
 #include "scriptcheck.hpp"
 
-#include <exception>
-#include <sstream>
 #include <string>
 
 #include <apps/opencs/model/doc/messages.hpp>
@@ -12,11 +10,7 @@
 #include <apps/opencs/model/world/scriptcontext.hpp>
 #include <apps/opencs/model/world/universalid.hpp>
 
-#include <components/compiler/exception.hpp>
 #include <components/compiler/extensions0.hpp>
-#include <components/compiler/fileparser.hpp>
-#include <components/compiler/scanner.hpp>
-#include <components/compiler/tokenloc.hpp>
 #include <components/esm3/loadscpt.hpp>
 
 #include "../doc/document.hpp"
@@ -25,77 +19,25 @@
 
 #include "../prefs/state.hpp"
 
-CSMDoc::Message::Severity CSMTools::ScriptCheckStage::getSeverity(Type type)
-{
-    switch (type)
-    {
-        case WarningMessage:
-            return CSMDoc::Message::Severity_Warning;
-        case ErrorMessage:
-            return CSMDoc::Message::Severity_Error;
-    }
-
-    return CSMDoc::Message::Severity_SeriousError;
-}
-
-void CSMTools::ScriptCheckStage::report(const std::string& message, const Compiler::TokenLoc& loc, Type type)
-{
-    std::ostringstream stream;
-
-    CSMWorld::UniversalId id(CSMWorld::UniversalId::Type_Script, mId);
-
-    stream << message << " (" << loc.mLiteral << ")"
-           << " @ line " << loc.mLine + 1 << ", column " << loc.mColumn;
-
-    std::ostringstream hintStream;
-
-    hintStream << "l:" << loc.mLine + 1 << " " << loc.mColumn;
-
-    mMessages->add(id, stream.str(), hintStream.str(), getSeverity(type));
-}
-
-void CSMTools::ScriptCheckStage::report(const std::string& message, Type type)
-{
-    CSMWorld::UniversalId id(CSMWorld::UniversalId::Type_Script, mId);
-
-    std::ostringstream stream;
-    stream << message;
-
-    mMessages->add(id, stream.str(), "", getSeverity(type));
-}
+#include "scriptcompiler.hpp"
 
 CSMTools::ScriptCheckStage::ScriptCheckStage(const CSMDoc::Document& document)
     : mDocument(document)
     , mContext(document.getData())
-    , mMessages(nullptr)
-    , mWarningMode(Mode_Ignore)
+    , mWarningsMode(1)
+    , mIgnoreBaseRecords(false)
 {
-    /// \todo add an option to configure warning mode
-    setWarningsMode(0);
-
     Compiler::registerExtensions(mExtensions);
     mContext.setExtensions(&mExtensions);
-
-    mIgnoreBaseRecords = false;
 }
 
 int CSMTools::ScriptCheckStage::setup()
 {
-    std::string warnings = CSMPrefs::get()["Scripts"]["warnings"].toString();
-
-    if (warnings == "Ignore")
-        mWarningMode = Mode_Ignore;
-    else if (warnings == "Normal")
-        mWarningMode = Mode_Normal;
-    else if (warnings == "Strict")
-        mWarningMode = Mode_Strict;
+    mWarningsMode = getWarningsMode(CSMPrefs::get()["Scripts"]["warnings"].toString());
+    mIgnoreBaseRecords = CSMPrefs::get()["Reports"]["ignore-base-records"].isTrue();
 
     mContext.clear();
-    mMessages = nullptr;
-    mId = ESM::RefId();
-    Compiler::ErrorHandler::reset();
-
-    mIgnoreBaseRecords = CSMPrefs::get()["Reports"]["ignore-base-records"].isTrue();
+    mContext.setCheckIds(CSMPrefs::get()["Scripts"]["check-ids"].isTrue());
 
     return mDocument.getData().getScripts().getSize();
 }
@@ -104,51 +46,18 @@ void CSMTools::ScriptCheckStage::perform(int stage, CSMDoc::Messages& messages)
 {
     const CSMWorld::Record<ESM::Script>& record = mDocument.getData().getScripts().getRecord(stage);
 
-    mId = mDocument.getData().getScripts().getId(stage);
-
     // Skip "Base" records (setting!) and "Deleted" records
     if ((mIgnoreBaseRecords && record.mState == CSMWorld::RecordBase::State_BaseOnly) || record.isDeleted())
         return;
 
-    mMessages = &messages;
+    const CSMWorld::UniversalId id(CSMWorld::UniversalId::Type_Script, mDocument.getData().getScripts().getId(stage));
 
-    switch (mWarningMode)
+    for (const ScriptMessage& message : compileScript(record.get().mScriptText, mContext, mWarningsMode))
     {
-        case Mode_Ignore:
-            setWarningsMode(0);
-            break;
-        case Mode_Normal:
-            setWarningsMode(1);
-            break;
-        case Mode_Strict:
-            setWarningsMode(2);
-            break;
+        // The script window counts lines from 0.
+        const std::string hint = message.mLine < 0
+            ? std::string()
+            : "l:" + std::to_string(message.mLine) + " " + std::to_string(message.mColumn);
+        messages.add(id, describe(message), hint, message.mSeverity);
     }
-
-    try
-    {
-        mFile = record.get().mId.getRefIdString();
-        std::istringstream input(record.get().mScriptText);
-
-        Compiler::Scanner scanner(*this, input, mContext.getExtensions());
-
-        Compiler::FileParser parser(*this, mContext);
-
-        scanner.scan(parser);
-    }
-    catch (const Compiler::SourceException&)
-    {
-        // error has already been reported via error handler
-    }
-    catch (const std::exception& error)
-    {
-        CSMWorld::UniversalId id(CSMWorld::UniversalId::Type_Script, mId);
-
-        std::ostringstream stream;
-        stream << error.what();
-
-        messages.add(id, stream.str(), "", CSMDoc::Message::Severity_SeriousError);
-    }
-
-    mMessages = nullptr;
 }

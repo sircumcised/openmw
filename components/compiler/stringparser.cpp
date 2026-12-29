@@ -24,6 +24,7 @@ namespace Compiler
     {
         start();
         mTokenLoc = loc;
+        mValue = name;
 
         if (!mDiscard)
         {
@@ -85,6 +86,7 @@ namespace Compiler
         mSmashCase = false;
         mTokenLoc = TokenLoc();
         mDiscard = false;
+        mValue.clear();
         Parser::reset();
     }
 

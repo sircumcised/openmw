@@ -115,6 +115,8 @@ void CSMPrefs::State::declare()
         .setTooltip("Number of characters for tab width")
         .setRange(1, 10);
     declareEnum(mValues->mScripts.mWarnings, "Warning Mode");
+    declareBool(mValues->mScripts.mCheckIds, "Check IDs")
+        .setTooltip("Report items, spells, cells and other IDs in scripts that do not exist.");
     declareBool(mValues->mScripts.mToolbar, "Show Toolbar");
     declareInt(mValues->mScripts.mCompileDelay, "Source Error Update Delay (ms)").setRange(0, 10000);
     declareInt(mValues->mScripts.mErrorHeight, "Initial Error Panel Height").setRange(100, 10000);

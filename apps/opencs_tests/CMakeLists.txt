@@ -1,6 +1,7 @@
 file(GLOB OPENCS_TESTS_SRC_FILES
     main.cpp
     model/doc/testgameview.cpp
+    model/tools/testscriptcompiler.cpp
     model/world/testdata.cpp
     model/world/testgamesettings.cpp
     model/world/testheightmap.cpp

@@ -183,6 +183,7 @@ namespace Compiler
         {
             mState = PotentialExplicitState;
             mExplicit = Misc::StringUtils::lowerCase(name);
+            mExplicitLoc = loc;
             return true;
         }
 
@@ -276,7 +277,7 @@ namespace Compiler
                     }
 
                     std::vector<Interpreter::Type_Code> code;
-                    int optionals = mExprParser.parseArguments(argumentType, scanner, code, keyword);
+                    int optionals = mExprParser.parseArguments(argumentType, scanner, code, keyword, false, keyword);
                     mCode.insert(mCode.end(), code.begin(), code.end());
                     extensions->generateInstructionCode(keyword, mCode, mLiterals, mExplicit, optionals);
 
@@ -304,7 +305,7 @@ namespace Compiler
                     else
                     {
                         std::vector<Interpreter::Type_Code> code;
-                        int optionals = mExprParser.parseArguments(argumentType, scanner, code, keyword);
+                        int optionals = mExprParser.parseArguments(argumentType, scanner, code, keyword, false, keyword);
                         mCode.insert(mCode.end(), code.begin(), code.end());
                         extensions->generateFunctionCode(keyword, mCode, mLiterals, mExplicit, optionals);
 
@@ -446,6 +447,7 @@ namespace Compiler
 
         if (code == Scanner::S_ref && mState == PotentialExplicitState)
         {
+            getContext().checkReference(mExplicit, mExplicitLoc, getErrorHandler());
             mState = ExplicitState;
             return true;
         }

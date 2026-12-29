@@ -9,7 +9,9 @@ namespace ESM
 
 namespace Compiler
 {
+    class ErrorHandler;
     class Extensions;
+    struct TokenLoc;
 
     class Context
     {
@@ -41,6 +43,17 @@ namespace Compiler
 
         virtual bool isId(const ESM::RefId& name) const = 0;
         ///< Does \a name match an ID, that can be referenced?
+
+        /// Called for every text argument of a command, to report values that do not exist. Does nothing by default.
+        /// \param command Keyword code of the instruction or function
+        /// \param index Position of the argument, starting at 0
+        virtual void checkArgument(
+            int command, int index, const std::string& value, const TokenLoc& loc, ErrorHandler& errorHandler) const
+        {
+        }
+
+        /// Called for every explicit reference ("id"->command). Does nothing by default.
+        virtual void checkReference(const std::string& id, const TokenLoc& loc, ErrorHandler& errorHandler) const {}
     };
 }
 

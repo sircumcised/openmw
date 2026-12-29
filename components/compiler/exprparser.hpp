@@ -25,6 +25,7 @@ namespace Compiler
         bool mFirst;
         bool mArgument;
         std::string mExplicit;
+        TokenLoc mExplicitLoc;
         bool mRefOp;
         bool mMemberOp;
 
@@ -52,7 +53,7 @@ namespace Compiler
 
         void close();
 
-        int parseArguments(const std::string& arguments, Scanner& scanner);
+        int parseArguments(const std::string& arguments, Scanner& scanner, int command);
 
         bool handleMemberAccess(const std::string& name);
 
@@ -94,12 +95,13 @@ namespace Compiler
         /// \return Type ('l': integer, 'f': float)
 
         int parseArguments(const std::string& arguments, Scanner& scanner, std::vector<Interpreter::Type_Code>& code,
-            int ignoreKeyword = -1, bool expectNames = false);
+            int ignoreKeyword = -1, bool expectNames = false, int command = 0);
         ///< Parse sequence of arguments specified by \a arguments.
         /// \param arguments Uses ScriptArgs typedef
         /// \see Compiler::ScriptArgs
         /// \param invert Store arguments in reverted order.
         /// \param ignoreKeyword A keyword that is seen as junk
+        /// \param command Keyword code of the command that the arguments belong to (0: none)
         /// \return number of optional arguments
 
         const TokenLoc& getTokenLoc() const;

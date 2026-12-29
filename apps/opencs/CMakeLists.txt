@@ -23,7 +23,7 @@ opencs_units (model/world
 
 
 opencs_units (model/world
-    universalid commands columnbase columnimp scriptcontext refidcollection
+    universalid commands columnbase columnimp scriptcontext scriptarguments refidcollection
     refiddata refidadapterimp ref collectionbase refcollection columns infocollection tablemimedata cellcoordinates cellselection resources resourcesmanager scope
     pathgrid land nestedcollection nestedcoladapterimp nestedinfocollection
     idcompletionmanager metadata defaultgmsts infoselectwrapper commandmacro gamesettings
@@ -44,6 +44,7 @@ opencs_units (model/tools
     birthsigncheck spellcheck referencecheck referenceablecheck scriptcheck bodypartcheck
     startscriptcheck search searchoperation searchstage pathgridcheck soundgencheck magiceffectcheck
     mergestages gmstcheck topicinfocheck journalcheck enchantmentcheck effectlistcheck
+    scriptcompiler resultscriptcheck
     )
 
 opencs_hdrs (model/tools

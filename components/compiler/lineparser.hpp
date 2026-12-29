@@ -46,6 +46,7 @@ namespace Compiler
         std::vector<std::string> mPotentialButtons;
         unsigned int mNumButtons{ 0 };
         std::string mExplicit;
+        TokenLoc mExplicitLoc;
         char mType;
         ExprParser mExprParser;
         bool mAllowExpression;

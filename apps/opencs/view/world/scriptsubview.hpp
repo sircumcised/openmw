@@ -98,6 +98,8 @@ namespace CSVWorld
         void highlightError(int line, int column);
 
         void updateRequest();
+
+        void idsChanged();
     };
 }
 
