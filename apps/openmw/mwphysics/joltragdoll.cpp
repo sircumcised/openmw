@@ -119,6 +119,19 @@ namespace MWPhysics
                 p = axis.GetNormalizedPerpendicular();
             return p.Normalized();
         }
+
+        // Axis about which the elbow or knee turns: a positive turn swings a hanging segment forward. A bent limb shows
+        // its own axis, a nearly straight one takes the actor's right, or the axis that swings it forward when the limb
+        // itself points sideways.
+        JPH::Vec3 hingeAxis(JPH::Vec3 upper, JPH::Vec3 lower, bool elbow, JPH::Vec3 right, JPH::Vec3 forward)
+        {
+            const JPH::Vec3 axis = elbow ? upper.Cross(lower) : lower.Cross(upper);
+            if (axis.Length() > std::sin(15.f * sDeg) || upper.Dot(lower) < 0.f)
+                return safeNormal(axis, perpendicular(upper, right));
+            if (std::abs(upper.Dot(right)) < 0.8f)
+                return perpendicular(upper, right);
+            return upper.Cross(forward).Normalized();
+        }
     }
 
     RagdollBuild makeRagdoll(const std::vector<RagdollBone>& bones, float massKg, JPH::ObjectLayer layer)
@@ -290,9 +303,17 @@ namespace MWPhysics
                 JPH::Ref<JPH::HingeConstraintSettings> hinge = new JPH::HingeConstraintSettings;
                 hinge->mMotorSettings = motor;
                 hinge->mPoint1 = hinge->mPoint2 = at;
-                hinge->mHingeAxis1 = hinge->mHingeAxis2 = right;
-                hinge->mNormalAxis1 = hinge->mNormalAxis2 = perpendicular(right, twist);
-                // Positive turn about `right` swings a hanging segment forward: elbows bend forward, knees back
+                // Each body's normal axis follows its own segment, so angle 0 is a straight limb and the limits do not
+                // depend on the pose the ragdoll starts from
+                const int upperPart = sParts[i].mParent;
+                const JPH::Vec3 upper = safeNormal(b[upperPart] - a[upperPart], -up);
+                const JPH::Vec3 axis = hingeAxis(upper, twist, kind == Joint::Elbow, right, forward);
+                hinge->mHingeAxis1 = hinge->mHingeAxis2 = axis;
+                hinge->mNormalAxis1 = perpendicular(axis, upper);
+                hinge->mNormalAxis2 = perpendicular(axis, twist);
+                const float start = std::atan2(
+                    hinge->mNormalAxis1.Cross(hinge->mNormalAxis2).Dot(axis), hinge->mNormalAxis1.Dot(hinge->mNormalAxis2));
+                // Elbows bend forward, knees back
                 if (kind == Joint::Elbow)
                 {
                     hinge->mLimitsMin = -3.f * sDeg;
@@ -303,11 +324,18 @@ namespace MWPhysics
                     hinge->mLimitsMin = -150.f * sDeg;
                     hinge->mLimitsMax = 3.f * sDeg;
                 }
+                // An animation past the limits keeps its pose instead of snapping back
+                hinge->mLimitsMin = std::min(hinge->mLimitsMin, start);
+                hinge->mLimitsMax = std::max(hinge->mLimitsMax, start);
                 part.mToParent = hinge;
                 continue;
             }
 
+            // `cone` limits the swing towards the side, `plane` the swing in the plane of `planeAxis`. The range is
+            // centred on the starting pose, except for the hip.
             float cone = 25.f, plane = 25.f, twistLimit = 20.f;
+            JPH::Vec3 centre = twist;
+            JPH::Vec3 planeAxis = perpendicular(twist, right);
             switch (kind)
             {
                 case Joint::Neck:
@@ -315,9 +343,16 @@ namespace MWPhysics
                     twistLimit = 30.f;
                     break;
                 case Joint::Shoulder:
-                case Joint::Hip:
                     cone = plane = 80.f;
                     twistLimit = 45.f;
+                    break;
+                case Joint::Hip:
+                    // 30 degrees behind the body to 110 in front of it, 45 to each side
+                    cone = 45.f;
+                    plane = 70.f;
+                    twistLimit = 45.f;
+                    centre = -up * std::cos(40.f * sDeg) + forward * std::sin(40.f * sDeg);
+                    planeAxis = perpendicular(centre, forward);
                     break;
                 case Joint::Wrist:
                     cone = plane = 40.f;
@@ -333,8 +368,20 @@ namespace MWPhysics
             JPH::Ref<JPH::SwingTwistConstraintSettings> swing = new JPH::SwingTwistConstraintSettings;
             swing->mSwingMotorSettings = swing->mTwistMotorSettings = motor;
             swing->mPosition1 = swing->mPosition2 = at;
-            swing->mTwistAxis1 = swing->mTwistAxis2 = twist;
-            swing->mPlaneAxis1 = swing->mPlaneAxis2 = perpendicular(twist, right);
+            swing->mTwistAxis1 = centre;
+            swing->mTwistAxis2 = twist;
+            swing->mPlaneAxis1 = planeAxis;
+            swing->mPlaneAxis2 = (JPH::Quat::sFromTo(centre, twist) * planeAxis).Normalized();
+            // A starting pose outside the range widens it: the joint must not snap back
+            const float swung = std::acos(std::clamp(centre.Dot(twist), -1.f, 1.f)) / sDeg;
+            const JPH::Vec3 towards = safeNormal(twist - centre * centre.Dot(twist), JPH::Vec3::sZero());
+            const float used = std::hypot(
+                swung * towards.Dot(planeAxis) / plane, swung * towards.Dot(centre.Cross(planeAxis)) / cone);
+            if (used > 1.f)
+            {
+                cone = std::min(cone * used * 1.02f, 179.f);
+                plane = std::min(plane * used * 1.02f, 179.f);
+            }
             swing->mNormalHalfConeAngle = cone * sDeg;
             swing->mPlaneHalfConeAngle = plane * sDeg;
             swing->mTwistMinAngle = -twistLimit * sDeg;
