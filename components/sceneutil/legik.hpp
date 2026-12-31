@@ -30,7 +30,8 @@ namespace SceneUtil::LegIk
     double softReach(double distance, double current, double length);
 
     /// Unit direction, perpendicular to the hip-ankle line, in which the knee bends. It is the bend of the current
-    /// pose; near full extension it turns to `forward`, and a knee bent backwards never counts.
+    /// pose; near full extension it turns to `forward`, and a knee bent backwards does not count. A knee bent by more
+    /// than 15% of the leg's length keeps its side whatever `forward` says.
     osg::Vec3d bendDirection(const Leg& leg, const osg::Vec3d& forward);
 
     /// Moves the ankle to `goal` (or as near as the leg allows) and keeps the bend plane of the current pose.

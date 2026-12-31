@@ -109,6 +109,33 @@ namespace
         }
     }
 
+    TEST(SceneUtilLegIkTest, aBentKneeIgnoresToesThatPointBack)
+    {
+        // The left leg in the air of a running stride: the toes point down and slightly back
+        const Leg leg{ osg::Vec3d(0, 0, 66), osg::Vec3d(0, 18, 38), osg::Vec3d(0, -8, 14) };
+        const Solution s = solve(leg, leg.mAnkle + osg::Vec3d(0, 0, 1), osg::Vec3d(0.02, -1, 0));
+        EXPECT_GT(s.mKnee.y(), 10.0);
+        EXPECT_LT(std::abs(s.mKnee.x()), 1.0);
+    }
+
+    TEST(SceneUtilLegIkTest, theBendDirectionDoesNotJumpWhileAKneeBehindTheToesBends)
+    {
+        // The knee goes out at 135 degrees from `forward`
+        const auto bend = [](double aside) {
+            const osg::Vec3d out = osg::Vec3d(1, -1, 0) * (aside / std::sqrt(2.0));
+            return bendDirection(
+                Leg{ osg::Vec3d(0, 0, 66), osg::Vec3d(0, 0, 38) + out, osg::Vec3d(0, 0, 4) }, sForward);
+        };
+        osg::Vec3d last = bend(0.0);
+        for (double aside = 0.0; aside < 25.0; aside += 0.01)
+        {
+            const osg::Vec3d now = bend(aside);
+            EXPECT_LT((now - last).length(), 0.02) << "aside " << aside;
+            last = now;
+        }
+        EXPECT_GT(last * osg::Vec3d(1, -1, 0), 1.4);
+    }
+
     TEST(SceneUtilLegIkTest, theBendDirectionDoesNotJumpWhileTheAnimatedKneeCrossesStraight)
     {
         osg::Vec3d last = bendDirection(makeLeg(0.1, 0.3), osg::Vec3d(0.2, 1, 0));
