@@ -145,6 +145,7 @@ namespace MWRender
         /// A relative factor (0-1) that decides if and how much the skeleton should be pitched
         /// to indicate the facing orientation of the character.
         void setPitchFactor(float factor) override { mPitchFactor = factor; }
+        bool acceptsBoneCorrections() const override { return mViewMode == VM_Normal; } // NerevarMoon
 
         bool getWeaponsShown() const override { return mShowWeapons; }
         void showWeapons(bool showWeapon) override;

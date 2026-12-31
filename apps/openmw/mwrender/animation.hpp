@@ -4,6 +4,7 @@
 #include "animationpriority.hpp"
 #include "animblendcontroller.hpp"
 #include "blendmask.hpp"
+#include "bonecorrection.hpp"
 #include "bonegroup.hpp"
 #include "dismember.hpp"
 #include "ragdollpose.hpp"
@@ -242,6 +243,29 @@ namespace MWRender
         float mBodyPitchRadians;
 
         osg::ref_ptr<RotateController> addRotateController(std::string_view bone);
+
+        // NerevarMoon bone corrections: Lua bone overrides, pelvis drop and leg IK. What the script asked for is kept
+        // across skeleton changes, the controllers belong to the current skeleton. All of them are put in the callback
+        // chains by addControllers(), after every resetActiveGroups().
+        struct BoneOverride
+        {
+            osg::Quat mRotation;
+            osg::Vec3f mOffset;
+            osg::ref_ptr<BoneOverrideController> mController;
+        };
+        std::map<std::string, BoneOverride, std::less<>> mBoneOverrides;
+        std::optional<LegIkGoals> mLegIk;
+        osg::ref_ptr<BoneOverrideController> mPelvisDropController;
+        osg::ref_ptr<LegIkController> mLegIkControllers[2];
+        float mLegIkFade = 1.f; // 0 while a ragdoll, a getup, a fall or a locked lower body owns the legs
+        void addBoneCorrections();
+        bool addBoneOverrideController(
+            std::string_view bone, osg::Node* space, osg::ref_ptr<BoneOverrideController>& controller);
+        void dropBoneOverrideController(std::string_view bone, osg::ref_ptr<BoneOverrideController>& controller);
+        void updateLegIk();
+        void updateLegIkFade(float duration);
+        /// False for a skeleton the corrections are not meant for (first person arms).
+        virtual bool acceptsBoneCorrections() const { return true; }
 
         mutable std::map<std::string, osg::observer_ptr<const osg::Node>, std::less<>> mExtraNodes; // NerevarMoon
 
@@ -496,6 +520,16 @@ namespace MWRender
         /// NerevarMoon: world transform of a bone as left by the last update traversal.
         /// Reads only node matrices, so it is safe from the Lua thread while the frame is being drawn.
         std::optional<osg::Matrixf> getBoneWorldTransform(std::string_view bone) const;
+
+        /// NerevarMoon: rotation and offset on top of the animation of a bone, in the actor's local space (+Y forward).
+        /// Kept until cleared, across animation and skeleton changes. No effect while the bone has no animation.
+        void setBoneOverride(std::string_view bone, const osg::Quat& rotation, const osg::Vec3f& offset);
+        void clearBoneOverride(std::string_view bone);
+        void clearBoneOverrides();
+        /// NerevarMoon: leg IK and pelvis drop, solved in every update traversal; nullopt switches them off.
+        void setLegIk(const std::optional<LegIkGoals>& goals);
+        /// Left (0) or right (1) foot; nullopt while the leg IK is off or not solved yet.
+        std::optional<FootState> getFootState(int side) const;
 
         MWWorld::MovementDirectionFlags getSupportedMovementDirections(
             std::span<const std::string_view> prefixes) const;

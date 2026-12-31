@@ -1202,6 +1202,7 @@ namespace MWRender
         }
 
         addControllers();
+        addBoneCorrections();
 
         // NerevarMoon getup: the blend reads what the controllers wrote, so it stays last in each bone's chain;
         // dismemberment holds overwrite the controllers, so they stay last too
@@ -1466,6 +1467,13 @@ namespace MWRender
                     osg::Quat(mHeadPitchRadians, osg::Vec3f(1, 0, 0)) * osg::Quat(yaw, osg::Vec3f(0, 0, 1)));
         }
 
+        // NerevarMoon
+        if (mLegIk)
+        {
+            updateLegIkFade(duration);
+            updateLegIk();
+        }
+
         return movement;
     }
 
@@ -1569,6 +1577,10 @@ namespace MWRender
         mRagdollBones.clear();
         mRagdoll = false;
         mGetupBlends.clear();
+        for (auto& [bone, override] : mBoneOverrides)
+            override.mController = nullptr;
+        mPelvisDropController = nullptr;
+        mLegIkControllers[0] = mLegIkControllers[1] = nullptr;
         osg::ref_ptr<osg::StateSet> previousStateset;
         if (mObjectRoot)
         {
@@ -1982,6 +1994,7 @@ namespace MWRender
             mAccumCtrl = nullptr;
             mRagdoll = true;
             mGetupBlends.clear(); // their nodes get the ragdoll callback in place of every callback
+            mLegIkFade = 0.f; // the getup starts from the ragdoll's pose, without the leg IK
         }
         osg::ref_ptr<RagdollBoneCallback> callback = new RagdollBoneCallback;
         callback->setLocal(node->second->getMatrix());
@@ -2359,6 +2372,187 @@ namespace MWRender
         mRootController = addRotateController("bip01");
     }
 
+    namespace
+    {
+        bool hasKeyframeController(osg::Node& node)
+        {
+            for (osg::Callback* cb = node.getUpdateCallback(); cb; cb = cb->getNestedCallback())
+                if (dynamic_cast<NifAnimBlendController*>(cb) || dynamic_cast<BoneAnimBlendController*>(cb)
+                    || dynamic_cast<SceneUtil::KeyframeController*>(cb))
+                    return true;
+            return false;
+        }
+
+        constexpr float sLegIkFadeTime = 0.2f; // seconds
+    }
+
+    bool Animation::addBoneOverrideController(
+        std::string_view bone, osg::Node* space, osg::ref_ptr<BoneOverrideController>& controller)
+    {
+        const auto found = getNodeMap().find(bone);
+        // Without a keyframe controller the rotation is not reset each frame and would add up
+        if (found == getNodeMap().end() || !hasKeyframeController(*found->second))
+            return false;
+        osg::MatrixTransform* node = found->second;
+        if (!controller)
+            controller = new BoneOverrideController(space);
+        osg::Callback* undo = controller->getUndo();
+        osg::ref_ptr<osg::Callback> chain = node->getUpdateCallback();
+        node->setUpdateCallback(undo);
+        undo->setNestedCallback(chain);
+        node->addUpdateCallback(controller);
+        mActiveControllers.emplace_back(node, undo);
+        mActiveControllers.emplace_back(node, controller);
+        return true;
+    }
+
+    void Animation::dropBoneOverrideController(
+        std::string_view bone, osg::ref_ptr<BoneOverrideController>& controller)
+    {
+        if (!controller)
+            return;
+        if (const auto found = getNodeMap().find(bone); found != getNodeMap().end() && !mRagdoll)
+            controller->undo(*found->second);
+        controller = nullptr;
+    }
+
+    void Animation::addBoneCorrections()
+    {
+        if (!mObjectRoot || !acceptsBoneCorrections())
+            return;
+
+        for (auto& [bone, override] : mBoneOverrides)
+        {
+            if (!addBoneOverrideController(bone, mObjectRoot, override.mController))
+                continue;
+            override.mController->setRotation(override.mRotation);
+            override.mController->setOffset(override.mOffset);
+        }
+
+        if (!mLegIk)
+            return;
+        // The spine and the legs hang from the pelvis, everything hangs from Bip01
+        if (!addBoneOverrideController("bip01", nullptr, mPelvisDropController))
+            dropBoneOverrideController("bip01", mPelvisDropController);
+        constexpr std::string_view legs[2][3] = { { "bip01 l thigh", "bip01 l calf", "bip01 l foot" },
+            { "bip01 r thigh", "bip01 r calf", "bip01 r foot" } };
+        for (int side = 0; side < 2; ++side)
+        {
+            osg::MatrixTransform* bones[3] = {};
+            bool usable = true;
+            for (int i = 0; i < 3 && usable; ++i)
+            {
+                const auto found = getNodeMap().find(legs[side][i]);
+                // osgAnimation bones keep a second matrix that the IK does not write
+                usable = found != getNodeMap().end() && hasKeyframeController(*found->second)
+                    && dynamic_cast<osgAnimation::Bone*>(found->second.get()) == nullptr
+                    && (i == 0 || (found->second->getNumParents() == 1 && found->second->getParent(0) == bones[i - 1]));
+                if (usable)
+                    bones[i] = found->second;
+            }
+            if (!usable)
+            {
+                mLegIkControllers[side] = nullptr;
+                continue;
+            }
+            if (!mLegIkControllers[side])
+                mLegIkControllers[side] = new LegIkController(mObjectRoot, bones[1], bones[2]);
+            bones[0]->addUpdateCallback(mLegIkControllers[side]);
+            mActiveControllers.emplace_back(bones[0], mLegIkControllers[side]);
+        }
+        updateLegIk();
+    }
+
+    void Animation::setBoneOverride(std::string_view bone, const osg::Quat& rotation, const osg::Vec3f& offset)
+    {
+        const auto [it, added] = mBoneOverrides.try_emplace(Misc::StringUtils::lowerCase(bone));
+        BoneOverride& override = it->second;
+        override.mRotation = rotation;
+        override.mOffset = offset;
+        // Without a controller the bone has no animation now; the next resetActiveGroups() tries again
+        if (added)
+            resetActiveGroups();
+        else if (override.mController)
+        {
+            override.mController->setRotation(rotation);
+            override.mController->setOffset(offset);
+        }
+    }
+
+    void Animation::clearBoneOverride(std::string_view bone)
+    {
+        const auto found = mBoneOverrides.find(Misc::StringUtils::lowerCase(bone));
+        if (found == mBoneOverrides.end())
+            return;
+        dropBoneOverrideController(found->first, found->second.mController);
+        mBoneOverrides.erase(found);
+        resetActiveGroups();
+    }
+
+    void Animation::clearBoneOverrides()
+    {
+        if (mBoneOverrides.empty())
+            return;
+        for (auto& [bone, override] : mBoneOverrides)
+            dropBoneOverrideController(bone, override.mController);
+        mBoneOverrides.clear();
+        resetActiveGroups();
+    }
+
+    void Animation::setLegIk(const std::optional<LegIkGoals>& goals)
+    {
+        const bool toggled = goals.has_value() != mLegIk.has_value();
+        mLegIk = goals;
+        if (!toggled)
+        {
+            updateLegIk();
+            return;
+        }
+        if (!mLegIk)
+        {
+            dropBoneOverrideController("bip01", mPelvisDropController);
+            mLegIkControllers[0] = mLegIkControllers[1] = nullptr;
+        }
+        mLegIkFade = mRagdoll || !mGetupBlends.empty() ? 0.f : 1.f;
+        resetActiveGroups();
+    }
+
+    std::optional<FootState> Animation::getFootState(int side) const
+    {
+        if (!mLegIk || !mLegIkControllers[side])
+            return std::nullopt;
+        return mLegIkControllers[side]->getState();
+    }
+
+    void Animation::updateLegIkFade(float duration)
+    {
+        bool free = !mRagdoll && mGetupBlends.empty() && mLowerBodyHolds.empty();
+        for (const auto& [group, state] : mStates)
+            if (state.mPriority.contains(int(MWMechanics::Priority_Knockdown))
+                || state.mPriority.contains(int(MWMechanics::Priority_Death)))
+                free = false;
+        const float step = duration / sLegIkFadeTime;
+        mLegIkFade = std::clamp(mLegIkFade + (free ? step : -step), 0.f, 1.f);
+    }
+
+    void Animation::updateLegIk()
+    {
+        const float drop = mPelvisDropController ? mLegIk->mPelvisDrop * mLegIkFade : 0.f;
+        if (mPelvisDropController)
+            mPelvisDropController->setOffset(osg::Vec3f(0.f, 0.f, -drop));
+        constexpr Piece cuts[2][2] = { { Piece::LLeg, Piece::LShin }, { Piece::RLeg, Piece::RShin } };
+        for (int side = 0; side < 2; ++side)
+        {
+            if (!mLegIkControllers[side])
+                continue;
+            FootGoal goal = mLegIk->mFeet[side];
+            goal.mWeight *= mLegIkFade;
+            if (isSevered(cuts[side][0]) || isSevered(cuts[side][1]))
+                goal.mWeight = 0.f;
+            mLegIkControllers[side]->set(goal, drop, mLegsYawRadians);
+        }
+    }
+
     osg::ref_ptr<RotateController> Animation::addRotateController(std::string_view bone)
     {
         auto iter = getNodeMap().find(bone);
@@ -2366,22 +2560,10 @@ namespace MWRender
             return nullptr;
         osg::MatrixTransform* node = iter->second;
 
-        bool foundKeyframeCtrl = false;
-        osg::Callback* cb = node->getUpdateCallback();
-        while (cb)
-        {
-            if (dynamic_cast<NifAnimBlendController*>(cb) || dynamic_cast<BoneAnimBlendController*>(cb)
-                || dynamic_cast<SceneUtil::KeyframeController*>(cb))
-            {
-                foundKeyframeCtrl = true;
-                break;
-            }
-            cb = cb->getNestedCallback();
-        }
         // Note: AnimBlendController also does the reset so if one is present - we should add the rotation node
         // Without KeyframeController the orientation will not be reseted each frame, so
         // RotateController shouldn't be used for such nodes.
-        if (!foundKeyframeCtrl)
+        if (!hasKeyframeController(*node))
             return nullptr;
 
         osg::ref_ptr<RotateController> controller(new RotateController(mObjectRoot.get()));
