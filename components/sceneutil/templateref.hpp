@@ -10,7 +10,8 @@ namespace SceneUtil
     /// Holds a reference to the object a shallow copy was made from, so the template outlives everything copied from
     /// it and a cache holding the template still sees it as in use. The wrapper is what makes that reference nameable:
     /// serialize.cpp ignores "SceneUtil::TemplateRef" so scene dumps skip the template, which a bare osg::Object
-    /// parked in a user data container could not be singled out for. Nothing ever reads the reference back out.
+    /// parked in a user data container could not be singled out for. NerevarMoon: simulated hair reads the reference
+    /// back out (`Hair::attachDocument`'s bodies), for the rest pose of a skeleton is only in its template.
     class TemplateRef : public osg::Object
     {
     public:
@@ -27,6 +28,8 @@ namespace SceneUtil
         }
 
         META_Object(SceneUtil, TemplateRef)
+
+        const osg::Object* get() const { return mObject.get(); }
 
     private:
         osg::ref_ptr<const osg::Object> mObject;

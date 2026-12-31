@@ -34,8 +34,10 @@
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/keyframemanager.hpp>
 #include <components/resource/resourcesystem.hpp>
+#include <components/sceneutil/bonephysics.hpp>
 #include <components/sceneutil/cullsafeboundsvisitor.hpp>
 #include <components/sceneutil/depth.hpp>
+#include <components/sceneutil/hairphysics.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/material.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
@@ -134,6 +136,7 @@ namespace MWRender
         , mGroundCoverStore(groundcoverStore)
     {
         resourceSystem->getSceneManager()->setParticleSystemMask(MWRender::Mask_ParticleSystem);
+        SceneUtil::Hair::setWorkQueue(mWorkQueue); // NerevarMoon: hair is fitted to armour there
 
         osg::ref_ptr<osg::Group> sceneRoot = mRenderer.createSceneRoot();
         mSceneRoot = sceneRoot;
@@ -190,6 +193,8 @@ namespace MWRender
     RenderingManager::~RenderingManager()
     {
         mAttachment.reset();
+
+        SceneUtil::Hair::setWorkQueue(nullptr); // NerevarMoon
 
         // let background loading thread finish before we delete anything else
         mWorkQueue = nullptr;
@@ -486,6 +491,12 @@ namespace MWRender
             updateProjectionMatrix();
         }
         mCamera->update(dt, paused);
+
+        // NerevarMoon: far chains, hair and cloaks idle, and no wind indoors
+        SceneUtil::BonePhysicsController::setViewPoint(osg::Vec3f(mCamera->getPosition()));
+        const MWBase::World& world = *MWBase::Environment::get().getWorld();
+        SceneUtil::Hair::setWind(
+            world.getWindSpeed(), world.isInStorm() ? world.getStormDirection() : osg::Vec3f());
     }
 
     EyeState RenderingManager::describeEye() const

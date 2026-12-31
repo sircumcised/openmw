@@ -11,6 +11,7 @@
 #include <osg/CopyOp>
 #include <osg/Group>
 #include <osg/Matrix>
+#include <osg/MatrixTransform>
 #include <osg/Matrixf>
 #include <osg/NodeVisitor>
 #include <osg/Vec3f>
@@ -57,6 +58,20 @@ namespace Rtx::Testing
                 static_cast<osg::MatrixTransform*>(node)->setMatrix(
                     osg::Matrix::translate(0.0, 0.0, static_cast<double>(nv->getTraversalNumber())));
                 traverse(node, nv);
+            }
+        };
+
+        /// NerevarMoon: moves the bone behind the pose of the update traversal, when the skins below have asked for
+        /// their matrices already. Simulated hair and cloaks do this (`Hair::start`, `Cloth::start`).
+        struct BoneAfterPose : osg::NodeCallback
+        {
+            osg::ref_ptr<osg::MatrixTransform> mBone;
+
+            void operator()(osg::Node* node, osg::NodeVisitor* nv) override
+            {
+                traverse(node, nv);
+                mBone->setMatrix(osg::Matrix::translate(0.0, 0.0, static_cast<double>(nv->getTraversalNumber())));
+                static_cast<SceneUtil::Skeleton*>(node)->refreshBoneMatrices(nv->getTraversalNumber());
             }
         };
 
@@ -279,6 +294,26 @@ namespace Rtx::Testing
 
                 EXPECT_EQ(boneRow(mScene, Rtx::MeshIndex(0)), osg::Vec4f(0.0f, 0.0f, 1.0f, static_cast<float>(frame)))
                     << "the bone moved to " << frame << " and the mirrored pose did not follow";
+            }
+        }
+
+        /// NerevarMoon: a bone moved behind the pose is handed over in the same frame, not in the next one.
+        TEST_F(RtxSceneExtractorTest, aBoneMovedBehindThePoseIsMirroredInTheSameFrame)
+        {
+            RiggedQuad rigged;
+            osg::ref_ptr<BoneAfterPose> behind = new BoneAfterPose;
+            behind->mBone = rigged.mBone;
+            rigged.mSkeleton->addUpdateCallback(behind);
+
+            for (std::uint32_t frame = 1; frame <= 3; ++frame)
+            {
+                rigged.update(frame);
+
+                mScene.clearPlacement();
+                walk(*rigged.mSkeleton, 0, frame - 1);
+
+                EXPECT_EQ(boneRow(mScene, Rtx::MeshIndex(0)), osg::Vec4f(0.0f, 0.0f, 1.0f, static_cast<float>(frame)))
+                    << "the bone moved to " << frame << " behind the pose and the walk read an older place";
             }
         }
 

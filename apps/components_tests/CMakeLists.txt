@@ -113,6 +113,9 @@ target_sources(
         sceneutil/attach.cpp
         sceneutil/testbonephysicsmath.cpp
         sceneutil/testlegik.cpp
+        sceneutil/hairhelmet.cpp
+        sceneutil/testhairsolver.cpp
+        sceneutil/testhairworn.cpp
         sceneutil/osgacontroller.cpp
         sceneutil/optimizer.cpp
         sceneutil/paintedtexture.cpp

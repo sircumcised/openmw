@@ -27,6 +27,8 @@
 #include <components/misc/rng.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
+#include <components/sceneutil/hairhelmet.hpp>
+#include <components/sceneutil/hairphysics.hpp>
 #include <components/sceneutil/clone.hpp>
 #include <components/sceneutil/skeleton.hpp>
 #include <components/sceneutil/depth.hpp>
@@ -812,6 +814,15 @@ namespace MWRender
                 addOrReplaceIndividualPart(ESM::PRT_Head, -1, 1, mHeadModel);
             if (mPartPriorities[ESM::PRT_Hair] < 1 && mPartPriorities[ESM::PRT_Head] <= 1 && !mHairModel.empty())
                 addOrReplaceIndividualPart(ESM::PRT_Hair, -1, 1, mHairModel);
+            // NerevarMoon: long hair below a closed helmet, "<hair>_hh.nif" when the hair mod provides one
+            const bool helmet = inv.getSlot(MWWorld::InventoryStore::Slot_Helmet) != inv.end();
+            if (SceneUtil::showHelmetHair(false, helmet, mPartPriorities[ESM::PRT_Head], mPartPriorities[ESM::PRT_Hair],
+                    mHairModel.empty()))
+            {
+                const VFS::Path::Normalized hh(SceneUtil::helmetHairModel(mHairModel.value()));
+                if (mResourceSystem->getVFS()->exists(hh))
+                    addOrReplaceIndividualPart(ESM::PRT_Hair, -1, 1, hh);
+            }
         }
         if (mViewMode == VM_HeadOnly)
             return;
@@ -850,6 +861,18 @@ namespace MWRender
 
         if (wasArrowAttached)
             attachArrow();
+
+        // NerevarMoon: simulated hair falls on what is worn now
+        if (mSkeleton != nullptr && mObjectParts[ESM::PRT_Hair])
+        {
+            std::vector<SceneUtil::Hair::Part> worn;
+            for (int part = 0; part < ESM::PRT_Count; ++part)
+                if (mObjectParts[part] && part != ESM::PRT_Head && part != ESM::PRT_Hair && part != ESM::PRT_Shield
+                    && part != ESM::PRT_Weapon)
+                    worn.push_back({ mObjectParts[part]->getNode().get(),
+                        part == ESM::PRT_LPauldron || part == ESM::PRT_RPauldron });
+            SceneUtil::Hair::setWorn(*mSkeleton, worn);
+        }
     }
 
     PartHolderPtr NpcAnimation::insertBoundedPart(VFS::Path::NormalizedView model, std::string_view bonename,

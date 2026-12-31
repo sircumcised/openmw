@@ -81,6 +81,28 @@ namespace SceneUtil
             osg::Vec3f& hitNormal)>;
         static void setWorldRay(WorldRay ray);
 
+        /// NerevarMoon: camera position, set by the renderer each frame. Chains farther than  maxDistance from it
+        /// do not simulate: they hold the animated pose (zero cost for distant actors).
+        static void setViewPoint(const osg::Vec3f& eye, float maxDistance = 2000.f)
+        {
+            viewEye() = eye;
+            viewMax2() = maxDistance * maxDistance;
+        }
+        static bool isFar(const osg::Vec3f& pos)
+        {
+            return viewMax2() > 0.f && (pos - viewEye()).length2() > viewMax2();
+        }
+        static osg::Vec3f& viewEye()
+        {
+            static osg::Vec3f eye;
+            return eye;
+        }
+        static float& viewMax2()
+        {
+            static float max2 = 0.f; // 0 = no view point set: every chain simulates
+            return max2;
+        }
+
         /// Snap the chain back to the animated pose on the next update.
         void reset() { mResolved = false; }
 
@@ -113,6 +135,7 @@ namespace SceneUtil
 
         // runtime, per instance
         bool mResolved = false;
+        bool mFar = false; // NerevarMoon: beyond the view distance, holding the animated pose
         bool mBroken = false;
         std::vector<osg::observer_ptr<osg::MatrixTransform>> mNodes;
         std::vector<osg::Matrixf> mRestLocal; // the bones' own (unsimulated) local matrices

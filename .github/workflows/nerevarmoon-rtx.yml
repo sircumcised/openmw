@@ -1,12 +1,12 @@
-# NerevarMoon engine on openmw-rtx: builds the Windows package on every push to nm-rtx, nm-rtx-rain and
-# nm-rtx-2612 (see NEREVARMOON.md) and publishes it as the release "nerevarmoon-rtx-build-N", like rtx-release.yml
+# NerevarMoon engine on openmw-rtx: builds the Windows package on every push to nm-rtx, nm-rtx-rain,
+# nm-rtx-2612 and nm-rtx-cloth (see NEREVARMOON.md) and publishes it as the release "nerevarmoon-rtx-build-N", like rtx-release.yml
 # does for a tag.
 name: NerevarMoon RTX Engine
 
 on:
   workflow_dispatch:
   push:
-    branches: [nm-rtx, nm-rtx-rain, nm-rtx-2612]
+    branches: [nm-rtx, nm-rtx-rain, nm-rtx-2612, nm-rtx-cloth]
 
 permissions: {}
 
@@ -53,7 +53,7 @@ jobs:
       - name: Host tests
         run: >-
           python omw release test components-tests
-          '--gtest_filter=RtxAirStateTest.*:RtxSeaPacerTest.*:RtxFrameWorldTest.*:RtxSkyBuilderTest.aSheetAScriptNamesIsOpenedOnceAndDrawn:SceneUtilLegIkTest.*'
+          '--gtest_filter=RtxAirStateTest.*:RtxSeaPacerTest.*:RtxFrameWorldTest.*:RtxSkyBuilderTest.aSheetAScriptNamesIsOpenedOnceAndDrawn:SceneUtilLegIkTest.*:SceneUtilHelmetHair.*:HairSolverTest.*:SceneUtilHairWorn.*'
 
       - name: Logs
         if: failure()

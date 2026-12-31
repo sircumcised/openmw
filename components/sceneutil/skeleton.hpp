@@ -64,6 +64,14 @@ namespace SceneUtil
 
         void markDirty();
 
+        /// NerevarMoon: works the bone matrices out again after a bone was moved behind the pose of this update
+        /// traversal. At once and not at the next cull: the ray tracer reads `Bone::mMatrixInSkeletonSpace` as the
+        /// update traversal left it (`Rtx::MeshResolver::pose`) and culls no skeleton.
+        void refreshBoneMatrices(std::uint32_t traversalNumber);
+
+        /// NerevarMoon: whether an update traversal with this number passes the children by (inactive or off-screen).
+        bool skipsUpdate(std::uint32_t traversalNumber) const;
+
         void childInserted(std::uint32_t) override;
         void childRemoved(std::uint32_t, std::uint32_t) override;
 

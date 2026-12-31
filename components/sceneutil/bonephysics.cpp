@@ -481,6 +481,26 @@ namespace SceneUtil
         }
 
         const osg::Vec3f mountPos = mount.getTrans();
+        // NerevarMoon: far from the camera the chain holds the animated pose; it starts again from it when near
+        if (isFar(mountPos))
+        {
+            if (!mFar)
+                resetState(mount);
+            mFar = true;
+            mLastMount = mountPos;
+            mLastTime = now;
+            traverse(node, nv);
+            return;
+        }
+        if (mFar)
+        {
+            resetState(mount);
+            mFar = false;
+            mLastMount = mountPos;
+            mLastTime = now;
+            traverse(node, nv);
+            return;
+        }
         const osg::Vec3f mountDelta = mountPos - mLastMount;
         if (mountDelta.length2() > sTeleportDistance * sTeleportDistance)
         {
