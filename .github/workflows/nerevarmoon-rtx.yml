@@ -53,7 +53,7 @@ jobs:
       - name: Host tests
         run: >-
           python omw release test components-tests
-          '--gtest_filter=RtxAirStateTest.*:RtxSeaPacerTest.*:RtxFrameWorldTest.*:RtxSkyBuilderTest.aSheetAScriptNamesIsOpenedOnceAndDrawn:SceneUtilLegIkTest.*:SceneUtilHelmetHair.*:HairSolverTest.*:SceneUtilHairWorn.*'
+          '--gtest_filter=RtxAirStateTest.*:RtxSeaPacerTest.*:RtxFrameWorldTest.*:RtxSkyBuilderTest.aSheetAScriptNamesIsOpenedOnceAndDrawn:SceneUtilLegIkTest.*:SceneUtilHelmetHair.*:HairSolverTest.*:SceneUtilHairWorn.*:ClothDocumentTest.*:ClothSolverTest.*:ClothWornTest.*:RtxSceneExtractorTest.aBoneMovedBehindThePoseIsMirroredInTheSameFrame'
 
       - name: Logs
         if: failure()

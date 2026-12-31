@@ -13,6 +13,7 @@
 
 #include <components/resource/scenemanager.hpp>
 
+#include "clothphysics.hpp"
 #include "hairhelmet.hpp"
 #include "hairphysics.hpp"
 #include "riggeometry.hpp"
@@ -128,11 +129,14 @@ namespace SceneUtil
 
             // NerevarMoon: bones the part brings and the actor lacks (hair lock chains) go onto the actor's skeleton
             osg::ref_ptr<GraftedBones> grafted;
-            osg::ref_ptr<osg::Object> hair; // NerevarMoon: simulated hair runs for as long as the part stays
+            // NerevarMoon: simulated hair and cloaks run for as long as the part stays
+            osg::ref_ptr<osg::Object> hair;
+            osg::ref_ptr<osg::Object> cloth;
             if (auto* skeleton = dynamic_cast<Skeleton*>(master))
             {
                 grafted = graftMissingBones(*toAttach, *skeleton);
                 hair = Hair::start(*toAttach, *skeleton);
+                cloth = Cloth::start(*toAttach, *skeleton);
             }
 
             CopyRigVisitor copyVisitor(handle, filter);
@@ -152,6 +156,8 @@ namespace SceneUtil
                     newHandle->getOrCreateUserDataContainer()->addUserObject(grafted);
                 if (hair)
                     newHandle->getOrCreateUserDataContainer()->addUserObject(hair);
+                if (cloth)
+                    newHandle->getOrCreateUserDataContainer()->addUserObject(cloth);
                 return newHandle;
             }
             else
@@ -162,6 +168,8 @@ namespace SceneUtil
                     handle->getOrCreateUserDataContainer()->addUserObject(grafted);
                 if (hair)
                     handle->getOrCreateUserDataContainer()->addUserObject(hair);
+                if (cloth)
+                    handle->getOrCreateUserDataContainer()->addUserObject(cloth);
                 return handle;
             }
         }

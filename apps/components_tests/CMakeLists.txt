@@ -116,6 +116,8 @@ target_sources(
         sceneutil/hairhelmet.cpp
         sceneutil/testhairsolver.cpp
         sceneutil/testhairworn.cpp
+        sceneutil/testclothdocument.cpp
+        sceneutil/testclothworn.cpp
         sceneutil/osgacontroller.cpp
         sceneutil/optimizer.cpp
         sceneutil/paintedtexture.cpp

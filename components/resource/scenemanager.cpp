@@ -69,6 +69,7 @@
 #include <components/nifosg/nifloader.hpp>
 #include <components/sceneutil/bonephysics.hpp>
 #include <components/sceneutil/clone.hpp>
+#include <components/sceneutil/clothphysics.hpp>
 #include <components/sceneutil/controller.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/hairphysics.hpp>
@@ -1069,6 +1070,8 @@ namespace Resource
         SceneUtil::attachBonePhysics(loaded, *mVFS, path.value());
         // NerevarMoon: "<model>.hair.json" next to a hair model makes it simulated hair
         SceneUtil::Hair::attachDocument(*loaded, *mVFS, path.value());
+        // NerevarMoon: "<model>.cloth" next to a cloak makes it simulated cloth
+        SceneUtil::Cloth::attachDocument(*loaded, *mVFS, path.value());
 
         // set filtering settings
         SetFilterSettingsVisitor setFilterSettingsVisitor(mMinFilter, mMagFilter, mMaxAnisotropy);

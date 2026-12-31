@@ -1234,6 +1234,10 @@ target_sources(
         sceneutil/attach.cpp
         sceneutil/bonephysics.cpp
         sceneutil/legik.cpp
+        sceneutil/clothdocument.cpp
+        sceneutil/clothphysics.cpp
+        sceneutil/clothsolver.cpp
+        sceneutil/clothworn.cpp
         sceneutil/hairhelmet.cpp
         sceneutil/hairphysics.cpp
         sceneutil/hairsolver.cpp
@@ -1286,6 +1290,10 @@ target_sources(
                 sceneutil/attach.hpp
                 sceneutil/bonephysics.hpp
                 sceneutil/legik.hpp
+                sceneutil/clothdocument.hpp
+                sceneutil/clothphysics.hpp
+                sceneutil/clothsolver.hpp
+                sceneutil/clothworn.hpp
                 sceneutil/hairdocument.hpp
                 sceneutil/hairhelmet.hpp
                 sceneutil/hairphysics.hpp

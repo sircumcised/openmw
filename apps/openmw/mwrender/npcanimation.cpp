@@ -30,6 +30,7 @@
 #include <components/sceneutil/hairhelmet.hpp>
 #include <components/sceneutil/hairphysics.hpp>
 #include <components/sceneutil/clone.hpp>
+#include <components/sceneutil/clothphysics.hpp>
 #include <components/sceneutil/skeleton.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/lightcommon.hpp>
@@ -862,16 +863,17 @@ namespace MWRender
         if (wasArrowAttached)
             attachArrow();
 
-        // NerevarMoon: simulated hair falls on what is worn now
-        if (mSkeleton != nullptr && mObjectParts[ESM::PRT_Hair])
+        // NerevarMoon: simulated hair and cloaks fall on what is worn now
+        if (mSkeleton != nullptr && (mObjectParts[ESM::PRT_Hair] || mObjectParts[ESM::PRT_Tail]))
         {
             std::vector<SceneUtil::Hair::Part> worn;
             for (int part = 0; part < ESM::PRT_Count; ++part)
                 if (mObjectParts[part] && part != ESM::PRT_Head && part != ESM::PRT_Hair && part != ESM::PRT_Shield
-                    && part != ESM::PRT_Weapon)
+                    && part != ESM::PRT_Weapon && part != ESM::PRT_Tail)
                     worn.push_back({ mObjectParts[part]->getNode().get(),
                         part == ESM::PRT_LPauldron || part == ESM::PRT_RPauldron });
             SceneUtil::Hair::setWorn(*mSkeleton, worn);
+            SceneUtil::Cloth::setWorn(*mSkeleton, worn);
         }
     }
 
@@ -981,7 +983,21 @@ namespace MWRender
             // PRT_Hair seems to be the only type that breaks consistency and uses a filter that's different from the
             // attachment bone
             const std::string_view bonefilter = (type == ESM::PRT_Hair) ? std::string_view{ "hair" } : bonename;
-            mObjectParts[type] = insertBoundedPart(mesh, bonename, bonefilter, enchantedGlow, glowColor, isLight);
+            // NerevarMoon: only beasts have a tail to hang from. A skinned cloak in the place of the tail moves with the
+            // bones it names, so that any node will do.
+            if (type == ESM::PRT_Tail && !getNodeMap().contains(bonename))
+                bonename = "Bip01";
+            // NerevarMoon: a simulated cloak may be cut for the cuirass it is worn with
+            VFS::Path::Normalized cut;
+            if (type == ESM::PRT_Tail)
+            {
+                const MWWorld::InventoryStore& inv = mPtr.getClass().getInventoryStore(mPtr);
+                const MWWorld::ConstContainerStoreIterator cuirass = inv.getSlot(MWWorld::InventoryStore::Slot_Cuirass);
+                cut = SceneUtil::Cloth::cutFor(*mResourceSystem->getVFS(), mesh,
+                    cuirass == inv.end() ? std::string() : cuirass->getCellRef().getRefId().toString());
+            }
+            mObjectParts[type] = insertBoundedPart(
+                cut.value().empty() ? mesh : cut, bonename, bonefilter, enchantedGlow, glowColor, isLight);
         }
         catch (std::exception& e)
         {
