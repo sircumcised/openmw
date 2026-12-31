@@ -12,6 +12,10 @@ namespace SceneUtil::LegIk
     {
         constexpr double sSoftPart = 0.04;
         constexpr double sStraightPart = 0.05;
+        // Sideways bend, in leg lengths, up to which a knee behind `front` is bent backwards, and from which it is
+        // `front` that is wrong: the toes of a foot in the air can point down and back
+        constexpr double sBackwardBend = 0.08;
+        constexpr double sTrueBend = 0.15;
         const double sMaxTwist = 60.0 * osg::PI / 180.0;
         const double sMaxSlope = 40.0 * osg::PI / 180.0;
 
@@ -64,9 +68,11 @@ namespace SceneUtil::LegIk
         const osg::Vec3d down = normalized(leg.mAnkle - leg.mHip, osg::Vec3d(0, 0, -1));
         const osg::Vec3d front = normalized(perpendicularTo(forward, down), anyPerpendicular(down));
         osg::Vec3d bend = perpendicularTo(leg.mKnee - leg.mHip, down);
-        bend -= front * std::min(0.0, bend * front);
         const double length = (leg.mKnee - leg.mHip).length() + (leg.mAnkle - leg.mKnee).length();
-        // Never opposite to `front`, so the sum below is never zero
+        bend -= front * std::min(0.0, bend * front)
+            * fade(bend.length(), length * sBackwardBend, length * sTrueBend);
+        // Up to sBackwardBend the bend is never opposite to `front`, so the sum below is not zero. Beyond it, only a
+        // bend exactly opposite to `front` can give zero, and `front` is used then.
         bend += front * std::max(0.0, length * sStraightPart - bend.length());
         return normalized(bend, front);
     }
