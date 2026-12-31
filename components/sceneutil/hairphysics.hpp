@@ -10,11 +10,13 @@
 #include <string_view>
 #include <vector>
 
+#include <osg/Matrixd>
 #include <osg/Object>
 #include <osg/Vec3f>
 #include <osg/ref_ptr>
 
 #include "hairdocument.hpp"
+#include "hairworn.hpp"
 
 namespace osg
 {
@@ -54,6 +56,23 @@ namespace SceneUtil::Hair
     /// What the actor wears, and the skin where it wears nothing; without head, hair, helmet, shield and weapon. Call it
     /// when that has changed. Costs nothing when the actor has no simulated hair.
     void setWorn(Skeleton& skeleton, const std::vector<Part>& parts);
+
+    // ---- shared with the cloaks (clothphysics.cpp)
+
+    /// What an actor wears, as it is in the rest pose of its skeleton.
+    struct Outfit
+    {
+        WornMesh mMesh;
+        RestPose mRest;
+        std::uint64_t mHash = 0; // the same for actors who wear the same
+    };
+    /// False when the skeleton has no file or no Bip01 Head.
+    bool readOutfit(Skeleton& skeleton, const std::vector<Part>& parts, Outfit& out);
+    /// From the space of the actor (game units, Z up) to the space of the solvers: metres, Y up, less `origin`.
+    osg::Matrixd toSolverSpace(const osg::Matrixd& world, const osg::Vec3d& origin);
+    const osg::ref_ptr<WorkQueue>& getWorkQueue();
+    /// m/s, and degrees as WindSettings has them.
+    void getWind(double& speed, double& heading);
 
     /// Where the hair is fitted to what is worn. Null: at once, in the calling thread.
     void setWorkQueue(osg::ref_ptr<WorkQueue> queue);

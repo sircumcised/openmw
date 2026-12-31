@@ -115,3 +115,21 @@ additive: a stock OpenMW mod keeps working, a mod that uses these additions need
   indoors) and storm direction.
 - Cost: 0.2 to 0.4 ms per actor and step on a Ryzen 9 7940HX.
 - Not there yet: contact with cloaks, `_hh.nif` models for closed helmets, creatures.
+
+## Simulated cloaks (branch nm-cloth)
+- A cloak model with `<model>.cloth` next to it (`meshes/x/iron.nif.cloth`) is simulated: it falls on 20 capsules fitted
+  to what the actor wears, on the ground and on itself. Without the file nothing changes.
+- It is worn as the body part `Tail` of a CLOT. Humans have no such node: `NpcAnimation` then hangs the part from `Bip01`,
+  which is enough for a skinned mesh. The shapes must be named `Tail...`, the root node of the file must not.
+- The 45 bones `NMCloth 00` to `NMCloth 44` are children of `Bip01` in the NIF and are grafted onto the actor as those of
+  the hair. The cloth moves the bones, the engine skins the mesh.
+- `<model>.cuts` names another model for each cuirass (lines of a key and a model below `meshes`, `-` no cuirass, `*` any
+  other): a cloak is cut to lie under the pauldrons of one armour.
+- `components/sceneutil/clothsolver.*`: XPBD solver, 60 steps a second with 4 sub-steps, metres with Y up. It is the solver
+  of `nmtools/cloth-studio/src/xpbd` line by line: change both, then compare with `tools/cloth_golden.ts` and
+  `nmtools/cloth-engine-test/golden.cpp` (1800 of 1800 steps bit-equal).
+- `components/sceneutil/clothworn.*`: the capsules, 4 to 8 ms per outfit on the work queue, shared by actors who wear the
+  same. `clothphysics.*`: the actor; it uses the outfit, wind and queue of `hairphysics.*`. Far from the camera
+  (`BonePhysicsController::isFar`) the cloak only follows the body.
+- Cost: 0.6 to 1.4 ms per actor and step on a Ryzen 9 7940HX, on the main thread.
+- Not there yet: slopes and stairs under the hem (the ground is a plane at the feet), contact with hair, creatures.

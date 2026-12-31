@@ -261,6 +261,16 @@ namespace SceneUtil::Hair
         }
     }
 
+    const std::vector<float>& windEddies(std::uint32_t seed)
+    {
+        return eddies(seed);
+    }
+
+    void windLook(const std::vector<float>& cube, const double (&at)[3], double (&out)[3])
+    {
+        look(cube, at, out);
+    }
+
     Pose poseOf(const double* m)
     {
         const double size = 1 / std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);

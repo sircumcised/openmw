@@ -26,6 +26,7 @@ on:
       - nm-rain
       - nm-locomotion
       - nm-hair
+      - nm-cloth
 
 jobs:
   Windows:

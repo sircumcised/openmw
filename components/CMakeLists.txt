@@ -142,7 +142,7 @@ add_component_dir (sceneutil
     detourdebugdraw navmesh agentpath animblendrules shadow mwshadowtechnique recastmesh shadowsbin osgacontroller rtt
     screencapture depth color riggeometryosgaextension extradata unrefqueue lightcommon lightingmethod clearcolor
     cullsafeboundsvisitor keyframe nodecallback textkeymap glextensions bonephysics legik hairhelmet
-    hairsolver hairworn hairphysics
+    hairsolver hairworn hairphysics clothdocument clothsolver clothworn clothphysics
     )
 
 add_component_dir (nif

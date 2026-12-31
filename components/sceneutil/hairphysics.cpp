@@ -190,6 +190,19 @@ namespace SceneUtil::Hair
             return {};
         }
 
+        RestBone restBone(const RestNode& node)
+        {
+            RestBone bone;
+            bone.mPlace = plain(node.mAt.getTrans());
+            for (int k = 0; k < 3; ++k)
+            {
+                osg::Vec3d axis(node.mAt(k, 0), node.mAt(k, 1), node.mAt(k, 2));
+                axis.normalize();
+                bone.mAxes[static_cast<std::size_t>(k)] = plain(axis);
+            }
+            return bone;
+        }
+
         const RestNode* find(const std::vector<RestNode>& nodes, std::string_view name)
         {
             const auto it
@@ -467,15 +480,7 @@ namespace SceneUtil::Hair
                     if (!node.mName.starts_with("bip01"))
                         continue;
                     stands.emplace(node.mName, at.back() * out);
-                    RestBone bone;
-                    bone.mPlace = plain(node.mAt.getTrans());
-                    for (int k = 0; k < 3; ++k)
-                    {
-                        osg::Vec3d axis(node.mAt(k, 0), node.mAt(k, 1), node.mAt(k, 2));
-                        axis.normalize();
-                        bone.mAxes[static_cast<std::size_t>(k)] = plain(axis);
-                    }
-                    rest.emplace(node.mName, bone);
+                    rest.emplace(node.mName, restBone(node));
                 }
                 Worn worn = fitWorn(mMesh, rest);
 
@@ -532,10 +537,8 @@ namespace SceneUtil::Hair
             std::uint64_t mValue = 0xcbf29ce484222325u;
         };
 
-        /// Fits by document and what is worn. Main thread only.
-        osg::ref_ptr<Fit> fitFor(const std::shared_ptr<const Document>& document, WornMesh&& mesh, std::vector<RestNode>&& rest)
+        std::uint64_t hashOf(const WornMesh& mesh, const std::vector<RestNode>& rest)
         {
-            static std::map<std::pair<std::shared_ptr<const Document>, std::uint64_t>, osg::ref_ptr<Fit>> fits;
             Hash hash;
             hash.add(mesh.mPlaces);
             hash.add(mesh.mTriangles);
@@ -545,7 +548,14 @@ namespace SceneUtil::Hair
             for (const RestNode& node : rest)
                 places.insert(places.end(), node.mAt.ptr(), node.mAt.ptr() + 16);
             hash.add(places);
-            const auto key = std::make_pair(document, hash.get());
+            return hash.get();
+        }
+
+        /// Fits by document and what is worn. Main thread only.
+        osg::ref_ptr<Fit> fitFor(const std::shared_ptr<const Document>& document, WornMesh&& mesh, std::vector<RestNode>&& rest)
+        {
+            static std::map<std::pair<std::shared_ptr<const Document>, std::uint64_t>, osg::ref_ptr<Fit>> fits;
+            const auto key = std::make_pair(document, hashOf(mesh, rest));
             if (const auto found = fits.find(key); found != fits.end())
                 return found->second;
             if (fits.size() >= sMostFits)
@@ -1020,6 +1030,39 @@ namespace SceneUtil::Hair
              callback = callback->getNestedCallback())
             if (auto* controller = dynamic_cast<Controller*>(callback))
                 controller->setWorn(skeleton, parts);
+    }
+
+    bool readOutfit(Skeleton& skeleton, const std::vector<Part>& parts, Outfit& out)
+    {
+        const std::vector<RestNode> rest = restOf(skeleton);
+        if (rest.empty())
+            return false;
+        out = {};
+        CollectWorn collect(rest, out.mMesh);
+        for (const Part& part : parts)
+            if (part.mNode != nullptr)
+                collect.collect(part);
+        for (const RestNode& node : rest)
+            if (node.mName.starts_with("bip01"))
+                out.mRest.emplace(node.mName, restBone(node));
+        out.mHash = hashOf(out.mMesh, rest);
+        return true;
+    }
+
+    osg::Matrixd toSolverSpace(const osg::Matrixd& world, const osg::Vec3d& origin)
+    {
+        return toSolver(world, origin);
+    }
+
+    const osg::ref_ptr<WorkQueue>& getWorkQueue()
+    {
+        return workQueue();
+    }
+
+    void getWind(double& speed, double& heading)
+    {
+        speed = air().mSpeed;
+        heading = air().mHeading;
     }
 
     void setWorkQueue(osg::ref_ptr<WorkQueue> queue)

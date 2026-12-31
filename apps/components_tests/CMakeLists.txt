@@ -95,6 +95,8 @@ file(GLOB UNITTEST_SRC_FILES
     sceneutil/hairhelmet.cpp
     sceneutil/testhairsolver.cpp
     sceneutil/testhairworn.cpp
+    sceneutil/testclothdocument.cpp
+    sceneutil/testclothworn.cpp
 
     bsa/testbsafile.cpp
     bsa/testcompressedbsafile.cpp

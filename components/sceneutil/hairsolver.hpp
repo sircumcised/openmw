@@ -129,6 +129,11 @@ namespace SceneUtil::Hair
         Floats mLock; // x3 for each lock, between -1 and 1
     };
 
+    /// Curl noise of the wind, a cube that repeats on every side. Shared with the cloth.
+    const std::vector<float>& windEddies(std::uint32_t seed);
+    /// The wind of it at a place, in cells.
+    void windLook(const std::vector<float>& cube, const double (&at)[3], double (&out)[3]);
+
     class HairSolver
     {
     public:
