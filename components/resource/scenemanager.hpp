@@ -64,6 +64,8 @@ namespace Resource
 
         META_Object(Resource, TemplateRef)
 
+        const Object* get() const { return mObject.get(); } // NerevarMoon
+
     private:
         osg::ref_ptr<const Object> mObject;
     };

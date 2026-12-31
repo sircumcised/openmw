@@ -128,13 +128,18 @@ namespace SceneUtil
         mBoneCacheInit = false;
     }
 
+    bool Skeleton::skipsUpdate(unsigned int traversalNumber) const
+    {
+        if (mActive == Inactive && mLastFrameNumber != 0)
+            return true;
+        return mActive == SemiActive && mLastFrameNumber != 0 && mLastCullFrameNumber + 3 <= traversalNumber;
+    }
+
     void Skeleton::traverse(osg::NodeVisitor& nv)
     {
         if (nv.getVisitorType() == osg::NodeVisitor::UPDATE_VISITOR)
         {
-            if (mActive == Inactive && mLastFrameNumber != 0)
-                return;
-            if (mActive == SemiActive && mLastFrameNumber != 0 && mLastCullFrameNumber + 3 <= nv.getTraversalNumber())
+            if (skipsUpdate(nv.getTraversalNumber()))
                 return;
         }
         else if (nv.getVisitorType() == osg::NodeVisitor::CULL_VISITOR)

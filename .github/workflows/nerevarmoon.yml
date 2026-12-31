@@ -25,6 +25,7 @@ on:
       - nm-bodyview-aim
       - nm-rain
       - nm-locomotion
+      - nm-hair
 
 jobs:
   Windows:

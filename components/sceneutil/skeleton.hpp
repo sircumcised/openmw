@@ -60,6 +60,13 @@ namespace SceneUtil
 
         void markDirty();
 
+        /// NerevarMoon: a bone was moved after the bones of this frame were worked out: the next call of
+        /// updateBoneMatrices does it again.
+        void dirtyBoneMatrices() { mNeedToUpdateBoneMatrices = true; }
+
+        /// NerevarMoon: whether an update traversal with this number passes the children by (inactive or off-screen).
+        bool skipsUpdate(unsigned int traversalNumber) const;
+
         void childInserted(unsigned int) override;
         void childRemoved(unsigned int, unsigned int) override;
 

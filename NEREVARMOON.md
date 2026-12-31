@@ -96,3 +96,22 @@ additive: a stock OpenMW mod keeps working, a mod that uses these additions need
 - `types.Actor.setTimeScale(actor, 0..2)` / `getTimeScale`: `CreatureStats::mTimeScale` (not saved) multiplies the
   duration of the actor's `CharacterController::update` (`mwmechanics/actors.cpp`), its turning and the walking,
   swimming and flying speed queued to the physics (`mwmechanics/character.cpp`). AI decisions run at normal speed.
+
+## Simulated hair (branch nm-hair)
+- A hair model with `<model>.hair.json` next to it (`meshes/x/loose.nif.hair.json`) is simulated: locks fall on head,
+  neck, trunk, arms and shoulder plates of the actor who wears it. Without the file nothing changes.
+- The bones of the locks come from the hair NIF and are grafted onto the actor's skeleton (`sceneutil/hairhelmet.*`,
+  called from `sceneutil/attach.cpp`). They must be children of `Bip01 Head`, listed in the skin of the shape `Hair`, and
+  the root node of the file must not be named `Hair...`.
+- `components/sceneutil/hairsolver.*`: XPBD solver, 60 steps a second with 6 sub-steps, metres with Y up. It is the solver
+  of `nmtools/cloth-studio/src/hair/HairChainSolver.ts` line by line: change both, then compare with
+  `tools/hair_golden.ts` (2160 of 2160 steps bit-equal).
+- `components/sceneutil/hairworn.*`: capsules for the body and points on the outer side of pauldrons, measured from the
+  meshes the actor wears at rest. About 60 ms, then about 30 ms to drape the hair: done once per outfit on the work queue
+  and shared by all actors who wear the same. Until it is done the hair falls on a bare body.
+- `components/sceneutil/hairphysics.*`: reads the json, runs the solver after the pose of the body (update callback of the
+  `Skeleton`), writes the bones. Far from the camera (`BonePhysicsController::isFar`) the hair lies as it was draped.
+- `NpcAnimation::updateParts` hands over what is worn; `RenderingManager::update` hands over wind speed (times 10 m/s, none
+  indoors) and storm direction.
+- Cost: 0.2 to 0.4 ms per actor and step on a Ryzen 9 7940HX.
+- Not there yet: contact with cloaks, `_hh.nif` models for closed helmets, creatures.

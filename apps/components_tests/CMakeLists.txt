@@ -92,6 +92,9 @@ file(GLOB UNITTEST_SRC_FILES
     sceneutil/osgacontroller.cpp
     sceneutil/testbonephysicsmath.cpp
     sceneutil/testlegik.cpp
+    sceneutil/hairhelmet.cpp
+    sceneutil/testhairsolver.cpp
+    sceneutil/testhairworn.cpp
 
     bsa/testbsafile.cpp
     bsa/testcompressedbsafile.cpp

@@ -12,6 +12,8 @@
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/riggeometry.hpp>
 #include <components/sceneutil/riggeometryosgaextension.hpp>
+#include <components/sceneutil/hairhelmet.hpp>
+#include <components/sceneutil/hairphysics.hpp>
 #include <components/sceneutil/skeleton.hpp>
 
 #include "visitor.hpp"
@@ -118,6 +120,15 @@ namespace SceneUtil
         {
             osg::ref_ptr<osg::Group> handle = new osg::Group;
 
+            // NerevarMoon: bones the part brings and the actor lacks (hair lock chains) go onto the actor's skeleton
+            osg::ref_ptr<GraftedBones> grafted;
+            osg::ref_ptr<osg::Object> hair; // NerevarMoon: simulated hair runs for as long as the part stays
+            if (auto* skeleton = dynamic_cast<Skeleton*>(master))
+            {
+                grafted = graftMissingBones(*toAttach, *skeleton);
+                hair = Hair::start(*toAttach, *skeleton);
+            }
+
             CopyRigVisitor copyVisitor(handle, filter);
             const_cast<osg::Node*>(toAttach.get())->accept(copyVisitor);
             copyVisitor.doCopy(sceneManager);
@@ -131,12 +142,20 @@ namespace SceneUtil
                 handle->removeChild(newHandle);
                 master->asGroup()->addChild(newHandle);
                 mergeUserData(toAttach->getUserDataContainer(), newHandle);
+                if (grafted)
+                    newHandle->getOrCreateUserDataContainer()->addUserObject(grafted);
+                if (hair)
+                    newHandle->getOrCreateUserDataContainer()->addUserObject(hair);
                 return newHandle;
             }
             else
             {
                 master->asGroup()->addChild(handle);
                 mergeUserData(toAttach->getUserDataContainer(), handle);
+                if (grafted)
+                    handle->getOrCreateUserDataContainer()->addUserObject(grafted);
+                if (hair)
+                    handle->getOrCreateUserDataContainer()->addUserObject(hair);
                 return handle;
             }
         }

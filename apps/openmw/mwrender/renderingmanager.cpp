@@ -31,6 +31,8 @@
 
 #include <components/settings/values.hpp>
 
+#include <components/sceneutil/bonephysics.hpp>
+#include <components/sceneutil/hairphysics.hpp>
 #include <components/sceneutil/cullsafeboundsvisitor.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/lightmanager.hpp>
@@ -146,6 +148,7 @@ namespace MWRender
         resourceSystem->getSceneManager()->setAutoUseNormalMaps(Settings::shaders().mAutoUseObjectNormalMaps);
         resourceSystem->getSceneManager()->setNormalMapPattern(Settings::shaders().mNormalMapPattern);
         resourceSystem->getSceneManager()->setNormalHeightMapPattern(Settings::shaders().mNormalHeightMapPattern);
+        SceneUtil::Hair::setWorkQueue(mWorkQueue); // NerevarMoon: hair is fitted to armour there
         resourceSystem->getSceneManager()->setAutoUseSpecularMaps(Settings::shaders().mAutoUseObjectSpecularMaps);
         resourceSystem->getSceneManager()->setSpecularMapPattern(Settings::shaders().mSpecularMapPattern);
         resourceSystem->getSceneManager()->setConvertAlphaTestToAlphaToCoverage(shouldAddMSAAIntermediateTarget());
@@ -370,6 +373,7 @@ namespace MWRender
 
     RenderingManager::~RenderingManager()
     {
+        SceneUtil::Hair::setWorkQueue(nullptr); // NerevarMoon
         // let background loading thread finish before we delete anything else
         mWorkQueue = nullptr;
     }
@@ -681,6 +685,7 @@ namespace MWRender
             updateProjectionMatrix();
         }
         mCamera->update(dt, paused);
+        SceneUtil::BonePhysicsController::setViewPoint(mCamera->getPosition()); // NerevarMoon: far chains idle
 
         bool isUnderwater = mWater->isUnderwater(mCamera->getPosition());
 
@@ -693,6 +698,8 @@ namespace MWRender
         setFogColor(fogColor);
 
         auto world = MWBase::Environment::get().getWorld();
+        SceneUtil::Hair::setWind( // NerevarMoon: none indoors
+            world->getWindSpeed(), world->isInStorm() ? world->getStormDirection() : osg::Vec3f());
         const auto& stateUpdater = mPostProcessor->getStateUpdater();
 
         stateUpdater->setFogRange(fogStart, fogEnd);

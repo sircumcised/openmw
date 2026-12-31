@@ -47,6 +47,7 @@ namespace SceneUtil
 
         using BoneWeight = std::pair<size_t, float>;
         using BoneWeights = std::vector<BoneWeight>;
+        using VertexList = std::vector<unsigned short>;
 
         void setBoneInfo(std::vector<BoneInfo>&& bones);
         // Convert influences in bone and weight list per vertex format
@@ -61,6 +62,13 @@ namespace SceneUtil
         void setRootBone(std::string_view name);
 
         osg::ref_ptr<osg::Geometry> getSourceGeometry() const;
+
+        /// NerevarMoon: null when no influences were set. The bones, and for each group of vertices what moves it.
+        const std::vector<BoneInfo>* getBoneInfo() const { return mData ? &mData->mBones : nullptr; }
+        const std::vector<std::pair<BoneWeights, VertexList>>* getInfluences() const
+        {
+            return mData ? &mData->mInfluences : nullptr;
+        }
 
         void accept(osg::NodeVisitor& nv) override;
         bool supports(const osg::PrimitiveFunctor&) const override { return true; }
@@ -93,7 +101,6 @@ namespace SceneUtil
 
         osg::ref_ptr<osg::RefMatrix> mSkinToSkelMatrix;
 
-        using VertexList = std::vector<unsigned short>;
         struct InfluenceData : public osg::Referenced
         {
             std::vector<BoneInfo> mBones;
