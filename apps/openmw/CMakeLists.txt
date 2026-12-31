@@ -685,6 +685,7 @@ target_sources(
         mwrender/ripples.cpp
         mwrender/ripplesimulation.cpp
         mwrender/rotatecontroller.cpp
+        mwrender/bonecorrection.cpp
         mwrender/rtx/classmasks.cpp
         mwrender/rtx/contentmodels.cpp
         mwrender/rtx/contentpipeline.cpp
@@ -793,6 +794,7 @@ target_sources(
                 mwrender/ripples.hpp
                 mwrender/ripplesimulation.hpp
                 mwrender/rotatecontroller.hpp
+                mwrender/bonecorrection.hpp
                 mwrender/rtx/classmasks.hpp
                 mwrender/rtx/contentmodels.hpp
                 mwrender/rtx/contentpipeline.hpp

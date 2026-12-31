@@ -53,7 +53,7 @@ jobs:
       - name: Host tests
         run: >-
           python omw release test components-tests
-          '--gtest_filter=RtxAirStateTest.*:RtxSeaPacerTest.*:RtxFrameWorldTest.*:RtxSkyBuilderTest.aSheetAScriptNamesIsOpenedOnceAndDrawn'
+          '--gtest_filter=RtxAirStateTest.*:RtxSeaPacerTest.*:RtxFrameWorldTest.*:RtxSkyBuilderTest.aSheetAScriptNamesIsOpenedOnceAndDrawn:SceneUtilLegIkTest.*'
 
       - name: Logs
         if: failure()

@@ -71,3 +71,31 @@ Existing files with a hook, for the next merge:
 - `apps/components_tests/rtx/tests.cmake`, `rtx/world/frameworld.cpp`, `rtx/environment/skybuilder.cpp`
 
 New files: `components/sky/airstate.hpp/.cpp`, `components/rtx/shaders/nmair.h`, `components/rtx/world/airstate.hpp/.cpp`, `components/rtx/world/seapacer.hpp/.cpp`, `components/rtxvulkan/shaders/lib/nmair.glsl`, `components/rtxvulkan/shaders/lib/nmslab.glsl`, `apps/components_tests/rtx/world/airstate.cpp`, `seapacer.cpp`.
+
+## Leg IK and bone overrides (port of nm-locomotion 0a95dd2ac2)
+- `animation.setBoneOverride(self, bone, {rotation=, offset=} | nil)`, `animation.clearBoneOverrides(self)`: a turn
+  and an offset on top of a bone's animation, in the actor's local space. Marker `animation.boneOverride`.
+- `animation.setLegIK(self, {pelvisDrop=, left={position=, yaw=, normal=, lift=, weight=}, right={...}} | nil)`:
+  two-bone leg IK and pelvis drop, solved by the engine. Marker `animation.legIK`.
+- `animation.getLegIK(actor) -> {left={animatedPosition=, position=, yaw=}, right={...}} | nil`: the feet as drawn.
+  All three are documented in `files/lua_api/openmw/animation.lua`; example in
+  `docs/nerevarmoon/leg_ik_example.lua`.
+
+## Procedural locomotion (branch nm-locomotion)
+- Frame order: Lua `onFrame`, queued Lua actions, animation times, physics (the actor moves), update traversal
+  (keyframes write the bones), draw together with Lua `onUpdate`. A bone rotation computed by a script therefore
+  misses the movement of its own frame, and a planted foot would slide by one frame of walking. The script gives world
+  goals instead and the engine solves the legs inside the update traversal, where the actor's position and the
+  animated pose are those of the frame being drawn.
+- `components/sceneutil/legik.*`: the maths, no scene graph; tests in `components_tests/sceneutil/testlegik.cpp`.
+  The knee keeps the bend plane of the animation. Near full extension it turns to the front of the foot and the last
+  4% of the leg length is approached asymptotically: a foot can stop up to about 1 unit short of a goal at the limit
+  of the leg, so lower the pelvis rather than stretch the leg.
+- `mwrender/bonecorrection.*`: `BoneOverrideController` (overrides, pelvis drop on `Bip01`) and `LegIkController` (on
+  each thigh, solves after the leg's own controllers have run). The legs are solved in object space, because the
+  actor's scale (race height and weight) is uneven.
+- `mwrender/animation.*`: `addBoneCorrections()` puts them in the callback chains after every `resetActiveGroups()`.
+  Without a script call nothing is added. `NpcAnimation::acceptsBoneCorrections()` leaves out first person.
+- `setBoneOverride` is a new implementation of the one of e8bf08b46c, removed by 3ba50e074f with the whole Lua combat
+  API. The old one used `RotateController`, whose offset is turned by the bone's own rotation: "down" on a pelvis was
+  not down.

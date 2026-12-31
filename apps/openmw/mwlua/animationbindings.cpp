@@ -1,5 +1,6 @@
 #include "animationbindings.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <optional>
 
@@ -79,6 +80,40 @@ namespace MWLua
             }
 
             return Priority::Priority_Default;
+        }
+
+        // NerevarMoon: options of setBoneOverride and setLegIK
+        template <class T>
+        std::optional<T> getFiniteOption(const sol::table& options, std::string_view key)
+        {
+            const sol::object value = options.get<sol::object>(key);
+            if (value.get_type() == sol::type::lua_nil)
+                return std::nullopt;
+            return Misc::FiniteValue<T>(LuaUtil::cast<T>(value)).mValue;
+        }
+
+        // Lua vectors are glm here, the animation code works on osg
+        std::optional<osg::Vec3f> getFiniteVec3Option(const sol::table& options, std::string_view key)
+        {
+            const std::optional<glm::vec3> value = getFiniteOption<glm::vec3>(options, key);
+            if (!value)
+                return std::nullopt;
+            return Misc::Convert::toOsg(*value);
+        }
+
+        MWRender::FootGoal getFootGoal(const sol::table& options, std::string_view side)
+        {
+            MWRender::FootGoal goal;
+            const sol::object value = options.get<sol::object>(side);
+            if (value.get_type() == sol::type::lua_nil)
+                return goal;
+            const sol::table foot = LuaUtil::cast<sol::table>(value);
+            goal.mPosition = getFiniteVec3Option(foot, "position");
+            goal.mYaw = getFiniteOption<float>(foot, "yaw");
+            goal.mNormal = getFiniteVec3Option(foot, "normal");
+            goal.mLift = getFiniteOption<float>(foot, "lift").value_or(0.f);
+            goal.mWeight = getFiniteOption<float>(foot, "weight").value_or(1.f);
+            return goal;
         }
     }
 
@@ -270,6 +305,79 @@ namespace MWLua
             if (!m)
                 return sol::nullopt;
             return LuaUtil::asTransform(Misc::Convert::toGlm(*m));
+        };
+
+        // NerevarMoon: a turn and an offset on top of a bone's animation, marked by animation.boneOverride
+        api["boneOverride"] = true;
+        api["setBoneOverride"] = [context](const SelfObject& object, std::string_view bonename,
+                                     sol::optional<sol::table> options) {
+            std::optional<std::pair<osg::Quat, osg::Vec3f>> change;
+            if (options)
+            {
+                change.emplace();
+                const sol::object rotation = options->get<sol::object>("rotation");
+                if (rotation.is<LuaUtil::TransformQ>())
+                    change->first = Misc::Convert::toOsg(rotation.as<LuaUtil::TransformQ>().mQ);
+                else if (rotation.get_type() != sol::type::lua_nil)
+                    change->first = Misc::Convert::toOsg(LuaUtil::cast<LuaUtil::TransformM>(rotation).mM).getRotate();
+                for (int i = 0; i < 4; ++i)
+                    if (!std::isfinite(change->first[i]))
+                        throw std::runtime_error("rotation must be finite");
+                change->second = getFiniteVec3Option(*options, "offset").value_or(osg::Vec3f());
+            }
+            context.mLuaManager->addAction(
+                [object = Object(object), bone = std::string(bonename), change] {
+                    MWRender::Animation* anim = getMutableAnimationOrThrow(object);
+                    if (change)
+                        anim->setBoneOverride(bone, change->first, change->second);
+                    else
+                        anim->clearBoneOverride(bone);
+                },
+                "setBoneOverrideAction");
+        };
+        api["clearBoneOverrides"] = [context](const SelfObject& object) {
+            context.mLuaManager->addAction(
+                [object = Object(object)] { getMutableAnimationOrThrow(object)->clearBoneOverrides(); },
+                "clearBoneOverridesAction");
+        };
+
+        // NerevarMoon: leg IK and pelvis drop, marked by animation.legIK
+        api["legIK"] = true;
+        api["setLegIK"] = [context](const SelfObject& object, sol::optional<sol::table> options) {
+            std::optional<MWRender::LegIkGoals> goals;
+            if (options)
+            {
+                goals.emplace();
+                goals->mPelvisDrop = getFiniteOption<float>(*options, "pelvisDrop").value_or(0.f);
+                goals->mFeet[0] = getFootGoal(*options, "left");
+                goals->mFeet[1] = getFootGoal(*options, "right");
+            }
+            context.mLuaManager->addAction(
+                [object = Object(object), goals] { getMutableAnimationOrThrow(object)->setLegIk(goals); },
+                "setLegIKAction");
+        };
+        api["getLegIK"] = [](sol::this_state thisState, const LObject& object) -> sol::optional<sol::table> {
+            const MWRender::Animation* anim = MWBase::Environment::get().getWorld()->getAnimation(object.ptr());
+            if (!anim)
+                return sol::nullopt;
+            sol::table result(thisState, sol::create);
+            constexpr std::string_view sides[2] = { "left", "right" };
+            bool solved = false;
+            for (int side = 0; side < 2; ++side)
+            {
+                const std::optional<MWRender::FootState> state = anim->getFootState(side);
+                if (!state)
+                    continue;
+                solved = true;
+                sol::table foot(thisState, sol::create);
+                foot["animatedPosition"] = Misc::Convert::toGlm(state->mAnimatedPosition);
+                foot["position"] = Misc::Convert::toGlm(state->mPosition);
+                foot["yaw"] = state->mYaw;
+                result[sides[side]] = foot;
+            }
+            if (!solved)
+                return sol::nullopt;
+            return result;
         };
 
         // NerevarMoon: player head, hair and helmet hidden from the main camera (Bodyview), marked by

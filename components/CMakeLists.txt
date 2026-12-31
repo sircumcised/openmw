@@ -1233,6 +1233,7 @@ target_sources(
         sceneutil/animblendrules.cpp
         sceneutil/attach.cpp
         sceneutil/bonephysics.cpp
+        sceneutil/legik.cpp
         sceneutil/billboardgeometry.cpp
         sceneutil/clone.cpp
         sceneutil/color.cpp
@@ -1280,6 +1281,7 @@ target_sources(
                 sceneutil/animblendrules.hpp
                 sceneutil/attach.hpp
                 sceneutil/bonephysics.hpp
+                sceneutil/legik.hpp
                 sceneutil/bonephysicsmath.hpp
                 sceneutil/billboardgeometry.hpp
                 sceneutil/clearcolor.hpp

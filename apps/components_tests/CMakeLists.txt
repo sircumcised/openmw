@@ -112,6 +112,7 @@ target_sources(
         rtx/support/allocations.cpp
         sceneutil/attach.cpp
         sceneutil/testbonephysicsmath.cpp
+        sceneutil/testlegik.cpp
         sceneutil/osgacontroller.cpp
         sceneutil/optimizer.cpp
         sceneutil/paintedtexture.cpp

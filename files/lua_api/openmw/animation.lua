@@ -252,6 +252,89 @@
 -- if head then print(head:apply(util.vector3(0, 0, 0))) end
 
 ---
+-- NerevarMoon: turn and move one bone on top of its animation, in the actor's local space (+X right, +Y forward,
+-- +Z up; the actor's scale is left out). The children of the bone follow. Kept until it is replaced or cleared,
+-- across animation and equipment changes; a new player model (game load, new game, race change) starts without it.
+-- Can only be used on self. No effect in first person view, on a ragdoll, or while no animation moves the bone.
+--
+-- Timing: a call from the player's `onFrame` handler shows in the same frame, a call from `onUpdate` or an event
+-- handler in the next one.
+--
+-- The thighs of the Morrowind skeletons are children of `Bip01 Spine`: turn `Bip01 Spine1` to lean the trunk alone,
+-- `Bip01 Spine` to lean the trunk and the hips, `Bip01` for the whole body (with @{#animation.setLegIK} the feet
+-- stay where they are).
+--
+-- `animation.boneOverride` is true in engines that have this function.
+-- @function [parent=#animation] setBoneOverride
+-- @param openmw.core#GameObject actor must be self
+-- @param #string boneName
+-- @param #table options `rotation` (@{openmw.util#Transform}, default none) and `offset` (@{openmw.util#Vector3}, game
+-- units, default none). nil removes the override.
+-- @usage -- lean the trunk 5 degrees to the right
+-- animation.setBoneOverride(self, 'Bip01 Spine1', { rotation = util.transform.rotateY(math.rad(-5)) })
+-- animation.setBoneOverride(self, 'Bip01 Spine1', nil)
+
+---
+-- NerevarMoon: remove every override set with @{#animation.setBoneOverride}. Can only be used on self.
+-- @function [parent=#animation] clearBoneOverrides
+-- @param openmw.core#GameObject actor must be self
+
+---
+-- NerevarMoon: goal of one foot for @{#animation.setLegIK}.
+-- @type FootGoal
+-- @field openmw.util#Vector3 position World position of the foot bone (the ankle, not the sole). Default: where the
+-- animation puts it, before the pelvis drop. On a slope the ankle belongs at `ground + normal * ankleHeight`.
+-- @field #number yaw Heading of the toes in radians, same convention as `rotation:getYaw()`. A foot turned more than
+-- 60 degrees from its animation is let go progressively. Default: the animated heading.
+-- @field openmw.util#Vector3 normal Ground normal, the foot tilts to it (40 degrees at most). Default: no tilt.
+-- @field #number lift Added to the height of the foot. Default: 0.
+-- @field #number weight 0 (animation only) to 1. Default: 1.
+
+---
+-- NerevarMoon: leg IK and pelvis drop. The engine lowers the body, then bends hip, knee and ankle so that each foot
+-- meets its goal. It does so in every frame after the animation and after the actor has moved, so a foot with a fixed
+-- `position` does not slide even though the script runs earlier.
+--
+-- The options replace those of the previous call and stay until the next one. A foot left out has weight 0: it is
+-- moved by the animation and sinks with the pelvis. nil switches everything off at once, so bring the weights and
+-- the drop to 0 first.
+--
+-- Can only be used on self, on skeletons with the `Bip01` leg bones. No effect in first person view. The engine fades
+-- it out in 0.2 s, and in again, for falls and deaths (animations with priority Knockdown or Death) and locked legs;
+-- a ragdoll takes over at once. A goal more than 1.15 leg lengths away from the hip, or more than 60 degrees off the
+-- animated leg, is let go progressively. Swimming, flying and jumping are left to the script.
+--
+-- Timing: a call from the player's `onFrame` handler counts in the same frame, a call from `onUpdate` or an event
+-- handler in the next one.
+--
+-- `animation.legIK` is true in engines that have this function.
+-- @function [parent=#animation] setLegIK
+-- @param openmw.core#GameObject actor must be self
+-- @param #table options `left` and `right` (@{#FootGoal}), `pelvisDrop` (#number, game units down, default 0); or nil
+-- @usage -- both feet follow the animation, 6 units above it, with the body 4 units lower
+-- animation.setLegIK(self, { pelvisDrop = 4, left = { lift = 6 }, right = { lift = 6 } })
+-- @usage -- left foot nailed to the ground
+-- local feet = animation.getLegIK(self)
+-- if feet and feet.left then
+--     animation.setLegIK(self, { left = { position = feet.left.position, yaw = feet.left.yaw } })
+-- end
+
+---
+-- NerevarMoon: a foot as of the last drawn frame, from @{#animation.getLegIK}.
+-- @type FootState
+-- @field openmw.util#Vector3 animatedPosition World position the animation gave to the foot bone, before pelvis drop
+-- and IK
+-- @field openmw.util#Vector3 position World position as drawn
+-- @field #number yaw Heading of the toes as drawn, radians
+
+---
+-- NerevarMoon: the feet as of the last drawn frame. Read only.
+-- @function [parent=#animation] getLegIK
+-- @param openmw.core#GameObject actor
+-- @return #table `left` and `right` (@{#FootState}, nil for a leg that cannot be solved), or nil while the leg IK is
+-- off. `setLegIK(self, {})` switches it on without changing the pose; the values are there from the next frame.
+
+---
 -- NerevarMoon: hide the player's head, hair and helmet parts from the main camera. Under the OpenGL renderer they
 -- still cast shadows and show in water reflections; under the ray tracer (openmw-rtx) they are placed shadow-only,
 -- so the eye misses them and their shadow stays. Kept when equipment changes or the model is rebuilt; cleared when the player
