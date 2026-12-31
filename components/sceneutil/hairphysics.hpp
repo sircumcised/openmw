@@ -6,6 +6,7 @@
 // on the body and on the shoulder plates of what the actor wears.
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -70,12 +71,12 @@ namespace SceneUtil::Hair
     bool readOutfit(Skeleton& skeleton, const std::vector<Part>& parts, Outfit& out);
     /// From the space of the actor (game units, Z up) to the space of the solvers: metres, Y up, less `origin`.
     osg::Matrixd toSolverSpace(const osg::Matrixd& world, const osg::Vec3d& origin);
-    const osg::ref_ptr<WorkQueue>& getWorkQueue();
+    const std::shared_ptr<WorkQueue>& getWorkQueue();
     /// m/s, and degrees as WindSettings has them.
     void getWind(double& speed, double& heading);
 
     /// Where the hair is fitted to what is worn. Null: at once, in the calling thread.
-    void setWorkQueue(osg::ref_ptr<WorkQueue> queue);
+    void setWorkQueue(std::shared_ptr<WorkQueue> queue);
 
     /// `strength`: wind speed of the weather, 0 to about 1. `direction`: where it blows to; its length does not count.
     void setWind(float strength, const osg::Vec3f& direction);

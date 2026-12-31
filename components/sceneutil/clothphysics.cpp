@@ -91,17 +91,17 @@ namespace SceneUtil::Cloth
         };
 
         /// Main thread only.
-        osg::ref_ptr<Fit> fitFor(Hair::Outfit&& outfit)
+        std::shared_ptr<Fit> fitFor(Hair::Outfit&& outfit)
         {
-            static std::map<std::uint64_t, osg::ref_ptr<Fit>> fits;
+            static std::map<std::uint64_t, std::shared_ptr<Fit>> fits;
             const std::uint64_t key = outfit.mHash;
             if (const auto found = fits.find(key); found != fits.end())
                 return found->second;
             if (fits.size() >= sMostFits)
                 fits.clear(); // actors hold on to their own
-            osg::ref_ptr<Fit> fit = new Fit(std::move(outfit));
+            std::shared_ptr<Fit> fit = std::make_shared<Fit>(std::move(outfit));
             fits.emplace(key, fit);
-            if (const osg::ref_ptr<WorkQueue>& queue = Hair::getWorkQueue())
+            if (const std::shared_ptr<WorkQueue>& queue = Hair::getWorkQueue())
                 queue->addWorkItem(fit, true);
             else
             {
@@ -149,7 +149,7 @@ namespace SceneUtil::Cloth
                     Log(Debug::Warning) << "Warning: a cloak on a skeleton without a file or without Bip01 Head";
                     return;
                 }
-                osg::ref_ptr<Fit> fit = fitFor(std::move(outfit));
+                std::shared_ptr<Fit> fit = fitFor(std::move(outfit));
                 if (fit == mFit)
                     return;
                 mFit = std::move(fit);
@@ -377,7 +377,7 @@ namespace SceneUtil::Cloth
 
             std::shared_ptr<const Document> mDocument;
             std::optional<Cloak> mCloak;
-            osg::ref_ptr<Fit> mFit; // to what the actor wears now
+            std::shared_ptr<Fit> mFit; // to what the actor wears now
             bool mTaken = false; // whether mCapsules are those of mFit
             bool mFitted = false; // whether there was ever one
             bool mBroken = false;

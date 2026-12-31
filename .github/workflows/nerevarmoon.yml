@@ -1,8 +1,8 @@
 # NerevarMoon engine: builds the Windows game with the NerevarMoon engine additions (see NEREVARMOON.md).
 #
-# Runs on every push to the nerevarmoon branch and by hand from the Actions tab. The result is the
+# Runs on every push to the branches listed below and by hand from the Actions tab. The result is the
 # artifact "openmw-windows-2022-<commit>" of the run (a complete, portable OpenMW folder), also
-# published as the release "nerevarmoon-build-N" so it can be downloaded without a GitHub account.
+# published as the release "nerevarmoon-052-build-N" so it can be downloaded without a GitHub account.
 name: NerevarMoon Engine
 
 on:
@@ -27,6 +27,7 @@ on:
       - nm-locomotion
       - nm-hair
       - nm-cloth
+      - nm-052
 
 jobs:
   Windows:
@@ -41,7 +42,7 @@ jobs:
     permissions:
       contents: write
     env:
-      RELEASE_TAG: nerevarmoon-build-${{ github.run_number }}
+      RELEASE_TAG: nerevarmoon-052-build-${{ github.run_number }}
     steps:
     - uses: actions/download-artifact@v6
       with:
@@ -56,5 +57,5 @@ jobs:
         tag_name: ${{ env.RELEASE_TAG }}
         target_commitish: ${{ github.sha }}
         name: OpenMW NerevarMoon ${{ env.RELEASE_TAG }}
-        body: OpenMW 0.51.0 with the NerevarMoon engine additions (see NEREVARMOON.md in the repository). Unzip anywhere and run openmw.exe from that folder.
+        body: OpenMW 0.52.0 with the NerevarMoon engine additions (see NEREVARMOON.md in the repository). Unzip anywhere and run openmw.exe from that folder.
         files: OpenMW-NerevarMoon-${{ env.RELEASE_TAG }}-win64.zip

@@ -5,8 +5,6 @@
 #include <map>
 #include <set>
 
-#include <osg/Stats>
-
 #include <components/lua/inputactions.hpp>
 #include <components/lua/luastate.hpp>
 #include <components/lua/scripttracker.hpp>
@@ -25,6 +23,11 @@
 #include "menuscripts.hpp"
 #include "object.hpp"
 #include "objectlists.hpp"
+
+namespace Misc
+{
+    class FrameStats;
+}
 
 namespace MWLua
 {
@@ -60,6 +63,12 @@ namespace MWLua
         // The parallelism can be turned off in the settings.
         void update();
 
+        // \brief Performs one incremental garbage collection step.
+        //
+        // Returns true if the step finished a collection cycle. Touches the Lua state:
+        // never run concurrently with anything else that does.
+        bool gcStep(int steps);
+
         // \brief Executes latency-critical and scene graph related Lua logic.
         //
         // Called by engine.cpp from the main thread between InputManager and MechanicsManager updates.
@@ -89,6 +98,10 @@ namespace MWLua
             mEngineEvents.addToQueue(EngineEvents::OnActivate{ getId(actor), getId(object) });
         }
         void useItem(const MWWorld::Ptr& object, const MWWorld::Ptr& actor, bool force) override;
+        void objectDropped(const MWWorld::Ptr& object, const MWWorld::Ptr& actor, const osg::Vec3f& position,
+            const osg::Quat& rotation) override;
+        void objectPlaced(const MWWorld::Ptr& object, const MWWorld::Ptr& actor, const osg::Vec3f& position,
+            const osg::Quat& rotation) override;
         void animationTextKey(const MWWorld::Ptr& actor, const std::string& key) override;
         void playAnimation(const MWWorld::Ptr& actor, const std::string& groupname,
             const MWRender::AnimPriority& priority, int blendMask, bool autodisable, float speedmult,
@@ -100,11 +113,11 @@ namespace MWLua
         void skillLevelUp(const MWWorld::Ptr& actor, ESM::RefId skillId, std::string_view source) override;
         void jailTimeServed(const MWWorld::Ptr& actor, int days) override;
         void onHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, const MWWorld::Ptr& weapon,
-            const MWWorld::Ptr& ammo, int attackType, float attackStrength, float damage, bool isHealth,
-            const osg::Vec3f& hitPos, bool successful, MWMechanics::DamageSourceType sourceType, bool critical = false,
-            bool blocked = false) override;
+            const MWWorld::Ptr& ammo, int attackType, float attackStrength, float attackWindUp, float damage,
+            bool isHealth, const osg::Vec3f& hitPos, bool successful, MWMechanics::DamageSourceType sourceType,
+            bool critical = false, bool blocked = false) override;
         void onSpellHit(const MWWorld::Ptr& caster, const MWWorld::Ptr& target, const ESM::RefId& spellId,
-            const std::vector<ESM::ActiveEffect>& effects, ESM::RangeType range, const osg::Vec3f& hitPosition,
+            const std::vector<ESM::IndexedENAMstruct>& effects, ESM::RangeType range, const osg::Vec3f& hitPosition,
             bool exploded) override;
         void exteriorCreated(MWWorld::CellStore& cell) override
         {
@@ -113,9 +126,15 @@ namespace MWLua
         void objectTeleported(const MWWorld::Ptr& ptr) override;
         void questUpdated(const ESM::RefId& questId, int stage) override;
         void uiModeChanged(const MWWorld::Ptr& arg) override;
+        void viewportResized(int width, int height) override;
         void actorDied(const MWWorld::Ptr& actor) override;
         void onDialogueResponse(
             const MWWorld::Ptr& actor, const ESM::DialInfo& info, const ESM::Dialogue& record) override;
+        void applyMagicEffects(ESM::RefId id, const MWWorld::Ptr& caster, ESM::RefNum item, const MWWorld::Ptr& target,
+            const std::vector<ESM::IndexedENAMstruct>& effects, bool ignoreReflect, bool ignoreSpellAbsorption,
+            bool stackable, bool isReflect) override;
+        void magicProjectileHit(ESM::RefId spellId, const MWWorld::Ptr& caster, ESM::RefNum item,
+            const MWWorld::Ptr& victim, const osg::Vec3f& position, const osg::Vec3f& normal) override;
 
         MWBase::LuaManager::ActorControls* getActorControls(const MWWorld::Ptr&) const override;
 
@@ -137,6 +156,8 @@ namespace MWLua
         // Some changes to the game world can not be done from the scripting thread (because it runs in parallel with
         // OSG Cull), so we need to queue it and apply from the main thread.
         void addAction(std::function<void()> action, std::string_view name = {});
+        /// NerevarMoon: runs in the same frame after every queued action; unlike addAction it can be called by one.
+        void addLateAction(std::function<void()> action, std::string_view name = "");
         void addTeleportPlayerAction(std::function<void()> action);
 
         // Saving
@@ -176,7 +197,7 @@ namespace MWLua
 
         bool isProcessingInputEvents() const { return mProcessingInputEvents; }
 
-        void reportStats(unsigned int frameNumber, osg::Stats& stats) const;
+        void reportStats(unsigned int frameNumber, Misc::FrameStats& stats) const;
         std::string formatResourceUsageStats() const override;
 
         LuaUtil::InputAction::Registry& inputActions() { return mInputActions; }
@@ -211,7 +232,9 @@ namespace MWLua
         LoadScripts mLoadScripts{ &mLua };
         MenuScripts mMenuScripts{ &mLua };
         GlobalScripts mGlobalScripts{ &mLua };
-        std::set<LuaUtil::ScriptsContainerWeakPtr, std::less<>> mActiveLocalScripts;
+        // Walked four times a frame, inserted into rarely, so a sorted vector beats a set here.
+        // Sorted by container address; a duplicate would dispatch its handlers twice.
+        std::vector<LuaUtil::ScriptsContainerWeakPtr> mActiveLocalScripts;
         std::vector<LuaUtil::ScriptsContainerWeakPtr> mQueuedAutoStartedScripts;
         ObjectLists mObjectLists;
 
@@ -249,6 +272,7 @@ namespace MWLua
             std::string mName;
         };
         std::vector<DelayedAction> mActionQueue;
+        std::vector<DelayedAction> mLateActionQueue; // NerevarMoon: see addLateAction
         std::optional<DelayedAction> mTeleportPlayerAction;
         std::vector<std::pair<std::string, MWGui::ShowInDialogueMode>> mUIMessages;
         std::vector<std::pair<std::string, Misc::Color>> mInGameConsoleMessages;

@@ -1,6 +1,6 @@
-# NerevarMoon engine (OpenMW 0.51.0 + additions)
+# NerevarMoon engine (OpenMW 0.52.0 + additions)
 
-Built for Windows by the workflow "NerevarMoon Engine" (release `nerevarmoon-build-N`). Everything here is
+Built for Windows by the workflow "NerevarMoon Engine" (release `nerevarmoon-052-build-N`). Everything here is
 additive: a stock OpenMW mod keeps working, a mod that uses these additions needs this build.
 
 ## Lua API additions
@@ -79,18 +79,26 @@ additive: a stock OpenMW mod keeps working, a mod that uses these additions need
   `NMLUA|frames=<f>` followed by up to 40 lines
   `NMLUA|<script>|<label>|calls=<n>|ms_total=<x>|ms_per_frame=<y>|ms_max=<z>`, sorted by `ms_total`.
 - Labels: engine handler name (`onUpdate`, `onFrame`, `onHit`...), `event:<event name>`, `timer`, `callback`
-  (async callbacks and every other call), and the script `[gc]` for the Lua GC step of `gc steps per frame`.
+  (async callbacks and every other call), and the script `[gc]` for the Lua garbage collector. 0.52 collects on the
+  Lua worker thread between frames, so with `lua num threads` above 0 the `[gc]` time is not frame time.
 - Only the outermost call counts when calls nest. Unlike the F10 Lua profiler (instruction counts, slows Lua
   down a lot) this is wall time, with two clock reads per call when on and one boolean test when off.
 - Code: `components/lua/luatiming.*`, `LuaUtil::call(ScriptId, ...)` in `luastate.hpp`, labels in
   `scriptscontainer.*`, flush in `mwlua/luamanagerimp.cpp` (`LuaManager::update`).
 
 ## Hit outcome, knockdown, time scale (P5)
-- Local event `NMHitResult` (marker `types.Actor.hitResult`): sent from `HitAction` in `mwlua/types/actor.cpp` right
-  after `Class::onHit` applied the hit, to the victim and to the attacker if it has Lua scripts. Fields: `victim`,
+- Local event `NMHitResult` (marker `types.Actor.hitResult`): `HitAction` in `mwlua/types/actor.cpp` applies the hit
+  and sends the event through `LuaManager::addLateAction`, when every queued action of the frame has run. In 0.52 the
+  Lua hit handler (`data-mw/scripts/omw/combat/local.lua`) decides the knockdown and queues it after the hit. It goes to
+  the victim and to the attacker if it has Lua scripts. Fields: `victim`,
   `attacker`, `damage` (health removed), `killed`, `blocked`, `critical`, `knockdown`, `successful`, `sourceType`,
   `weapon`. `critical` and `blocked` come from `Npc::hit` / `Creature::hit` through two new arguments of
   `LuaManager::onHit`, so the `Hit` event table also has `critical` and `blocked`.
+- Local event `NMSpellHit` (marker `types.Actor.spellHit`): a spell reached an actor, dead ones included. Sent to the
+  target and to the caster. Fields: `caster`, `target`, `spell`, `range` (`self`, `touch`, `target`), `effects`
+  (`id`, `magnitude`, `attribute`, `skill`), `hitPosition`, `direction`, `exploded`. The engine sends it from
+  `CastSpell::inflict` (`LuaManager::onSpellHit`); 0.52 inflicts bolts and explosions from Lua, so
+  `data-mw/scripts/omw/spellcasting/common.lua` (`sendSpellHit`) sends the same event for those.
 - `types.Actor.isKnockedDown`, `isKnockedOut`, `knockDown` (queued `KnockDownAction`, sets
   `CreatureStats::setKnockedDown`; the knockdown animation decides the duration).
 - `types.Actor.setTimeScale(actor, 0..2)` / `getTimeScale`: `CreatureStats::mTimeScale` (not saved) multiplies the

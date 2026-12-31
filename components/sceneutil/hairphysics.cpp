@@ -31,6 +31,7 @@
 #include "nodecallback.hpp"
 #include "riggeometry.hpp"
 #include "skeleton.hpp"
+#include "templateref.hpp"
 #include "workqueue.hpp"
 
 namespace SceneUtil::Hair
@@ -74,9 +75,9 @@ namespace SceneUtil::Hair
             return turns;
         }
 
-        osg::ref_ptr<WorkQueue>& workQueue()
+        std::shared_ptr<WorkQueue>& workQueue()
         {
-            static osg::ref_ptr<WorkQueue> queue;
+            static std::shared_ptr<WorkQueue> queue;
             return queue;
         }
 
@@ -176,7 +177,7 @@ namespace SceneUtil::Hair
                 const osg::UserDataContainer* data = place->getUserDataContainer();
                 for (unsigned int i = 0; data != nullptr && i < data->getNumUserObjects(); ++i)
                 {
-                    const auto* ref = dynamic_cast<const Resource::TemplateRef*>(data->getUserObject(i));
+                    const auto* ref = dynamic_cast<const SceneUtil::TemplateRef*>(data->getUserObject(i));
                     const osg::Node* file = ref != nullptr && ref->get() != nullptr ? ref->get()->asNode() : nullptr;
                     if (file == nullptr)
                         continue;
@@ -552,17 +553,17 @@ namespace SceneUtil::Hair
         }
 
         /// Fits by document and what is worn. Main thread only.
-        osg::ref_ptr<Fit> fitFor(const std::shared_ptr<const Document>& document, WornMesh&& mesh, std::vector<RestNode>&& rest)
+        std::shared_ptr<Fit> fitFor(const std::shared_ptr<const Document>& document, WornMesh&& mesh, std::vector<RestNode>&& rest)
         {
-            static std::map<std::pair<std::shared_ptr<const Document>, std::uint64_t>, osg::ref_ptr<Fit>> fits;
+            static std::map<std::pair<std::shared_ptr<const Document>, std::uint64_t>, std::shared_ptr<Fit>> fits;
             const auto key = std::make_pair(document, hashOf(mesh, rest));
             if (const auto found = fits.find(key); found != fits.end())
                 return found->second;
             if (fits.size() >= sMostFits)
                 fits.clear(); // actors hold on to their own
-            osg::ref_ptr<Fit> fit = new Fit(document, std::move(mesh), std::move(rest));
+            std::shared_ptr<Fit> fit = std::make_shared<Fit>(document, std::move(mesh), std::move(rest));
             fits.emplace(key, fit);
-            if (const osg::ref_ptr<WorkQueue>& queue = workQueue())
+            if (const std::shared_ptr<WorkQueue>& queue = workQueue())
                 queue->addWorkItem(fit, true);
             else
             {
@@ -610,7 +611,7 @@ namespace SceneUtil::Hair
                 for (const Part& part : parts)
                     if (part.mNode != nullptr)
                         collect.collect(part);
-                osg::ref_ptr<Fit> fit = fitFor(mDocument, std::move(mesh), std::move(rest));
+                std::shared_ptr<Fit> fit = fitFor(mDocument, std::move(mesh), std::move(rest));
                 if (fit == mFit)
                     return;
                 mFit = std::move(fit);
@@ -836,7 +837,7 @@ namespace SceneUtil::Hair
 
             std::shared_ptr<const Document> mDocument;
             std::optional<HairSolver> mSolver;
-            osg::ref_ptr<Fit> mFit; // to what the actor wears now
+            std::shared_ptr<Fit> mFit; // to what the actor wears now
             bool mTaken = false; // whether the solver has it
             bool mBroken = false;
             Bone* mHeadBone = nullptr;
@@ -1054,7 +1055,7 @@ namespace SceneUtil::Hair
         return toSolver(world, origin);
     }
 
-    const osg::ref_ptr<WorkQueue>& getWorkQueue()
+    const std::shared_ptr<WorkQueue>& getWorkQueue()
     {
         return workQueue();
     }
@@ -1065,7 +1066,7 @@ namespace SceneUtil::Hair
         heading = air().mHeading;
     }
 
-    void setWorkQueue(osg::ref_ptr<WorkQueue> queue)
+    void setWorkQueue(std::shared_ptr<WorkQueue> queue)
     {
         workQueue() = std::move(queue);
     }

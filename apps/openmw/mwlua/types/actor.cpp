@@ -10,6 +10,7 @@
 #include <components/misc/finitevalues.hpp>
 #include <components/settings/values.hpp>
 
+#include "apps/openmw/mwbase/dialoguemanager.hpp"
 #include "apps/openmw/mwbase/environment.hpp"
 #include "apps/openmw/mwbase/mechanicsmanager.hpp"
 #include "apps/openmw/mwbase/windowmanager.hpp"
@@ -496,29 +497,39 @@ namespace MWLua
                     victim.getClass().onHit(victim, damages, weaponId, attackerPtr, successful, sourceType);
 
                     // NerevarMoon: NMHitResult, the outcome after the engine applied the hit (same frame as the
-                    // health change), to the victim and to the attacker
+                    // health change), to the victim and to the attacker. The Lua hit handler queues the knockdown
+                    // after this action, so the event is sent when the whole queue has run.
                     const float damage = std::max(healthBefore - stats.getHealth().getCurrent(), 0.f);
                     const bool killed = !wasDead && stats.isDead();
-                    const bool knockdown = !wasDown && stats.getKnockedDown();
-                    context.mLua->protectedCall([&](LuaUtil::LuaView& view) {
-                        sol::table result = view.newTable();
-                        result["victim"] = LObject(victim);
-                        if (!attackerPtr.isEmpty())
-                            result["attacker"] = LObject(attackerPtr);
-                        result["damage"] = damage;
-                        result["killed"] = killed;
-                        result["blocked"] = blocked;
-                        result["critical"] = critical;
-                        result["knockdown"] = knockdown;
-                        result["successful"] = successful;
-                        result["sourceType"] = sourceTypeStr;
-                        if (!weaponId.empty())
-                            result["weapon"] = weaponId.serializeText();
-                        context.mLuaManager->sendLocalEvent(victim, "NMHitResult", result);
-                        if (!attackerPtr.isEmpty() && attackerPtr != victim
-                            && attackerPtr.getRefData().getLuaScripts())
-                            context.mLuaManager->sendLocalEvent(attackerPtr, "NMHitResult", result);
-                    });
+                    context.mLuaManager->addLateAction(
+                        [=] {
+                            const MWWorld::Ptr victim = self.ptrOrEmpty();
+                            if (victim.isEmpty())
+                                return;
+                            const bool knockdown
+                                = !wasDown && victim.getClass().getCreatureStats(victim).getKnockedDown();
+                            const MWWorld::Ptr attackerPtr = attacker ? attacker->ptrOrEmpty() : MWWorld::Ptr();
+                            context.mLua->protectedCall([&](LuaUtil::LuaView& view) {
+                                sol::table result = view.newTable();
+                                result["victim"] = LObject(victim);
+                                if (!attackerPtr.isEmpty())
+                                    result["attacker"] = LObject(attackerPtr);
+                                result["damage"] = damage;
+                                result["killed"] = killed;
+                                result["blocked"] = blocked;
+                                result["critical"] = critical;
+                                result["knockdown"] = knockdown;
+                                result["successful"] = successful;
+                                result["sourceType"] = sourceTypeStr;
+                                if (!weaponId.empty())
+                                    result["weapon"] = weaponId.serializeText();
+                                context.mLuaManager->sendLocalEvent(victim, "NMHitResult", result);
+                                if (!attackerPtr.isEmpty() && attackerPtr != victim
+                                    && attackerPtr.getRefData().getLuaScripts())
+                                    context.mLuaManager->sendLocalEvent(attackerPtr, "NMHitResult", result);
+                            });
+                        },
+                        "NMHitResult");
                 },
                 "HitAction");
         };
@@ -604,6 +615,46 @@ namespace MWLua
                         ptr.getClass().getCreatureStats(ptr).setTimeScale(value);
                 },
                 "SetTimeScaleAction");
+        };
+
+        actor["_voiceHit"] = [context](const SelfObject& self) {
+            context.mLuaManager->addAction(
+                [self = Object(self)] {
+                    MWBase::Environment::get().getDialogueManager()->say(self.ptr(), ESM::RefId::stringRefId("hit"));
+                },
+                "VoiceHitAction");
+        };
+
+        actor["setKnockedDown"] = [context](const Object& object, bool value) {
+            if (!object.isGObject() && !object.isSelfObject())
+                throw std::runtime_error("Can only be used in global scripts or in local scripts on self.");
+            context.mLuaManager->addAction(
+                [obj = Object(object), value] {
+                    const MWWorld::Ptr ptr = obj.ptr();
+                    ptr.getClass().getCreatureStats(ptr).setKnockedDown(value);
+                },
+                "SetKnockedDownAction");
+        };
+
+        actor["getKnockedDown"] = [](const Object& object) {
+            const MWWorld::Ptr ptr = object.ptr();
+            return ptr.getClass().getCreatureStats(ptr).getKnockedDown();
+        };
+
+        actor["setHitRecovery"] = [context](const Object& object, bool value) {
+            if (!object.isGObject() && !object.isSelfObject())
+                throw std::runtime_error("Can only be used in global scripts or in local scripts on self.");
+            context.mLuaManager->addAction(
+                [obj = Object(object), value] {
+                    const MWWorld::Ptr ptr = obj.ptr();
+                    ptr.getClass().getCreatureStats(ptr).setHitRecovery(value);
+                },
+                "SetHitRecoveryAction");
+        };
+
+        actor["getHitRecovery"] = [](const Object& object) {
+            const MWWorld::Ptr ptr = object.ptr();
+            return ptr.getClass().getCreatureStats(ptr).getHitRecovery();
         };
 
         addActorStatsBindings(actor, context);
